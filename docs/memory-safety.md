@@ -131,6 +131,8 @@ Inside the callee, a borrowed parameter reads like the value it points at: `p + 
 
 `for v in &mut xs` (writing elements through the loop variable) is not in v0.4 and is `SFR-E0032`.
 
+Exclusivity is checked between the arguments of one call, not across a whole expression. `xs[bump(&mut xs)]` is accepted: evaluation is left to right, so `xs` is read (and copied) before `bump` runs, and the index applies to that copy. This is safe, but it can surprise. Prefer computing the index into a local first. A later release may reject it.
+
 ### How it runs
 
 The interpreter stores a loan as the owner's scope position and name. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place.
