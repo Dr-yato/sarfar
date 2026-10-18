@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.10.0"
+        "sarfar 0.11.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.10"),
+            stderr.contains("not implemented yet in v0.11"),
             "{command}: {stderr}"
         );
     }
@@ -356,4 +356,19 @@ fn run_stack_example_uses_the_standard_library() {
         String::from_utf8_lossy(&output.stdout),
         "3\n[1, 2]\n[\"to\", \"be\", \"or\", \"not\"]\n[\"or\", \"not\"]\nSAR\n6\n"
     );
+}
+
+#[test]
+fn run_search_example_uses_while_break_and_continue() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/search.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n-1\n25\n");
 }

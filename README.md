@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.10 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.11 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 186 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 195 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.10.0.
+All of the output shown in this README comes from actually running `sarfar` 0.11.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.10 |
+| Command | What it does in v0.11 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.10.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.11.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.10. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.11. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -249,6 +249,49 @@ $ sarfar run examples/stack.sfr
 SAR
 6
 ```
+
+### `while`, `break`, `continue`
+
+[`examples/search.sfr`](examples/search.sfr):
+
+```sfr
+search(xs: &[int], target: int) -> int {
+    mut low := 0
+    mut high := len(xs) - 1
+    while low <= high {
+        mid := (low + high) / 2
+        if xs[mid] == target {
+            return mid
+        }
+        if xs[mid] < target {
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return -1
+}
+
+main {
+    nums := [2, 3, 5, 7, 11, 13, 17]
+    echo(search(&nums, 11)) // 4
+    echo(search(&nums, 4)) // -1
+
+    mut total := 0
+    for n in &nums {
+        if n == 3 {
+            continue // skip 3
+        }
+        if n > 11 {
+            break // stop at the first n above 11
+        }
+        total = total + n
+    }
+    echo(total) // 2 + 5 + 7 + 11
+}
+```
+
+`break` and `continue` work in `while`, `for`, and `repeat`, and always act on the innermost loop.
 
 ### `repeat`
 
@@ -521,7 +564,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -539,7 +582,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Lexer, parser, AST, formal grammar | ✅ Implemented and tested |
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
-| Functions, `if` / `else if` / `else`, `repeat`, `for … in`, interpolation | ✅ Implemented and tested |
+| Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
 | Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
@@ -570,7 +613,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), and [v0.10](docs/v0.10-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), and [v0.11](docs/v0.11-verification.md).
 
 ## Documentation
 

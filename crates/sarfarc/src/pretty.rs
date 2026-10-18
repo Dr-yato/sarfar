@@ -163,6 +163,22 @@ impl Printer {
                 self.append_trailing_line(last_line(body.span));
                 self.out.push('\n');
             }
+            Stmt::While { cond, body, .. } => {
+                self.hoist_between(cond.span().start.line, body.span.start.line);
+                self.write_indent();
+                self.out.push_str("while ");
+                self.out.push_str(&fmt_expr(cond, 0));
+                self.out.push_str(" {");
+                self.append_trailing_line(body.span.start.line);
+                self.out.push('\n');
+                self.print_body(body);
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(body.span));
+                self.out.push('\n');
+            }
+            Stmt::Break { span } => self.simple(*span, "break"),
+            Stmt::Continue { span } => self.simple(*span, "continue"),
             Stmt::Repeat { count, body, .. } => {
                 self.hoist_between(count.span().start.line, body.span.start.line);
                 if count.span().start.line != body.span.start.line {

@@ -38,6 +38,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         scopes: Vec::new(),
         allow_borrow: false,
         param_scope: None,
+        loops: 0,
     };
     cx.register(program);
     cx.check_items(program);
@@ -82,6 +83,9 @@ struct Checker {
     /// Scope index holding the current function's parameters. A returned
     /// borrow must root in one of them (`SFR-E0036`).
     param_scope: Option<usize>,
+    /// Number of loops around the current statement; `break` / `continue`
+    /// need at least one (`SFR-E0038`).
+    loops: u32,
 }
 
 impl Checker {
@@ -202,19 +206,24 @@ impl Checker {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
         }
         let mut always = false;
+        // After `return`, `break`, or `continue` the rest of the block never runs.
+        let mut stopped = false;
         for stmt in &block.stmts {
-            if always {
+            if always || stopped {
                 self.emit(
                     ErrorId::Unreachable,
                     stmt.span(),
                     "unreachable statement",
-                    Some("Remove this statement, or move it ahead of the `return`.".into()),
+                    Some("Remove this statement, or move it ahead of the `return`, `break`, or `continue`.".into()),
                     None,
                     None,
                 );
             }
             if self.check_stmt(stmt, ret) {
                 always = true;
+            }
+            if matches!(stmt, Stmt::Break { .. } | Stmt::Continue { .. }) {
+                stopped = true;
             }
         }
         self.scopes.pop();
@@ -341,7 +350,9 @@ impl Checker {
             }
             Stmt::Repeat { count, body, .. } => {
                 self.demand(count, &Type::Int, ErrorId::RepeatNotInt, "repeat");
+                self.loops += 1;
                 let _ = self.check_block(body, ret, None);
+                self.loops -= 1;
                 false
             }
             Stmt::For {
@@ -380,6 +391,7 @@ impl Checker {
                         Type::Error
                     }
                 };
+                self.loops += 1;
                 let _ = self.check_block(
                     body,
                     ret,
@@ -390,6 +402,7 @@ impl Checker {
                         span: *name_span,
                     }),
                 );
+                self.loops -= 1;
                 false
             }
             Stmt::Expr { expr, .. } => {
@@ -397,6 +410,31 @@ impl Checker {
                 false
             }
             Stmt::Block { body, .. } => self.check_block(body, ret, None),
+            Stmt::While { cond, body, .. } => {
+                self.demand(cond, &Type::Bool, ErrorId::ConditionNotBool, "while");
+                self.loops += 1;
+                let _ = self.check_block(body, ret, None);
+                self.loops -= 1;
+                false
+            }
+            Stmt::Break { span } | Stmt::Continue { span } => {
+                if self.loops == 0 {
+                    let word = if matches!(stmt, Stmt::Break { .. }) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.emit(
+                        ErrorId::LoopControlOutside,
+                        *span,
+                        format!("`{word}` is only valid inside a loop"),
+                        Some("Use it inside `while`, `for`, or `repeat`. To leave a function early, use `return`.".into()),
+                        None,
+                        None,
+                    );
+                }
+                false
+            }
         }
     }
 
@@ -585,10 +623,10 @@ impl Checker {
         if actual == Type::Error || actual == *expected {
             return;
         }
-        let place = if kind == "if" {
-            "`if` condition must be `bool`"
-        } else {
-            "`repeat` count must be `int`"
+        let place = match kind {
+            "if" => "`if` condition must be `bool`",
+            "while" => "`while` condition must be `bool`",
+            _ => "`repeat` count must be `int`",
         };
         self.emit(
             id,

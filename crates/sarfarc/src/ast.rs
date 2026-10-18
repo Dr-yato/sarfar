@@ -166,6 +166,20 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    /// `while cond { ... }` (v0.11). `cond` is checked before every iteration.
+    While {
+        cond: Expr,
+        body: Block,
+        span: Span,
+    },
+    /// `break`: leave the innermost loop (v0.11).
+    Break {
+        span: Span,
+    },
+    /// `continue`: start the next iteration of the innermost loop (v0.11).
+    Continue {
+        span: Span,
+    },
 }
 
 impl Stmt {
@@ -180,7 +194,10 @@ impl Stmt {
             | Stmt::Repeat { span, .. }
             | Stmt::For { span, .. }
             | Stmt::Expr { span, .. }
-            | Stmt::Block { span, .. } => *span,
+            | Stmt::Block { span, .. }
+            | Stmt::While { span, .. }
+            | Stmt::Break { span }
+            | Stmt::Continue { span } => *span,
         }
     }
 }

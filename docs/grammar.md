@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.10)
+# SARFAR grammar (v0.11)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,6 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
+             | "while" | "break" | "continue"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -65,7 +66,8 @@ type         = "int" | "string" | "bool" | "[", type, "]"
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
 
-stmt         = let | assign | echo | return | if | repeat | for | block | expr ;
+stmt         = let | assign | echo | return | if | repeat | for | while
+             | break | continue | block | expr ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
              | ident, "[", expr, "]", { "[", expr, "]" }, "=", expr ;
@@ -73,6 +75,9 @@ echo         = "echo", "(", expr, ")" ;
 return       = "return", expr ;
 if           = "if", expr, block, [ "else", ( if | block ) ] ;
 repeat       = "repeat", expr, block ;
+while        = "while", expr, block ;
+break        = "break" ;
+continue     = "continue" ;
 for          = "for", ident, "in", expr, block ;
 
 expr         = or ;
@@ -175,6 +180,8 @@ Integer division truncates toward zero. The sign of `%` follows the dividend, so
 
 `repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
 
+`while cond { ... }` (v0.11) evaluates `cond`, a `bool` (`SFR-E0026` otherwise), before every iteration. `break` leaves the innermost `while`, `for`, or `repeat`; `continue` starts its next iteration. Either one outside a loop is `SFR-E0038`, and statements after them in the same block are unreachable (`SFR-E0017`). `while`, `break`, and `continue` are reserved words since v0.11.
+
 `for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). Write `for x in &array { ... }` to borrow the array instead: it stays usable after the loop, and `x` is a read-only borrow of each element. `x` cannot be assigned. Index assignment is `name[i] = expr`, or nested `name[i][j] = expr` (v0.8), on a `mut` array or a `&mut` borrow. Assigning into a temporary, such as `[[1]][0][0] = 2`, is a syntax error (`SFR-E0005`). Indexes start at 0. A negative index is out of bounds.
 
 `clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
@@ -195,6 +202,6 @@ A function you declare yourself with one of these names takes precedence over th
 
 `push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.10 leaves out
+## What v0.11 leaves out
 
 The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

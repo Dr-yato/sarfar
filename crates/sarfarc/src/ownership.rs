@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.10.
+//! Move and borrow checker for SARFAR v0.11.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -314,6 +314,17 @@ impl Checker<'_> {
             Stmt::Expr { expr, .. } if self.returns_borrow(expr) => self.expr(expr, Mode::Read),
             Stmt::Expr { expr, .. } => self.expr(expr, Mode::Move),
             Stmt::Block { body, .. } => self.block(body),
+            // The condition runs on every iteration, so it is inside the loop
+            // for the move rules: moving an outer value there is SFR-E0030.
+            Stmt::While { cond, body, .. } => {
+                self.loop_depth += 1;
+                self.expr(cond, Mode::Read);
+                self.block(body);
+                self.loop_depth -= 1;
+            }
+            // Moves cannot cross a loop boundary (SFR-E0030) and loans end with
+            // their block, so leaving a loop early needs no extra checking.
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
         }
     }
 
@@ -844,6 +855,10 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             expr_uses(iter, names) | block_uses(&body.stmts, names, borrow_fns)
         }
         Stmt::Block { body, .. } => block_uses(&body.stmts, names, borrow_fns),
+        Stmt::While { cond, body, .. } => {
+            expr_uses(cond, names) | block_uses(&body.stmts, names, borrow_fns)
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => false,
     }
 }
 

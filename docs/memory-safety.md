@@ -1,4 +1,4 @@
-# Memory safety (v0.10)
+# Memory safety (v0.11)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -65,7 +65,7 @@ Partial moves (a hole left inside an array) are not implemented. The whole array
 
 After `if` / `else`, a binding is still live only when it is live on both paths. A move on one side only makes the name moved after the `if`, including when there is no `else`. That rejects some programs a run would have survived. It does not accept a use that might be a use after move.
 
-Inside `repeat` or `for`, moving a `string` or array that was declared outside that loop is `SFR-E0030`. The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
+Inside `repeat`, `for`, or `while` (including the `while` condition, which runs every iteration), moving a `string` or array that was declared outside that loop is `SFR-E0030`. The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
 
 `for x in nums` moves `nums` once, before the body. The loop variable owns each element for that iteration. To keep `nums`, loop over a borrow instead (see below):
 
@@ -242,7 +242,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
-- The host process can still run out of memory. v0.10 does not impose a heap limit.
+- The host process can still run out of memory, and a `while` loop can run forever. v0.11 imposes neither a heap limit nor a step limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.

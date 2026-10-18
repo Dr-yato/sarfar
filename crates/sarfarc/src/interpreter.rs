@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.10.
+//! Interpreter for SARFAR v0.11.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -200,6 +200,9 @@ enum Op {
     },
     Enter,
     Exit,
+    /// Drop the innermost `repeat` / `for` bookkeeping of this frame. Emitted
+    /// by `break` before it jumps out of such a loop.
+    PopLoop,
     Repeat {
         after: usize,
         span: Span,
@@ -449,6 +452,9 @@ impl Vm<'_> {
             Op::Enter => self.scopes.push(HashMap::new()),
             Op::Exit => {
                 self.scopes.pop();
+            }
+            Op::PopLoop => {
+                self.frames.last_mut().expect("frame").loops.pop();
             }
             Op::Repeat { after, span } => {
                 let n = self.pop_int(span)?;
@@ -1048,8 +1054,22 @@ enum Use {
     Read,
 }
 
+/// A loop being compiled: where `break` and `continue` jump, and how many open
+/// blocks they must close on the way.
+struct LoopCx {
+    /// Open-block depth just outside the loop body.
+    body_depth: usize,
+    /// `repeat` and `for` keep an entry in `Frame::loops` that `break` must drop.
+    frame_loop: bool,
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+}
+
 struct Compiler<'a> {
     code: Vec<Op>,
+    /// Number of `Enter`s not yet matched by an `Exit` on the straight-line path.
+    depth: usize,
+    loops: Vec<LoopCx>,
     types: &'a HashMap<Span, Type>,
     /// Declared functions; a call to another built-in name is the built-in.
     user_fns: &'a HashSet<String>,
@@ -1076,6 +1096,8 @@ fn compile_block(
         code: Vec::new(),
         types,
         user_fns,
+        depth: 0,
+        loops: Vec::new(),
     };
     compiler.block(block);
     compiler.code
@@ -1091,11 +1113,65 @@ fn is_place(expr: &Expr) -> bool {
 
 impl Compiler<'_> {
     fn block(&mut self, block: &Block) {
-        self.code.push(Op::Enter);
+        self.enter();
         for stmt in &block.stmts {
             self.stmt(stmt);
         }
+        self.exit();
+    }
+
+    fn enter(&mut self) {
+        self.code.push(Op::Enter);
+        self.depth += 1;
+    }
+
+    fn exit(&mut self) {
         self.code.push(Op::Exit);
+        self.depth -= 1;
+    }
+
+    fn open_loop(&mut self, frame_loop: bool) {
+        self.loops.push(LoopCx {
+            body_depth: self.depth,
+            frame_loop,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+        });
+    }
+
+    /// Point the loop's `continue`s at `next` and its `break`s at `after`.
+    fn close_loop(&mut self, next: usize, after: usize) {
+        if let Some(cx) = self.loops.pop() {
+            for jump in cx.continues {
+                self.patch_jump(jump, next);
+            }
+            for jump in cx.breaks {
+                self.patch_jump(jump, after);
+            }
+        }
+    }
+
+    /// `break` / `continue`: close the blocks opened since the loop body began,
+    /// then jump. Only `break` drops the loop's frame entry.
+    fn loop_jump(&mut self, is_break: bool) {
+        let Some(cx) = self.loops.last() else {
+            return;
+        };
+        let (open, frame_loop) = (self.depth - cx.body_depth, cx.frame_loop);
+        for _ in 0..open {
+            self.code.push(Op::Exit);
+        }
+        if is_break && frame_loop {
+            self.code.push(Op::PopLoop);
+        }
+        let jump = self.emit(Op::Jump(0));
+        if let Some(cx) = self.loops.last_mut() {
+            if is_break {
+                cx.breaks.push(jump);
+            } else {
+                cx.continues.push(jump);
+            }
+        }
     }
 
     fn stmt(&mut self, stmt: &Stmt) {
@@ -1176,12 +1252,15 @@ impl Compiler<'_> {
                     span: *span,
                 });
                 let body_ip = self.code.len();
+                self.open_loop(true);
                 self.block(body);
+                let next = self.code.len();
                 self.code.push(Op::RepeatNext {
                     body: body_ip,
                     span: *span,
                 });
                 let after = self.code.len();
+                self.close_loop(next, after);
                 self.code[setup] = Op::Repeat { after, span: *span };
             }
             Stmt::For {
@@ -1206,14 +1285,17 @@ impl Compiler<'_> {
                     span: *span,
                 });
                 let body_ip = self.code.len();
-                self.code.push(Op::Enter);
+                self.open_loop(true);
+                self.enter();
                 self.code.push(Op::BindIter { span: *span });
                 for stmt in &body.stmts {
                     self.stmt(stmt);
                 }
-                self.code.push(Op::Exit);
+                self.exit();
+                let next = self.code.len();
                 self.code.push(Op::ForNext { body: body_ip });
                 let after = self.code.len();
+                self.close_loop(next, after);
                 self.code[setup] = Op::For {
                     name: name.clone(),
                     after,
@@ -1225,6 +1307,22 @@ impl Compiler<'_> {
                 self.code.push(Op::Pop);
             }
             Stmt::Block { body, .. } => self.block(body),
+            Stmt::While { cond, body, span } => {
+                let top = self.code.len();
+                self.expr(cond, Use::Read);
+                let exit_jump = self.emit(Op::JumpIfFalse {
+                    target: 0,
+                    span: *span,
+                });
+                self.open_loop(false);
+                self.block(body);
+                self.code.push(Op::Jump(top));
+                let after = self.code.len();
+                self.close_loop(top, after);
+                self.patch_jump_if_false(exit_jump, after);
+            }
+            Stmt::Break { .. } => self.loop_jump(true),
+            Stmt::Continue { .. } => self.loop_jump(false),
         }
     }
 
