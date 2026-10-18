@@ -1,6 +1,26 @@
 # SARFAR
 
-SARFAR is a new programming language. v0.3 is a Rust library (`sarfarc`) and a command (`sarfar`) that lex, parse, typecheck, move-check, and run `.sfr` files. Running is a temporary interpreter with an explicit call stack. It is not a native compiler, not an LLVM backend, and not a transpiler.
+**A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
+
+> **Status: v0.3 prototype.** SARFAR programs are lexed, parsed, type-checked, move-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 87 tests passing
+
+---
+
+## Why SARFAR?
+
+These are the project's long-term goals. Most of them are **not built yet**; the [implemented vs. planned](#implemented-vs-planned) table shows where each one stands.
+
+- **Fast:** compile to native code through LLVM, and only publish speed comparisons (including against Rust) after reproducible benchmarks have actually been run.
+- **Safe:** memory safety through ownership, borrowing, and regions, with no mandatory garbage collector. Arithmetic is checked, arrays are bounds-checked, and unsafe code is kept behind explicit boundaries.
+- **Simple:** one obvious way to write each thing, no semicolons, inferred local types, and very little boilerplate.
+- **AI-native:** a formal grammar, stable diagnostic IDs, machine-readable JSON errors, and a canonical formatter, so coding agents never have to scrape terminal output. See [docs/ai-native.md](docs/ai-native.md).
+- **Enterprise-ready:** a future track for exact decimal/money types, databases, HTTP, auth, and an ERP-capable framework. These will be libraries on top of a small core, not features hidden in the compiler.
+
+## A quick taste
+
+[`examples/hello.sfr`](examples/hello.sfr)
 
 ```sfr
 main {
@@ -12,141 +32,337 @@ main {
 }
 ```
 
-```
+```console
+$ sarfar run examples/hello.sfr
 Hello from SARFAR
 150
 ```
 
-The language is dual-licensed under MIT OR Apache-2.0.
+[`examples/flow.sfr`](examples/flow.sfr): functions, conditions, loops, and arrays
 
-## Install
+```sfr
+add(a: int, b: int) -> int {
+    return a + b
+}
 
-From a checkout of this repository:
-
-```sh
-cargo install --path crates/sarfar
+main {
+    total := add(100, 50)
+    if total == 150 {
+        echo("sum is {total}")
+    } else {
+        echo("unexpected")
+    }
+    mut n := 0
+    repeat 3 {
+        n = n + 1
+    }
+    echo(n)
+    nums := [2, 4, 6]
+    for x in nums {
+        echo(x)
+    }
+}
 ```
 
-That installs the `sarfar` binary. The compiler library is the `sarfarc` crate next to it.
-
-## Build, run, test
-
-```sh
-cargo build
-cargo test
-cargo clippy --workspace --all-targets -- -D warnings
+```console
+$ sarfar run examples/flow.sfr
+sum is 150
+3
+2
+4
+6
 ```
 
-Run the examples:
+All of the output shown in this README comes from actually running `sarfar` 0.3.0.
+
+## Install and build from source
+
+You need a Rust toolchain (stable, with `cargo`).
+
+```sh
+git clone https://github.com/Dr-yato/sarfar.git
+cd sarfar
+
+cargo build --release          # binary at target/release/sarfar
+cargo test                     # run the compiler's test suite
+cargo install --path crates/sarfar   # optional: put `sarfar` on your PATH
+```
+
+You can also run the CLI without installing it:
 
 ```sh
 cargo run -p sarfar -- run examples/hello.sfr
-cargo run -p sarfar -- run examples/variables.sfr
-cargo run -p sarfar -- run examples/flow.sfr
-cargo run -p sarfar -- run examples/moves.sfr
 ```
 
-Check without executing:
+`cargo test` tests the compiler itself. `sarfar test`, which will run tests for SARFAR packages, doesn't exist yet.
 
-```sh
-cargo run -p sarfar -- check examples/hello.sfr
-cargo run -p sarfar -- check examples/hello.sfr --output json
-```
+## CLI usage
 
-`cargo test` tests this repository. `sarfar test` is not that command.
-
-## Commands
-
-| Command | v0.3 |
+| Command | What it does in v0.3 |
 | --- | --- |
-| `sarfar run <file> [--output human\|json]` | Typecheck, check moves, then interpret |
-| `sarfar check <file> [--output human\|json]` | Parse, typecheck, and check moves; do not run |
-| `sarfar fmt <file> [--write \| --check]` | Parse and pretty-print. Keeps comments |
+| `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
+| `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
+| `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Version and usage |
-| `sarfar build` | Stub. Prints `not implemented yet in v0.3` and exits 2 |
-| `sarfar test` | Stub. Prints `not implemented yet in v0.3` and exits 2 |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.3.0`) or usage |
+| `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
+| `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
-Exit codes: `0` success, `1` diagnostics (or `fmt --check` would change the file), `2` usage or an unimplemented command, `3` an I/O error. Details and the JSON schema are in [docs/diagnostics.md](docs/diagnostics.md).
+**Exit codes:** `0` success · `1` diagnostics reported (or `fmt --check` would change the file) · `2` usage error or unimplemented command · `3` I/O error.
 
-`sarfar fmt` keeps `//` comments and collapses runs of blank lines to one blank line. Formatting twice is a no-op. Type rules are in [docs/types.md](docs/types.md).
+## Language tour
 
-## Project tree
+Every snippet below was run against v0.3. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+
+### Variables and mutation
+
+Bindings are immutable unless you declare them with `mut`. Statements end at the newline, and semicolons are not accepted.
+
+```sfr
+main {
+    name := "SARFAR"
+    mut version := 0
+    version = 1
+    echo("{name} v{version}") // SARFAR v1
+    echo(10 - 3 * 2) // 4
+    echo((10 - 3) * 2) // 14
+    echo(true) // true
+}
+```
+
+### Types and inference
+
+The types are `int` (signed 64-bit), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
+
+```sfr
+identity(n: int) -> int {
+    return n
+}
+
+main {
+    name := "SARFAR" // inferred: string
+    nums: [int] := [] // optional annotation
+    mut count := identity(2)
+    if count == 2 {
+        count = count + 1
+    }
+    echo("typed {name}") // typed SARFAR
+    echo(count) // 3
+    echo(nums) // []
+}
+```
+
+### Functions, `if` / `else if` / `else`, arrays, `for`
+
+```sfr
+grade(score: int) -> string {
+    if score >= 90 {
+        return "A"
+    } else if score >= 75 {
+        return "B"
+    } else {
+        return "C"
+    }
+}
+
+main {
+    scores := [95, 80, 60]
+    echo(scores[1]) // 80
+    for s in clone(scores) {
+        g := grade(s)
+        echo("{s} -> {g}") // 95 -> A, 80 -> B, 60 -> C
+    }
+}
+```
+
+### `repeat`
+
+```sfr
+main {
+    repeat 3 {
+        echo("Fast execution")
+    }
+}
+```
+
+### String interpolation
+
+Put `{name}` inside a string literal to insert a variable's value, as in `echo("Hello from {name}")`.
+
+### Checked arithmetic and bounds checks
+
+Integers never wrap silently. Overflow, division by zero, and out-of-bounds indexes all stop the program with a clear diagnostic instead of undefined behavior.
+
+```console
+$ sarfar run overflow.sfr        # echo(9223372036854775807 + 1)
+error[SFR-E0020]: integer overflow evaluating `+`
+
+$ sarfar run examples/errors/div-zero.sfr
+error[SFR-E0019]: division by zero
+
+$ sarfar run bounds.sfr          # scores := [95, 80, 60]; echo(scores[5])
+error[SFR-E0021]: index 5 is out of bounds for an array of length 3
+```
+
+Division truncates toward zero, and the remainder takes the sign of the dividend.
+
+### Ownership, moves, and `clone`
+
+`string` and `[T]` values have a single owner. Assigning one or passing it to a function **moves** it. `int` and `bool` are copied. `clone(x)` makes an explicit deep copy. Using a value after it has moved is a compile-time error. See [docs/memory-safety.md](docs/memory-safety.md).
+
+```sfr
+take(s: string) -> string {
+    return s
+}
+
+main {
+    title := "SARFAR"
+    owned := clone(title)
+    echo(take(owned)) // owned moves into take()
+    echo(title) // still fine: title was cloned, not moved
+}
+```
+
+```console
+$ sarfar check examples/errors/use-after-move.sfr
+error[SFR-E0028]: use of moved value `title`
+  --> examples/errors/use-after-move.sfr:4:10
+  |
+4 |     echo(title)
+  |          ^^^^^
+   |
+   = expected type: string
+   = actual type: moved
+   = suggested fix: Clone it before the move with `clone(title)`, or borrow it once borrows exist.
+   = docs: docs/diagnostics.md#sfr-e0028
+```
+
+> **Current limitation:** borrowing doesn't exist yet. In v0.3, `for x in arr` consumes `arr`, and reading a `string` element such as `words[0]` is an error (`SFR-E0029`). Borrowing with `&x` / `&mut x`, plus automatic borrowing in `for` loops and indexing, is the next milestone.
+
+## Structured diagnostics for AI agents
+
+Add `--output json` to `check` or `run` to get diagnostics an agent can parse directly. Each one has a stable ID, a category, a span (1-based, end column exclusive), the source snippet, expected and actual types, a suggested fix, and a link to its documentation.
+
+```console
+$ sarfar check examples/errors/add-string.sfr --output json
+```
+
+```json
+{
+  "ok": false,
+  "stdout": "",
+  "diagnostics": [
+    {
+      "id": "SFR-E0008",
+      "severity": "error",
+      "category": "type",
+      "message": "type mismatch: expected `int`, found `string`",
+      "file": "examples/errors/add-string.sfr",
+      "span": {
+        "start": { "line": 2, "column": 14 },
+        "end": { "line": 2, "column": 17 }
+      },
+      "snippet": "    echo(1 + \"a\")",
+      "expected_type": "int",
+      "actual_type": "string",
+      "suggested_fix": "Change the value so it has type `int`.",
+      "docs": "docs/diagnostics.md#sfr-e0008"
+    }
+  ]
+}
+```
+
+A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The full ID registry and JSON schema are in [docs/diagnostics.md](docs/diagnostics.md). Invalid syntax (an unclosed brace, an unterminated string, an empty `echo()`) produces a normal diagnostic with exit code 1. It never crashes the compiler.
+
+## Project structure
 
 ```
 .
-├── Cargo.toml
-├── CONTRIBUTING.md
-├── LICENSE
-├── LICENSE-APACHE
-├── LICENSE-MIT
-├── README.md
+├── Cargo.toml                 workspace
 ├── crates
 │   ├── sarfar                 CLI binary `sarfar`
 │   │   ├── src/main.rs
 │   │   └── tests/cli.rs
-│   └── sarfarc                library `sarfarc`
+│   └── sarfarc                compiler library `sarfarc`
 │       ├── src
-│       │   ├── lib.rs         pipeline: lex → parse → check → interpret
+│       │   ├── lib.rs         pipeline: lex → parse → types → moves → interpret
 │       │   ├── lexer.rs
 │       │   ├── parser.rs
 │       │   ├── ast.rs
+│       │   ├── types.rs       static type checker
 │       │   ├── check.rs       re-exports the type pass
-│       │   ├── types.rs       static types
 │       │   ├── ownership.rs   move checker
-│       │   ├── interpreter.rs temporary interpreter
+│       │   ├── interpreter.rs prototype interpreter (heap call stack)
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests/language.rs, types.rs, ownership.rs
-├── docs
-│   ├── grammar.md
-│   ├── diagnostics.md
-│   ├── types.md
-│   ├── roadmap.md
-│   ├── memory-safety.md
-│   ├── security.md
-│   └── ai-native.md
-└── examples
-    ├── hello.sfr
-    ├── variables.sfr
-    ├── flow.sfr
-    ├── typed.sfr
-    └── moves.sfr
+│       └── tests              language.rs, types.rs, ownership.rs
+├── docs                       design docs and verification transcripts
+├── examples                   runnable programs
+│   └── errors                 programs that intentionally fail
+├── CONTRIBUTING.md
+├── LICENSE, LICENSE-MIT, LICENSE-APACHE
+└── README.md
 ```
 
-## Architecture
+**Pipeline:** `lexer → parser → AST → static type check → move check → interpreter`. `check` stops before the interpreter, and `run` only interprets a program that has no diagnostics. The only runtime dependencies are `serde` and `serde_json`, which encode diagnostics. The CLI argument parser is hand-written.
 
-Source moves through separate modules:
+## Implemented vs. planned
 
-`lexer → parser → AST → static type check → move check → interpreter`
-
-`check` stops before the interpreter. `run` interprets only when checking produced no diagnostics. A runtime failure still keeps whatever `echo` already wrote.
-
-Human diagnostics and `--output json` render one struct. Error ids are stable (`SFR-E0001` and the rest of the registry). Spans are 1-based, and the end column is exclusive.
-
-### Decisions
-
-- **Rust, one workspace.** `sarfarc` is the library. `sarfar` is the CLI. No extra language is involved in running a `.sfr` file.
-- **Interpreter on purpose.** Native code is a later phase. Calls use a heap stack, so overflow, division by zero, and bad indexes are SARFAR diagnostics instead of host panics. v0.3 makes no speed claim. The default recursion cap is 100000 frames.
-- **One syntax each.** Bindings are `name := value`. Updates are `mut name := value` and later `name = value`. Statements end with a newline. Semicolons are not accepted. The EBNF is [docs/grammar.md](docs/grammar.md).
-- **Checked `int`.** Values are signed 64-bit. `+ - * / %` and unary `-` use checked arithmetic. Division truncates toward zero. The remainder takes the sign of the dividend.
-- **Types where they are cheap to check.** `int`, `string`, `bool`, and arrays. Locals are inferred. Function parameters and return types are written out. `check` does not execute.
-- **Moves for heap values.** `string` and `[T]` move. `int` and `bool` are copied. `clone(expr)` is an explicit deep copy. Borrows are not in v0.3. The rules are in [docs/memory-safety.md](docs/memory-safety.md).
-- **Small dependency set.** `serde` and `serde_json` encode diagnostics. The CLI parser is hand-written.
-
-### Prototype versus planned
-
-| In v0.3, tested | Planned, not in this tree |
+| Area | Status |
 | --- | --- |
-| Lexer, parser, AST, formatter | IR, optimization, LLVM, native executables |
-| Names, types, `echo`, arithmetic | Borrows (`&` / `&mut`), regions |
-| Moves, `clone`, use-after-move | Standard library, concurrency |
-| Functions, `if` / `else`, `repeat`, arrays, `for` | |
-| JSON diagnostics and exit codes | Capability permissions, OS sandbox |
-| | Package manager, lockfiles |
-| | Decimal / money, HTTP, database, auth |
-| | Benchmarks (no numbers exist) |
-| | Agent protocol beyond JSON diagnostics and `fmt` |
+| Lexer, parser, AST, formal grammar | ✅ Implemented and tested |
+| Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
+| Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
+| Functions, `if` / `else if` / `else`, `repeat`, `for … in`, interpolation | ✅ Implemented and tested |
+| Static type checking with local inference | ✅ Implemented and tested |
+| Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
+| Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
+| JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
+| Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
+| `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
+| Borrowing (`&` / `&mut`), regions | 🗓️ Planned (next milestone) |
+| IR, optimization, LLVM native executables | 🗓️ Planned |
+| Standard library, concurrency | 🗓️ Planned |
+| Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
+| Package manager, lockfiles | 🗓️ Planned |
+| Decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
+| Agent protocol, LSP/MCP integration (beyond JSON diagnostics and `fmt`) | 🗓️ Planned |
+| Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
 
-[docs/roadmap.md](docs/roadmap.md) is the phase list. [docs/ai-native.md](docs/ai-native.md) is the agent design. [docs/security.md](docs/security.md) states the security limits in one place.
+## Roadmap
+
+1. ✅ Compiler project, lexer, parser/AST, core statements (v0.1)
+2. ✅ Static typing and inference (v0.2)
+3. 🚧 Memory safety: moves done in v0.3; borrowing and regions next
+4. 🗓️ Native code generation through LLVM, then measured optimization passes
+5. 🗓️ Standard library, concurrency, capability security
+6. 🗓️ Reproducible benchmarks, package manager, then 1.0
+7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
+
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), and [v0.3](docs/v0.3-verification.md).
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/grammar.md](docs/grammar.md) | Formal EBNF grammar |
+| [docs/types.md](docs/types.md) | Type rules and inference |
+| [docs/memory-safety.md](docs/memory-safety.md) | Ownership model, guarantees, and limitations |
+| [docs/security.md](docs/security.md) | Security design and current limits |
+| [docs/ai-native.md](docs/ai-native.md) | AI-agent design: protocol, sandboxing, benchmarks (design, not code) |
+| [docs/diagnostics.md](docs/diagnostics.md) | Diagnostic ID registry and JSON schema |
+| [docs/roadmap.md](docs/roadmap.md) | Phase-by-phase roadmap |
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. In short: every feature needs tests, and `cargo test`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo fmt --all -- --check` must pass, and no feature or performance claim goes in without evidence.
+
+## License
+
+Dual-licensed under either of
+
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option. See [LICENSE](LICENSE).
