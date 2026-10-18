@@ -274,18 +274,6 @@ main {
     );
     assert_static(
         "\
-pick(s: &string) -> &string {
-    return s
-}
-
-main {
-    echo(1)
-}
-",
-        "SFR-E0031",
-    );
-    assert_static(
-        "\
 count(xs: [&int]) -> int {
     return 0
 }

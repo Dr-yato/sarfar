@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.5.
+//! Move and borrow checker for SARFAR v0.6.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -76,6 +76,14 @@ pub fn check_moves(
         loop_depth: 0,
         calls: Vec::new(),
         loop_borrows: Vec::new(),
+        borrow_fns: program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(func) if func.ret.is_ref() => Some(func.name.clone()),
+                _ => None,
+            })
+            .collect(),
     };
     for item in &program.items {
         match item {
@@ -105,6 +113,8 @@ struct Checker<'a> {
     /// Bindings lent to an enclosing `for v in &xs` or `for v in &mut xs`, as
     /// (scope index, name, exclusive).
     loop_borrows: Vec<(usize, String, bool)>,
+    /// Functions that return `&T` / `&mut T`.
+    borrow_fns: std::collections::HashSet<String>,
 }
 
 impl Checker<'_> {
@@ -139,9 +149,12 @@ impl Checker<'_> {
                 value,
                 ..
             } => {
-                self.use_name(name, *name_span, Mode::Read);
+                // Same order as the interpreter: index, value, then the array.
+                // A move of `name` inside the index or value is then a use
+                // after move here, not a moved slot at run time.
                 self.expr(index, Mode::Move);
                 self.expr(value, Mode::Move);
+                self.use_name(name, *name_span, Mode::Read);
                 self.forbid_loop_borrowed(name, *name_span, "assign into");
             }
             Stmt::Echo { value, .. } => self.expr(value, Mode::Read),
@@ -178,10 +191,10 @@ impl Checker<'_> {
                 let lent = match iter {
                     Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
                         Some((name, span, indexes)) => {
-                            self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                             for index in indexes {
                                 self.expr(index, Mode::Move);
                             }
+                            self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                             self.resolve(name)
                                 .map(|scope| (scope, name.to_string(), *mutable))
                         }
@@ -219,6 +232,8 @@ impl Checker<'_> {
                     self.loop_borrows.pop();
                 }
             }
+            // Discarding a returned borrow does not move anything.
+            Stmt::Expr { expr, .. } if self.returns_borrow(expr) => self.expr(expr, Mode::Read),
             Stmt::Expr { expr, .. } => self.expr(expr, Mode::Move),
         }
     }
@@ -248,7 +263,7 @@ impl Checker<'_> {
                 self.expr(left, Mode::Read);
                 self.expr(right, Mode::Read);
             }
-            Expr::Call { args, .. } => {
+            Expr::Call { callee, args, span } => {
                 self.calls.push(CallCx {
                     arg: 0,
                     mentions: Vec::new(),
@@ -262,15 +277,17 @@ impl Checker<'_> {
                 if let Some(cx) = self.calls.pop() {
                     self.call_conflicts(&cx.mentions);
                 }
+                self.borrowed_result(callee, *span, mode);
             }
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
             // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
             Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
+                // Indexes run before the loan is taken, so check them first.
                 Some((name, span, indexes)) => {
-                    self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                     for index in indexes {
                         self.expr(index, Mode::Move);
                     }
+                    self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                 }
                 None => self.expr(expr, Mode::Read),
             },
@@ -303,7 +320,14 @@ impl Checker<'_> {
                 );
             }
         } else {
-            self.expr(recv, Mode::Move);
+            // An element of a temporary is taken from that temporary. A returned
+            // borrow is copied when read, so reading its element is a read.
+            let recv_mode = if self.returns_borrow(recv) {
+                Mode::Read
+            } else {
+                Mode::Move
+            };
+            self.expr(recv, recv_mode);
             self.expr(index, Mode::Move);
         }
     }
@@ -465,6 +489,39 @@ impl Checker<'_> {
             None,
             Some("borrowed by a loop".into()),
         );
+    }
+
+    /// A call that returns a borrow may be read or passed on to a borrow
+    /// parameter, but a non-copy result cannot be moved out of it.
+    fn borrowed_result(&mut self, callee: &Expr, span: Span, mode: Mode) {
+        let Expr::Name { name, .. } = callee else {
+            return;
+        };
+        if mode != Mode::Move || !self.borrow_fns.contains(name) {
+            return;
+        }
+        let ty = self.ty(span);
+        if ty.is_ref() || ty.is_copy() || ty == Type::Error {
+            return;
+        }
+        self.emit(
+            ErrorId::MoveOutOfBorrow,
+            span,
+            format!("cannot move the value that `{name}` returns, because it is borrowed"),
+            Some("Read it in place, pass it straight to a `&` parameter, or wrap the call in `clone(...)` for an owned copy.".into()),
+            Some(ty.to_string()),
+            Some(format!("&{ty}")),
+        );
+    }
+
+    fn returns_borrow(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Name { name, .. } => self.borrow_fns.contains(name),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn exclusively_looped(&self, name: &str) -> bool {

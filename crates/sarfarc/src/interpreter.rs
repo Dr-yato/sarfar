@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.5.
+//! Interpreter for SARFAR v0.6.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -131,6 +131,11 @@ enum Op {
     Bind {
         name: String,
         mutable: bool,
+    },
+    /// Replace a loan on top of the stack with a copy of what it points at.
+    /// Emitted after a call that returns a borrow when the result is read.
+    Deref {
+        span: Span,
     },
     /// Push a loan of a binding, or of an element of it, for a call argument or
     /// a `&mut` loop. Pops `depth` index values pushed before it.
@@ -308,6 +313,15 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
+            Op::Deref { span } => match self.pop(span)? {
+                Value::Ref { scope, name, path } => {
+                    let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
+                        self.internal(span, &format!("loan of `{name}` outlived its owner"))
+                    })?;
+                    self.stack.push(value);
+                }
+                other => self.stack.push(other),
+            },
             Op::Borrow { name, depth, span } => {
                 let mut indexes = Vec::with_capacity(depth);
                 for _ in 0..depth {
@@ -1192,6 +1206,12 @@ impl Compiler<'_> {
                     argc: args.len(),
                     span: *span,
                 });
+                // A call whose result is read (not passed on as a borrow) gets a
+                // copy of what a returned loan points at. For any other result
+                // `Deref` does nothing.
+                if !self.types.get(span).is_some_and(Type::is_ref) {
+                    self.code.push(Op::Deref { span: *span });
+                }
             }
             Expr::Index { recv, index, span } => {
                 let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };

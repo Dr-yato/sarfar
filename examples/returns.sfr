@@ -1,0 +1,31 @@
+// Returning a borrow (v0.6): a function hands back a loan into its argument.
+
+first(xs: &[string]) -> &string {
+    return &xs[0]
+}
+
+longest(a: &string, b: &string) -> &string {
+    if a > b {
+        return &a
+    }
+    return &b
+}
+
+slot(xs: &mut [int], i: int) -> &mut int {
+    return &mut xs[i]
+}
+
+inc(n: &mut int) -> int {
+    n = n + 1
+    return n
+}
+
+main {
+    names := ["ada", "linus"]
+    echo(first(&names)) // read through the returned borrow
+    echo(longest(&names[0], &names[1]))
+    mut counts := [0, 0, 0]
+    inc(slot(&mut counts, 2)) // pass a returned &mut straight on
+    inc(slot(&mut counts, 2))
+    echo(counts)
+}

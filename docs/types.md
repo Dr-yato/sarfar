@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 and v0.5)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.6)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -14,12 +14,12 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
-| `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
+| `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4) or return type (v0.6). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
 ### Borrow types
 
-A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
+A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). A call to a function returning `&T` has type `T` where it is read, and `&T` where it is passed straight to a `&T` parameter or returned again. Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
 
 There is no implicit conversion between `int`, `string`, and `bool`. The one exception is string interpolation: `"n {expr}"` is a `string`, and `expr` keeps its own type. The interpreter prints that value inside the string. It does not change the type of `+` or of a binding.
 
