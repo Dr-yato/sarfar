@@ -1,0 +1,494 @@
+//! Canonical formatter for the SARFAR subset.
+//!
+//! Prints the AST with a fixed indent and spacing, keeps `//` comments, and
+//! collapses runs of blank lines to a single blank line. Formatting twice is
+//! the same as formatting once.
+//!
+//! A comment on the same line as code stays at the end of that printed line.
+//! A comment on its own line stays on its own line. Comments that sit inside a
+//! construct printed on one line (a wrapped call, a wrapped signature) move
+//! to the lines just above that construct. Blank lines inside those one-line
+//! constructs are removed; blank lines between statements and items collapse
+//! to one.
+
+use crate::ast::*;
+use crate::lexer::Comment;
+use crate::span::Span;
+
+const UNARY_PREC: u8 = 7;
+const POSTFIX_PREC: u8 = 8;
+
+pub fn format_program(program: &Program, source: &str, comments: &[Comment]) -> String {
+    let mut printer = Printer {
+        lines: source_lines(source),
+        comments: comments.to_vec(),
+        used: vec![false; comments.len()],
+        out: String::new(),
+        indent: 0,
+    };
+    printer
+        .comments
+        .sort_by_key(|comment| (comment.span.start.line, comment.span.start.column));
+    let mut prev_end = 0u32;
+    for item in &program.items {
+        let (start, end) = item_bounds(item);
+        printer.emit_gap(prev_end, start);
+        printer.print_item(item);
+        prev_end = end;
+    }
+    let last = printer.lines.len() as u32;
+    printer.emit_gap(prev_end, last + 1);
+    if !printer.out.ends_with('\n') {
+        printer.out.push('\n');
+    }
+    printer.out
+}
+
+struct Printer {
+    lines: Vec<String>,
+    comments: Vec<Comment>,
+    used: Vec<bool>,
+    out: String,
+    indent: usize,
+}
+
+impl Printer {
+    fn print_item(&mut self, item: &Item) {
+        match item {
+            Item::Main(main) => self.print_header_block("main", &main.body),
+            Item::Function(func) => {
+                let params = func
+                    .params
+                    .iter()
+                    .map(|param| format!("{}: {}", param.name, param.ty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let header = format!("{}({}) -> {}", func.name, params, func.ret);
+                self.hoist_between(func.span.start.line, func.body.span.start.line);
+                if func.span.start.line != func.body.span.start.line {
+                    self.lift_trailing(func.span.start.line);
+                }
+                self.print_header_block(&header, &func.body);
+            }
+        }
+    }
+
+    fn print_header_block(&mut self, header: &str, block: &Block) {
+        self.write_indent();
+        self.out.push_str(header);
+        self.out.push_str(" {");
+        self.append_trailing_line(block.span.start.line);
+        self.out.push('\n');
+        self.print_body(block);
+        self.write_indent();
+        self.out.push('}');
+        self.append_trailing_line(last_line(block.span));
+        self.out.push('\n');
+    }
+
+    fn print_body(&mut self, block: &Block) {
+        self.indent += 1;
+        let mut prev = block.span.start.line;
+        for stmt in &block.stmts {
+            let start = stmt.span().start.line;
+            self.emit_gap(prev, start);
+            self.print_stmt(stmt);
+            prev = last_line(stmt.span());
+        }
+        self.emit_gap(prev, last_line(block.span));
+        self.indent -= 1;
+    }
+
+    fn print_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let {
+                mutable,
+                name,
+                ty,
+                init,
+                span,
+                ..
+            } => {
+                let mut line = String::new();
+                if *mutable {
+                    line.push_str("mut ");
+                }
+                line.push_str(name);
+                if let Some(ty) = ty {
+                    line.push_str(": ");
+                    line.push_str(&ty.to_string());
+                }
+                line.push_str(" := ");
+                line.push_str(&fmt_expr(init, 0));
+                self.simple(*span, &line);
+            }
+            Stmt::Assign {
+                name, value, span, ..
+            } => {
+                self.simple(*span, &format!("{name} = {}", fmt_expr(value, 0)));
+            }
+            Stmt::IndexAssign {
+                name,
+                index,
+                value,
+                span,
+                ..
+            } => {
+                self.simple(
+                    *span,
+                    &format!("{name}[{}] = {}", fmt_expr(index, 0), fmt_expr(value, 0)),
+                );
+            }
+            Stmt::Echo { value, span } => {
+                self.simple(*span, &format!("echo({})", fmt_expr(value, 0)));
+            }
+            Stmt::Return { value, span } => {
+                self.simple(*span, &format!("return {}", fmt_expr(value, 0)));
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => self.print_if(cond, then_branch, else_branch, false),
+            Stmt::Repeat { count, body, .. } => {
+                self.hoist_between(count.span().start.line, body.span.start.line);
+                if count.span().start.line != body.span.start.line {
+                    self.lift_trailing(count.span().start.line);
+                }
+                self.write_indent();
+                self.out.push_str("repeat ");
+                self.out.push_str(&fmt_expr(count, 0));
+                self.out.push_str(" {");
+                self.append_trailing_line(body.span.start.line);
+                self.out.push('\n');
+                self.print_body(body);
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(body.span));
+                self.out.push('\n');
+            }
+            Stmt::For {
+                name, iter, body, ..
+            } => {
+                self.hoist_between(iter.span().start.line, body.span.start.line);
+                if iter.span().start.line != body.span.start.line {
+                    self.lift_trailing(iter.span().start.line);
+                }
+                self.write_indent();
+                self.out
+                    .push_str(&format!("for {name} in {}", fmt_expr(iter, 0)));
+                self.out.push_str(" {");
+                self.append_trailing_line(body.span.start.line);
+                self.out.push('\n');
+                self.print_body(body);
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(body.span));
+                self.out.push('\n');
+            }
+            Stmt::Expr { expr, span } => self.simple(*span, &fmt_expr(expr, 0)),
+        }
+    }
+
+    fn print_if(
+        &mut self,
+        cond: &Expr,
+        then_branch: &Block,
+        else_branch: &Option<ElseBranch>,
+        chained: bool,
+    ) {
+        if !chained {
+            self.hoist_between(cond.span().start.line, then_branch.span.start.line);
+            if cond.span().start.line != then_branch.span.start.line {
+                self.lift_trailing(cond.span().start.line);
+            }
+            self.write_indent();
+        }
+        self.out.push_str("if ");
+        self.out.push_str(&fmt_expr(cond, 0));
+        self.out.push_str(" {");
+        self.append_trailing_line(then_branch.span.start.line);
+        self.out.push('\n');
+        self.print_body(then_branch);
+        self.write_indent();
+        self.out.push('}');
+        match else_branch {
+            None => {
+                self.append_trailing_line(last_line(then_branch.span));
+                self.out.push('\n');
+            }
+            Some(ElseBranch::Block(block)) => {
+                self.out.push_str(" else {");
+                self.append_trailing_line(last_line(then_branch.span));
+                if block.span.start.line != last_line(then_branch.span) {
+                    self.append_trailing_line(block.span.start.line);
+                }
+                self.out.push('\n');
+                self.print_body(block);
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(block.span));
+                self.out.push('\n');
+            }
+            Some(ElseBranch::If(inner)) => {
+                self.out.push_str(" else ");
+                if let Stmt::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                    ..
+                } = inner.as_ref()
+                {
+                    self.print_if(cond, then_branch, else_branch, true);
+                }
+            }
+        }
+    }
+
+    fn simple(&mut self, span: Span, text: &str) {
+        let start = span.start.line;
+        let end = last_line(span);
+        if end > start {
+            self.hoist_between(start, end + 1);
+        }
+        self.write_indent();
+        self.out.push_str(text);
+        self.append_trailing_line(start);
+        self.out.push('\n');
+    }
+
+    /// Own-line comments and continuation-line trailing comments on
+    /// `after_line + 1 .. before_line` (exclusive of `before_line`).
+    fn hoist_between(&mut self, after_line: u32, before_line: u32) {
+        if before_line <= after_line.saturating_add(1) {
+            return;
+        }
+        for line in (after_line + 1)..before_line {
+            let trailing = self.trailing_index(line).is_some() && line != after_line;
+            if self.own_comment(line) || trailing {
+                self.emit_comment(line);
+            }
+        }
+    }
+
+    fn emit_gap(&mut self, after_line: u32, before_line: u32) {
+        if before_line <= after_line.saturating_add(1) {
+            return;
+        }
+        let mut blank_run = false;
+        for line in (after_line + 1)..before_line {
+            if self.own_comment(line) {
+                if blank_run {
+                    self.out.push('\n');
+                    blank_run = false;
+                }
+                self.emit_comment(line);
+            } else {
+                blank_run = self.line_blank(line);
+            }
+        }
+        if blank_run {
+            self.out.push('\n');
+        }
+    }
+
+    fn emit_comment(&mut self, line: u32) {
+        let Some(index) = self.comment_on(line) else {
+            return;
+        };
+        if self.used[index] {
+            return;
+        }
+        self.used[index] = true;
+        self.write_indent();
+        self.out.push_str(&self.comments[index].text);
+        self.out.push('\n');
+    }
+
+    fn lift_trailing(&mut self, line: u32) {
+        if self.trailing_index(line).is_some() {
+            self.emit_comment(line);
+        }
+    }
+
+    fn append_trailing_line(&mut self, line: u32) {
+        if self.own_comment(line) {
+            return;
+        }
+        let Some(index) = self.trailing_index(line) else {
+            return;
+        };
+        if self.used[index] {
+            return;
+        }
+        self.used[index] = true;
+        self.out.push(' ');
+        self.out.push_str(&self.comments[index].text);
+    }
+
+    fn own_comment(&self, line: u32) -> bool {
+        self.comment_on(line).is_some() && self.line_text(line).trim_start().starts_with("//")
+    }
+
+    fn trailing_index(&self, line: u32) -> Option<usize> {
+        let index = self.comment_on(line)?;
+        if self.used[index] || self.own_comment(line) {
+            None
+        } else {
+            Some(index)
+        }
+    }
+
+    fn comment_on(&self, line: u32) -> Option<usize> {
+        self.comments
+            .iter()
+            .position(|comment| comment.span.start.line == line)
+    }
+
+    fn line_blank(&self, line: u32) -> bool {
+        self.line_text(line).trim().is_empty()
+    }
+
+    fn line_text(&self, line: u32) -> &str {
+        if line == 0 {
+            return "";
+        }
+        self.lines
+            .get((line - 1) as usize)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    fn write_indent(&mut self) {
+        for _ in 0..self.indent {
+            self.out.push_str("    ");
+        }
+    }
+}
+
+fn item_bounds(item: &Item) -> (u32, u32) {
+    match item {
+        Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
+        Item::Function(func) => (func.span.start.line, last_line(func.span)),
+    }
+}
+
+fn last_line(span: Span) -> u32 {
+    if span.end.column <= 1 && span.end.line > span.start.line {
+        span.end.line - 1
+    } else {
+        span.end.line
+    }
+}
+
+fn source_lines(source: &str) -> Vec<String> {
+    let mut lines: Vec<String> = source
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_string())
+        .collect();
+    // `split` keeps an empty trailing piece for a final newline. That piece is
+    // the terminator, not a blank line. A real blank line remains as an empty
+    // entry before it.
+    if source.ends_with('\n') && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
+fn fmt_expr(expr: &Expr, min: u8) -> String {
+    let prec = expr_prec(expr);
+    let body = match expr {
+        Expr::Int { value, .. } => value.to_string(),
+        Expr::Bool { value: true, .. } => "true".to_string(),
+        Expr::Bool { value: false, .. } => "false".to_string(),
+        Expr::Name { name, .. } => name.clone(),
+        Expr::Str { parts, .. } => fmt_string(parts),
+        Expr::Unary { op, expr, .. } => {
+            let symbol = match op {
+                UnaryOp::Neg => "-",
+                UnaryOp::Not => "!",
+            };
+            format!("{symbol}{}", fmt_expr(expr, UNARY_PREC + 1))
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            let prec = op.precedence();
+            format!(
+                "{} {} {}",
+                fmt_expr(left, prec),
+                op.symbol(),
+                fmt_expr(right, prec + 1)
+            )
+        }
+        Expr::Call { callee, args, .. } => {
+            let rendered = args
+                .iter()
+                .map(|arg| fmt_expr(arg, 0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}({rendered})", fmt_expr(callee, POSTFIX_PREC))
+        }
+        Expr::Index { recv, index, .. } => {
+            format!("{}[{}]", fmt_expr(recv, POSTFIX_PREC), fmt_expr(index, 0))
+        }
+        Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
+        Expr::Array { elems, .. } => {
+            let rendered = elems
+                .iter()
+                .map(|elem| fmt_expr(elem, 0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{rendered}]")
+        }
+        Expr::Error { .. } => "<error>".to_string(),
+    };
+    if prec < min {
+        format!("({body})")
+    } else {
+        body
+    }
+}
+
+fn expr_prec(expr: &Expr) -> u8 {
+    match expr {
+        Expr::Binary { op, .. } => op.precedence(),
+        Expr::Unary { .. } => UNARY_PREC,
+        Expr::Call { .. } | Expr::Index { .. } => POSTFIX_PREC,
+        _ => 9,
+    }
+}
+
+fn fmt_string(parts: &[StrPart]) -> String {
+    let mut out = String::from("\"");
+    for part in parts {
+        match part {
+            StrPart::Text(text) => out.push_str(&escape_source(text)),
+            StrPart::Expr(expr) => {
+                out.push('{');
+                out.push_str(&fmt_expr(expr, 0));
+                out.push('}');
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn escape_source(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            ch => out.push(ch),
+        }
+    }
+    out
+}

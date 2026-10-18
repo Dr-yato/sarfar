@@ -1,0 +1,17 @@
+// Locals are inferred. The function signature is the annotation boundary.
+
+identity(n: int) -> int {
+    return n
+}
+
+main {
+    name := "SARFAR"
+    nums: [int] := []
+    mut count := identity(2)
+    if count == 2 {
+        count = count + 1
+    }
+    echo("typed {name}")
+    echo(count)
+    echo(nums)
+}

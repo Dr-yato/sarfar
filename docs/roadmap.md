@@ -1,0 +1,116 @@
+# SARFAR roadmap
+
+v0.1 is a front end plus a temporary tree-walking interpreter. Phases below are the planned compiler. A phase is not done just because the interpreter can imitate part of it.
+
+Nothing here is a schedule. It is the order of the technical work.
+
+## Language and compiler
+
+### 1. Compiler project
+
+Workspace, CLI, diagnostics, examples, and the decision that `sarfarc` is a library and `sarfar` is the command.
+
+**v0.1:** the workspace, CLI, and docs exist. `build` and `test` are stubs. The pipeline stops at a tree-walking interpreter. There is no IR and no object file.
+
+### 2. Lexer
+
+Turn source into tokens with stable spans.
+
+**v0.1:** implemented for the grammar in `grammar.md`, including interpolated strings. Tested.
+
+### 3. Parser and AST
+
+One grammar, one AST, diagnostics instead of panics.
+
+**v0.1:** implemented for that grammar. Tested. The formatter prints this AST back out.
+
+### 4. Variables, arithmetic, and printing
+
+Bindings, checked arithmetic, and `echo`.
+
+**v0.1:** implemented in the interpreter, with overflow and division by zero as runtime diagnostics. Tested. Not yet lowered to machine code.
+
+### 5. Functions, conditions, and loops
+
+Functions, `if` / `else`, `repeat`, arrays, and `for`.
+
+**v0.1:** implemented in the interpreter for the forms in `grammar.md`. Tested. No closures, no methods, no `break`.
+
+### 6. Static typing and inference
+
+Reject type errors before execution. Infer local bindings. Require explicit types on function signatures.
+
+**v0.2:** a dedicated pass in `crates/sarfarc/src/types.rs` types every expression before `check` or `run` will execute. Locals are inferred. Function signatures stay explicit. Rules are in `docs/types.md`. This is not a general inference engine, and a failed check does not run the program.
+
+### 7. Memory safety
+
+Ownership, borrowing, and regions, without a mandatory garbage collector.
+
+**v0.3:** moves for `string` and `[T]`, copies for `int` and `bool`, and `clone(expr)`. The checker is `crates/sarfarc/src/ownership.rs`, after types and before the interpreter. Borrows and regions are not in this increment. See `memory-safety.md`.
+
+### 8. Native code generation
+
+Lower a checked IR through LLVM to a native executable. `sarfar build` is the command reserved for this.
+
+**v0.1:** not started. `sarfar build` exits 2 and says so. The interpreter is not a compiler backend and does not transpile to Rust.
+
+### 9. Optimization passes
+
+Run only after there is an IR to optimize, and measure them. No pass lands on a claim.
+
+**v0.1:** not started.
+
+### 10. Standard library
+
+Core operations that are not syntax: collections beyond arrays, strings, I/O behind capabilities, and formatting.
+
+**v0.1:** not started. `echo` is a statement, not a library function.
+
+### 11. Concurrency and capability security
+
+Structured concurrency, and permissions such as `@allow(filesystem.read)` enforced by the language and, later, by an OS sandbox.
+
+**v0.1:** not started. See `security.md`.
+
+### 12. Benchmarking
+
+A reproducible suite against optimized Rust. Publish a result only after the suite has actually run.
+
+**v0.1:** not started. This repository contains no performance numbers.
+
+### 13. Package manager
+
+Packages, lockfiles, and checksums. `sarfar test` is reserved for running a package's tests, which is separate from `cargo test` on this compiler.
+
+**v0.1:** not started. `sarfar test` exits 2 and says so.
+
+### 14. 1.0
+
+The language is stable when the phases above have a native compiler, a memory model, a capability story, a standard library, a package manager, and a benchmark suite that has been run. v0.1 is not that language.
+
+## Enterprise track
+
+These are libraries and tools on top of the language, not secret compiler features.
+
+| Piece | v0.1 |
+| --- | --- |
+| Exact decimal / money types | Not started |
+| Database access | Not started |
+| HTTP | Not started |
+| Authentication | Not started |
+| SARFAR Enterprise framework | Not started |
+| An ERP example built on that framework | Not started |
+
+## AI-native track
+
+Specified in `ai-native.md`. v0.1 ships the pieces an agent can already use: a formal grammar, stable diagnostic ids, JSON diagnostics, and a canonical formatter. The rest of that document is design, not code.
+
+| Piece | v0.1 |
+| --- | --- |
+| SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Not started, except JSON diagnostics and `fmt` |
+| LSP and MCP integration | Not started. Under investigation only as a design note |
+| Fast agent loop, incremental compilation, artifact cache, selective tests, deterministic native builds | Not started |
+| Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Not started, beyond the interpreter's recursion cap |
+| SARFAR AI framework (models, tools, MCP, workflows, memory, RAG, human-in-the-loop), kept out of the compiler | Not started |
+| Enterprise AI libraries for ERP, CRM, and accounting | Not started |
+| Agent-productivity benchmark versus Rust, Go, Python, TypeScript, Java, and C# | Method only. No results |

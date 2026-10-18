@@ -1,0 +1,88 @@
+# SARFAR is AI-native
+
+SARFAR is meant to be written by people and by coding agents. v0.1 keeps that promise small and concrete. This page separates what an agent can use today from what is only a design.
+
+An agent must not need to scrape human diagnostic text. `sarfar check <file> --output json` and `sarfar run <file> --output json` return the same `Diagnostic` values the terminal renderer uses. The schema, ids, and exit codes are in `diagnostics.md`. The grammar in `grammar.md` is the one the parser implements, with one syntax per construct.
+
+Also implemented and tested: `sarfar fmt`, which parses and pretty-prints the supported subset. It is idempotent. It keeps comments and collapses blank lines to at most one.
+
+## SARFAR Agent Protocol (planned)
+
+Not implemented. The protocol is the stable tool surface an agent calls instead of reading prose:
+
+| Tool | Job |
+| --- | --- |
+| Project inspection | Workspace layout, entry file, package identity |
+| Symbol discovery | Functions, bindings, their spans |
+| Type info | Type of an expression or binding |
+| Dependencies | Lockfile, checksums, direct and transitive packages |
+| Format | The canonical printer, already available as `sarfar fmt` |
+| Static analysis | Name, type, and capability diagnostics. Move errors `SFR-E0028` through `SFR-E0030` are already CLI JSON; this tool is still the planned wrapper |
+| Tests | Run the package tests, not `cargo test` of this compiler |
+| Compile | Native build, which v0.1 does not do |
+| Profiling | Measurements from a real run |
+| Security analysis | Capability use and sandbox results |
+| Tool schemas | Machine-readable descriptions of these tools |
+
+LSP and MCP are the integration options under investigation for exposing that protocol. Neither is implemented. Until they exist, the CLI JSON is the agent interface. Human output remains the default for people.
+
+## Fast agent loop (planned)
+
+Not implemented. The intended loop is:
+
+generate → parse → typecheck → security analysis → compile → test → structured results → repair
+
+Around that loop: incremental compilation, an artifact cache, selective tests, and deterministic builds. v0.1 can parse, typecheck, interpret, and return structured diagnostics. It does not cache artifacts, select tests, or produce a deterministic native binary. There is no native binary.
+
+## AI agent security (planned)
+
+Not implemented, except the interpreter recursion cap (default 100000 heap frames), which is a runaway guard and not a security policy.
+
+The design requires:
+
+- Sandboxed execution.
+- Explicit filesystem and network permissions.
+- Resource limits and timeouts.
+- Secret isolation.
+- Dependency verification once a package manager exists.
+- Audit logs.
+- A human approval checkpoint before any financial transfer, production deploy, database deletion, credential access, or other sensitive system change.
+
+A program that compiles is not a program that is trusted. Approval is a separate step from a successful build.
+
+## SARFAR AI framework (planned, separate from the compiler)
+
+Not implemented, and not part of `sarfarc`. The framework would sit beside the language:
+
+- LLM providers and local models
+- Tool calling
+- MCP client and server
+- Agent workflows and multi-agent coordination
+- Structured responses
+- Memory and retrieval
+- Observability
+- Human-in-the-loop pauses
+- Secure execution of model-produced code
+
+Keeping it out of the compiler means a SARFAR program does not need a model to typecheck, and the compiler does not need a network.
+
+## Enterprise AI (planned)
+
+ERP, CRM, accounting, and similar systems would be libraries, schemas, templates, and generators on top of the language and the framework. They are not in v0.1. The enterprise track on `roadmap.md` lists the non-AI pieces (decimal, database, HTTP, auth) the same way: not started.
+
+## Agent-productivity benchmark (method only)
+
+No results exist. Do not invent any. When the suite is built, it compares SARFAR with Rust, Go, Python, TypeScript, Java, and C# under the same rules:
+
+- Time to a working application
+- Compiler or tool errors
+- Repair attempts
+- Test pass rate
+- Vulnerability rate
+- Code size
+- Runtime performance
+- Compile time
+- Token use
+- Cost
+
+The same models must be used for every language. A number from this list is reportable only after that run, with the model, the prompt, the commit, and the harness recorded. v0.1 does not include the harness.

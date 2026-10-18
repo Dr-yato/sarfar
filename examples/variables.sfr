@@ -1,0 +1,9 @@
+main {
+    name := "SARFAR"
+    mut version := 0
+    version = 1
+    echo("{name} v{version}")
+    echo(10 - 3 * 2)
+    echo((10 - 3) * 2)
+    echo(true)
+}

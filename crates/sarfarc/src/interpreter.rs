@@ -1,0 +1,1117 @@
+//! Interpreter for SARFAR v0.3.
+//!
+//! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
+//! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
+//! frames the heap will hold), not a host-stack workaround. Override it with the
+//! `SARFAR_RECURSION_LIMIT` environment variable (a positive integer). Values
+//! that do not parse are ignored and the default is used.
+//!
+//! This is still not the compiler backend. `int` and `bool` are copied. `string`
+//! and arrays are moved: a moved slot is empty, and a later read is an internal
+//! error because the move checker should have rejected it. `clone` deep-copies.
+//! Integer arithmetic uses checked `i64` operations. Overflow, division by zero,
+//! and remainder by zero are runtime diagnostics, not wrapping and not Rust panics.
+
+use std::collections::HashMap;
+use std::env;
+
+use crate::ast::*;
+use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::span::Span;
+
+/// Default number of nested SARFAR calls the interpreter will run.
+/// `main` does not count. Depth 10000 is well under this.
+pub const DEFAULT_RECURSION_LIMIT: u32 = 100_000;
+
+/// Same value as [`DEFAULT_RECURSION_LIMIT`]. The effective cap is [`recursion_limit`].
+pub const RECURSION_LIMIT: u32 = DEFAULT_RECURSION_LIMIT;
+
+/// Effective call-frame cap for this process.
+pub fn recursion_limit() -> u32 {
+    match env::var("SARFAR_RECURSION_LIMIT") {
+        Ok(text) => match text.parse::<u32>() {
+            Ok(limit) if limit >= 1 => limit,
+            _ => DEFAULT_RECURSION_LIMIT,
+        },
+        Err(_) => DEFAULT_RECURSION_LIMIT,
+    }
+}
+
+#[derive(Debug)]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn execute(
+    file: &str,
+    source: &str,
+    program: &Program,
+    types: &HashMap<Span, Type>,
+) -> ExecOutput {
+    let mut functions = Vec::new();
+    let mut main_index = None;
+    for item in &program.items {
+        match item {
+            Item::Function(func) => {
+                functions.push(compile_function(func, types));
+            }
+            Item::Main(main) => {
+                main_index = Some(functions.len());
+                functions.push(CompiledFn {
+                    name: "<main>".to_string(),
+                    params: Vec::new(),
+                    code: compile_block(&main.body, types),
+                });
+            }
+        }
+    }
+    let Some(main_index) = main_index else {
+        return ExecOutput {
+            stdout: String::new(),
+            diagnostics: vec![internal(
+                file,
+                source,
+                Span::point(1, 1),
+                "interpreter started without a main block",
+            )],
+        };
+    };
+    let mut names = HashMap::new();
+    for (index, func) in functions.iter().enumerate() {
+        if func.name != "<main>" {
+            names.insert(func.name.clone(), index);
+        }
+    }
+    let mut vm = Vm {
+        file,
+        source,
+        funcs: functions,
+        names,
+        frames: vec![Frame {
+            func: main_index,
+            ip: 0,
+            scope_base: 0,
+            loops: Vec::new(),
+        }],
+        scopes: Vec::new(),
+        stack: Vec::new(),
+        stdout: String::new(),
+        limit: recursion_limit(),
+    };
+    match vm.run() {
+        Ok(()) => ExecOutput {
+            stdout: vm.stdout,
+            diagnostics: Vec::new(),
+        },
+        Err(diag) => ExecOutput {
+            stdout: vm.stdout,
+            diagnostics: vec![*diag],
+        },
+    }
+}
+
+struct CompiledFn {
+    name: String,
+    params: Vec<String>,
+    code: Vec<Op>,
+}
+
+#[derive(Clone)]
+enum Op {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Load {
+        name: String,
+        span: Span,
+        /// Take a non-copy slot. A copy or a read leaves the slot filled.
+        take: bool,
+    },
+    Bind {
+        name: String,
+        mutable: bool,
+    },
+    Assign {
+        name: String,
+        span: Span,
+    },
+    IndexAssign {
+        name: String,
+        span: Span,
+    },
+    Neg {
+        span: Span,
+    },
+    Not {
+        span: Span,
+    },
+    Binary {
+        op: BinOp,
+        span: Span,
+    },
+    Jump(usize),
+    JumpIfFalse {
+        target: usize,
+        span: Span,
+    },
+    JumpIfTrue {
+        target: usize,
+        span: Span,
+    },
+    Dup,
+    Pop,
+    MakeArray(usize),
+    Index {
+        span: Span,
+    },
+    Echo,
+    Concat {
+        span: Span,
+    },
+    Stringify,
+    Call {
+        name: String,
+        argc: usize,
+        span: Span,
+    },
+    Return {
+        span: Span,
+    },
+    Enter,
+    Exit,
+    Repeat {
+        after: usize,
+        span: Span,
+    },
+    RepeatNext {
+        body: usize,
+        span: Span,
+    },
+    For {
+        name: String,
+        after: usize,
+        span: Span,
+    },
+    ForNext {
+        body: usize,
+    },
+    BindIter {
+        span: Span,
+    },
+    Fail {
+        span: Span,
+        message: &'static str,
+    },
+}
+
+struct Frame {
+    func: usize,
+    ip: usize,
+    scope_base: usize,
+    loops: Vec<Loop>,
+}
+
+enum Loop {
+    Repeat {
+        left: i64,
+    },
+    For {
+        items: Vec<Value>,
+        index: usize,
+        name: String,
+    },
+}
+
+#[derive(Clone)]
+enum Value {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Array(Vec<Value>),
+}
+
+struct Slot {
+    value: Option<Value>,
+    mutable: bool,
+}
+
+type Rt<T> = Result<T, Box<Diagnostic>>;
+
+struct Vm<'a> {
+    file: &'a str,
+    source: &'a str,
+    funcs: Vec<CompiledFn>,
+    names: HashMap<String, usize>,
+    frames: Vec<Frame>,
+    scopes: Vec<HashMap<String, Slot>>,
+    stack: Vec<Value>,
+    stdout: String,
+    limit: u32,
+}
+
+impl Vm<'_> {
+    fn run(&mut self) -> Rt<()> {
+        loop {
+            let frame_idx = self.frames.len() - 1;
+            let func = self.frames[frame_idx].func;
+            let ip = self.frames[frame_idx].ip;
+            if ip >= self.funcs[func].code.len() {
+                if self.frames.len() == 1 {
+                    return Ok(());
+                }
+                let span = Span::point(1, 1);
+                return Err(self.internal(span, "function finished without returning"));
+            }
+            let op = self.funcs[func].code[ip].clone();
+            self.frames[frame_idx].ip = ip + 1;
+            self.step(op)?;
+        }
+    }
+
+    fn step(&mut self, op: Op) -> Rt<()> {
+        match op {
+            Op::Int(n) => self.stack.push(Value::Int(n)),
+            Op::Bool(b) => self.stack.push(Value::Bool(b)),
+            Op::Str(text) => self.stack.push(Value::Str(text)),
+            Op::Load { name, span, take } => {
+                let value = self.lookup(&name, span, take)?;
+                self.stack.push(value);
+            }
+            Op::Bind { name, mutable } => {
+                let value = self.pop(Span::point(1, 1))?;
+                self.bind(&name, value, mutable);
+            }
+            Op::Assign { name, span } => {
+                let value = self.pop(span)?;
+                self.assign(&name, value, span)?;
+            }
+            Op::IndexAssign { name, span } => {
+                let value = self.pop(span)?;
+                let index = self.pop(span)?;
+                self.index_assign(&name, index, value, span)?;
+            }
+            Op::Neg { span } => {
+                let n = self.pop_int(span)?;
+                match n.checked_neg() {
+                    Some(value) => self.stack.push(Value::Int(value)),
+                    None => return Err(self.overflow(span, "-")),
+                }
+            }
+            Op::Not { span } => {
+                let value = self.pop_bool(span)?;
+                self.stack.push(Value::Bool(!value));
+            }
+            Op::Binary { op, span } => {
+                let right = self.pop(span)?;
+                let left = self.pop(span)?;
+                self.stack.push(self.binary(op, left, right, span)?);
+            }
+            Op::Jump(target) => self.set_ip(target),
+            Op::JumpIfFalse { target, span } => {
+                if !self.pop_bool(span)? {
+                    self.set_ip(target);
+                }
+            }
+            Op::JumpIfTrue { target, span } => {
+                if self.pop_bool(span)? {
+                    self.set_ip(target);
+                }
+            }
+            Op::Dup => {
+                let value = self.stack.last().cloned().ok_or_else(|| {
+                    self.internal(Span::point(1, 1), "duplicated an empty value stack")
+                })?;
+                self.stack.push(value);
+            }
+            Op::Pop => {
+                self.pop(Span::point(1, 1))?;
+            }
+            Op::MakeArray(count) => {
+                let mut items = Vec::with_capacity(count);
+                for _ in 0..count {
+                    items.push(self.pop(Span::point(1, 1))?);
+                }
+                items.reverse();
+                self.stack.push(Value::Array(items));
+            }
+            Op::Index { span } => {
+                let index = self.pop_int(span)?;
+                match self.pop(span)? {
+                    Value::Array(items) => {
+                        let i = self.as_index(index, items.len(), span)?;
+                        self.stack.push(items[i].clone());
+                    }
+                    _ => return Err(self.internal(span, "indexed a non-array")),
+                }
+            }
+            Op::Echo => {
+                let value = self.pop(Span::point(1, 1))?;
+                self.stdout.push_str(&display_value(&value));
+                self.stdout.push('\n');
+            }
+            Op::Concat { span } => {
+                let right = self.pop(span)?;
+                let left = self.pop(span)?;
+                match (left, right) {
+                    (Value::Str(mut left), Value::Str(right)) => {
+                        left.push_str(&right);
+                        self.stack.push(Value::Str(left));
+                    }
+                    _ => return Err(self.internal(span, "concatenated non-strings")),
+                }
+            }
+            Op::Stringify => {
+                let value = self.pop(Span::point(1, 1))?;
+                self.stack.push(Value::Str(display_value(&value)));
+            }
+            Op::Call { name, argc, span } => self.call(&name, argc, span)?,
+            Op::Return { span } => self.ret(span)?,
+            Op::Enter => self.scopes.push(HashMap::new()),
+            Op::Exit => {
+                self.scopes.pop();
+            }
+            Op::Repeat { after, span } => {
+                let n = self.pop_int(span)?;
+                if n < 0 {
+                    return Err(self.diag(
+                        ErrorId::NegativeRepeat,
+                        span,
+                        format!("repeat count {n} is negative"),
+                        Some("Use a repeat count of zero or greater.".into()),
+                    ));
+                }
+                if n == 0 {
+                    self.set_ip(after);
+                } else {
+                    self.frames
+                        .last_mut()
+                        .expect("frame")
+                        .loops
+                        .push(Loop::Repeat { left: n });
+                }
+            }
+            Op::RepeatNext { body, span } => {
+                let frame = self.frames.last_mut().expect("frame");
+                let done = match frame.loops.last_mut() {
+                    Some(Loop::Repeat { left }) => {
+                        *left -= 1;
+                        *left == 0
+                    }
+                    _ => return Err(self.internal(span, "repeat continuation without a repeat")),
+                };
+                if done {
+                    frame.loops.pop();
+                } else {
+                    frame.ip = body;
+                }
+            }
+            Op::For { name, after, span } => match self.pop(span)? {
+                Value::Array(items) => {
+                    if items.is_empty() {
+                        self.set_ip(after);
+                    } else {
+                        self.frames
+                            .last_mut()
+                            .expect("frame")
+                            .loops
+                            .push(Loop::For {
+                                items,
+                                index: 0,
+                                name,
+                            });
+                    }
+                }
+                _ => return Err(self.internal(span, "for loop value was not an array")),
+            },
+            Op::ForNext { body } => {
+                let frame = self.frames.last_mut().expect("frame");
+                let done = match frame.loops.last_mut() {
+                    Some(Loop::For { items, index, .. }) => {
+                        *index += 1;
+                        *index >= items.len()
+                    }
+                    _ => {
+                        return Err(
+                            self.internal(Span::point(1, 1), "for continuation without a for")
+                        )
+                    }
+                };
+                if done {
+                    frame.loops.pop();
+                } else {
+                    frame.ip = body;
+                }
+            }
+            Op::BindIter { span } => {
+                let (name, item) = match self.frames.last().and_then(|frame| frame.loops.last()) {
+                    Some(Loop::For { items, index, name }) => (name.clone(), items[*index].clone()),
+                    _ => return Err(self.internal(span, "missing for binding")),
+                };
+                self.bind(&name, item, false);
+            }
+            Op::Fail { span, message } => return Err(self.internal(span, message)),
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, name: &str, argc: usize, span: Span) -> Rt<()> {
+        let call_depth = self.frames.len() - 1;
+        if call_depth >= self.limit as usize {
+            return Err(self.diag(
+                ErrorId::RecursionLimit,
+                span,
+                format!(
+                    "recursion limit of {} calls exceeded while calling `{name}`",
+                    self.limit
+                ),
+                Some(
+                    "Reduce recursion, or rewrite the function with `repeat`. This limit is a heap-frame cap on the interpreter, not a language rule. Set SARFAR_RECURSION_LIMIT to change it.".into(),
+                ),
+            ));
+        }
+        let Some(&func_index) = self.names.get(name) else {
+            return Err(self.internal(span, "call to an unknown function"));
+        };
+        if self.funcs[func_index].params.len() != argc {
+            return Err(self.internal(span, "call arity did not match the function"));
+        }
+        let mut args = Vec::with_capacity(argc);
+        for _ in 0..argc {
+            args.push(self.pop(span)?);
+        }
+        args.reverse();
+        let params = self.funcs[func_index].params.clone();
+        self.frames.push(Frame {
+            func: func_index,
+            ip: 0,
+            scope_base: self.scopes.len(),
+            loops: Vec::new(),
+        });
+        self.scopes.push(HashMap::new());
+        for (param, value) in params.into_iter().zip(args) {
+            self.bind(&param, value, false);
+        }
+        Ok(())
+    }
+
+    fn ret(&mut self, span: Span) -> Rt<()> {
+        if self.frames.len() == 1 {
+            return Err(self.diag(
+                ErrorId::ReturnOutside,
+                span,
+                "`return` is only valid inside a function",
+                Some("Remove the `return`. `main` does not return a value.".into()),
+            ));
+        }
+        let value = self.pop(span)?;
+        let frame = self.frames.pop().expect("frame");
+        self.scopes.truncate(frame.scope_base);
+        self.stack.push(value);
+        Ok(())
+    }
+
+    fn set_ip(&mut self, ip: usize) {
+        self.frames.last_mut().expect("frame").ip = ip;
+    }
+
+    fn binary(&self, op: BinOp, left: Value, right: Value, span: Span) -> Rt<Value> {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                let l = self.expect_int(left, span)?;
+                let r = self.expect_int(right, span)?;
+                Ok(Value::Int(self.arith(op, l, r, span)?))
+            }
+            BinOp::Eq => Ok(Value::Bool(self.values_equal(&left, &right, span)?)),
+            BinOp::NotEq => Ok(Value::Bool(!self.values_equal(&left, &right, span)?)),
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+                let ord = self.values_cmp(&left, &right, span)?;
+                let result = match op {
+                    BinOp::Lt => ord.is_lt(),
+                    BinOp::LtEq => ord.is_le(),
+                    BinOp::Gt => ord.is_gt(),
+                    BinOp::GtEq => ord.is_ge(),
+                    _ => false,
+                };
+                Ok(Value::Bool(result))
+            }
+            BinOp::And | BinOp::Or => Err(self.internal(span, "logical operator was not lowered")),
+        }
+    }
+
+    fn arith(&self, op: BinOp, left: i64, right: i64, span: Span) -> Rt<i64> {
+        let value = match op {
+            BinOp::Add => left.checked_add(right),
+            BinOp::Sub => left.checked_sub(right),
+            BinOp::Mul => left.checked_mul(right),
+            BinOp::Div => {
+                if right == 0 {
+                    return Err(self.div0(span, false));
+                }
+                left.checked_div(right)
+            }
+            BinOp::Rem => {
+                if right == 0 {
+                    return Err(self.div0(span, true));
+                }
+                left.checked_rem(right)
+            }
+            _ => None,
+        };
+        value.ok_or_else(|| self.overflow(span, op.symbol()))
+    }
+
+    fn values_equal(&self, left: &Value, right: &Value, span: Span) -> Rt<bool> {
+        match (left, right) {
+            (Value::Int(a), Value::Int(b)) => Ok(a == b),
+            (Value::Bool(a), Value::Bool(b)) => Ok(a == b),
+            (Value::Str(a), Value::Str(b)) => Ok(a == b),
+            (Value::Array(a), Value::Array(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                for (x, y) in a.iter().zip(b.iter()) {
+                    if !self.values_equal(x, y, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Err(self.internal(span, "compared values of different types")),
+        }
+    }
+
+    fn values_cmp(&self, left: &Value, right: &Value, span: Span) -> Rt<std::cmp::Ordering> {
+        match (left, right) {
+            (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
+            (Value::Str(a), Value::Str(b)) => Ok(a.cmp(b)),
+            _ => Err(self.internal(span, "ordered comparison of unsupported values")),
+        }
+    }
+
+    fn lookup(&mut self, name: &str, span: Span, take: bool) -> Rt<Value> {
+        let found = {
+            let mut found = None;
+            for scope in self.scopes.iter_mut().rev() {
+                if let Some(slot) = scope.get_mut(name) {
+                    found = Some(if take {
+                        slot.value.take()
+                    } else {
+                        slot.value.clone()
+                    });
+                    break;
+                }
+            }
+            found
+        };
+        match found {
+            Some(Some(value)) => Ok(value),
+            Some(None) => Err(self.internal(span, &format!("use of moved value `{name}`"))),
+            None => Err(self.internal(span, &format!("undefined name `{name}` at runtime"))),
+        }
+    }
+
+    fn assign(&mut self, name: &str, value: Value, span: Span) -> Rt<()> {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(slot) = scope.get_mut(name) {
+                if !slot.mutable {
+                    return Err(self.diag(
+                        ErrorId::ImmutableAssign,
+                        span,
+                        format!("cannot assign to `{name}` because it is not mutable"),
+                        Some(format!("Declare it with `mut {name} := ...`.")),
+                    ));
+                }
+                slot.value = Some(value);
+                return Ok(());
+            }
+        }
+        Err(self.internal(span, &format!("assignment to unknown name `{name}`")))
+    }
+
+    fn index_assign(&mut self, name: &str, index: Value, value: Value, span: Span) -> Rt<()> {
+        let idx = self.expect_int(index, span)?;
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(slot) = scope.get_mut(name) {
+                if !slot.mutable {
+                    return Err(self.diag(
+                        ErrorId::ImmutableAssign,
+                        span,
+                        format!("cannot assign to `{name}` because it is not mutable"),
+                        Some(format!("Declare it with `mut {name} := ...`.")),
+                    ));
+                }
+                let len = match &slot.value {
+                    Some(Value::Array(items)) => items.len(),
+                    Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
+                    None => {
+                        return Err(self.internal(span, &format!("use of moved value `{name}`")))
+                    }
+                };
+                let i = match usize::try_from(idx) {
+                    Ok(i) if i < len => i,
+                    _ => {
+                        return Err(self.diag(
+                            ErrorId::IndexOob,
+                            span,
+                            format!("index {idx} is out of bounds for an array of length {len}"),
+                            Some("Use an index from 0 up to the array length minus one.".into()),
+                        ));
+                    }
+                };
+                if let Some(Value::Array(items)) = &mut slot.value {
+                    items[i] = value;
+                }
+                return Ok(());
+            }
+        }
+        Err(self.internal(span, &format!("index assignment to unknown name `{name}`")))
+    }
+
+    fn bind(&mut self, name: &str, value: Value, mutable: bool) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(
+                name.to_string(),
+                Slot {
+                    value: Some(value),
+                    mutable,
+                },
+            );
+        }
+    }
+
+    fn as_index(&self, idx: i64, len: usize, span: Span) -> Rt<usize> {
+        match usize::try_from(idx) {
+            Ok(i) if i < len => Ok(i),
+            _ => Err(self.diag(
+                ErrorId::IndexOob,
+                span,
+                format!("index {idx} is out of bounds for an array of length {len}"),
+                Some("Use an index from 0 up to the array length minus one.".into()),
+            )),
+        }
+    }
+
+    fn pop(&mut self, span: Span) -> Rt<Value> {
+        self.stack
+            .pop()
+            .ok_or_else(|| self.internal(span, "value stack underflow"))
+    }
+
+    fn pop_int(&mut self, span: Span) -> Rt<i64> {
+        let value = self.pop(span)?;
+        self.expect_int(value, span)
+    }
+
+    fn pop_bool(&mut self, span: Span) -> Rt<bool> {
+        let value = self.pop(span)?;
+        self.expect_bool(value, span)
+    }
+
+    fn expect_int(&self, value: Value, span: Span) -> Rt<i64> {
+        match value {
+            Value::Int(n) => Ok(n),
+            _ => Err(self.internal(span, "expected an int value")),
+        }
+    }
+
+    fn expect_bool(&self, value: Value, span: Span) -> Rt<bool> {
+        match value {
+            Value::Bool(b) => Ok(b),
+            _ => Err(self.internal(span, "expected a bool value")),
+        }
+    }
+
+    fn div0(&self, span: Span, rem: bool) -> Box<Diagnostic> {
+        let which = if rem { "remainder" } else { "division" };
+        self.diag(
+            ErrorId::DivByZero,
+            span,
+            format!("{which} by zero"),
+            Some("Guard the right-hand side so it cannot be zero.".into()),
+        )
+    }
+
+    fn overflow(&self, span: Span, op: &str) -> Box<Diagnostic> {
+        self.diag(
+            ErrorId::Overflow,
+            span,
+            format!("integer overflow evaluating `{op}`"),
+            Some(
+                "SARFAR integers are signed 64-bit and checked. They do not wrap. Use a smaller magnitude or split the computation.".into(),
+            ),
+        )
+    }
+
+    fn internal(&self, span: Span, message: &str) -> Box<Diagnostic> {
+        Box::new(internal(self.file, self.source, span, message))
+    }
+
+    fn diag(
+        &self,
+        id: ErrorId,
+        span: Span,
+        message: impl Into<String>,
+        suggestion: Option<String>,
+    ) -> Box<Diagnostic> {
+        Box::new(Diagnostic::new(
+            self.file,
+            self.source,
+            id,
+            span,
+            message,
+            suggestion,
+        ))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Use {
+    Move,
+    Read,
+}
+
+struct Compiler<'a> {
+    code: Vec<Op>,
+    types: &'a HashMap<Span, Type>,
+}
+
+fn compile_function(func: &Function, types: &HashMap<Span, Type>) -> CompiledFn {
+    CompiledFn {
+        name: func.name.clone(),
+        params: func.params.iter().map(|param| param.name.clone()).collect(),
+        code: compile_block(&func.body, types),
+    }
+}
+
+fn compile_block(block: &Block, types: &HashMap<Span, Type>) -> Vec<Op> {
+    let mut compiler = Compiler {
+        code: Vec::new(),
+        types,
+    };
+    compiler.block(block);
+    compiler.code
+}
+
+fn is_place(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name { .. } => true,
+        Expr::Index { recv, .. } => is_place(recv),
+        _ => false,
+    }
+}
+
+impl Compiler<'_> {
+    fn block(&mut self, block: &Block) {
+        self.code.push(Op::Enter);
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        self.code.push(Op::Exit);
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let {
+                name,
+                init,
+                mutable,
+                ..
+            } => {
+                self.expr(init, Use::Move);
+                self.code.push(Op::Bind {
+                    name: name.clone(),
+                    mutable: *mutable,
+                });
+            }
+            Stmt::Assign {
+                name, value, span, ..
+            } => {
+                self.expr(value, Use::Move);
+                self.code.push(Op::Assign {
+                    name: name.clone(),
+                    span: *span,
+                });
+            }
+            Stmt::IndexAssign {
+                name,
+                index,
+                value,
+                span,
+                ..
+            } => {
+                self.expr(index, Use::Move);
+                self.expr(value, Use::Move);
+                self.code.push(Op::IndexAssign {
+                    name: name.clone(),
+                    span: *span,
+                });
+            }
+            Stmt::Echo { value, .. } => {
+                self.expr(value, Use::Read);
+                self.code.push(Op::Echo);
+            }
+            Stmt::Return { value, span } => {
+                self.expr(value, Use::Move);
+                self.code.push(Op::Return { span: *span });
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => {
+                self.expr(cond, Use::Read);
+                let jump_else = self.emit(Op::JumpIfFalse {
+                    target: 0,
+                    span: *span,
+                });
+                self.block(then_branch);
+                let jump_end = self.emit(Op::Jump(0));
+                let else_ip = self.code.len();
+                match else_branch {
+                    None => {}
+                    Some(ElseBranch::Block(block)) => self.block(block),
+                    Some(ElseBranch::If(inner)) => self.stmt(inner),
+                }
+                let end = self.code.len();
+                self.patch_jump_if_false(jump_else, else_ip);
+                self.patch_jump(jump_end, end);
+            }
+            Stmt::Repeat { count, body, span } => {
+                self.expr(count, Use::Read);
+                let setup = self.emit(Op::Repeat {
+                    after: 0,
+                    span: *span,
+                });
+                let body_ip = self.code.len();
+                self.block(body);
+                self.code.push(Op::RepeatNext {
+                    body: body_ip,
+                    span: *span,
+                });
+                let after = self.code.len();
+                self.code[setup] = Op::Repeat { after, span: *span };
+            }
+            Stmt::For {
+                name,
+                iter,
+                body,
+                span,
+                ..
+            } => {
+                self.expr(iter, Use::Move);
+                let setup = self.emit(Op::For {
+                    name: name.clone(),
+                    after: 0,
+                    span: *span,
+                });
+                let body_ip = self.code.len();
+                self.code.push(Op::Enter);
+                self.code.push(Op::BindIter { span: *span });
+                for stmt in &body.stmts {
+                    self.stmt(stmt);
+                }
+                self.code.push(Op::Exit);
+                self.code.push(Op::ForNext { body: body_ip });
+                let after = self.code.len();
+                self.code[setup] = Op::For {
+                    name: name.clone(),
+                    after,
+                    span: *span,
+                };
+            }
+            Stmt::Expr { expr, .. } => {
+                self.expr(expr, Use::Move);
+                self.code.push(Op::Pop);
+            }
+        }
+    }
+
+    fn non_copy(&self, span: Span) -> bool {
+        match self.types.get(&span) {
+            Some(ty) => !ty.is_copy(),
+            None => true,
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr, mode: Use) {
+        match expr {
+            Expr::Error { span } => self.code.push(Op::Fail {
+                span: *span,
+                message: "evaluated an invalid expression",
+            }),
+            Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
+            Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
+            Expr::Str { parts, span } => {
+                self.code.push(Op::Str(String::new()));
+                for part in parts {
+                    match part {
+                        StrPart::Text(text) => self.code.push(Op::Str(text.clone())),
+                        StrPart::Expr(inner) => {
+                            self.expr(inner, Use::Read);
+                            self.code.push(Op::Stringify);
+                        }
+                    }
+                    self.code.push(Op::Concat { span: *span });
+                }
+            }
+            Expr::Name { name, span } => {
+                let take = matches!(mode, Use::Move) && self.non_copy(*span);
+                self.code.push(Op::Load {
+                    name: name.clone(),
+                    span: *span,
+                    take,
+                });
+            }
+            Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
+            Expr::Unary { op, expr, span } => {
+                self.expr(expr, Use::Read);
+                match op {
+                    UnaryOp::Neg => self.code.push(Op::Neg { span: *span }),
+                    UnaryOp::Not => self.code.push(Op::Not { span: *span }),
+                }
+            }
+            Expr::Binary {
+                op,
+                left,
+                right,
+                span,
+            } => match op {
+                BinOp::And => {
+                    self.expr(left, Use::Read);
+                    self.code.push(Op::Dup);
+                    let jump = self.emit(Op::JumpIfFalse {
+                        target: 0,
+                        span: *span,
+                    });
+                    self.code.push(Op::Pop);
+                    self.expr(right, Use::Read);
+                    let end = self.code.len();
+                    self.patch_jump_if_false(jump, end);
+                }
+                BinOp::Or => {
+                    self.expr(left, Use::Read);
+                    self.code.push(Op::Dup);
+                    let jump = self.emit(Op::JumpIfTrue {
+                        target: 0,
+                        span: *span,
+                    });
+                    self.code.push(Op::Pop);
+                    self.expr(right, Use::Read);
+                    let end = self.code.len();
+                    self.patch_jump_if_true(jump, end);
+                }
+                other => {
+                    self.expr(left, Use::Read);
+                    self.expr(right, Use::Read);
+                    self.code.push(Op::Binary {
+                        op: *other,
+                        span: *span,
+                    });
+                }
+            },
+            Expr::Call { callee, args, span } => {
+                let Expr::Name { name, .. } = callee.as_ref() else {
+                    self.code.push(Op::Fail {
+                        span: *span,
+                        message: "call target was not a name",
+                    });
+                    return;
+                };
+                for arg in args {
+                    self.expr(arg, Use::Move);
+                }
+                self.code.push(Op::Call {
+                    name: name.clone(),
+                    argc: args.len(),
+                    span: *span,
+                });
+            }
+            Expr::Index { recv, index, span } => {
+                let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };
+                self.expr(recv, recv_mode);
+                self.expr(index, Use::Move);
+                self.code.push(Op::Index { span: *span });
+            }
+            Expr::Array { elems, .. } => {
+                for elem in elems {
+                    self.expr(elem, Use::Move);
+                }
+                self.code.push(Op::MakeArray(elems.len()));
+            }
+        }
+    }
+
+    fn emit(&mut self, op: Op) -> usize {
+        let index = self.code.len();
+        self.code.push(op);
+        index
+    }
+
+    fn patch_jump(&mut self, index: usize, target: usize) {
+        if let Op::Jump(slot) = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+
+    fn patch_jump_if_false(&mut self, index: usize, target: usize) {
+        if let Op::JumpIfFalse { target: slot, .. } = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+
+    fn patch_jump_if_true(&mut self, index: usize, target: usize) {
+        if let Op::JumpIfTrue { target: slot, .. } = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+}
+
+fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {
+    Diagnostic::new(
+        file,
+        source,
+        ErrorId::Internal,
+        span,
+        format!("internal interpreter error: {message}"),
+        Some(
+            "This is a bug in sarfarc, not in your program. The checker should have rejected this before execution.".into(),
+        ),
+    )
+}
+
+fn display_value(value: &Value) -> String {
+    match value {
+        Value::Int(n) => n.to_string(),
+        Value::Bool(true) => "true".to_string(),
+        Value::Bool(false) => "false".to_string(),
+        Value::Str(text) => text.clone(),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(display_element).collect();
+            format!("[{}]", parts.join(", "))
+        }
+    }
+}
+
+fn display_element(value: &Value) -> String {
+    match value {
+        Value::Str(text) => format!("\"{}\"", escape_display(text)),
+        other => display_value(other),
+    }
+}
+
+fn escape_display(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch => out.push(ch),
+        }
+    }
+    out
+}

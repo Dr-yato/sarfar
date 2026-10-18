@@ -1,0 +1,4 @@
+main {
+    words := ["a", "b"]
+    echo(words[0])
+}

@@ -1,0 +1,213 @@
+# SARFAR diagnostics
+
+v0.1 reports every mistake as one [`Diagnostic`](../crates/sarfarc/src/diagnostics.rs) value. The human renderer and `sarfar --output json` are two views of that same value. Agents should parse the JSON. They should not scrape the human text.
+
+A phase (lex, parse, or check) stops the pipeline when it reports anything, so later phases do not pile on follow-on errors. Within a phase, at most 100 diagnostics are kept.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
+| 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
+| 2 | Usage error, or a command that is not implemented in v0.3 (`build`, `test`). |
+| 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
+
+## JSON shape
+
+`sarfar check <file> --output json` and `sarfar run <file> --output json` print one object on stdout:
+
+```json
+{
+  "ok": false,
+  "stdout": "",
+  "diagnostics": [
+    {
+      "id": "SFR-E0006",
+      "severity": "error",
+      "category": "name",
+      "message": "undefined name `nope`",
+      "file": "broken.sfr",
+      "span": {
+        "start": { "line": 2, "column": 10 },
+        "end": { "line": 2, "column": 14 }
+      },
+      "snippet": "    echo(nope)",
+      "expected_type": null,
+      "actual_type": null,
+      "suggested_fix": "Bind `nope` before using it, for example `nope := ...`.",
+      "docs": "docs/diagnostics.md#sfr-e0006"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `true` only when `diagnostics` is empty. |
+| `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
+| `id` | Stable code from the registry below. |
+| `severity` | `error` or `warning`. v0.1 emits `error` only. |
+| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, or `ownership`. |
+| `message` | One sentence a person or an agent can show. |
+| `file` | Path as passed to the CLI. |
+| `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. |
+| `snippet` | The source line that contains `span.start`, without the trailing newline. |
+| `expected_type` | A type such as `int` or `[string]`, or a short expectation such as `int or string`. `null` when the diagnostic is not about types. |
+| `actual_type` | The type that was found, or a short description. `null` when it does not apply. |
+| `suggested_fix` | A concrete edit, or `null`. |
+| `docs` | Repository-relative link to the registry entry. |
+
+`expected_type` and `actual_type` are always present in the JSON. They are JSON `null` when they do not apply.
+
+## Registry
+
+<a id="sfr-e0001"></a>
+### SFR-E0001 — unexpected character
+
+Category `lex`. The character is not part of the v0.1 grammar. Outside strings, source is ASCII.
+
+<a id="sfr-e0002"></a>
+### SFR-E0002 — unterminated string
+
+Category `lex`. A `"` was not closed before the end of the line, or a `{` interpolation was not closed. Strings are single-line; use `\n` for a newline.
+
+<a id="sfr-e0003"></a>
+### SFR-E0003 — invalid string escape
+
+Category `lex`. The escape is not one of `\n`, `\t`, `\r`, `\\`, `\"`, `\{`, `\}`.
+
+<a id="sfr-e0004"></a>
+### SFR-E0004 — integer literal out of range
+
+Category `lex`. Integers are signed 64-bit. The positive magnitude `9223372036854775808` is accepted only as the operand of unary minus, which is `i64::MIN`. Anything larger is rejected while lexing or parsing.
+
+<a id="sfr-e0005"></a>
+### SFR-E0005 — syntax error
+
+Category `parse`. The tokens are not a sentence of `docs/grammar.md`. The message names the token that was found and the token that was expected. Semicolons, trailing commas, and two statements on one line are this error.
+
+<a id="sfr-e0006"></a>
+### SFR-E0006 — undefined name
+
+Category `name`. The name is not a local binding or a top-level function.
+
+<a id="sfr-e0007"></a>
+### SFR-E0007 — duplicate definition
+
+Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error.
+
+<a id="sfr-e0008"></a>
+### SFR-E0008 — type mismatch
+
+Category `type`. `expected_type` and `actual_type` are set. Arithmetic wants `int`. `if` and `&&` / `||` / `!` want `bool`. `==` and `!=` want two equal types. `<`, `<=`, `>`, `>=` want two `int`s or two `string`s.
+
+<a id="sfr-e0009"></a>
+### SFR-E0009 — wrong number of arguments
+
+Category `type`. The call does not pass one argument per parameter. Type fields are `null`; the message carries the counts.
+
+<a id="sfr-e0010"></a>
+### SFR-E0010 — not a function
+
+Category `type`. The callee is a value, or a function was used as a value instead of being called. `actual_type` describes what was found. Functions are not values in v0.1.
+
+<a id="sfr-e0011"></a>
+### SFR-E0011 — value is not an array
+
+Category `type`. Indexing or `for` was applied to a non-array. `expected_type` is `array` and `actual_type` is the value's type. An index that is not `int` is `SFR-E0008`, not this code.
+
+<a id="sfr-e0012"></a>
+### SFR-E0012 — assignment to an immutable binding
+
+Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`.
+
+<a id="sfr-e0013"></a>
+### SFR-E0013 — missing main
+
+Category `structure`. The file parsed, and it has no `main { ... }` block.
+
+<a id="sfr-e0014"></a>
+### SFR-E0014 — duplicate main
+
+Category `structure`. More than one `main` block appears in the file.
+
+<a id="sfr-e0015"></a>
+### SFR-E0015 — function may not return
+
+Category `structure`. Some path through the function reaches the closing `}` without `return`. `repeat` and `for` are not treated as always returning, because they may run zero times.
+
+<a id="sfr-e0016"></a>
+### SFR-E0016 — return outside a function
+
+Category `structure`. `return` was written in `main`. `main` does not return a value.
+
+<a id="sfr-e0017"></a>
+### SFR-E0017 — unreachable statement
+
+Category `structure`. A statement follows a statement that always returns, such as `return` or an `if` / `else` that returns on every path.
+
+<a id="sfr-e0018"></a>
+### SFR-E0018 — empty array has no element type
+
+Category `type`. `[]` needs a type on the binding (`xs: [int] := []`) or at least one element. `expected_type` is `[element]`.
+
+<a id="sfr-e0019"></a>
+### SFR-E0019 — division or remainder by zero
+
+Category `runtime`. `check` accepts the program. `run` reports this when the right operand is zero. The message says whether it was division or remainder.
+
+<a id="sfr-e0020"></a>
+### SFR-E0020 — integer overflow
+
+Category `runtime`. A checked `i64` operation did not fit, including `i64::MIN / -1` and negating `i64::MIN`. SARFAR does not wrap.
+
+<a id="sfr-e0021"></a>
+### SFR-E0021 — index out of bounds
+
+Category `runtime`. The index is negative or greater than or equal to the array length. v0.1 does not support negative indexes from the end.
+
+<a id="sfr-e0022"></a>
+### SFR-E0022 — negative repeat count
+
+Category `runtime`. `repeat` evaluated to an `int` less than zero. The body is not entered. Zero is allowed and runs the body no times.
+
+<a id="sfr-e0023"></a>
+### SFR-E0023 — recursion limit exceeded
+
+Category `runtime`. The interpreter refuses to nest more calls than its heap-frame cap. The default is 100000 (`SARFAR_RECURSION_LIMIT` overrides it with a positive integer). `main` does not count. The cap is not a language rule and it is not a host-stack limit: call frames live on the heap.
+
+<a id="sfr-e0024"></a>
+### SFR-E0024 — cannot read source file
+
+Category `io`. The CLI could not read the path as UTF-8. The process exits 3.
+
+<a id="sfr-e0025"></a>
+### SFR-E0025 — interpreter invariant failed
+
+Category `runtime`. The interpreter hit a state the checker should have rejected. Treat it as a bug in `sarfarc`.
+
+<a id="sfr-e0026"></a>
+### SFR-E0026 — if condition is not bool
+
+Category `type`. An `if` condition was not `bool`. `expected_type` is `bool` and `actual_type` is the type that was found. `!`, `&&`, and `||` still report a non-bool operand as `SFR-E0008`.
+
+<a id="sfr-e0027"></a>
+### SFR-E0027 — repeat count is not int
+
+Category `type`. A `repeat` count was not `int`. `expected_type` is `int` and `actual_type` is the type that was found. A count that is an `int` less than zero is the runtime error `SFR-E0022`, not this code.
+
+<a id="sfr-e0028"></a>
+### SFR-E0028 — use of a moved value
+
+Category `ownership`. A `string` or array was moved, then used again. `expected_type` is the type of the binding and `actual_type` is `moved`. `int` and `bool` are copied, so they do not produce this error. The program does not start.
+
+<a id="sfr-e0029"></a>
+### SFR-E0029 — non-copy element moved out of an array
+
+Category `ownership`. Indexing a stored array tried to move a `string` or `[T]` element. `expected_type` is `int or bool` and `actual_type` is the element type. Copy the element with `clone(name[...])`. Indexing a temporary array may still move the element out. An index that is not `int` stays `SFR-E0008`.
+
+<a id="sfr-e0030"></a>
+### SFR-E0030 — move of an outer value inside a loop
+
+Category `ownership`. A `string` or array declared outside `repeat` or `for` was moved inside that loop. The next iteration would see a moved value, so this is rejected even when the loop runs once. `expected_type` is the type of the binding and `actual_type` is `moved inside a loop`. Copy it with `clone`, or move it once before the loop.

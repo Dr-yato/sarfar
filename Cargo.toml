@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/sarfarc", "crates/sarfar"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "SARFAR v0.3 — moves for strings and arrays, explicit clone, and a heap-stack interpreter"

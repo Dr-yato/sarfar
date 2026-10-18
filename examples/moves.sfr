@@ -1,0 +1,19 @@
+// Strings and arrays move. clone copies. echo reads.
+
+take(s: string) -> string {
+    return s
+}
+
+main {
+    title := "SARFAR"
+    echo(title)
+    owned := clone(title)
+    echo(take(owned))
+    echo(title)
+    nums := [2, 4, 6]
+    view := clone(nums)
+    for x in view {
+        echo(x)
+    }
+    echo(nums)
+}

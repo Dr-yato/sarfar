@@ -1,0 +1,7 @@
+main {
+    name := "SARFAR"
+    number := 100
+
+    echo("Hello from {name}")
+    echo(number + 50)
+}

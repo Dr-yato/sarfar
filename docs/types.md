@@ -1,0 +1,75 @@
+# SARFAR types (v0.2, still in force in v0.3)
+
+The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
+
+Every expression receives a type. The library records those types in postorder on `TypeCheck::expr_types` (a node after its children). `Type::Error` is poison: it stops a cascade after a diagnostic, and it is not a type you can write in source.
+
+Human text and `--output json` are two views of the same diagnostic. Type failures fill `expected_type` and `actual_type`.
+
+## Kinds
+
+| Type | Meaning |
+| --- | --- |
+| `int` | Signed 64-bit integer |
+| `string` | Unicode scalars |
+| `bool` | `true` or `false` |
+| `[T]` | Homogeneous array of `T`, including `[[int]]` |
+| `Error` | Internal only, after a diagnostic |
+
+There is no implicit conversion between `int`, `string`, and `bool`. The one exception is string interpolation: `"n {expr}"` is a `string`, and `expr` keeps its own type. The interpreter prints that value inside the string. It does not change the type of `+` or of a binding.
+
+## Inference and the annotation boundary
+
+A local without a type takes the type of its initializer:
+
+```sfr
+name := "SARFAR"    (* string *)
+mut n := 1          (* int *)
+```
+
+An explicit type is checked against the initializer (`SFR-E0008` if they differ):
+
+```sfr
+flag: bool := true
+xs: [int] := []
+```
+
+Function parameters and the return type are written by the programmer. They are not inferred. The body is checked against that signature. `return` on every path must have the declared return type (`SFR-E0008` when a returned expression has the wrong type, `SFR-E0015` when a path does not return). `repeat` and `for` are not treated as always returning.
+
+`main` has no parameters and no return type. `return` in `main` is `SFR-E0016`.
+
+## Expressions
+
+| Expression | Type |
+| --- | --- |
+| Integer literal | `int` |
+| `true` / `false` | `bool` |
+| String, including interpolation | `string` |
+| Name | The binding's type. A function used as a value is `SFR-E0010` |
+| `- expr` | `int`. The operand must be `int` |
+| `! expr` | `bool`. The operand must be `bool` (`SFR-E0008`) |
+| `+ - * / %` | `int`. Both operands must be `int` (`SFR-E0008`) |
+| `&&` `\|\|` | `bool`. Both operands must be `bool` (`SFR-E0008`). Both sides are typechecked; only execution short-circuits |
+| `==` `!=` | `bool` when both sides have the same type, including arrays. Otherwise `SFR-E0008` |
+| `< <= > >=` | `bool` for two `int`s or two `string`s. Anything else is `SFR-E0008`. Comparisons do not chain |
+| `f(args)` | The function's return type. Arity is `SFR-E0009`. Each argument is checked against the parameter type |
+| `a[i]` | The element type. `a` must be an array (`SFR-E0011`) and `i` must be `int` (`SFR-E0008`) |
+| `clone(expr)` | The type of `expr`. This is a copy for the move checker; the type pass only checks `expr` |
+| `[e, ...]` | `[T]` where every element has the same `T`. A later element that differs is `SFR-E0008` |
+| `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |
+
+## Statements
+
+| Statement | Rule |
+| --- | --- |
+| `if cond` | `cond` must be `bool` (`SFR-E0026`) |
+| `repeat count` | `count` must be `int` (`SFR-E0027`). A negative value is runtime `SFR-E0022` |
+| `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type |
+| `name = expr` | `name` must be a `mut` binding (`SFR-E0012`) and `expr` must have that binding's type |
+| `name[i] = expr` | `name` must be a `mut` array. `i` is `int`. `expr` is the element type |
+| `echo(expr)` | `expr` may be any type |
+| Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck |
+
+## What this pass does not do
+
+Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. No generic functions. Those are later phases in `docs/roadmap.md`.

@@ -1,0 +1,289 @@
+//! Abstract syntax tree for the SARFAR v0.1 grammar.
+//!
+//! The tree is what the checker, the temporary interpreter, and the formatter share.
+//! It is not an intermediate representation for native code generation.
+
+use crate::span::Span;
+
+/// A whole source file: function declarations and exactly one `main` block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    Main(Main),
+    Function(Function),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Main {
+    /// Span of the `main` keyword.
+    pub span: Span,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret: Type,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Type,
+    pub span: Span,
+}
+
+/// Types that v0.1 can name. `Error` is an internal poison type used after a diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Type {
+    Int,
+    String,
+    Bool,
+    Array(Box<Type>),
+    Error,
+}
+
+impl Type {
+    /// `int` and `bool` are copied. `string` and `[T]` are moved.
+    pub fn is_copy(&self) -> bool {
+        matches!(self, Type::Int | Type::Bool)
+    }
+}
+
+impl std::fmt::Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Type::Int => write!(f, "int"),
+            Type::String => write!(f, "string"),
+            Type::Bool => write!(f, "bool"),
+            Type::Array(inner) => write!(f, "[{inner}]"),
+            Type::Error => write!(f, "<error>"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Let {
+        mutable: bool,
+        name: String,
+        name_span: Span,
+        ty: Option<Type>,
+        init: Expr,
+        span: Span,
+    },
+    Assign {
+        name: String,
+        name_span: Span,
+        value: Expr,
+        span: Span,
+    },
+    IndexAssign {
+        name: String,
+        name_span: Span,
+        index: Expr,
+        value: Expr,
+        span: Span,
+    },
+    Echo {
+        value: Expr,
+        span: Span,
+    },
+    Return {
+        value: Expr,
+        span: Span,
+    },
+    If {
+        cond: Expr,
+        then_branch: Block,
+        else_branch: Option<ElseBranch>,
+        span: Span,
+    },
+    Repeat {
+        count: Expr,
+        body: Block,
+        span: Span,
+    },
+    For {
+        name: String,
+        name_span: Span,
+        iter: Expr,
+        body: Block,
+        span: Span,
+    },
+    Expr {
+        expr: Expr,
+        span: Span,
+    },
+}
+
+impl Stmt {
+    pub fn span(&self) -> Span {
+        match self {
+            Stmt::Let { span, .. }
+            | Stmt::Assign { span, .. }
+            | Stmt::IndexAssign { span, .. }
+            | Stmt::Echo { span, .. }
+            | Stmt::Return { span, .. }
+            | Stmt::If { span, .. }
+            | Stmt::Repeat { span, .. }
+            | Stmt::For { span, .. }
+            | Stmt::Expr { span, .. } => *span,
+        }
+    }
+}
+
+/// `else` is either a block or an `else if`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElseBranch {
+    Block(Block),
+    If(Box<Stmt>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Int {
+        value: i64,
+        span: Span,
+    },
+    Bool {
+        value: bool,
+        span: Span,
+    },
+    Str {
+        parts: Vec<StrPart>,
+        span: Span,
+    },
+    Name {
+        name: String,
+        span: Span,
+    },
+    Unary {
+        op: UnaryOp,
+        expr: Box<Expr>,
+        span: Span,
+    },
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+        span: Span,
+    },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        span: Span,
+    },
+    Index {
+        recv: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
+    Array {
+        elems: Vec<Expr>,
+        span: Span,
+    },
+    /// Deep copy. The operand is read, not moved.
+    Clone {
+        expr: Box<Expr>,
+        span: Span,
+    },
+    /// Placeholder produced when parsing fails. Never executed.
+    Error {
+        span: Span,
+    },
+}
+
+impl Expr {
+    pub fn span(&self) -> Span {
+        match self {
+            Expr::Int { span, .. }
+            | Expr::Bool { span, .. }
+            | Expr::Str { span, .. }
+            | Expr::Name { span, .. }
+            | Expr::Unary { span, .. }
+            | Expr::Binary { span, .. }
+            | Expr::Call { span, .. }
+            | Expr::Index { span, .. }
+            | Expr::Array { span, .. }
+            | Expr::Clone { span, .. }
+            | Expr::Error { span } => *span,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    Text(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    And,
+    Or,
+}
+
+impl BinOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::NotEq => "!=",
+            BinOp::Lt => "<",
+            BinOp::LtEq => "<=",
+            BinOp::Gt => ">",
+            BinOp::GtEq => ">=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+        }
+    }
+
+    /// Higher binds tighter. Used by the formatter to reinsert parentheses.
+    pub fn precedence(self) -> u8 {
+        match self {
+            BinOp::Or => 1,
+            BinOp::And => 2,
+            BinOp::Eq | BinOp::NotEq => 3,
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => 4,
+            BinOp::Add | BinOp::Sub => 5,
+            BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+        }
+    }
+}

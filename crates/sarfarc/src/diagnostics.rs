@@ -1,0 +1,467 @@
+//! Diagnostics shared by the human renderer and `--output json`.
+//!
+//! A phase reports at most [`MAX_DIAGNOSTICS`] errors and then stops adding more.
+//! Error ids are stable. The registry lives in `docs/diagnostics.md`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::span::Span;
+
+/// Cap per compiler phase so a broken file cannot emit an unbounded report.
+pub const MAX_DIAGNOSTICS: usize = 100;
+
+/// Stable SARFAR error identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorId {
+    UnexpectedChar,
+    UnterminatedString,
+    InvalidEscape,
+    IntOutOfRange,
+    Parse,
+    UndefinedName,
+    DuplicateDef,
+    TypeMismatch,
+    Arity,
+    NotAFunction,
+    NotIndexable,
+    ImmutableAssign,
+    MissingMain,
+    DuplicateMain,
+    MissingReturn,
+    ReturnOutside,
+    Unreachable,
+    EmptyArray,
+    DivByZero,
+    Overflow,
+    IndexOob,
+    NegativeRepeat,
+    RecursionLimit,
+    Io,
+    Internal,
+    ConditionNotBool,
+    RepeatNotInt,
+    UseAfterMove,
+    MoveOutOfIndex,
+    MoveInLoop,
+}
+
+impl ErrorId {
+    pub const ALL: &'static [ErrorId] = &[
+        ErrorId::UnexpectedChar,
+        ErrorId::UnterminatedString,
+        ErrorId::InvalidEscape,
+        ErrorId::IntOutOfRange,
+        ErrorId::Parse,
+        ErrorId::UndefinedName,
+        ErrorId::DuplicateDef,
+        ErrorId::TypeMismatch,
+        ErrorId::Arity,
+        ErrorId::NotAFunction,
+        ErrorId::NotIndexable,
+        ErrorId::ImmutableAssign,
+        ErrorId::MissingMain,
+        ErrorId::DuplicateMain,
+        ErrorId::MissingReturn,
+        ErrorId::ReturnOutside,
+        ErrorId::Unreachable,
+        ErrorId::EmptyArray,
+        ErrorId::DivByZero,
+        ErrorId::Overflow,
+        ErrorId::IndexOob,
+        ErrorId::NegativeRepeat,
+        ErrorId::RecursionLimit,
+        ErrorId::Io,
+        ErrorId::Internal,
+        ErrorId::ConditionNotBool,
+        ErrorId::RepeatNotInt,
+        ErrorId::UseAfterMove,
+        ErrorId::MoveOutOfIndex,
+        ErrorId::MoveInLoop,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            ErrorId::UnexpectedChar => "SFR-E0001",
+            ErrorId::UnterminatedString => "SFR-E0002",
+            ErrorId::InvalidEscape => "SFR-E0003",
+            ErrorId::IntOutOfRange => "SFR-E0004",
+            ErrorId::Parse => "SFR-E0005",
+            ErrorId::UndefinedName => "SFR-E0006",
+            ErrorId::DuplicateDef => "SFR-E0007",
+            ErrorId::TypeMismatch => "SFR-E0008",
+            ErrorId::Arity => "SFR-E0009",
+            ErrorId::NotAFunction => "SFR-E0010",
+            ErrorId::NotIndexable => "SFR-E0011",
+            ErrorId::ImmutableAssign => "SFR-E0012",
+            ErrorId::MissingMain => "SFR-E0013",
+            ErrorId::DuplicateMain => "SFR-E0014",
+            ErrorId::MissingReturn => "SFR-E0015",
+            ErrorId::ReturnOutside => "SFR-E0016",
+            ErrorId::Unreachable => "SFR-E0017",
+            ErrorId::EmptyArray => "SFR-E0018",
+            ErrorId::DivByZero => "SFR-E0019",
+            ErrorId::Overflow => "SFR-E0020",
+            ErrorId::IndexOob => "SFR-E0021",
+            ErrorId::NegativeRepeat => "SFR-E0022",
+            ErrorId::RecursionLimit => "SFR-E0023",
+            ErrorId::Io => "SFR-E0024",
+            ErrorId::Internal => "SFR-E0025",
+            ErrorId::ConditionNotBool => "SFR-E0026",
+            ErrorId::RepeatNotInt => "SFR-E0027",
+            ErrorId::UseAfterMove => "SFR-E0028",
+            ErrorId::MoveOutOfIndex => "SFR-E0029",
+            ErrorId::MoveInLoop => "SFR-E0030",
+        }
+    }
+
+    pub fn anchor(self) -> &'static str {
+        match self {
+            ErrorId::UnexpectedChar => "sfr-e0001",
+            ErrorId::UnterminatedString => "sfr-e0002",
+            ErrorId::InvalidEscape => "sfr-e0003",
+            ErrorId::IntOutOfRange => "sfr-e0004",
+            ErrorId::Parse => "sfr-e0005",
+            ErrorId::UndefinedName => "sfr-e0006",
+            ErrorId::DuplicateDef => "sfr-e0007",
+            ErrorId::TypeMismatch => "sfr-e0008",
+            ErrorId::Arity => "sfr-e0009",
+            ErrorId::NotAFunction => "sfr-e0010",
+            ErrorId::NotIndexable => "sfr-e0011",
+            ErrorId::ImmutableAssign => "sfr-e0012",
+            ErrorId::MissingMain => "sfr-e0013",
+            ErrorId::DuplicateMain => "sfr-e0014",
+            ErrorId::MissingReturn => "sfr-e0015",
+            ErrorId::ReturnOutside => "sfr-e0016",
+            ErrorId::Unreachable => "sfr-e0017",
+            ErrorId::EmptyArray => "sfr-e0018",
+            ErrorId::DivByZero => "sfr-e0019",
+            ErrorId::Overflow => "sfr-e0020",
+            ErrorId::IndexOob => "sfr-e0021",
+            ErrorId::NegativeRepeat => "sfr-e0022",
+            ErrorId::RecursionLimit => "sfr-e0023",
+            ErrorId::Io => "sfr-e0024",
+            ErrorId::Internal => "sfr-e0025",
+            ErrorId::ConditionNotBool => "sfr-e0026",
+            ErrorId::RepeatNotInt => "sfr-e0027",
+            ErrorId::UseAfterMove => "sfr-e0028",
+            ErrorId::MoveOutOfIndex => "sfr-e0029",
+            ErrorId::MoveInLoop => "sfr-e0030",
+        }
+    }
+
+    pub fn category(self) -> Category {
+        match self {
+            ErrorId::UnexpectedChar
+            | ErrorId::UnterminatedString
+            | ErrorId::InvalidEscape
+            | ErrorId::IntOutOfRange => Category::Lex,
+            ErrorId::Parse => Category::Parse,
+            ErrorId::UndefinedName | ErrorId::DuplicateDef => Category::Name,
+            ErrorId::TypeMismatch
+            | ErrorId::Arity
+            | ErrorId::NotAFunction
+            | ErrorId::NotIndexable
+            | ErrorId::EmptyArray
+            | ErrorId::ConditionNotBool
+            | ErrorId::RepeatNotInt => Category::Type,
+            ErrorId::ImmutableAssign => Category::Assignment,
+            ErrorId::UseAfterMove | ErrorId::MoveOutOfIndex | ErrorId::MoveInLoop => {
+                Category::Ownership
+            }
+            ErrorId::MissingMain
+            | ErrorId::DuplicateMain
+            | ErrorId::MissingReturn
+            | ErrorId::ReturnOutside
+            | ErrorId::Unreachable => Category::Structure,
+            ErrorId::DivByZero
+            | ErrorId::Overflow
+            | ErrorId::IndexOob
+            | ErrorId::NegativeRepeat
+            | ErrorId::RecursionLimit
+            | ErrorId::Internal => Category::Runtime,
+            ErrorId::Io => Category::Io,
+        }
+    }
+
+    pub fn docs_ref(self) -> String {
+        format!("docs/diagnostics.md#{}", self.anchor())
+    }
+}
+
+/// Diagnostic severity. v0.1 emits errors only; the field exists for later warnings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// Machine-readable grouping. Serialized as a lowercase string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    Lex,
+    Parse,
+    Name,
+    Type,
+    Assignment,
+    Structure,
+    Runtime,
+    Io,
+    Ownership,
+}
+
+/// One diagnostic. Human text and JSON are renderings of this struct.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub id: String,
+    pub severity: Severity,
+    pub category: Category,
+    pub message: String,
+    pub file: String,
+    pub span: Span,
+    /// The source line containing `span.start` (without the trailing newline).
+    pub snippet: String,
+    /// Expected type, or a short expectation phrase. Null when this is not a type diagnostic.
+    pub expected_type: Option<String>,
+    /// Actual type, or a short description of the value that was found. Null when not applicable.
+    pub actual_type: Option<String>,
+    pub suggested_fix: Option<String>,
+    /// Repository-relative documentation reference.
+    pub docs: String,
+}
+
+impl Diagnostic {
+    pub fn new(
+        file: &str,
+        source: &str,
+        id: ErrorId,
+        span: Span,
+        message: impl Into<String>,
+        suggested_fix: Option<String>,
+    ) -> Self {
+        Self {
+            id: id.code().to_string(),
+            severity: Severity::Error,
+            category: id.category(),
+            message: message.into(),
+            file: file.to_string(),
+            span,
+            snippet: snippet_line(source, span),
+            expected_type: None,
+            actual_type: None,
+            suggested_fix,
+            docs: id.docs_ref(),
+        }
+    }
+
+    pub fn with_types(mut self, expected: Option<String>, actual: Option<String>) -> Self {
+        self.expected_type = expected;
+        self.actual_type = actual;
+        self
+    }
+}
+
+/// Result of `check` or `run`. `stdout` is program output (empty for `check`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub ok: bool,
+    pub stdout: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Report {
+    pub fn success(stdout: impl Into<String>) -> Self {
+        Self {
+            ok: true,
+            stdout: stdout.into(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    pub fn failure(stdout: impl Into<String>, diagnostics: Vec<Diagnostic>) -> Self {
+        Self {
+            ok: false,
+            stdout: stdout.into(),
+            diagnostics,
+        }
+    }
+}
+
+/// Process exit code for a report.
+///
+/// `0` success, `1` language diagnostics, `3` I/O (`SFR-E0024`).
+/// Usage errors and unimplemented commands are exit `2` and are produced by the CLI.
+pub fn report_exit_code(report: &Report) -> i32 {
+    if report.ok {
+        0
+    } else if report
+        .diagnostics
+        .iter()
+        .any(|d| d.id == ErrorId::Io.code())
+    {
+        3
+    } else {
+        1
+    }
+}
+
+pub fn snippet_line(source: &str, span: Span) -> String {
+    let mut line_no = 1u32;
+    let mut current = String::new();
+    for c in source.chars() {
+        if c == '\n' {
+            if line_no == span.start.line {
+                return current;
+            }
+            line_no += 1;
+            current.clear();
+            continue;
+        }
+        if c != '\r' {
+            current.push(c);
+        }
+    }
+    if line_no == span.start.line {
+        current
+    } else {
+        String::new()
+    }
+}
+
+/// Render diagnostics for a terminal. Program stdout is not included.
+pub fn render_human(diagnostics: &[Diagnostic]) -> String {
+    let mut out = String::new();
+    for (i, d) in diagnostics.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&render_one(d));
+    }
+    out
+}
+
+fn render_one(d: &Diagnostic) -> String {
+    let sev = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    let mut out = format!("{sev}[{}]: {}\n", d.id, d.message);
+    out.push_str(&format!(
+        "  --> {}:{}:{}\n",
+        d.file, d.span.start.line, d.span.start.column
+    ));
+    if !d.snippet.is_empty() {
+        let line_no = d.span.start.line.to_string();
+        let blank = " ".repeat(line_no.len());
+        out.push_str(&format!("{blank} |\n"));
+        out.push_str(&format!("{line_no} | {}\n", d.snippet));
+        let start_col = d.span.start.column.max(1) as usize;
+        let mut len = if d.span.end.line > d.span.start.line {
+            d.snippet
+                .chars()
+                .count()
+                .saturating_sub(start_col - 1)
+                .max(1)
+        } else {
+            d.span.end.column.saturating_sub(d.span.start.column) as usize
+        };
+        if len == 0 {
+            len = 1;
+        }
+        let spaces = " ".repeat(start_col - 1);
+        let carets = "^".repeat(len);
+        out.push_str(&format!("{blank} | {spaces}{carets}\n"));
+    }
+    out.push_str("   |\n");
+    if let Some(expected) = &d.expected_type {
+        out.push_str(&format!("   = expected type: {expected}\n"));
+    }
+    if let Some(actual) = &d.actual_type {
+        out.push_str(&format!("   = actual type: {actual}\n"));
+    }
+    if let Some(fix) = &d.suggested_fix {
+        out.push_str(&format!("   = suggested fix: {fix}\n"));
+    }
+    out.push_str(&format!("   = docs: {}\n", d.docs));
+    out
+}
+
+/// Read-error diagnostic used by the CLI when the source file cannot be loaded.
+pub fn io_diagnostic(path: &str, detail: &str) -> Diagnostic {
+    Diagnostic::new(
+        path,
+        "",
+        ErrorId::Io,
+        Span::point(1, 1),
+        format!("cannot read `{path}`: {detail}"),
+        Some(
+            "Check that the path exists and is a readable UTF-8 text file ending in .sfr."
+                .to_string(),
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::span::Pos;
+
+    #[test]
+    fn ids_are_unique_and_documented() {
+        let docs = include_str!("../../../docs/diagnostics.md");
+        let mut seen = std::collections::BTreeSet::new();
+        for id in ErrorId::ALL {
+            assert!(seen.insert(id.code()), "duplicate {}", id.code());
+            assert!(docs.contains(id.code()), "docs missing {}", id.code());
+            assert!(
+                docs.contains(id.anchor()),
+                "docs missing anchor {}",
+                id.anchor()
+            );
+        }
+        assert_eq!(seen.len(), 30);
+    }
+
+    #[test]
+    fn diagnostic_json_round_trip() {
+        let d = Diagnostic::new(
+            "broken.sfr",
+            "main {\n    echo(nope)\n}\n",
+            ErrorId::UndefinedName,
+            Span::new(Pos::new(2, 10), Pos::new(2, 14)),
+            "undefined name `nope`",
+            Some("Bind `nope` before using it, for example `nope := ...`.".into()),
+        );
+        let json = serde_json::to_string(&d).unwrap();
+        let back: Diagnostic = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, d);
+        assert!(back.expected_type.is_none());
+        assert!(back.actual_type.is_none());
+        assert_eq!(back.snippet, "    echo(nope)");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value["expected_type"].is_null());
+        assert!(value["actual_type"].is_null());
+        assert_eq!(value["id"], "SFR-E0006");
+        assert_eq!(value["severity"], "error");
+        assert_eq!(value["category"], "name");
+    }
+
+    #[test]
+    fn human_renderer_includes_caret_and_docs() {
+        let d = Diagnostic::new(
+            "broken.sfr",
+            "main {\n    echo(nope)\n}\n",
+            ErrorId::UndefinedName,
+            Span::new(Pos::new(2, 10), Pos::new(2, 14)),
+            "undefined name `nope`",
+            Some("Bind it first.".into()),
+        );
+        let text = render_human(&[d]);
+        assert!(text.contains("error[SFR-E0006]: undefined name `nope`"));
+        assert!(text.contains("--> broken.sfr:2:10"));
+        assert!(text.contains("^^^^"));
+        assert!(text.contains("docs/diagnostics.md#sfr-e0006"));
+        assert!(text.contains("suggested fix:"));
+    }
+}

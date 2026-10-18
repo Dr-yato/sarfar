@@ -1,0 +1,21 @@
+add(a: int, b: int) -> int {
+    return a + b
+}
+
+main {
+    total := add(100, 50)
+    if total == 150 {
+        echo("sum is {total}")
+    } else {
+        echo("unexpected")
+    }
+    mut n := 0
+    repeat 3 {
+        n = n + 1
+    }
+    echo(n)
+    nums := [2, 4, 6]
+    for x in nums {
+        echo(x)
+    }
+}

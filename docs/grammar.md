@@ -1,0 +1,165 @@
+# SARFAR grammar (v0.3)
+
+This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
+
+The parser is recursive descent over this grammar. It is not ambiguous on purpose: `:=` is only a binding, `=` is only assignment, and `==` is only comparison.
+
+## Lexical grammar
+
+```ebnf
+source       = { token } ;
+token        = newline | comment | ident | keyword | int | string
+             | operator | delimiter ;
+
+comment      = "//", { any character except newline } ;
+newline      = "\n" | "\r" | "\r\n" ;
+
+ident        = ident start, { ident continue } ;
+ident start  = "A"…"Z" | "a"…"z" | "_" ;
+ident continue = ident start | "0"…"9" ;
+
+keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
+             | "return" | "echo" | "clone" | "true" | "false"
+             | "int" | "string" | "bool" ;
+
+int          = digit, { digit } ;
+digit        = "0"…"9" ;
+
+string       = '"', { string item }, '"' ;
+string item  = string char | escape | interpolation ;
+string char  = any Unicode scalar except '"', "\", "{", newline ;
+escape       = "\", ( "n" | "t" | "r" | "\" | '"' | "{" | "}" ) ;
+interpolation = "{", expr, "}" ;
+
+operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">"
+             | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" ;
+delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," ;
+```
+
+Outside a string, source characters are ASCII. A string may contain any Unicode scalar except a raw newline. Write a newline as `\n`.
+
+Newlines are tokens between statements. They are whitespace inside `()`, inside `[]`, and inside a string interpolation, so an expression may wrap there:
+
+```sfr
+echo(
+    1 + 2
+)
+```
+
+A break between a binary operator and its operand is not a continuation. Put the operator's operands on the same line, or wrap the expression in parentheses.
+
+`//` comments run to the end of the line and do not consume the newline.
+
+## Syntactic grammar
+
+```ebnf
+program      = { newline }, { item, { newline } } ;
+item         = function | main ;
+main         = "main", block ;
+function     = ident, "(", [ param list ], ")", "->", type, block ;
+param list   = param, { ",", param } ;
+param        = ident, ":", type ;
+type         = "int" | "string" | "bool" | "[", type, "]" ;
+
+block        = "{", { newline }, [ stmt list ], "}" ;
+stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
+
+stmt         = let | assign | echo | return | if | repeat | for | expr ;
+let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
+assign       = ident, "=", expr
+             | ident, "[", expr, "]", "=", expr ;
+echo         = "echo", "(", expr, ")" ;
+return       = "return", expr ;
+if           = "if", expr, block, [ "else", ( if | block ) ] ;
+repeat       = "repeat", expr, block ;
+for          = "for", ident, "in", expr, block ;
+
+expr         = or ;
+or           = and, { "||", and } ;
+and          = equality, { "&&", equality } ;
+equality     = relation, { ( "==" | "!=" ), relation } ;
+relation     = addition, { ( "<" | "<=" | ">" | ">=" ), addition } ;
+addition     = multiplication, { ( "+" | "-" ), multiplication } ;
+multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
+unary        = ( "-" | "!" ), unary | postfix ;
+postfix      = primary, { call | index } ;
+call         = "(", [ arg list ], ")" ;
+index        = "[", expr, "]" ;
+arg list     = expr, { ",", expr } ;
+primary      = int | string | "true" | "false" | ident
+             | "(", expr, ")" | array
+             | "clone", "(", expr, ")" ;
+array        = "[", [ arg list ], "]" ;
+```
+
+There are no trailing commas. There is no unary `+`. There is no semicolon.
+
+`else if` is `else` followed by another `if`. Newlines between `}` and `else` are allowed.
+
+## Names and bindings
+
+A binding is immutable unless it starts with `mut`.
+
+```sfr
+name := "SARFAR"      (* immutable *)
+mut count := 1
+count = count + 1     (* assignment; only legal for mut *)
+```
+
+`:=` always creates a binding. `=` always assigns. They are not interchangeable.
+
+A binding may carry a type:
+
+```sfr
+xs: [int] := []
+flag: bool := true
+```
+
+Without a type, the binding takes the type of its initializer. An empty array has no element type unless the binding declares one.
+
+Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
+
+Top-level items are functions and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+
+Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
+
+## Types and operators
+
+| Type | Values |
+| --- | --- |
+| `int` | Signed 64-bit integer, from `-9223372036854775808` to `9223372036854775807` |
+| `string` | A sequence of Unicode scalars |
+| `bool` | `true` or `false` |
+| `[T]` | A homogeneous array of `T` |
+
+Precedence, tightest first:
+
+| Operators | Associativity | Result |
+| --- | --- | --- |
+| unary `-` `!` | — | `int` or `bool` |
+| `*` `/` `%` | left | `int` |
+| `+` `-` | left | `int` |
+| `<` `<=` `>` `>=` | left | `bool` |
+| `==` `!=` | left | `bool` |
+| `&&` | left | `bool` |
+| `||` | left | `bool` |
+
+`&&` and `||` evaluate the right operand only when the left does not decide the result. Comparisons do not chain: `1 < 2 < 3` is parsed as `(1 < 2) < 3` and rejected by the type checker.
+
+Ordered comparison accepts two `int`s or two `string`s. String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
+
+Integer division truncates toward zero. The sign of `%` follows the dividend, so `-5 / 2` is `-2` and `-5 % 2` is `-1`. Division by zero, remainder by zero, and any operation that does not fit in `int` are runtime errors. They do not wrap.
+
+## Statements that run
+
+`echo(expr)` writes the value and then a newline. A string is written as its contents. An array is written as `[elem, elem]`, and string elements inside an array are quoted. A call used as a statement runs the call and discards the returned value.
+
+`repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
+
+`for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). `clone` the array first if the original is still needed. `x` cannot be assigned. Index assignment is only `name[index] = expr` on a `mut` array. `name[i][j] = expr` is a syntax error. Indexes start at 0. A negative index is out of bounds.
+
+`clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
+
+## What v0.3 leaves out
+
+The grammar has no borrow syntax, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
