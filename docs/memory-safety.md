@@ -175,7 +175,7 @@ main {
 ```
 
 10. **A returned borrow points into a borrowed parameter.** In a function returning `&T` or `&mut T`, every `return` is `&param`, `&param[i]...`, or a call to another borrow-returning function whose borrowed arguments are themselves rooted in parameters. `return &local` is `SFR-E0036`: the local is dropped when the function returns. A `&mut` result needs a `&mut` parameter (`SFR-E0033`). A bare `return param` is `SFR-E0008`, with `&param` as the suggested fix.
-11. **The caller reads it or passes it on, and nothing else.** `echo(first(&xs))`, `first(&xs) == "a"`, `"{first(&xs)}"`, and `show(first(&xs))` (to a `&` parameter) are fine, and so is copying an `int` or `bool` out of it (`n := slot(&mut xs, 0)`). Binding a `string` or array result with `:=`, putting it in an array literal, passing it by value, or looping over it is `SFR-E0034`; wrap the call in `clone(...)` instead.
+11. **The caller reads it or passes it on, and nothing else.** `echo(first(&xs))`, `first(&xs) == "a"`, `"{first(&xs)}"`, and `show(first(&xs))` (to a `&` parameter) are fine, and so is copying an `int` or `bool` out of it with an annotation (`n: int := slot(&mut xs, 0)`). Since v0.7, `n := slot(&mut xs, 0)` without an annotation keeps the loan in a borrow local instead (rule 13). Putting the result in an array literal, passing it by value, or looping over it is `SFR-E0034`; wrap the call in `clone(...)` instead.
 12. **It extends the original loan to the enclosing call.** The borrowed arguments of the inner call count as mentions in the outer call, so `peek(slot(&mut xs, 0), &xs)` is `SFR-E0035`.
 
 Reading an element of a returned borrow is a read: `echo(row(&grid, 0)[1])` works, and so does `clone(row(&grid, 0)[1])`. A call statement that discards a returned borrow (`first(&names)` on its own line) moves nothing.
@@ -200,7 +200,7 @@ main {
 13. **A local can hold a borrow.** `r := &place`, `r := &mut place`, and `r := f(...)` where `f` returns a borrow make `r` a *borrow local*. A type annotation `r: &T := ...` is allowed. To copy the value out instead, write the owned type: `n: int := slot(&mut xs, 0)`.
 14. **The loan lasts until the end of the declaring block.** A bare `{ ... }` block (new in v0.7) ends a loan early. A borrow local declared in a loop body ends with each iteration.
 15. **The owner is frozen while the loan lives.** Under `r := &xs`, `xs` may be read but not assigned, assigned into, lent as `&mut`, or moved. Under `r := &mut xs`, `xs` may not be mentioned at all. All of these are `SFR-E0035`. A borrow local holding a returned borrow freezes every binding lent to that call.
-16. **A borrow local cannot escape or be re-pointed.** Putting it in an array or binding it by move is `SFR-E0034`, returning it is `SFR-E0008` (return `&param[...]` directly), and `mut r := &x` is `SFR-E0031`. It can be read, written through (`&mut` only), lent on as `&r` / `&mut r`, and looped over with `for v in &r` / `&mut r`.
+16. **A borrow local cannot escape or be re-pointed.** Putting it in an array or binding it by move is `SFR-E0034`, `return r` is `SFR-E0008` and `return &r` is `SFR-E0036` (return `&param[...]` directly), and `mut r := &x` is `SFR-E0031`. It can be read, written through (`&mut` only), lent on as `&r` / `&mut r`, and looped over with `for v in &r` / `&mut r`.
 
 Why this is sound: the owner exists before the borrow local and lives in the same or an enclosing block, so it outlives the loan. Rule 15 removes every other way to reach the owner during the loan, and rule 16 keeps the loan inside its block. Functions still cannot see a caller's locals.
 
@@ -215,7 +215,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 ## Guarantees
 
 - A `string` or array is not usable after it has been moved. That is a compile-time error (`SFR-E0028`).
-- A loan never outlives its owner: borrows are only parameters and loop sources, and there are no globals.
+- A loan never outlives its owner: a loan lives in a parameter, a loop, a returned temporary, or a borrow local whose block the owner encloses, and there are no globals.
 - While a `&mut` loan exists, nothing else in the program can name the owner: not another argument of the call, and not the caller (which is suspended). While a `&` loan exists, the owner is not moved or written.
 - The interpreter takes the moved value out of its slot, so two bindings do not observe one heap string or one heap array after a move.
 - `clone` is a deep copy. Writing through one owner does not change the other. The test `clone_deep_copies_and_later_mutation_does_not_alias` checks that.
@@ -225,7 +225,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 ## Limitations
 
-- References are second-class. They cannot be stored in a local, an array, or returned. Regions, stored references, and lifetime inference are later work.
+- References are second-class. A borrow local keeps a loan only until the end of its block, and a reference cannot be stored in an array or outlive its block. Regions and non-lexical lifetimes are later work.
 - A borrow local lasts until the end of its block, not until its last use. Use a `{ ... }` block to end a loan early.
 - A borrow local cannot be returned, even when it borrows a parameter; return `&param[...]` directly.
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.
@@ -247,8 +247,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 | `SFR-E0028` | Use of a moved `string` or array. `expected_type` is the binding's type. `actual_type` is `moved`. |
 | `SFR-E0029` | Move of a non-copy element out of a stored array. `expected_type` is `int or bool`. `actual_type` is the element type. |
 | `SFR-E0030` | Move, inside `repeat` or `for`, of a non-copy binding declared outside that loop. `actual_type` is `moved inside a loop`. |
-| `SFR-E0031` | `&T` or `&mut T` used anywhere but as a whole parameter type. |
-| `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument or a `for` source, or on something that is not a name. |
+| `SFR-E0031` | `&T` or `&mut T` inside another type, or a `mut` borrow local. |
+| `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument, a `for` source, a local's initializer, or a returned value, or on something that is not a place. |
 | `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |
 | `SFR-E0034` | Move of a `string` or array out of a borrow. |
 | `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, or a write to an array a `for` loop is borrowing. |

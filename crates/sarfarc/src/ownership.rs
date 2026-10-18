@@ -157,18 +157,24 @@ impl Checker<'_> {
                 } else {
                     Vec::new()
                 };
+                // Resolve the owners before defining `name`: a borrow local may
+                // shadow its own owner (`xs := &mut xs`).
+                let owners: Vec<(usize, String, bool)> = roots
+                    .into_iter()
+                    .filter_map(|(owner, exclusive)| {
+                        self.resolve(&owner).map(|scope| (scope, owner, exclusive))
+                    })
+                    .collect();
                 self.define(name, ty);
                 let region = self.scopes.len() - 1;
-                for (owner, exclusive) in roots {
-                    if let Some(scope) = self.resolve(&owner) {
-                        self.loop_borrows.push(Loan {
-                            scope,
-                            name: owner,
-                            exclusive,
-                            holder: format!("`{name}`"),
-                            region: Some(region),
-                        });
-                    }
+                for (scope, owner, exclusive) in owners {
+                    self.loop_borrows.push(Loan {
+                        scope,
+                        name: owner,
+                        exclusive,
+                        holder: format!("`{name}`"),
+                        region: Some(region),
+                    });
                 }
             }
             Stmt::Assign {

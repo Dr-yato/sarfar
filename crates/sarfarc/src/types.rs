@@ -743,7 +743,7 @@ impl Checker {
             self.emit(
                 ErrorId::BorrowPosition,
                 span,
-                "a borrow can only be passed as a function argument or used as a `for` source",
+                "a borrow can only be a function argument, a `for` source, a local's initializer, or a returned value",
                 Some("Pass `&name` straight into a call, for example `show(&name)`. To keep a second copy, use `clone(name)`.".into()),
                 Some("call argument".into()),
                 None,

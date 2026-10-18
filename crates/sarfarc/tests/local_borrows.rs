@@ -227,3 +227,30 @@ fn a_borrow_local_cannot_be_repointed() {
         "SFR-E0031",
     );
 }
+
+#[test]
+fn a_borrow_local_may_shadow_its_owner() {
+    assert_run(
+        "\
+first(p: &mut [int]) -> int {
+    {
+        p := &mut p[0]
+        p = 9
+    }
+    return p[0]
+}
+
+main {
+    mut xs := [1, 2]
+    {
+        xs := &mut xs
+        xs = [5]
+    }
+    echo(xs)
+    mut ys := [1]
+    echo(first(&mut ys))
+}
+",
+        "[5]\n9\n",
+    );
+}
