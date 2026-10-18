@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.3.0"
+        "sarfar 0.4.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.3"),
+            stderr.contains("not implemented yet in v0.4"),
             "{command}: {stderr}"
         );
     }
@@ -225,4 +225,45 @@ fn fmt_check_and_write_round_trip() {
     let ran = sarfar().arg("run").arg(&file).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "3\n");
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_borrows_example_exact_stdout() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/borrows.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "7\n[6, 4]\nHello, Ada\nHello, Linus\nAda\n[\"Ada\", \"Linus\"]\n"
+    );
+}
+
+#[test]
+fn borrow_error_examples_report_their_ids_as_json() {
+    for (file, id) in [
+        ("examples/errors/borrow-conflict.sfr", "SFR-E0035"),
+        ("examples/errors/move-out-of-borrow.sfr", "SFR-E0034"),
+    ] {
+        let output = sarfar()
+            .arg("check")
+            .arg(workspace().join(file))
+            .args(["--output", "json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{file}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok, "{file}");
+        assert_eq!(report.diagnostics[0].id, id, "{file}");
+        assert_eq!(
+            report.diagnostics[0].docs,
+            format!("docs/diagnostics.md#{}", id.to_lowercase())
+        );
+    }
 }

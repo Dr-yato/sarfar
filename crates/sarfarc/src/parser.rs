@@ -498,6 +498,17 @@ impl Parser<'_> {
                 expr: Box::new(expr),
             };
         }
+        if self.at(Tk::Amp) {
+            let start = self.peek().span.start;
+            self.bump();
+            let mutable = self.eat(Tk::Mut);
+            let expr = self.parse_unary();
+            return Expr::Borrow {
+                mutable,
+                span: Span::new(start, expr.span().end),
+                expr: Box::new(expr),
+            };
+        }
         self.parse_postfix()
     }
 
@@ -665,6 +676,17 @@ impl Parser<'_> {
     }
 
     fn parse_type(&mut self) -> Type {
+        if self.eat(Tk::Amp) {
+            // Where a reference type may appear is a type-checker rule (SFR-E0031),
+            // so the parser accepts `&T` in any type position.
+            let mutable = self.eat(Tk::Mut);
+            let inner = Box::new(self.parse_type());
+            return if mutable {
+                Type::RefMut(inner)
+            } else {
+                Type::Ref(inner)
+            };
+        }
         if self.eat(Tk::TyInt) {
             return Type::Int;
         }
@@ -680,7 +702,7 @@ impl Parser<'_> {
             return Type::Array(Box::new(inner));
         }
         self.error_here(
-            "expected a type (`int`, `string`, `bool`, or `[...]`)",
+            "expected a type (`int`, `string`, `bool`, `[...]`, or `&...`)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error

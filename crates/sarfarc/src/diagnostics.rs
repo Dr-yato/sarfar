@@ -43,6 +43,11 @@ pub enum ErrorId {
     UseAfterMove,
     MoveOutOfIndex,
     MoveInLoop,
+    RefOutsideParam,
+    BorrowPosition,
+    BorrowMutability,
+    MoveOutOfBorrow,
+    BorrowConflict,
 }
 
 impl ErrorId {
@@ -77,6 +82,11 @@ impl ErrorId {
         ErrorId::UseAfterMove,
         ErrorId::MoveOutOfIndex,
         ErrorId::MoveInLoop,
+        ErrorId::RefOutsideParam,
+        ErrorId::BorrowPosition,
+        ErrorId::BorrowMutability,
+        ErrorId::MoveOutOfBorrow,
+        ErrorId::BorrowConflict,
     ];
 
     pub fn code(self) -> &'static str {
@@ -111,6 +121,11 @@ impl ErrorId {
             ErrorId::UseAfterMove => "SFR-E0028",
             ErrorId::MoveOutOfIndex => "SFR-E0029",
             ErrorId::MoveInLoop => "SFR-E0030",
+            ErrorId::RefOutsideParam => "SFR-E0031",
+            ErrorId::BorrowPosition => "SFR-E0032",
+            ErrorId::BorrowMutability => "SFR-E0033",
+            ErrorId::MoveOutOfBorrow => "SFR-E0034",
+            ErrorId::BorrowConflict => "SFR-E0035",
         }
     }
 
@@ -146,6 +161,11 @@ impl ErrorId {
             ErrorId::UseAfterMove => "sfr-e0028",
             ErrorId::MoveOutOfIndex => "sfr-e0029",
             ErrorId::MoveInLoop => "sfr-e0030",
+            ErrorId::RefOutsideParam => "sfr-e0031",
+            ErrorId::BorrowPosition => "sfr-e0032",
+            ErrorId::BorrowMutability => "sfr-e0033",
+            ErrorId::MoveOutOfBorrow => "sfr-e0034",
+            ErrorId::BorrowConflict => "sfr-e0035",
         }
     }
 
@@ -165,9 +185,14 @@ impl ErrorId {
             | ErrorId::ConditionNotBool
             | ErrorId::RepeatNotInt => Category::Type,
             ErrorId::ImmutableAssign => Category::Assignment,
-            ErrorId::UseAfterMove | ErrorId::MoveOutOfIndex | ErrorId::MoveInLoop => {
-                Category::Ownership
-            }
+            ErrorId::RefOutsideParam => Category::Type,
+            ErrorId::UseAfterMove
+            | ErrorId::MoveOutOfIndex
+            | ErrorId::MoveInLoop
+            | ErrorId::BorrowPosition
+            | ErrorId::BorrowMutability
+            | ErrorId::MoveOutOfBorrow
+            | ErrorId::BorrowConflict => Category::Ownership,
             ErrorId::MissingMain
             | ErrorId::DuplicateMain
             | ErrorId::MissingReturn
@@ -420,7 +445,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 30);
+        assert_eq!(seen.len(), 35);
     }
 
     #[test]

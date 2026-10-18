@@ -434,6 +434,10 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             format!("{}[{}]", fmt_expr(recv, POSTFIX_PREC), fmt_expr(index, 0))
         }
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
+        Expr::Borrow { mutable, expr, .. } => {
+            let symbol = if *mutable { "&mut " } else { "&" };
+            format!("{symbol}{}", fmt_expr(expr, UNARY_PREC + 1))
+        }
         Expr::Array { elems, .. } => {
             let rendered = elems
                 .iter()
@@ -454,7 +458,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
 fn expr_prec(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => op.precedence(),
-        Expr::Unary { .. } => UNARY_PREC,
+        Expr::Unary { .. } | Expr::Borrow { .. } => UNARY_PREC,
         Expr::Call { .. } | Expr::Index { .. } => POSTFIX_PREC,
         _ => 9,
     }

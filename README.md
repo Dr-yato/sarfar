@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.3 prototype.** SARFAR programs are lexed, parsed, type-checked, move-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.4 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 87 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 112 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.3.0.
+All of the output shown in this README comes from actually running `sarfar` 0.4.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.3 |
+| Command | What it does in v0.4 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.3.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.4.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.3. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.4. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -233,11 +233,71 @@ error[SFR-E0028]: use of moved value `title`
    |
    = expected type: string
    = actual type: moved
-   = suggested fix: Clone it before the move with `clone(title)`, or borrow it once borrows exist.
+   = suggested fix: Clone it before the move with `clone(title)`, or pass `&title` to a function that borrows it.
    = docs: docs/diagnostics.md#sfr-e0028
 ```
 
-> **Current limitation:** borrowing doesn't exist yet. In v0.3, `for x in arr` consumes `arr`, and reading a `string` element such as `words[0]` is an error (`SFR-E0029`). Borrowing with `&x` / `&mut x`, plus automatic borrowing in `for` loops and indexing, is the next milestone.
+### Borrowing
+
+Lend a value with `&x` (read-only) or `&mut x` (read and write) instead of moving it. A function takes a borrow with a `&T` or `&mut T` parameter, and `for x in &xs` loops without consuming `xs`. Reading an element such as `names[0]` never moves it.
+
+[`examples/borrows.sfr`](examples/borrows.sfr)
+
+```sfr
+total(xs: &[int]) -> int {
+    mut sum := 0
+    for x in &xs {
+        sum = sum + x
+    }
+    return sum
+}
+
+double_first(xs: &mut [int]) -> int {
+    xs[0] = xs[0] * 2
+    return xs[0]
+}
+
+greet(name: &string) -> string {
+    return "Hello, {name}"
+}
+
+main {
+    mut nums := [3, 4]
+    echo(total(&nums)) // 7
+    double_first(&mut nums)
+    echo(nums) // [6, 4]
+
+    names := ["Ada", "Linus"]
+    for n in &names {
+        echo(greet(&n))
+    }
+    echo(names[0]) // reading an element does not move it
+    echo(names) // names is still usable
+}
+```
+
+```console
+$ sarfar run examples/borrows.sfr
+7
+[6, 4]
+Hello, Ada
+Hello, Linus
+Ada
+["Ada", "Linus"]
+```
+
+Borrows are **second-class**: `&T` is only a parameter type, and `&x` is only a call argument or a `for` source. SARFAR has no globals, so a loan can never outlive the call or loop that made it, and you never write a lifetime. The checker also keeps a `&mut` loan exclusive:
+
+```console
+$ sarfar check examples/errors/borrow-conflict.sfr
+error[SFR-E0035]: `xs` is lent as `&mut xs` and used again in the same call
+  --> examples/errors/borrow-conflict.sfr:8:26
+  |
+8 |     copy_first(&mut xs, &xs)
+  |                          ^^
+```
+
+Full rules: [docs/memory-safety.md](docs/memory-safety.md#borrows).
 
 ## Structured diagnostics for AI agents
 
@@ -291,12 +351,12 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── ast.rs
 │       │   ├── types.rs       static type checker
 │       │   ├── check.rs       re-exports the type pass
-│       │   ├── ownership.rs   move checker
+│       │   ├── ownership.rs   move and borrow checker
 │       │   ├── interpreter.rs prototype interpreter (heap call stack)
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -305,7 +365,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 └── README.md
 ```
 
-**Pipeline:** `lexer → parser → AST → static type check → move check → interpreter`. `check` stops before the interpreter, and `run` only interprets a program that has no diagnostics. The only runtime dependencies are `serde` and `serde_json`, which encode diagnostics. The CLI argument parser is hand-written.
+**Pipeline:** `lexer → parser → AST → static type check → move and borrow check → interpreter`. `check` stops before the interpreter, and `run` only interprets a program that has no diagnostics. The only runtime dependencies are `serde` and `serde_json`, which encode diagnostics. The CLI argument parser is hand-written.
 
 ## Implemented vs. planned
 
@@ -318,10 +378,11 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
 | Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
+| Borrowing: `&x` / `&mut x` arguments, `&T` / `&mut T` parameters, `for x in &xs`, exclusivity checks | ✅ Implemented and tested (second-class references) |
 | JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
 | Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
 | `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
-| Borrowing (`&` / `&mut`), regions | 🗓️ Planned (next milestone) |
+| Stored and returned references, `for x in &mut xs`, `&xs[i]`, regions | 🗓️ Planned (next in phase 7) |
 | IR, optimization, LLVM native executables | 🗓️ Planned |
 | Standard library, concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
@@ -334,13 +395,13 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 
 1. ✅ Compiler project, lexer, parser/AST, core statements (v0.1)
 2. ✅ Static typing and inference (v0.2)
-3. 🚧 Memory safety: moves done in v0.3; borrowing and regions next
+3. 🚧 Memory safety: moves (v0.3) and second-class borrows (v0.4) done; stored references and regions next
 4. 🗓️ Native code generation through LLVM, then measured optimization passes
 5. 🗓️ Standard library, concurrency, capability security
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), and [v0.3](docs/v0.3-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), and [v0.4](docs/v0.4-verification.md).
 
 ## Documentation
 

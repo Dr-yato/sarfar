@@ -42,13 +42,19 @@ pub struct Param {
     pub span: Span,
 }
 
-/// Types that v0.1 can name. `Error` is an internal poison type used after a diagnostic.
+/// Types SARFAR can name. `Error` is an internal poison type used after a diagnostic.
+///
+/// `Ref` and `RefMut` are the v0.4 borrow types `&T` and `&mut T`. They are
+/// second-class: the type checker only accepts them as a parameter type, so a
+/// loan never outlives the call that created it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
     String,
     Bool,
     Array(Box<Type>),
+    Ref(Box<Type>),
+    RefMut(Box<Type>),
     Error,
 }
 
@@ -56,6 +62,27 @@ impl Type {
     /// `int` and `bool` are copied. `string` and `[T]` are moved.
     pub fn is_copy(&self) -> bool {
         matches!(self, Type::Int | Type::Bool)
+    }
+
+    /// The type a value of this type reads as. A borrow reads as its referent.
+    pub fn referent(&self) -> &Type {
+        match self {
+            Type::Ref(inner) | Type::RefMut(inner) => inner,
+            other => other,
+        }
+    }
+
+    pub fn is_ref(&self) -> bool {
+        matches!(self, Type::Ref(_) | Type::RefMut(_))
+    }
+
+    /// True when a borrow type appears anywhere inside this type.
+    pub fn contains_ref(&self) -> bool {
+        match self {
+            Type::Ref(_) | Type::RefMut(_) => true,
+            Type::Array(inner) => inner.contains_ref(),
+            _ => false,
+        }
     }
 }
 
@@ -66,6 +93,8 @@ impl std::fmt::Display for Type {
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
             Type::Array(inner) => write!(f, "[{inner}]"),
+            Type::Ref(inner) => write!(f, "&{inner}"),
+            Type::RefMut(inner) => write!(f, "&mut {inner}"),
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -203,6 +232,13 @@ pub enum Expr {
         expr: Box<Expr>,
         span: Span,
     },
+    /// `&expr` or `&mut expr`. Only legal as a call argument or a `for` source,
+    /// and only on a name. The type checker enforces both.
+    Borrow {
+        mutable: bool,
+        expr: Box<Expr>,
+        span: Span,
+    },
     /// Placeholder produced when parsing fails. Never executed.
     Error {
         span: Span,
@@ -222,6 +258,7 @@ impl Expr {
             | Expr::Index { span, .. }
             | Expr::Array { span, .. }
             | Expr::Clone { span, .. }
+            | Expr::Borrow { span, .. }
             | Expr::Error { span } => *span,
         }
     }

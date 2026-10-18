@@ -48,6 +48,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 
 **v0.3:** moves for `string` and `[T]`, copies for `int` and `bool`, and `clone(expr)`. The checker is `crates/sarfarc/src/ownership.rs`, after types and before the interpreter. Borrows and regions are not in this increment. See `memory-safety.md`.
 
+**v0.4:** second-class borrows. `&x` / `&mut x` at a call argument or a `for` source, and `&T` / `&mut T` as parameter types only, so no loan outlives its call or loop and no lifetime annotations are needed. The same pass checks exclusivity of `&mut` within a call and freezes an array borrowed by a `for` loop (`SFR-E0031` to `SFR-E0035`). Reading a `string` or array element no longer moves it. Stored references, `for v in &mut xs`, borrowing an element (`&xs[i]`), and regions are the remaining work in this phase.
+
 ### 8. Native code generation
 
 Lower a checked IR through LLVM to a native executable. `sarfar build` is the command reserved for this.

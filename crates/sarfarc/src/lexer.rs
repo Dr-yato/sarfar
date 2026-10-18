@@ -56,6 +56,8 @@ pub enum TokenKind {
     Gt,
     Ge,
     AndAnd,
+    /// A single `&`: borrow (`&x`, `&mut x`) or a reference type (`&T`).
+    Amp,
     OrOr,
     Bang,
     Arrow,
@@ -107,6 +109,8 @@ pub enum Tk {
     Gt,
     Ge,
     AndAnd,
+    /// A single `&`: borrow (`&x`, `&mut x`) or a reference type (`&T`).
+    Amp,
     OrOr,
     Bang,
     Arrow,
@@ -159,6 +163,7 @@ impl TokenKind {
             TokenKind::Gt => Tk::Gt,
             TokenKind::Ge => Tk::Ge,
             TokenKind::AndAnd => Tk::AndAnd,
+            TokenKind::Amp => Tk::Amp,
             TokenKind::OrOr => Tk::OrOr,
             TokenKind::Bang => Tk::Bang,
             TokenKind::Arrow => Tk::Arrow,
@@ -211,6 +216,7 @@ impl TokenKind {
             TokenKind::Gt => "`>`".to_string(),
             TokenKind::Ge => "`>=`".to_string(),
             TokenKind::AndAnd => "`&&`".to_string(),
+            TokenKind::Amp => "`&`".to_string(),
             TokenKind::OrOr => "`||`".to_string(),
             TokenKind::Bang => "`!`".to_string(),
             TokenKind::Arrow => "`->`".to_string(),
@@ -364,6 +370,7 @@ impl<'a> Lexer<'a> {
             let kind = match ch {
                 '+' => TokenKind::Plus,
                 '-' => TokenKind::Minus,
+                '&' => TokenKind::Amp,
                 '*' => TokenKind::Star,
                 '/' => TokenKind::Slash,
                 '%' => TokenKind::Percent,

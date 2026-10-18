@@ -273,11 +273,14 @@ main {
 
 #[test]
 fn indexing_a_stored_non_copy_element_needs_clone() {
+    // v0.4: a read (echo, interpolation, comparison) copies the element. Only a
+    // move out of a stored array still needs `clone`.
     let moved = assert_static(
         "\
 main {
     words := [\"a\", \"b\"]
-    echo(words[0])
+    first := words[0]
+    echo(first)
 }
 ",
         "SFR-E0029",
@@ -296,10 +299,23 @@ main {
         "\
 main {
     grid := [[1, 2], [3]]
-    echo(grid[1][0])
+    row := grid[1]
+    echo(row)
 }
 ",
         "SFR-E0029",
+    );
+    assert_run(
+        "\
+main {
+    words := [\"a\", \"b\"]
+    echo(words[0])
+    grid := [[1, 2], [3]]
+    echo(grid[1][0])
+    echo(grid)
+}
+",
+        "a\n3\n[[1, 2], [3]]\n",
     );
     assert_run(
         "\

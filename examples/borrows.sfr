@@ -1,0 +1,32 @@
+// Borrowing: lend a value to a function or a loop without moving it.
+
+total(xs: &[int]) -> int {
+    mut sum := 0
+    for x in &xs {
+        sum = sum + x
+    }
+    return sum
+}
+
+double_first(xs: &mut [int]) -> int {
+    xs[0] = xs[0] * 2
+    return xs[0]
+}
+
+greet(name: &string) -> string {
+    return "Hello, {name}"
+}
+
+main {
+    mut nums := [3, 4]
+    echo(total(&nums)) // 7
+    double_first(&mut nums)
+    echo(nums) // [6, 4]
+
+    names := ["Ada", "Linus"]
+    for n in &names {
+        echo(greet(&n))
+    }
+    echo(names[0]) // reading an element does not move it
+    echo(names) // names is still usable
+}

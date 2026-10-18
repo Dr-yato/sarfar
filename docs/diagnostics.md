@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.3 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.4 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -211,3 +211,34 @@ Category `ownership`. Indexing a stored array tried to move a `string` or `[T]` 
 ### SFR-E0030 — move of an outer value inside a loop
 
 Category `ownership`. A `string` or array declared outside `repeat` or `for` was moved inside that loop. The next iteration would see a moved value, so this is rejected even when the loop runs once. `expected_type` is the type of the binding and `actual_type` is `moved inside a loop`. Copy it with `clone`, or move it once before the loop.
+
+<a id="sfr-e0031"></a>
+### SFR-E0031 — reference type outside a parameter
+
+Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), as a return type, or inside another type (`[&int]`). `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
+
+<a id="sfr-e0032"></a>
+### SFR-E0032 — borrow in the wrong place
+
+Category `ownership`. `&expr` or `&mut expr` appeared somewhere other than directly as a function argument or as the source of a `for` loop, or the borrowed expression is not a plain name (`&(1 + 2)`, `&xs[0]`). Looping over `&mut xs` is also this code in v0.4. Pass `&name` straight into the call, bind a temporary to a name first, or use `clone`.
+
+<a id="sfr-e0033"></a>
+### SFR-E0033 — borrow does not allow mutation
+
+Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a parameter that is only `&T`), or code assigned through a shared borrow (`s = ...` or `s[i] = ...` where `s: &T`). `expected_type` is the borrow that would allow it (`&mut` or `mut binding`) and `actual_type` is what was found. Declare the owner with `mut`, or take the parameter as `&mut T` and pass `&mut x`.
+
+<a id="sfr-e0034"></a>
+### SFR-E0034 — move out of a borrow
+
+Category `ownership`. A `string` or array that is only borrowed was moved: passed by value, bound with `:=`, returned, or looped over with `for v in p`. The same applies to the loop variable of `for v in &xs`. `expected_type` is the owned type and `actual_type` is the borrow type. Use `clone(p)` for an owned copy, pass it on as `&p`, or loop over `&p`. `int` and `bool` read through a borrow are copies and do not produce this error.
+
+<a id="sfr-e0035"></a>
+### SFR-E0035 — conflicting use of a borrowed value
+
+Category `ownership`. A borrow overlapped another use of the same binding:
+
+- One call passed `&mut x` and also mentioned `x` in another argument, including `&x`, a second `&mut x`, or a read such as `x[0]`.
+- One call passed `&x` and also moved `x` in another argument.
+- The body of `for v in &xs` assigned to `xs`, assigned into `xs[i]`, or passed `&mut xs`.
+
+`actual_type` is `borrowed` or `borrowed by a loop`. Copy what you need into a local before the call, make the call in two steps, or loop over `clone(xs)` when the body must change `xs`. A name that shadows `xs` inside the loop is a different binding and is not affected.

@@ -1,8 +1,8 @@
-//! SARFAR compiler library (`sarfarc`) v0.3.
+//! SARFAR compiler library (`sarfarc`) v0.4.
 //!
 //! Pipeline implemented here:
 //!
-//! `source -> lexer -> parser -> AST -> static type check -> move check -> interpreter`
+//! `source -> lexer -> parser -> AST -> static type check -> move and borrow check -> interpreter`
 //!
 //! The interpreter is a temporary prototype so programs can run. It is not a
 //! native compiler, not an LLVM backend, and not a transpiler. IR, optimization,

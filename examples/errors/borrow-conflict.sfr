@@ -1,0 +1,9 @@
+copy_first(dst: &mut [int], src: &[int]) -> int {
+    dst[0] = src[0]
+    return 0
+}
+
+main {
+    mut xs := [1, 2]
+    copy_first(&mut xs, &xs)
+}
