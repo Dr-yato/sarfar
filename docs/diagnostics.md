@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.8 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.9 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -241,7 +241,7 @@ Category `ownership`. A borrow overlapped another use of the same binding:
 - One call passed `&x` and also moved `x` in another argument.
 - The body of `for v in &xs` assigned to `xs`, assigned into `xs[i]`, or passed `&mut xs`.
 - The body of `for v in &mut xs` mentioned `xs` at all. Reach the elements through `v`.
-- While a borrow local `r := &xs` is live, `xs` was assigned, assigned into, lent as `&mut`, or moved. While `r := &mut xs` is live, `xs` was mentioned at all. The loan ends with the block that declares `r`.
+- While a borrow local `r := &xs` is live, `xs` was assigned, assigned into, lent as `&mut`, or moved. While `r := &mut xs` is live, `xs` was mentioned at all. The loan ends after the last statement that uses `r` (or a borrow made from `r`), and at the latest with the block that declares `r`.
 
 An element loan (`&xs[i]`, `&mut xs[i]`) counts as a loan of all of `xs`, so `f(&mut xs[0], &xs[1])` is this code even though the elements differ.
 
