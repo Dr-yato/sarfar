@@ -1,4 +1,4 @@
-# Memory safety (v0.8)
+# Memory safety (v0.9)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -198,7 +198,14 @@ main {
 ```
 
 13. **A local can hold a borrow.** `r := &place`, `r := &mut place`, and `r := f(...)` where `f` returns a borrow make `r` a *borrow local*. A type annotation `r: &T := ...` is allowed. To copy the value out instead, write the owned type: `n: int := slot(&mut xs, 0)`.
-14. **The loan lasts until the end of the declaring block.** A bare `{ ... }` block (new in v0.7) ends a loan early. A borrow local declared in a loop body ends with each iteration.
+14. **The loan lasts until its last use (v0.9).** A borrow local's loan ends after the last statement of its declaring block that mentions it, or mentions a borrow local made from it (`r2 := &mut r`, `x := &mut r[0]`, `s := f(&r)`). A mention anywhere inside a statement counts, so a borrow used inside a loop keeps its loan for the whole loop, and one used in one branch of an `if` keeps it until the `if` ends. In v0.7 the loan lasted to the end of the block; a bare `{ ... }` block still ends one early, and a borrow local declared in a loop body still ends with each iteration.
+
+    ```sfr
+    mut xs := [1, 2]
+    r := &mut xs[0]
+    r = 5
+    xs[1] = 7          (* fine: r is not used again *)
+    ```
 15. **The owner is frozen while the loan lives.** Under `r := &xs`, `xs` may be read but not assigned, assigned into, lent as `&mut`, or moved. Under `r := &mut xs`, `xs` may not be mentioned at all. All of these are `SFR-E0035`. A borrow local holding a returned borrow freezes every binding lent to that call.
 16. **A borrow local cannot escape or be re-pointed.** Putting it in an array or binding it by move is `SFR-E0034`, `return r` is `SFR-E0008` and `return &r` is `SFR-E0036` (return `&param[...]` directly), and `mut r := &x` is `SFR-E0031`. It can be read, written through (`&mut` only), lent on as `&r` / `&mut r`, and looped over with `for v in &r` / `&mut r`.
 
@@ -225,8 +232,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 ## Limitations
 
-- References are second-class. A borrow local keeps a loan only until the end of its block, and a reference cannot be stored in an array or outlive its block. Regions and non-lexical lifetimes are later work.
-- A borrow local lasts until the end of its block, not until its last use. Use a `{ ... }` block to end a loan early.
+- References are second-class. A borrow local keeps a loan at most until the end of its block, and a reference cannot be stored in an array or outlive its block. Regions are later work.
+- Last use is measured in whole statements of the declaring block. `xs[0] = r` still conflicts when `r` borrows `xs`, even though `r` is read before the write, and `if r > 0 { xs = [9] }` keeps the loan through the whole `if` because its condition uses `r`.
 - A borrow local cannot be returned, even when it borrows a parameter; return `&param[...]` directly.
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.
 - Only a place (a name and indexes) can be borrowed. `&(expr)` and `&f()` are rejected; bind a local first.
@@ -235,7 +242,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
-- The host process can still run out of memory. v0.8 does not impose a heap limit.
+- The host process can still run out of memory. v0.9 does not impose a heap limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.
@@ -256,4 +263,4 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 ## Decision record: use-site `&` with second-class references
 
-v0.3 left open whether borrows should be written at the use (`&x`) or declared on parameters (`ref` / `mut ref`). v0.4 takes both halves: the loan is written at the use, where a person or an agent can see it, and the type `&T` is only legal on a parameter, which is what makes parameter modes simple. v0.6 adds returned borrows without lifetime syntax, because a returned borrow is always tied to the function's borrowed parameters. v0.7 lets a local keep a borrow, with the declaring block as its region: the lexical lifetimes of early Rust, with no annotations. References still cannot live inside arrays or outlive their block, and loans end at the block, not at the last use. Lifting those needs regions or non-lexical lifetime analysis and is left for later.
+v0.3 left open whether borrows should be written at the use (`&x`) or declared on parameters (`ref` / `mut ref`). v0.4 takes both halves: the loan is written at the use, where a person or an agent can see it, and the type `&T` is only legal on a parameter, which is what makes parameter modes simple. v0.6 adds returned borrows without lifetime syntax, because a returned borrow is always tied to the function's borrowed parameters. v0.7 lets a local keep a borrow, with the declaring block as its region: the lexical lifetimes of early Rust, with no annotations. v0.9 ends each such loan at its last use, measured in statements, which is the core of Rust's non-lexical lifetimes without its control-flow graph. References still cannot live inside arrays or outlive their block; that needs regions and is left for later.

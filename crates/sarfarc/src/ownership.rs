@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.8.
+//! Move and borrow checker for SARFAR v0.9.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -14,7 +14,7 @@
 //!   next to a move of `x` (`SFR-E0035`),
 //! - inside `for v in &xs`, `xs` is not assigned or mutably borrowed (`SFR-E0035`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
@@ -59,6 +59,9 @@ struct Loan {
     /// Scope index whose end releases the loan. `None` for a loop, which
     /// releases it explicitly when the loop ends.
     region: Option<usize>,
+    /// For a borrow local: index, in its block, of the last statement that uses
+    /// it or anything borrowed from it. The loan ends after that statement (v0.9).
+    until: Option<usize>,
 }
 
 /// Mentions collected while checking one call's arguments.
@@ -129,16 +132,36 @@ struct Checker<'a> {
     /// `len(...)` is the built-in, which reads its argument.
     builtin_len: bool,
     /// Functions that return `&T` / `&mut T`.
-    borrow_fns: std::collections::HashSet<String>,
+    borrow_fns: HashSet<String>,
 }
 
 impl Checker<'_> {
     fn block(&mut self, block: &Block) {
         self.scopes.push(HashMap::new());
-        for stmt in &block.stmts {
-            self.stmt(stmt);
-        }
+        self.stmts(&block.stmts);
         self.pop_scope();
+    }
+
+    /// Check the statements of one block. A borrow local declared here keeps
+    /// its loan until the last statement of this block that uses it (or a
+    /// borrow made from it), then the loan is released.
+    fn stmts(&mut self, stmts: &[Stmt]) {
+        let depth = self.scopes.len() - 1;
+        for (i, stmt) in stmts.iter().enumerate() {
+            let before = self.loop_borrows.len();
+            self.stmt(stmt);
+            if let Stmt::Let { name, .. } = stmt {
+                let until = last_use(stmts, i, name, &self.borrow_fns);
+                for loan in &mut self.loop_borrows[before..] {
+                    if loan.region == Some(depth) && loan.until.is_none() {
+                        loan.until = Some(until);
+                    }
+                }
+            }
+            self.loop_borrows.retain(|loan| {
+                !(loan.region == Some(depth) && loan.until.is_some_and(|until| until <= i))
+            });
+        }
     }
 
     /// Leave a scope and release the loans of the borrow locals declared in it.
@@ -177,6 +200,7 @@ impl Checker<'_> {
                         exclusive,
                         holder: format!("`{name}`"),
                         region: Some(region),
+                        until: None,
                     });
                 }
             }
@@ -251,6 +275,7 @@ impl Checker<'_> {
                                 exclusive: *mutable,
                                 holder: "a `for` loop".into(),
                                 region: None,
+                                until: None,
                             })
                         }
                         None => {
@@ -278,9 +303,7 @@ impl Checker<'_> {
                 self.loop_depth += 1;
                 self.scopes.push(HashMap::new());
                 self.define(name, elem);
-                for stmt in &body.stmts {
-                    self.stmt(stmt);
-                }
+                self.stmts(&body.stmts);
                 self.pop_scope();
                 self.loop_depth -= 1;
                 if pushed {
@@ -747,5 +770,124 @@ fn root_name(expr: &Expr) -> Option<&str> {
         Expr::Name { name, .. } => Some(name),
         Expr::Index { recv, .. } => root_name(recv),
         _ => None,
+    }
+}
+
+/// Index of the last statement in `stmts`, from `start` on, that mentions
+/// `name` or a borrow local made from it (`r2 := &mut name`, `x := f(&name)`).
+/// Mentions anywhere inside a statement count, so a use inside a loop keeps the
+/// loan for the whole loop. Shadowing is not tracked; that only makes a loan
+/// last longer, never shorter.
+fn last_use(stmts: &[Stmt], start: usize, name: &str, borrow_fns: &HashSet<String>) -> usize {
+    let mut names: HashSet<String> = HashSet::from([name.to_string()]);
+    let mut last = start;
+    for (j, stmt) in stmts.iter().enumerate().skip(start + 1) {
+        if stmt_uses(stmt, &mut names, borrow_fns) {
+            last = j;
+        }
+    }
+    last
+}
+
+/// True when `stmt` mentions any of `names`. Adds borrow locals made from one
+/// of `names` to the set as it goes, in source order.
+fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<String>) -> bool {
+    match stmt {
+        Stmt::Let { name, init, .. } => {
+            let used = expr_uses(init, names);
+            if borrow_roots(init, borrow_fns)
+                .iter()
+                .any(|root| names.contains(root))
+            {
+                names.insert(name.clone());
+            }
+            used
+        }
+        Stmt::Assign { name, value, .. } => names.contains(name) | expr_uses(value, names),
+        Stmt::IndexAssign {
+            name,
+            indexes,
+            value,
+            ..
+        } => {
+            let mut used = names.contains(name);
+            for index in indexes {
+                used |= expr_uses(index, names);
+            }
+            used | expr_uses(value, names)
+        }
+        Stmt::Echo { value, .. } | Stmt::Return { value, .. } | Stmt::Expr { expr: value, .. } => {
+            expr_uses(value, names)
+        }
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let mut used = expr_uses(cond, names);
+            used |= block_uses(&then_branch.stmts, names, borrow_fns);
+            match else_branch {
+                Some(ElseBranch::Block(block)) => {
+                    used |= block_uses(&block.stmts, names, borrow_fns)
+                }
+                Some(ElseBranch::If(inner)) => used |= stmt_uses(inner, names, borrow_fns),
+                None => {}
+            }
+            used
+        }
+        Stmt::Repeat { count, body, .. } => {
+            expr_uses(count, names) | block_uses(&body.stmts, names, borrow_fns)
+        }
+        Stmt::For { iter, body, .. } => {
+            expr_uses(iter, names) | block_uses(&body.stmts, names, borrow_fns)
+        }
+        Stmt::Block { body, .. } => block_uses(&body.stmts, names, borrow_fns),
+    }
+}
+
+fn block_uses(stmts: &[Stmt], names: &mut HashSet<String>, borrow_fns: &HashSet<String>) -> bool {
+    let mut used = false;
+    for stmt in stmts {
+        used |= stmt_uses(stmt, names, borrow_fns);
+    }
+    used
+}
+
+fn expr_uses(expr: &Expr, names: &HashSet<String>) -> bool {
+    match expr {
+        Expr::Name { name, .. } => names.contains(name),
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Error { .. } => false,
+        Expr::Str { parts, .. } => parts.iter().any(|part| match part {
+            StrPart::Expr(inner) => expr_uses(inner, names),
+            StrPart::Text(_) => false,
+        }),
+        Expr::Unary { expr, .. } | Expr::Clone { expr, .. } | Expr::Borrow { expr, .. } => {
+            expr_uses(expr, names)
+        }
+        Expr::Binary { left, right, .. } => expr_uses(left, names) || expr_uses(right, names),
+        Expr::Call { callee, args, .. } => {
+            expr_uses(callee, names) || args.iter().any(|arg| expr_uses(arg, names))
+        }
+        Expr::Index { recv, index, .. } => expr_uses(recv, names) || expr_uses(index, names),
+        Expr::Array { elems, .. } => elems.iter().any(|elem| expr_uses(elem, names)),
+    }
+}
+
+/// Bindings a borrow initializer lends: the root of `&place`, or the roots of
+/// every loan passed into a borrow-returning call.
+fn borrow_roots(expr: &Expr, borrow_fns: &HashSet<String>) -> Vec<String> {
+    match expr {
+        Expr::Borrow { expr, .. } => place_parts(expr)
+            .map(|(name, _, _)| vec![name.to_string()])
+            .unwrap_or_default(),
+        Expr::Call { callee, args, .. } => match callee.as_ref() {
+            Expr::Name { name, .. } if borrow_fns.contains(name) => args
+                .iter()
+                .flat_map(|arg| borrow_roots(arg, borrow_fns))
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
     }
 }

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.8)
+# SARFAR grammar (v0.9)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -185,6 +185,6 @@ A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by the
 
 `len(x)` returns the number of elements of an array, or of Unicode scalars in a string, as an `int`. It reads `x` and does not move it. Any other argument type is `SFR-E0008` with `expected_type` `array or string`. A function you declare yourself named `len` takes precedence.
 
-## What v0.8 leaves out
+## What v0.9 leaves out
 
 The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
