@@ -266,8 +266,8 @@ fn reference_types_are_only_parameter_types() {
     assert_static(
         "\
 main {
-    x: &int := 1
-    echo(x)
+    x: [&int] := []
+    echo(1)
 }
 ",
         "SFR-E0031",
@@ -292,7 +292,7 @@ fn a_borrow_is_only_a_call_argument_or_a_for_source() {
         "\
 main {
     x := \"a\"
-    y := &x
+    y := [&x]
     echo(1)
 }
 ",

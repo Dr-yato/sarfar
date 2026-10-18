@@ -1,0 +1,22 @@
+// Borrow locals (v0.7): keep a loan in a local until the end of its block.
+
+first(xs: &[string]) -> &string {
+    return &xs[0]
+}
+
+main {
+    mut grid := [[1, 2], [3, 4]]
+    {
+        cell := &mut grid[1][0]
+        cell = cell * 10
+        cell = cell + 1
+        echo(cell) // 31
+    } // the loan on grid ends here
+    grid[0] = [0, 2]
+    echo(grid)
+
+    names := ["ada", "linus"]
+    lead := first(&names)
+    echo("lead: {lead}")
+    echo(names[1]) // reading the owner is fine under a shared loan
+}

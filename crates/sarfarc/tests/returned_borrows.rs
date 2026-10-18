@@ -149,7 +149,7 @@ fn a_copied_value_can_be_kept_from_a_returned_borrow() {
             "\
 main {
     mut nums := [5, 6]
-    n := first_mut(&mut nums)
+    n: int := first_mut(&mut nums)
     echo(n + 1)
     echo(nums)
 }
@@ -213,10 +213,6 @@ main {
 #[test]
 fn a_returned_borrow_cannot_be_moved_or_stored() {
     assert_static(
-        &with_lib("main {\n    words := [\"a\"]\n    t := first(&words)\n    echo(t)\n}\n"),
-        "SFR-E0034",
-    );
-    assert_static(
         &with_lib(
             "main {\n    words := [\"a\"]\n    copies := [first(&words)]\n    echo(copies)\n}\n",
         ),
@@ -266,7 +262,7 @@ main {
 
 #[test]
 fn references_are_still_not_locals_or_array_elements() {
-    assert_static("main {\n    x: &int := 1\n    echo(x)\n}\n", "SFR-E0031");
+    assert_static("main {\n    x: [&int] := []\n    echo(1)\n}\n", "SFR-E0031");
     assert_static(
         "nums(a: &[int]) -> [&int] {\n    return []\n}\n\nmain {\n    echo(1)\n}\n",
         "SFR-E0031",

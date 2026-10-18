@@ -54,6 +54,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 
 **v0.6:** returned borrows. A function may return `&T` / `&mut T` rooted in a borrowed parameter (`SFR-E0036` otherwise). The caller reads the result or passes it straight on; it cannot be stored, so no lifetime syntax is needed. Storing references in locals and data structures, and regions, remain.
 
+**v0.7:** borrow locals. `r := &xs`, `r := &mut xs[i]`, and `r := f(&xs)` keep a loan until the end of the declaring block (lexical lifetimes); bare `{ ... }` blocks end loans early. The owner is frozen while the loan lives. References inside data structures, non-lexical lifetimes, and regions remain.
+
 ### 8. Native code generation
 
 Lower a checked IR through LLVM to a native executable. `sarfar build` is the command reserved for this.

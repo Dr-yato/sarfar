@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.6)
+# SARFAR grammar (v0.7)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -65,7 +65,7 @@ type         = "int" | "string" | "bool" | "[", type, "]"
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
 
-stmt         = let | assign | echo | return | if | repeat | for | expr ;
+stmt         = let | assign | echo | return | if | repeat | for | block | expr ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
              | ident, "[", expr, "]", "=", expr ;
@@ -131,8 +131,8 @@ Type rules for this grammar are in `docs/types.md`. The checker is a separate pa
 
 The grammar accepts `&T` in any type position and `&expr` in any unary position, so that a misplaced borrow gets a precise diagnostic instead of a parse error. The type checker then enforces where they may appear:
 
-- `&T` and `&mut T` are only the whole type of a function parameter or return type (`SFR-E0031`).
-- `&place` and `&mut place` are only a direct call argument, the source of a `for` loop, or the value of `return` in a function that returns a borrow, where a place is a name followed by zero or more indexes, such as `xs`, `xs[i]`, or `grid[r][c]` (`SFR-E0032`).
+- `&T` and `&mut T` are only the whole type of a function parameter, return type, or local (`SFR-E0031`).
+- `&place` and `&mut place` are only a direct call argument, the source of a `for` loop, the initializer of a local, or the value of `return` in a function that returns a borrow, where a place is a name followed by zero or more indexes, such as `xs`, `xs[i]`, or `grid[r][c]` (`SFR-E0032`).
 
 ```sfr
 total(xs: &[int]) -> int { ... }
@@ -179,6 +179,8 @@ Integer division truncates toward zero. The sign of `%` follows the dividend, so
 
 `clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
 
-## What v0.6 leaves out
+A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by them, end at `}`.
+
+## What v0.7 leaves out
 
 The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

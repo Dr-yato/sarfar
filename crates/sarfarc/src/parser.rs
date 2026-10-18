@@ -204,6 +204,11 @@ impl Parser<'_> {
         if self.at(Tk::Return) {
             return self.parse_return();
         }
+        if self.at(Tk::LBrace) {
+            let body = self.parse_block();
+            let span = body.span;
+            return Stmt::Block { body, span };
+        }
         if self.at(Tk::Echo) {
             return self.parse_echo();
         }
