@@ -278,11 +278,11 @@ impl Checker {
             Stmt::IndexAssign {
                 name,
                 name_span,
-                index,
+                indexes,
                 value,
                 ..
             } => {
-                self.check_index_assign(name, *name_span, index, value);
+                self.check_index_assign(name, *name_span, indexes, value);
                 false
             }
             Stmt::Echo { value, .. } => {
@@ -439,41 +439,48 @@ impl Checker {
         let _ = self.check_expr(value, None);
     }
 
-    fn check_index_assign(&mut self, name: &str, name_span: Span, index: &Expr, value: &Expr) {
-        if let Some(binding) = self.lookup(name) {
-            match binding.ty {
-                Type::Ref(_) => self.shared_write(name, name_span),
-                Type::RefMut(_) => {}
-                _ if !binding.mutable => self.immutable(name, name_span),
-                _ => {}
+    fn check_index_assign(&mut self, name: &str, name_span: Span, indexes: &[Expr], value: &Expr) {
+        let Some(binding) = self.lookup(name) else {
+            self.undefined(name, name_span);
+            for index in indexes {
+                let _ = self.check_expr(index, Some(&Type::Int));
             }
-            match binding.ty.referent().clone() {
-                Type::Array(inner) => {
-                    let _ = self.check_expr(index, Some(&Type::Int));
-                    let _ = self.check_expr(value, Some(&inner));
-                }
-                Type::Error => {
-                    let _ = self.check_expr(index, Some(&Type::Int));
-                    let _ = self.check_expr(value, None);
-                }
+            let _ = self.check_expr(value, None);
+            return;
+        };
+        match binding.ty {
+            Type::Ref(_) => self.shared_write(name, name_span),
+            Type::RefMut(_) => {}
+            _ if !binding.mutable => self.immutable(name, name_span),
+            _ => {}
+        }
+        // Walk one array level per index; the value must have the innermost type.
+        let mut target = binding.ty.referent().clone();
+        for (depth, index) in indexes.iter().enumerate() {
+            let _ = self.check_expr(index, Some(&Type::Int));
+            target = match target {
+                Type::Array(inner) => *inner,
+                Type::Error => Type::Error,
                 other => {
+                    let shown = if depth == 0 {
+                        format!("`{name}`")
+                    } else {
+                        format!("`{name}` at depth {depth}")
+                    };
                     self.emit(
                         ErrorId::NotIndexable,
                         name_span,
-                        format!("cannot index `{name}` because it has type `{other}`"),
-                        Some("Index assignment requires a mutable array binding.".into()),
+                        format!("cannot index {shown} because it has type `{other}`"),
+                        Some("Each index in an assignment needs an array at that level.".into()),
                         Some("array".into()),
                         Some(other.to_string()),
                     );
-                    let _ = self.check_expr(index, Some(&Type::Int));
-                    let _ = self.check_expr(value, None);
+                    Type::Error
                 }
-            }
-            return;
+            };
         }
-        self.undefined(name, name_span);
-        let _ = self.check_expr(index, Some(&Type::Int));
-        let _ = self.check_expr(value, None);
+        let expected = (target != Type::Error).then_some(target);
+        let _ = self.check_expr(value, expected.as_ref());
     }
 
     fn immutable(&mut self, name: &str, span: Span) {
@@ -923,6 +930,11 @@ impl Checker {
             return Type::Error;
         };
 
+        if name == BUILTIN_LEN && !self.functions.contains_key(name) && self.lookup(name).is_none()
+        {
+            return self.synth_len(args, span);
+        }
+
         if let Some(binding) = self.lookup(name) {
             self.emit(
                 ErrorId::NotAFunction,
@@ -976,6 +988,38 @@ impl Checker {
             self.allow_borrow = false;
         }
         sig.ret
+    }
+
+    /// `len(x)`: number of elements of an array, or of Unicode scalars in a
+    /// string. Reads `x`; it is not moved.
+    fn synth_len(&mut self, args: &[Expr], span: Span) -> Type {
+        if args.len() != 1 {
+            self.emit(
+                ErrorId::Arity,
+                span,
+                format!("`len` expects 1 argument, found {}", args.len()),
+                Some("Call it as `len(xs)` or `len(text)`.".into()),
+                None,
+                None,
+            );
+            for arg in args {
+                let _ = self.check_expr(arg, None);
+            }
+            return Type::Int;
+        }
+        let ty = self.check_expr(&args[0], None);
+        match ty.referent() {
+            Type::Array(_) | Type::String | Type::Error => {}
+            other => self.emit(
+                ErrorId::TypeMismatch,
+                args[0].span(),
+                format!("`len` expects an array or a string, found `{other}`"),
+                Some("Pass an array or a string, for example `len([1, 2])`.".into()),
+                Some("array or string".into()),
+                Some(other.to_string()),
+            ),
+        }
+        Type::Int
     }
 
     fn define(&mut self, name: &str, ty: Type, mutable: bool, span: Span) {

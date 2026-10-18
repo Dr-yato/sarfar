@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.7 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.8 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape

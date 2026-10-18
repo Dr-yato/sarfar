@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.7)
+# SARFAR grammar (v0.8)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -68,7 +68,7 @@ stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
 stmt         = let | assign | echo | return | if | repeat | for | block | expr ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
-             | ident, "[", expr, "]", "=", expr ;
+             | ident, "[", expr, "]", { "[", expr, "]" }, "=", expr ;
 echo         = "echo", "(", expr, ")" ;
 return       = "return", expr ;
 if           = "if", expr, block, [ "else", ( if | block ) ] ;
@@ -175,12 +175,16 @@ Integer division truncates toward zero. The sign of `%` follows the dividend, so
 
 `repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
 
-`for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). Write `for x in &array { ... }` to borrow the array instead: it stays usable after the loop, and `x` is a read-only borrow of each element. `x` cannot be assigned. Index assignment is only `name[index] = expr` on a `mut` array. `name[i][j] = expr` is a syntax error. Indexes start at 0. A negative index is out of bounds.
+`for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). Write `for x in &array { ... }` to borrow the array instead: it stays usable after the loop, and `x` is a read-only borrow of each element. `x` cannot be assigned. Index assignment is `name[i] = expr`, or nested `name[i][j] = expr` (v0.8), on a `mut` array or a `&mut` borrow. Assigning into a temporary, such as `[[1]][0][0] = 2`, is a syntax error (`SFR-E0005`). Indexes start at 0. A negative index is out of bounds.
 
 `clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
 
 A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by them, end at `}`.
 
-## What v0.7 leaves out
+## Built-in functions
+
+`len(x)` returns the number of elements of an array, or of Unicode scalars in a string, as an `int`. It reads `x` and does not move it. Any other argument type is `SFR-E0008` with `expected_type` `array or string`. A function you declare yourself named `len` takes precedence.
+
+## What v0.8 leaves out
 
 The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

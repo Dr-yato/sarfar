@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.7.0"
+        "sarfar 0.8.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.7"),
+            stderr.contains("not implemented yet in v0.8"),
             "{command}: {stderr}"
         );
     }
@@ -319,5 +319,23 @@ fn run_locals_example_keeps_loans_for_a_block() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "31\n[[0, 2], [31, 4]]\nlead: ada\nlinus\n"
+    );
+}
+
+#[test]
+fn run_matrix_example_uses_len_and_nested_assignment() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/matrix.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3\n[[1, 2, 3], [4, 50, 6], [7, 8, 90]]\n141\n5\n"
     );
 }

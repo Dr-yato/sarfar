@@ -1,4 +1,4 @@
-# Memory safety (v0.7)
+# Memory safety (v0.8)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -234,8 +234,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - `echo`, interpolation, comparisons, and element reads copy. They are not loans. The interpreter still deep-copies an array to read one element; that is a cost of the prototype interpreter, not the language.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
-- `name[i][j] = expr` is still a syntax error. Index assignment is one level, on a `mut` array, and it does not move the array.
-- The host process can still run out of memory. v0.7 does not impose a heap limit.
+- Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
+- The host process can still run out of memory. v0.8 does not impose a heap limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.

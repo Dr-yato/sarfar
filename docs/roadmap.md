@@ -56,6 +56,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 
 **v0.7:** borrow locals. `r := &xs`, `r := &mut xs[i]`, and `r := f(&xs)` keep a loan until the end of the declaring block (lexical lifetimes); bare `{ ... }` blocks end loans early. The owner is frozen while the loan lives. References inside data structures, non-lexical lifetimes, and regions remain.
 
+**v0.8:** two usability gaps from v0.1: nested index assignment (`grid[r][c] = v`, also through `&mut`), and the first built-in, `len(x)`, the start of roadmap phase 10.
+
 ### 8. Native code generation
 
 Lower a checked IR through LLVM to a native executable. `sarfar build` is the command reserved for this.

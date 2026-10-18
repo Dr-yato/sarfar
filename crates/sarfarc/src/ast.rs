@@ -122,10 +122,12 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// `name[i] = value`, or nested: `name[i][j] = value` (v0.8). `indexes`
+    /// is left to right and never empty.
     IndexAssign {
         name: String,
         name_span: Span,
-        index: Expr,
+        indexes: Vec<Expr>,
         value: Expr,
         span: Span,
     },
@@ -268,6 +270,17 @@ impl Expr {
             | Expr::Error { span } => *span,
         }
     }
+}
+
+/// Built-in functions. A user function with the same name takes precedence.
+pub const BUILTIN_LEN: &str = "len";
+
+/// True when `len(...)` in this program means the built-in.
+pub fn len_is_builtin(program: &Program) -> bool {
+    !program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Function(f) if f.name == BUILTIN_LEN))
 }
 
 /// A borrowable place: a name, or a name followed by indexes (`grid[r][c]`).

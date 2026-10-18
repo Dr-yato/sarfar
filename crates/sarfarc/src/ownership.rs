@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.7.
+//! Move and borrow checker for SARFAR v0.8.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -89,6 +89,7 @@ pub fn check_moves(
         loop_depth: 0,
         calls: Vec::new(),
         loop_borrows: Vec::new(),
+        builtin_len: len_is_builtin(program),
         borrow_fns: program
             .items
             .iter()
@@ -125,6 +126,8 @@ struct Checker<'a> {
     calls: Vec<CallCx>,
     /// Live loans from enclosing `for` loops and borrow locals.
     loop_borrows: Vec<Loan>,
+    /// `len(...)` is the built-in, which reads its argument.
+    builtin_len: bool,
     /// Functions that return `&T` / `&mut T`.
     borrow_fns: std::collections::HashSet<String>,
 }
@@ -190,14 +193,16 @@ impl Checker<'_> {
             Stmt::IndexAssign {
                 name,
                 name_span,
-                index,
+                indexes,
                 value,
                 ..
             } => {
-                // Same order as the interpreter: index, value, then the array.
-                // A move of `name` inside the index or value is then a use
+                // Same order as the interpreter: indexes, value, then the array.
+                // A move of `name` inside an index or the value is then a use
                 // after move here, not a moved slot at run time.
-                self.expr(index, Mode::Move);
+                for index in indexes {
+                    self.expr(index, Mode::Move);
+                }
                 self.expr(value, Mode::Move);
                 self.use_name(name, *name_span, Mode::Read);
                 self.forbid_loop_borrowed(name, *name_span, "assign into");
@@ -313,6 +318,14 @@ impl Checker<'_> {
                 // right side; rejecting that move is conservative.
                 self.expr(left, Mode::Read);
                 self.expr(right, Mode::Read);
+            }
+            Expr::Call { callee, args, .. }
+                if self.builtin_len
+                    && matches!(callee.as_ref(), Expr::Name { name, .. } if name == BUILTIN_LEN) =>
+            {
+                for arg in args {
+                    self.expr(arg, Mode::Read);
+                }
             }
             Expr::Call { callee, args, span } => {
                 self.calls.push(CallCx {

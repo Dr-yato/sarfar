@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.7 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.8 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 156 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 166 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.7.0.
+All of the output shown in this README comes from actually running `sarfar` 0.8.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.7 |
+| Command | What it does in v0.8 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.7.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.8.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.7. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.8. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -173,6 +173,40 @@ main {
         echo("{s} -> {g}") // 95 -> A, 80 -> B, 60 -> C
     }
 }
+```
+
+### Nested assignment and `len`
+
+`len(x)` counts array elements or string characters, and nested indexes can be assigned. [`examples/matrix.sfr`](examples/matrix.sfr):
+
+```sfr
+trace(m: &[[int]]) -> int {
+    mut sum := 0
+    mut i := 0
+    repeat len(m) {
+        sum = sum + m[i][i]
+        i = i + 1
+    }
+    return sum
+}
+
+main {
+    mut m := [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    echo(len(m)) // 3
+    m[1][1] = 50
+    m[2][len(m[2]) - 1] = 90
+    echo(m)
+    echo(trace(&m)) // 1 + 50 + 90
+    echo(len("héllo")) // 5: Unicode scalars, not bytes
+}
+```
+
+```console
+$ sarfar run examples/matrix.sfr
+3
+[[1, 2, 3], [4, 50, 6], [7, 8, 90]]
+141
+5
 ```
 
 ### `repeat`
@@ -434,7 +468,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -460,12 +494,13 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Element borrows (`&xs[i]`, `&mut grid[r][c]`) and `for x in &mut xs` | ✅ Implemented and tested |
 | Returned borrows (`-> &T`, `-> &mut T`) rooted in parameters | ✅ Implemented and tested |
 | Borrow locals with block-scoped (lexical) loans, `{ ... }` blocks | ✅ Implemented and tested |
+| Nested index assignment, built-in `len` | ✅ Implemented and tested |
 | JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
 | Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
 | `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
 | References inside data structures, non-lexical lifetimes, regions | 🗓️ Planned (next in phase 7) |
 | IR, optimization, LLVM native executables | 🗓️ Planned |
-| Standard library, concurrency | 🗓️ Planned |
+| Standard library beyond `len`, concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
 | Package manager, lockfiles | 🗓️ Planned |
 | Decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
@@ -482,7 +517,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), and [v0.7](docs/v0.7-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), and [v0.8](docs/v0.8-verification.md).
 
 ## Documentation
 
