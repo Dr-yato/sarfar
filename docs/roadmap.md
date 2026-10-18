@@ -56,6 +56,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 
 **v0.7:** borrow locals. `r := &xs`, `r := &mut xs[i]`, and `r := f(&xs)` keep a loan until the end of the declaring block (lexical lifetimes); bare `{ ... }` blocks end loans early. The owner is frozen while the loan lives. References inside data structures, non-lexical lifetimes, and regions remain.
 
+**v0.11:** `while`, `break`, and `continue`. `break`/`continue` close every block they leave, so loans and scopes end exactly as on normal exit. New id `SFR-E0038` for either one outside a loop.
+
 **v0.10:** the first standard library built-ins beyond `len`: `push(&mut xs, v)`, `pop(&mut xs)`, `contains(xs, v)`, `slice(x, start, end)`. Mutating built-ins take `&mut`, so the borrow checker covers them with no special cases. New runtime error `SFR-E0037` (pop from an empty array).
 
 **v0.9:** loans end at their last use. A borrow local's loan is released after the last statement of its block that uses it or a borrow derived from it, so `r := &mut xs[0]; r = 5; xs[1] = 7` is accepted. References inside data structures and regions remain.

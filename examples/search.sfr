@@ -1,0 +1,36 @@
+// while, break and continue (v0.11): binary search and a filtered sum.
+
+search(xs: &[int], target: int) -> int {
+    mut low := 0
+    mut high := len(xs) - 1
+    while low <= high {
+        mid := (low + high) / 2
+        if xs[mid] == target {
+            return mid
+        }
+        if xs[mid] < target {
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return -1
+}
+
+main {
+    nums := [2, 3, 5, 7, 11, 13, 17]
+    echo(search(&nums, 11)) // 4
+    echo(search(&nums, 4)) // -1
+
+    mut total := 0
+    for n in &nums {
+        if n == 3 {
+            continue // skip 3
+        }
+        if n > 11 {
+            break // stop at the first n above 11
+        }
+        total = total + n
+    }
+    echo(total) // 2 + 5 + 7 + 11
+}

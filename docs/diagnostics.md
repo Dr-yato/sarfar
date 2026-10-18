@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.10 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.11 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -256,3 +256,8 @@ Category `ownership`. A function that returns `&T` or `&mut T` returned a borrow
 ### SFR-E0037 — pop from an empty array
 
 Category `runtime`. `pop(&mut xs)` ran when `xs` had no elements. Output written before the error is kept. Check `len(xs) > 0` first.
+
+<a id="sfr-e0038"></a>
+### SFR-E0038 — `break` or `continue` outside a loop
+
+Category `structure`. `break` or `continue` appeared where no `while`, `for`, or `repeat` encloses it, including directly in a function body. To leave a function early, use `return`.

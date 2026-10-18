@@ -198,6 +198,25 @@ impl Parser<'_> {
         if self.at(Tk::Repeat) {
             return self.parse_repeat();
         }
+        if self.at(Tk::While) {
+            let start = self.peek().span.start;
+            self.bump();
+            let cond = self.parse_expr();
+            let body = self.parse_block();
+            return Stmt::While {
+                cond,
+                body,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        if self.at(Tk::Break) {
+            let span = self.bump().span;
+            return Stmt::Break { span };
+        }
+        if self.at(Tk::Continue) {
+            let span = self.bump().span;
+            return Stmt::Continue { span };
+        }
         if self.at(Tk::For) {
             return self.parse_for();
         }
