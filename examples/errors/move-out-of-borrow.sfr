@@ -1,0 +1,12 @@
+keep(s: string) -> string {
+    return s
+}
+
+relay(s: &string) -> string {
+    return keep(s)
+}
+
+main {
+    word := "x"
+    echo(relay(&word))
+}

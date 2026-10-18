@@ -1,8 +1,8 @@
-# Memory safety (v0.3)
+# Memory safety (v0.4)
 
-v0.3 is the first increment of roadmap phase 7. It is ownership with moves, plus an explicit `clone`. It is not a borrow checker, not a garbage collector, and not `unsafe`.
+Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 adds **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
-The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` run it after a clean typecheck and before the interpreter. A move error is a static diagnostic: the program does not start, and `run` leaves stdout empty. Human text and `--output json` are two views of the same diagnostic.
+The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` run it after a clean typecheck and before the interpreter. A move or borrow error is a static diagnostic: the program does not start, and `run` leaves stdout empty. Human text and `--output json` are two views of the same diagnostic.
 
 ## What is copied and what is moved
 
@@ -30,9 +30,9 @@ These contexts move a `string` or an array. `int` and `bool` are copied in the s
 
 ## Reads that do not move
 
-`echo`, string interpolation, comparisons, arithmetic, unary operators, `if` conditions, and `repeat` counts read a value. A read of a `string` or an array deep-copies it for that use and leaves the binding in place. This is not a borrow. There is no `&` yet, and a read cannot be stored.
+`echo`, string interpolation, comparisons, arithmetic, unary operators, `if` conditions, and `repeat` counts read a value. A read of a `string` or an array deep-copies it for that use and leaves the binding in place. A read is not a borrow and cannot be stored.
 
-`clone(expr)` is the explicit deep copy. `clone` is a keyword, not a method, because v0.3 has no methods. `clone(s)` has the same type as `s`. The operand is read, not moved.
+`clone(expr)` is the explicit deep copy. `clone` is a keyword, not a method, because SARFAR has no methods yet. `clone(s)` has the same type as `s`. The operand is read, not moved.
 
 ```sfr
 title := "SARFAR"
@@ -49,14 +49,17 @@ echo([[1, 2]][0][1])
 echo(["a"][0])
 ```
 
-Indexing a stored array may copy an `int` or `bool` element. Moving a `string` or `[T]` element out of a stored array is `SFR-E0029`. Copy that element with `clone`:
+Indexing a stored array may copy an `int` or `bool` element. Since v0.4, *reading* any element is also fine, because a read copies: `echo(words[0])`, `"{words[0]}"`, and `words[0] == "a"` leave `words` whole.
+
+Moving a `string` or `[T]` element out of a stored array is still `SFR-E0029`: binding it with `:=`, passing it by value, or returning it. Copy that element with `clone`:
 
 ```sfr
-grid := [[1, 2], [3]]
-echo(clone(grid[1])[0])
+words := ["a", "b"]
+echo(words[0])          (* read: fine *)
+first := clone(words[0]) (* owned copy *)
 ```
 
-`clone(grid[1][0])` does not satisfy that rule: `grid[1]` is already a move of a non-copy element. Partial moves (a hole left inside an array) are not implemented. The whole array moves, or an element is copied with `clone`.
+Partial moves (a hole left inside an array) are not implemented. The whole array moves, or an element is copied with `clone`.
 
 ## Control flow
 
@@ -64,28 +67,79 @@ After `if` / `else`, a binding is still live only when it is live on both paths.
 
 Inside `repeat` or `for`, moving a `string` or array that was declared outside that loop is `SFR-E0030`. The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
 
-`for x in nums` moves `nums` once, before the body. The loop variable owns each element for that iteration. Later assignments to `nums` do not change the elements already taken, because `nums` has been moved. Copy first if the original is still needed:
+`for x in nums` moves `nums` once, before the body. The loop variable owns each element for that iteration. To keep `nums`, loop over a borrow instead (see below):
 
 ```sfr
-view := clone(nums)
-for x in view {
+for x in &nums {
     echo(x)
 }
+echo(nums)   (* still here *)
 ```
 
 `&&` and `||` still short-circuit at run time. The move checker looks at both sides anyway. `false && take(s)` is treated as a move of `s` even though the call does not run. That can reject a program; it cannot hide a use after move.
 
-## Borrows, deferred
+## Borrows
 
-Borrows are the next increment, not this one. The syntax to add is `&x` for a read-only loan and `&mut x` for an exclusive loan, written at the use. The loan is visible to a person and to an agent without a second declaration. Lifetimes stay lexical: the loan ends at the end of the statement or block that created it, and the programmer does not write lifetime parameters.
+A borrow lends a value without moving it. v0.4 has two kinds, written where the value is lent:
 
-Parameter modes such as `ref` and `mut ref` are the alternative if a loan is only ever a parameter and is never stored. v0.3 does not pick that form. The open question is recorded at the bottom of this page.
+| Written at the use | Parameter type | The callee may |
+| --- | --- | --- |
+| `&x` | `&T` | read `x` |
+| `&mut x` | `&mut T` | read `x`, assign it (`p = ...`), and assign its elements (`p[i] = ...`) |
 
-Until borrows exist, sharing a `string` or an array means `clone`. Two exclusive borrows, and mutation while borrowed, are not expressible, so they are not rejected by a separate error. Mutation of a `mut` binding while another binding still holds a clone is ordinary: the clone is a different value.
+```sfr
+total(xs: &[int]) -> int {
+    mut sum := 0
+    for x in &xs {
+        sum = sum + x
+    }
+    return sum
+}
+
+double_first(xs: &mut [int]) -> int {
+    xs[0] = xs[0] * 2
+    return xs[0]
+}
+
+main {
+    mut nums := [3, 4]
+    echo(total(&nums))        (* 7 *)
+    double_first(&mut nums)
+    echo(nums)                (* [6, 4] *)
+}
+```
+
+### Borrows are second-class
+
+A borrow is never a value you can keep. That is the whole design, and it is why there are no lifetime annotations:
+
+- `&T` and `&mut T` are only legal as the **whole type of a function parameter** (`SFR-E0031` elsewhere: locals, return types, `[&int]`).
+- `&x` and `&mut x` are only legal **directly as a call argument** or as the **source of a `for` loop**, and only on a **name** (`SFR-E0032` elsewhere: `y := &x`, `echo(&x)`, `&(1 + 2)`, `&xs[0]`).
+
+SARFAR has no global variables, so a function can only reach a caller's value through a parameter. A loan made for a call therefore ends when the call returns, and a loan made for a loop ends when the loop ends. Nothing can outlive its owner, and the checker never has to reason about lifetimes.
+
+Inside the callee, a borrowed parameter reads like the value it points at: `p + 1`, `"{p}"`, `p == q`, `p[i]`, and `clone(p)` all work. It can be lent again, `&p` for a `&T` or `&mut p` for a `&mut T`, and the new loan points at the original owner.
+
+### Rules the checker enforces
+
+1. **`&mut` needs a mutable owner.** `&mut x` needs `mut x`, or `x` must itself be a `&mut` parameter. Assigning through a `&T` parameter is also rejected (`SFR-E0033`).
+2. **Nothing moves out of a borrow.** A borrowed `string` or array cannot be passed by value, bound with `:=`, returned, or looped over with `for v in p` (`SFR-E0034`). Use `clone(p)`, pass `&p`, or loop over `&p`. Borrowed `int` and `bool` values are copied as usual.
+3. **`&mut` is exclusive within a call.** If one argument is `&mut x`, no other argument of that call may mention `x` at all, not even to read it (`SFR-E0035`). Two `&x` loans in one call are fine.
+4. **A shared loan is not moved in the same call.** `f(&s, take(s))` is rejected (`SFR-E0035`). Arguments run left to right, so `f(take(s), &s)` is a use after move (`SFR-E0028`).
+5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. A name that shadows `xs` inside the body is a different binding and is not frozen.
+6. **A moved value cannot be borrowed** (`SFR-E0028`), and borrowing is not a move, so borrowing an outer value inside a loop is fine (no `SFR-E0030`).
+
+`for v in &mut xs` (writing elements through the loop variable) is not in v0.4 and is `SFR-E0032`.
+
+### How it runs
+
+The interpreter stores a loan as the owner's scope position and name. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place.
 
 ## Guarantees
 
 - A `string` or array is not usable after it has been moved. That is a compile-time error (`SFR-E0028`).
+- A loan never outlives its owner: borrows are only parameters and loop sources, and there are no globals.
+- While a `&mut` loan exists, nothing else in the program can name the owner: not another argument of the call, and not the caller (which is suspended). While a `&` loan exists, the owner is not moved or written.
 - The interpreter takes the moved value out of its slot, so two bindings do not observe one heap string or one heap array after a move.
 - `clone` is a deep copy. Writing through one owner does not change the other. The test `clone_deep_copies_and_later_mutation_does_not_alias` checks that.
 - `int` and `bool` may be copied freely, including elements read from an array.
@@ -94,12 +148,14 @@ Until borrows exist, sharing a `string` or an array means `clone`. Two exclusive
 
 ## Limitations
 
-- No borrows, no references, and no regions yet. The roadmap's "regions" item is not this release.
-- `echo`, interpolation, and comparisons copy. They are not loans, and they cannot point at a value that is later mutated in place and observed through the read.
+- References are second-class. They cannot be stored in a local, an array, or returned. Regions, stored references, and lifetime inference are later work.
+- Only a name can be borrowed. `&xs[0]` and `&(expr)` are rejected; bind a local first.
+- `for v in &mut xs` is not supported yet.
+- `echo`, interpolation, comparisons, and element reads copy. They are not loans. The interpreter still deep-copies an array to read one element; that is a cost of the prototype interpreter, not the language.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - `name[i][j] = expr` is still a syntax error. Index assignment is one level, on a `mut` array, and it does not move the array.
-- The host process can still run out of memory. v0.3 does not impose a heap limit.
+- The host process can still run out of memory. v0.4 does not impose a heap limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.
@@ -111,7 +167,12 @@ Until borrows exist, sharing a `string` or an array means `clone`. Two exclusive
 | `SFR-E0028` | Use of a moved `string` or array. `expected_type` is the binding's type. `actual_type` is `moved`. |
 | `SFR-E0029` | Move of a non-copy element out of a stored array. `expected_type` is `int or bool`. `actual_type` is the element type. |
 | `SFR-E0030` | Move, inside `repeat` or `for`, of a non-copy binding declared outside that loop. `actual_type` is `moved inside a loop`. |
+| `SFR-E0031` | `&T` or `&mut T` used anywhere but as a whole parameter type. |
+| `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument or a `for` source, or on something that is not a name. |
+| `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |
+| `SFR-E0034` | Move of a `string` or array out of a borrow. |
+| `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, or a write to an array a `for` loop is borrowing. |
 
-## Open question
+## Decision record: use-site `&` with second-class references
 
-Should the next borrow syntax be `&x` / `&mut x` at the use, or `ref` / `mut ref` on parameters? Use-site `&` is the recommendation in this document because the loan is written where the value is consumed. Parameter modes are simpler if a loan can never be stored in a local.
+v0.3 left open whether borrows should be written at the use (`&x`) or declared on parameters (`ref` / `mut ref`). v0.4 takes both halves: the loan is written at the use, where a person or an agent can see it, and the type `&T` is only legal on a parameter, which is what makes parameter modes simple. The cost is that a reference cannot be stored or returned. Lifting that restriction needs regions or lifetime inference and is deliberately left for later.

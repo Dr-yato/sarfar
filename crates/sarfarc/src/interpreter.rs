@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.3.
+//! Interpreter for SARFAR v0.4.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -132,6 +132,11 @@ enum Op {
         name: String,
         mutable: bool,
     },
+    /// Push a loan of a binding for a call argument.
+    Borrow {
+        name: String,
+        span: Span,
+    },
     Assign {
         name: String,
         span: Span,
@@ -229,6 +234,13 @@ enum Value {
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
+    /// A loan of the binding `name` in `self.scopes[scope]`. Only ever stored in
+    /// a parameter slot. The borrow checker guarantees the owner's scope outlives
+    /// the call and that no one else writes the owner while the loan exists.
+    Ref {
+        scope: usize,
+        name: String,
+    },
 }
 
 struct Slot {
@@ -281,6 +293,14 @@ impl Vm<'_> {
             Op::Bind { name, mutable } => {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
+            }
+            Op::Borrow { name, span } => {
+                let Some(scope) = self.find_slot(&name) else {
+                    return Err(self.internal(span, &format!("borrow of unknown name `{name}`")));
+                };
+                // Lending a loan passes on the original owner.
+                let (scope, name) = self.owner(scope, &name);
+                self.stack.push(Value::Ref { scope, name });
             }
             Op::Assign { name, span } => {
                 let value = self.pop(span)?;
@@ -589,83 +609,99 @@ impl Vm<'_> {
         }
     }
 
-    fn lookup(&mut self, name: &str, span: Span, take: bool) -> Rt<Value> {
-        let found = {
-            let mut found = None;
-            for scope in self.scopes.iter_mut().rev() {
-                if let Some(slot) = scope.get_mut(name) {
-                    found = Some(if take {
-                        slot.value.take()
-                    } else {
-                        slot.value.clone()
-                    });
-                    break;
-                }
-            }
-            found
-        };
-        match found {
-            Some(Some(value)) => Ok(value),
-            Some(None) => Err(self.internal(span, &format!("use of moved value `{name}`"))),
-            None => Err(self.internal(span, &format!("undefined name `{name}` at runtime"))),
+    /// Index of the innermost scope that defines `name`.
+    fn find_slot(&self, name: &str) -> Option<usize> {
+        (0..self.scopes.len())
+            .rev()
+            .find(|&i| self.scopes[i].contains_key(name))
+    }
+
+    /// Follow a loan to the binding that owns the value.
+    fn owner(&self, scope: usize, name: &str) -> (usize, String) {
+        match self.scopes[scope]
+            .get(name)
+            .and_then(|slot| slot.value.as_ref())
+        {
+            Some(Value::Ref { scope, name }) => (*scope, name.clone()),
+            _ => (scope, name.to_string()),
         }
     }
 
-    fn assign(&mut self, name: &str, value: Value, span: Span) -> Rt<()> {
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(slot) = scope.get_mut(name) {
-                if !slot.mutable {
-                    return Err(self.diag(
-                        ErrorId::ImmutableAssign,
-                        span,
-                        format!("cannot assign to `{name}` because it is not mutable"),
-                        Some(format!("Declare it with `mut {name} := ...`.")),
-                    ));
-                }
-                slot.value = Some(value);
-                return Ok(());
+    fn lookup(&mut self, name: &str, span: Span, take: bool) -> Rt<Value> {
+        let Some(scope) = self.find_slot(name) else {
+            return Err(self.internal(span, &format!("undefined name `{name}` at runtime")));
+        };
+        let borrowed = matches!(
+            self.scopes[scope]
+                .get(name)
+                .and_then(|slot| slot.value.as_ref()),
+            Some(Value::Ref { .. })
+        );
+        let (scope, owner) = self.owner(scope, name);
+        let slot = self.scopes[scope].get_mut(&owner);
+        // Reading through a loan copies; nothing is ever moved out of a loan.
+        let found = slot.map(|slot| {
+            if take && !borrowed {
+                slot.value.take()
+            } else {
+                slot.value.clone()
             }
+        });
+        match found {
+            Some(Some(value)) => Ok(value),
+            Some(None) => Err(self.internal(span, &format!("use of moved value `{name}`"))),
+            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
         }
-        Err(self.internal(span, &format!("assignment to unknown name `{name}`")))
+    }
+
+    /// The slot an assignment to `name` writes: the owner when `name` is a loan.
+    /// Writing through `&mut` skips the `mut` check; the checker allowed it.
+    fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String)> {
+        let Some(scope) = self.find_slot(name) else {
+            return Err(self.internal(span, &format!("assignment to unknown name `{name}`")));
+        };
+        let slot = &self.scopes[scope][name];
+        if matches!(slot.value, Some(Value::Ref { .. })) {
+            return Ok(self.owner(scope, name));
+        }
+        if !slot.mutable {
+            return Err(self.diag(
+                ErrorId::ImmutableAssign,
+                span,
+                format!("cannot assign to `{name}` because it is not mutable"),
+                Some(format!("Declare it with `mut {name} := ...`.")),
+            ));
+        }
+        Ok((scope, name.to_string()))
+    }
+
+    fn assign(&mut self, name: &str, value: Value, span: Span) -> Rt<()> {
+        let (scope, owner) = self.writable(name, span)?;
+        match self.scopes[scope].get_mut(&owner) {
+            Some(slot) => {
+                slot.value = Some(value);
+                Ok(())
+            }
+            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
+        }
     }
 
     fn index_assign(&mut self, name: &str, index: Value, value: Value, span: Span) -> Rt<()> {
         let idx = self.expect_int(index, span)?;
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(slot) = scope.get_mut(name) {
-                if !slot.mutable {
-                    return Err(self.diag(
-                        ErrorId::ImmutableAssign,
-                        span,
-                        format!("cannot assign to `{name}` because it is not mutable"),
-                        Some(format!("Declare it with `mut {name} := ...`.")),
-                    ));
-                }
-                let len = match &slot.value {
-                    Some(Value::Array(items)) => items.len(),
-                    Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
-                    None => {
-                        return Err(self.internal(span, &format!("use of moved value `{name}`")))
-                    }
-                };
-                let i = match usize::try_from(idx) {
-                    Ok(i) if i < len => i,
-                    _ => {
-                        return Err(self.diag(
-                            ErrorId::IndexOob,
-                            span,
-                            format!("index {idx} is out of bounds for an array of length {len}"),
-                            Some("Use an index from 0 up to the array length minus one.".into()),
-                        ));
-                    }
-                };
-                if let Some(Value::Array(items)) = &mut slot.value {
-                    items[i] = value;
-                }
-                return Ok(());
-            }
+        let (scope, owner) = self.writable(name, span)?;
+        let len = match self.scopes[scope].get(&owner).map(|slot| &slot.value) {
+            Some(Some(Value::Array(items))) => items.len(),
+            Some(Some(_)) => return Err(self.internal(span, "index assignment on a non-array")),
+            _ => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
+        };
+        let i = self.as_index(idx, len, span)?;
+        if let Some(Some(Value::Array(items))) = self.scopes[scope]
+            .get_mut(&owner)
+            .map(|slot| &mut slot.value)
+        {
+            items[i] = value;
         }
-        Err(self.internal(span, &format!("index assignment to unknown name `{name}`")))
+        Ok(())
     }
 
     fn bind(&mut self, name: &str, value: Value, mutable: bool) {
@@ -900,7 +936,13 @@ impl Compiler<'_> {
                 span,
                 ..
             } => {
-                self.expr(iter, Use::Move);
+                // `for v in &xs` iterates a copy; the checker forbids writes to
+                // `xs` and moves of `v` in the body, so no one can tell it apart
+                // from iterating `xs` in place.
+                match iter {
+                    Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
+                    _ => self.expr(iter, Use::Move),
+                }
                 let setup = self.emit(Op::For {
                     name: name.clone(),
                     after: 0,
@@ -965,6 +1007,16 @@ impl Compiler<'_> {
                 });
             }
             Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
+            Expr::Borrow { expr, span, .. } => match expr.as_ref() {
+                Expr::Name { name, .. } => self.code.push(Op::Borrow {
+                    name: name.clone(),
+                    span: *span,
+                }),
+                _ => self.code.push(Op::Fail {
+                    span: *span,
+                    message: "borrowed something that is not a name",
+                }),
+            },
             Expr::Unary { op, expr, span } => {
                 self.expr(expr, Use::Read);
                 match op {
@@ -1091,6 +1143,8 @@ fn display_value(value: &Value) -> String {
             let parts: Vec<String> = items.iter().map(display_element).collect();
             format!("[{}]", parts.join(", "))
         }
+        // Loads always follow a loan to its owner, so a loan is never printed.
+        Value::Ref { name, .. } => format!("<loan of {name}>"),
     }
 }
 

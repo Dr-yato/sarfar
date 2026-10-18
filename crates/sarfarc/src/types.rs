@@ -36,6 +36,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         types_by_span: HashMap::new(),
         functions: HashMap::new(),
         scopes: Vec::new(),
+        allow_borrow: false,
     };
     cx.register(program);
     cx.check_items(program);
@@ -73,6 +74,10 @@ struct Checker {
     types_by_span: HashMap<Span, Type>,
     functions: HashMap<String, FuncSig>,
     scopes: Vec<HashMap<String, Binding>>,
+    /// Set right before checking a call argument or a `for` source, the only
+    /// places a borrow may appear. `synth` consumes it, so nested expressions
+    /// never inherit it.
+    allow_borrow: bool,
 }
 
 impl Checker {
@@ -145,7 +150,18 @@ impl Checker {
     fn check_function(&mut self, func: &Function) {
         self.scopes.push(HashMap::new());
         for param in &func.params {
+            let nested = if param.ty.is_ref() {
+                param.ty.referent().contains_ref()
+            } else {
+                param.ty.contains_ref()
+            };
+            if nested {
+                self.ref_outside_param(param.span, &param.ty, "inside another type");
+            }
             self.define(&param.name, param.ty.clone(), false, param.name_span);
+        }
+        if func.ret.contains_ref() {
+            self.ref_outside_param(func.name_span, &func.ret, "as a return type");
         }
         let returns = self.check_block(&func.body, Some(&func.ret), None);
         if !returns {
@@ -203,6 +219,9 @@ impl Checker {
                 ..
             } => {
                 let bound = if let Some(ann) = ty {
+                    if ann.contains_ref() {
+                        self.ref_outside_param(*name_span, ann, "on a local binding");
+                    }
                     let _ = self.check_expr(init, Some(ann));
                     ann.clone()
                 } else {
@@ -280,9 +299,36 @@ impl Checker {
                 body,
                 ..
             } => {
+                let borrowed = match iter {
+                    Expr::Borrow {
+                        mutable: true,
+                        span,
+                        ..
+                    } => {
+                        self.emit(
+                            ErrorId::BorrowPosition,
+                            *span,
+                            "`for` can only loop over a shared borrow",
+                            Some("Loop over `&name` and read each element. Looping over `&mut` is not in v0.4.".into()),
+                            Some("&[T]".into()),
+                            None,
+                        );
+                        true
+                    }
+                    Expr::Borrow { .. } => true,
+                    _ => false,
+                };
+                self.allow_borrow = true;
                 let iter_ty = self.check_expr(iter, None);
-                let elem = match iter_ty {
-                    Type::Array(inner) => *inner,
+                self.allow_borrow = false;
+                let elem = match iter_ty.referent().clone() {
+                    Type::Array(inner) => {
+                        if borrowed {
+                            Type::Ref(inner)
+                        } else {
+                            *inner
+                        }
+                    }
                     Type::Error => Type::Error,
                     other => {
                         self.emit(
@@ -320,6 +366,19 @@ impl Checker {
 
     fn check_assign(&mut self, name: &str, name_span: Span, value: &Expr) {
         if let Some(binding) = self.lookup(name) {
+            let target = binding.ty.referent().clone();
+            match binding.ty {
+                Type::Ref(_) => {
+                    self.shared_write(name, name_span);
+                    let _ = self.check_expr(value, Some(&target));
+                    return;
+                }
+                Type::RefMut(_) => {
+                    let _ = self.check_expr(value, Some(&target));
+                    return;
+                }
+                _ => {}
+            }
             if !binding.mutable {
                 self.immutable(name, name_span);
                 let _ = self.check_expr(value, Some(&binding.ty));
@@ -346,10 +405,13 @@ impl Checker {
 
     fn check_index_assign(&mut self, name: &str, name_span: Span, index: &Expr, value: &Expr) {
         if let Some(binding) = self.lookup(name) {
-            if !binding.mutable {
-                self.immutable(name, name_span);
-            }
             match binding.ty {
+                Type::Ref(_) => self.shared_write(name, name_span),
+                Type::RefMut(_) => {}
+                _ if !binding.mutable => self.immutable(name, name_span),
+                _ => {}
+            }
+            match binding.ty.referent().clone() {
                 Type::Array(inner) => {
                     let _ = self.check_expr(index, Some(&Type::Int));
                     let _ = self.check_expr(value, Some(&inner));
@@ -391,6 +453,30 @@ impl Checker {
         );
     }
 
+    fn shared_write(&mut self, name: &str, span: Span) {
+        self.emit(
+            ErrorId::BorrowMutability,
+            span,
+            format!("cannot assign through `{name}` because it is a shared borrow"),
+            Some(format!(
+                "Take the parameter as `&mut ...` and pass `&mut ...` at the call, or work on `clone({name})`."
+            )),
+            Some("&mut".into()),
+            Some("&".into()),
+        );
+    }
+
+    fn ref_outside_param(&mut self, span: Span, ty: &Type, place: &str) {
+        self.emit(
+            ErrorId::RefOutsideParam,
+            span,
+            format!("reference type `{ty}` is not allowed {place}"),
+            Some("Borrow types `&T` and `&mut T` may only be the whole type of a function parameter. Use the owned type, or `clone` the value.".into()),
+            Some("parameter type".into()),
+            Some(ty.to_string()),
+        );
+    }
+
     /// `if` conditions and `repeat` counts use their own ids. Other mismatches
     /// stay `SFR-E0008` so existing codes are not renumbered.
     fn demand(&mut self, expr: &Expr, expected: &Type, id: ErrorId, kind: &str) {
@@ -419,7 +505,11 @@ impl Checker {
         let actual = self.synth(expr, expected);
         let ty = if let Some(exp) = expected {
             if actual != Type::Error && *exp != Type::Error && actual != *exp {
-                self.type_mismatch(expr.span(), exp, &actual);
+                if exp.is_ref() && actual == *exp.referent() {
+                    self.borrow_hint(expr, exp, &actual);
+                } else {
+                    self.type_mismatch(expr.span(), exp, &actual);
+                }
                 Type::Error
             } else {
                 actual
@@ -432,7 +522,29 @@ impl Checker {
         ty
     }
 
+    /// An owned value passed where a borrow is expected. Say how to borrow it.
+    fn borrow_hint(&mut self, expr: &Expr, expected: &Type, actual: &Type) {
+        let amp = if matches!(expected, Type::RefMut(_)) {
+            "&mut "
+        } else {
+            "&"
+        };
+        let fix = match expr {
+            Expr::Name { name, .. } => format!("Borrow it: pass `{amp}{name}`."),
+            _ => format!("Bind the value to a name, then pass `{amp}name`."),
+        };
+        self.emit(
+            ErrorId::TypeMismatch,
+            expr.span(),
+            format!("type mismatch: expected `{expected}`, found `{actual}`"),
+            Some(fix),
+            Some(expected.to_string()),
+            Some(actual.to_string()),
+        );
+    }
+
     fn synth(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        let allow_borrow = std::mem::take(&mut self.allow_borrow);
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
@@ -447,7 +559,8 @@ impl Checker {
             }
             Expr::Name { name, span } => {
                 if let Some(binding) = self.lookup(name) {
-                    return binding.ty;
+                    // A borrow reads as the value it points at.
+                    return binding.ty.referent().clone();
                 }
                 if self.functions.contains_key(name) {
                     self.emit(
@@ -511,8 +624,73 @@ impl Checker {
                 }
             }
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
-            Expr::Clone { expr, .. } => self.check_expr(expr, expected),
+            Expr::Clone { expr, .. } => self.check_expr(expr, expected.map(Type::referent)),
+            Expr::Borrow {
+                mutable,
+                expr: inner,
+                span,
+            } => self.synth_borrow(*mutable, inner, *span, allow_borrow),
         }
+    }
+
+    fn synth_borrow(&mut self, mutable: bool, inner: &Expr, span: Span, allowed: bool) -> Type {
+        if !allowed {
+            self.emit(
+                ErrorId::BorrowPosition,
+                span,
+                "a borrow can only be passed as a function argument or used as a `for` source",
+                Some("Pass `&name` straight into a call, for example `show(&name)`. To keep a second copy, use `clone(name)`.".into()),
+                Some("call argument".into()),
+                None,
+            );
+            let _ = self.check_expr(inner, None);
+            return Type::Error;
+        }
+        let Expr::Name { name, .. } = inner else {
+            self.emit(
+                ErrorId::BorrowPosition,
+                span,
+                "only a named value can be borrowed",
+                Some("Bind the value first, for example `tmp := ...`, then pass `&tmp`.".into()),
+                Some("name".into()),
+                None,
+            );
+            let _ = self.check_expr(inner, None);
+            return Type::Error;
+        };
+        let base = self.check_expr(inner, None);
+        if base == Type::Error {
+            return Type::Error;
+        }
+        if !mutable {
+            return Type::Ref(Box::new(base));
+        }
+        if let Some(binding) = self.lookup(name) {
+            match binding.ty {
+                Type::RefMut(_) => {}
+                Type::Ref(_) => self.emit(
+                    ErrorId::BorrowMutability,
+                    span,
+                    format!("cannot borrow `{name}` as mutable because it is a shared borrow"),
+                    Some(
+                        "Change that parameter to `&mut ...` so it can be passed on as `&mut`."
+                            .into(),
+                    ),
+                    Some("&mut".into()),
+                    Some("&".into()),
+                ),
+                _ if !binding.mutable => self.emit(
+                    ErrorId::BorrowMutability,
+                    span,
+                    format!("cannot borrow `{name}` as mutable because it is not declared `mut`"),
+                    Some(format!("Declare it with `mut {name} := ...`.")),
+                    Some("mut binding".into()),
+                    Some("immutable binding".into()),
+                ),
+                _ => {}
+            }
+        }
+        Type::RefMut(Box::new(base))
     }
 
     fn synth_array(&mut self, elems: &[Expr], span: Span, expected: Option<&Type>) -> Type {
@@ -684,11 +862,13 @@ impl Checker {
             );
         }
         for (idx, arg) in args.iter().enumerate() {
+            self.allow_borrow = true;
             if let Some(expected) = sig.params.get(idx) {
                 let _ = self.check_expr(arg, Some(expected));
             } else {
                 let _ = self.check_expr(arg, None);
             }
+            self.allow_borrow = false;
         }
         sig.ret
     }

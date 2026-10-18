@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.3)
+# SARFAR grammar (v0.4)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -32,7 +32,7 @@ escape       = "\", ( "n" | "t" | "r" | "\" | '"' | "{" | "}" ) ;
 interpolation = "{", expr, "}" ;
 
 operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">"
-             | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" ;
+             | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&" ;
 delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," ;
 ```
 
@@ -59,7 +59,8 @@ main         = "main", block ;
 function     = ident, "(", [ param list ], ")", "->", type, block ;
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
-type         = "int" | "string" | "bool" | "[", type, "]" ;
+type         = "int" | "string" | "bool" | "[", type, "]"
+             | "&", [ "mut" ], type ;          (* parameter types only; see below *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -81,7 +82,8 @@ equality     = relation, { ( "==" | "!=" ), relation } ;
 relation     = addition, { ( "<" | "<=" | ">" | ">=" ), addition } ;
 addition     = multiplication, { ( "+" | "-" ), multiplication } ;
 multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
-unary        = ( "-" | "!" ), unary | postfix ;
+unary        = ( "-" | "!" ), unary | borrow | postfix ;
+borrow       = "&", [ "mut" ], unary ;         (* call arguments and for sources only *)
 postfix      = primary, { call | index } ;
 call         = "(", [ arg list ], ")" ;
 index        = "[", expr, "]" ;
@@ -123,6 +125,23 @@ Top-level items are functions and exactly one `main` block. Functions may be dec
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
+## Borrows
+
+`&` is a separate token from `&&`. Write `&mut x`, with a space, for a mutable borrow. `&&x` is the `&&` operator followed by `x`, not two borrows.
+
+The grammar accepts `&T` in any type position and `&expr` in any unary position, so that a misplaced borrow gets a precise diagnostic instead of a parse error. The type checker then enforces where they may appear:
+
+- `&T` and `&mut T` are only the whole type of a function parameter (`SFR-E0031`).
+- `&name` and `&mut name` are only a direct call argument or the source of a `for` loop, and the operand is a name (`SFR-E0032`).
+
+```sfr
+total(xs: &[int]) -> int { ... }
+echo(total(&nums))
+for x in &nums { ... }
+```
+
+The rules for what a borrow allows are in `docs/memory-safety.md`.
+
 ## Types and operators
 
 | Type | Values |
@@ -156,10 +175,10 @@ Integer division truncates toward zero. The sign of `%` follows the dividend, so
 
 `repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
 
-`for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). `clone` the array first if the original is still needed. `x` cannot be assigned. Index assignment is only `name[index] = expr` on a `mut` array. `name[i][j] = expr` is a syntax error. Indexes start at 0. A negative index is out of bounds.
+`for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). Write `for x in &array { ... }` to borrow the array instead: it stays usable after the loop, and `x` is a read-only borrow of each element. `x` cannot be assigned. Index assignment is only `name[index] = expr` on a `mut` array. `name[i][j] = expr` is a syntax error. Indexes start at 0. A negative index is out of bounds.
 
 `clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
 
-## What v0.3 leaves out
+## What v0.4 leaves out
 
-The grammar has no borrow syntax, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
