@@ -19,7 +19,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 
 ### Borrow types
 
-A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). `len(x)` (v0.8) takes an array or a string (or a borrow of one) and has type `int`.
+A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). `len(x)` (v0.8) takes an array or a string (or a borrow of one) and has type `int`. v0.10 adds `contains(xs: [T], v: T) -> bool`, `slice(x, int, int)` with the type of `x` for an array or string, `push(&mut [T], T) -> int`, and `pop(&mut [T]) -> T`. See the built-in table in `docs/grammar.md`.
 
 A call to a function returning `&T` has type `T` where it is read, and `&T` where it is passed straight to a `&T` parameter, returned again, or bound with `:=` and no annotation (a borrow local). Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
 

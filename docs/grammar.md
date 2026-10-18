@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.9)
+# SARFAR grammar (v0.10)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -183,8 +183,18 @@ A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by the
 
 ## Built-in functions
 
-`len(x)` returns the number of elements of an array, or of Unicode scalars in a string, as an `int`. It reads `x` and does not move it. Any other argument type is `SFR-E0008` with `expected_type` `array or string`. A function you declare yourself named `len` takes precedence.
+A function you declare yourself with one of these names takes precedence over the built-in.
 
-## What v0.9 leaves out
+| Call | Result | Notes |
+| --- | --- | --- |
+| `len(x)` | `int` | Elements of an array, or Unicode scalars of a string. Reads `x`. |
+| `contains(xs, v)` | `bool` | Whether some element equals `v`. Reads both. |
+| `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
+| `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
+| `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
+
+`push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
+
+## What v0.10 leaves out
 
 The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

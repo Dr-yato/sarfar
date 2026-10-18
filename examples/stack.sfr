@@ -1,0 +1,26 @@
+// The standard library (v0.10): push, pop, contains, slice, len.
+
+unique(words: &[string]) -> [string] {
+    mut seen: [string] := []
+    for w in &words {
+        if !contains(seen, w) {
+            push(&mut seen, clone(w))
+        }
+    }
+    return seen
+}
+
+main {
+    mut stack: [int] := []
+    push(&mut stack, 1)
+    push(&mut stack, 2)
+    push(&mut stack, 3)
+    echo(pop(&mut stack)) // 3
+    echo(stack) // [1, 2]
+
+    words := ["to", "be", "or", "not", "to", "be"]
+    echo(unique(&words))
+    echo(slice(words, 2, 4)) // ["or", "not"]
+    echo(slice("SARFAR", 0, 3)) // SAR
+    echo(len(words))
+}
