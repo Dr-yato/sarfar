@@ -515,8 +515,7 @@ main {
     assert_static(
         "\
 main {
-    mut xs := [[1]]
-    xs[0][0] = 2
+    [[1]][0][0] = 2
 }
 ",
         "SFR-E0005",

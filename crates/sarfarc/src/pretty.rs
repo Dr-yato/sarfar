@@ -129,15 +129,16 @@ impl Printer {
             }
             Stmt::IndexAssign {
                 name,
-                index,
+                indexes,
                 value,
                 span,
                 ..
             } => {
-                self.simple(
-                    *span,
-                    &format!("{name}[{}] = {}", fmt_expr(index, 0), fmt_expr(value, 0)),
-                );
+                let path: String = indexes
+                    .iter()
+                    .map(|index| format!("[{}]", fmt_expr(index, 0)))
+                    .collect();
+                self.simple(*span, &format!("{name}{path} = {}", fmt_expr(value, 0)));
             }
             Stmt::Echo { value, span } => {
                 self.simple(*span, &format!("echo({})", fmt_expr(value, 0)));

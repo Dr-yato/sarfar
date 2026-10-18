@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.7.
+//! Interpreter for SARFAR v0.8.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -51,17 +51,18 @@ pub fn execute(
 ) -> ExecOutput {
     let mut functions = Vec::new();
     let mut main_index = None;
+    let builtin_len = len_is_builtin(program);
     for item in &program.items {
         match item {
             Item::Function(func) => {
-                functions.push(compile_function(func, types));
+                functions.push(compile_function(func, types, builtin_len));
             }
             Item::Main(main) => {
                 main_index = Some(functions.len());
                 functions.push(CompiledFn {
                     name: "<main>".to_string(),
                     params: Vec::new(),
-                    code: compile_block(&main.body, types),
+                    code: compile_block(&main.body, types, builtin_len),
                 });
             }
         }
@@ -132,6 +133,10 @@ enum Op {
         name: String,
         mutable: bool,
     },
+    /// Replace an array or string on top of the stack with its length.
+    Len {
+        span: Span,
+    },
     /// Replace a loan on top of the stack with a copy of what it points at.
     /// Emitted after a call that returns a borrow when the result is read.
     Deref {
@@ -148,8 +153,10 @@ enum Op {
         name: String,
         span: Span,
     },
+    /// Pops the value, then `depth` indexes, and writes `name[i]...[k]`.
     IndexAssign {
         name: String,
+        depth: usize,
         span: Span,
     },
     Neg {
@@ -313,6 +320,19 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
+            Op::Len { span } => {
+                let len = match self.pop(span)? {
+                    Value::Array(items) => items.len(),
+                    Value::Str(text) => text.chars().count(),
+                    _ => {
+                        return Err(
+                            self.internal(span, "len of a value that is not an array or string")
+                        )
+                    }
+                };
+                let len = i64::try_from(len).map_err(|_| self.overflow(span, "len"))?;
+                self.stack.push(Value::Int(len));
+            }
             Op::Deref { span } => match self.pop(span)? {
                 Value::Ref { scope, name, path } => {
                     let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
@@ -351,10 +371,15 @@ impl Vm<'_> {
                 let value = self.pop(span)?;
                 self.assign(&name, value, span)?;
             }
-            Op::IndexAssign { name, span } => {
+            Op::IndexAssign { name, depth, span } => {
                 let value = self.pop(span)?;
-                let index = self.pop(span)?;
-                self.index_assign(&name, index, value, span)?;
+                let mut indexes = Vec::with_capacity(depth);
+                for _ in 0..depth {
+                    let i = self.pop_int(span)?;
+                    indexes.push(i);
+                }
+                indexes.reverse();
+                self.index_assign(&name, &indexes, value, span)?;
             }
             Op::Neg { span } => {
                 let n = self.pop_int(span)?;
@@ -808,19 +833,25 @@ impl Vm<'_> {
         Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
     }
 
-    fn index_assign(&mut self, name: &str, index: Value, value: Value, span: Span) -> Rt<()> {
-        let idx = self.expect_int(index, span)?;
-        let (scope, owner, path) = self.writable(name, span)?;
-        let len = match self.value_at(scope, &owner, &path) {
-            Some(Value::Array(items)) => items.len(),
-            Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
-            None => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
-        };
-        let i = self.as_index(idx, len, span)?;
-        if let Some(Value::Array(items)) = self.value_at_mut(scope, &owner, &path) {
-            items[i] = value;
+    /// Write `name[i]...[k] = value`. Every index is bounds-checked against the
+    /// array it selects from, outermost first.
+    fn index_assign(&mut self, name: &str, indexes: &[i64], value: Value, span: Span) -> Rt<()> {
+        let (scope, owner, mut path) = self.writable(name, span)?;
+        for &idx in indexes {
+            let len = match self.value_at(scope, &owner, &path) {
+                Some(Value::Array(items)) => items.len(),
+                Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
+                None => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
+            };
+            path.push(self.as_index(idx, len, span)?);
         }
-        Ok(())
+        match self.value_at_mut(scope, &owner, &path) {
+            Some(target) => {
+                *target = value;
+                Ok(())
+            }
+            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
+        }
     }
 
     fn bind(&mut self, name: &str, value: Value, mutable: bool) {
@@ -929,20 +960,23 @@ enum Use {
 struct Compiler<'a> {
     code: Vec<Op>,
     types: &'a HashMap<Span, Type>,
+    /// `len(...)` is the built-in, not a user function.
+    builtin_len: bool,
 }
 
-fn compile_function(func: &Function, types: &HashMap<Span, Type>) -> CompiledFn {
+fn compile_function(func: &Function, types: &HashMap<Span, Type>, builtin_len: bool) -> CompiledFn {
     CompiledFn {
         name: func.name.clone(),
         params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code: compile_block(&func.body, types),
+        code: compile_block(&func.body, types, builtin_len),
     }
 }
 
-fn compile_block(block: &Block, types: &HashMap<Span, Type>) -> Vec<Op> {
+fn compile_block(block: &Block, types: &HashMap<Span, Type>, builtin_len: bool) -> Vec<Op> {
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
+        builtin_len,
     };
     compiler.block(block);
     compiler.code
@@ -990,15 +1024,18 @@ impl Compiler<'_> {
             }
             Stmt::IndexAssign {
                 name,
-                index,
+                indexes,
                 value,
                 span,
                 ..
             } => {
-                self.expr(index, Use::Move);
+                for index in indexes {
+                    self.expr(index, Use::Move);
+                }
                 self.expr(value, Use::Move);
                 self.code.push(Op::IndexAssign {
                     name: name.clone(),
+                    depth: indexes.len(),
                     span: *span,
                 });
             }
@@ -1191,6 +1228,15 @@ impl Compiler<'_> {
                     });
                 }
             },
+            Expr::Call { callee, args, span }
+                if self.builtin_len
+                    && matches!(callee.as_ref(), Expr::Name { name, .. } if name == BUILTIN_LEN) =>
+            {
+                for arg in args {
+                    self.expr(arg, Use::Read);
+                }
+                self.code.push(Op::Len { span: *span });
+            }
             Expr::Call { callee, args, span } => {
                 let Expr::Name { name, .. } = callee.as_ref() else {
                     self.code.push(Op::Fail {

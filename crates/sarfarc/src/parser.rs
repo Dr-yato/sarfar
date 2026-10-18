@@ -277,30 +277,26 @@ impl Parser<'_> {
                 value,
                 span,
             },
-            Expr::Index {
-                recv,
-                index,
-                span: index_span,
-            } => match *recv {
-                Expr::Name {
-                    name,
-                    span: name_span,
-                } => Stmt::IndexAssign {
-                    name,
-                    name_span,
-                    index: *index,
-                    value,
-                    span,
-                },
-                _ => {
-                    self.error(
-                        index_span,
-                        "assignment target must be a name or `name[index]`",
-                        Some("Nested index assignment is not in v0.1. Copy the inner array into a `mut` binding first.".into()),
-                    );
-                    Stmt::Expr { expr: value, span }
+            target @ Expr::Index { .. } => {
+                let index_span = target.span();
+                match place_parts(&target) {
+                    Some((name, name_span, indexes)) => Stmt::IndexAssign {
+                        name: name.to_string(),
+                        name_span,
+                        indexes: indexes.into_iter().cloned().collect(),
+                        value,
+                        span,
+                    },
+                    None => {
+                        self.error(
+                            index_span,
+                            "assignment target must be a name followed by indexes, such as `grid[r][c]`",
+                            Some("Assign into a named array. To change an element of a temporary, bind it to a `mut` name first.".into()),
+                        );
+                        Stmt::Expr { expr: value, span }
+                    }
                 }
-            },
+            }
             other => {
                 self.error(
                     other.span(),
