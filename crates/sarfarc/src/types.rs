@@ -231,15 +231,38 @@ impl Checker {
                 mutable,
                 ..
             } => {
+                // v0.7: a local may hold a borrow (`r := &xs`, `r := first(&xs)`)
+                // for the rest of its block.
+                let borrow_init = matches!(init, Expr::Borrow { .. } | Expr::Call { .. });
                 let bound = if let Some(ann) = ty {
-                    if ann.contains_ref() {
-                        self.ref_outside_param(*name_span, ann, "on a local binding");
+                    let nested = if ann.is_ref() {
+                        ann.referent().contains_ref()
+                    } else {
+                        ann.contains_ref()
+                    };
+                    if nested {
+                        self.ref_outside_param(*name_span, ann, "inside a local's type");
                     }
+                    self.allow_borrow = borrow_init;
                     let _ = self.check_expr(init, Some(ann));
+                    self.allow_borrow = false;
                     ann.clone()
                 } else {
-                    self.check_expr(init, None)
+                    self.allow_borrow = borrow_init;
+                    let ty = self.check_expr(init, None);
+                    self.allow_borrow = false;
+                    ty
                 };
+                if *mutable && bound.is_ref() {
+                    self.emit(
+                        ErrorId::RefOutsideParam,
+                        *name_span,
+                        format!("a borrow local cannot be `mut`: `{name}` holds `{bound}`"),
+                        Some(format!("Drop `mut`. To borrow something else, declare a new local, for example `{name}2 := &other`.")),
+                        Some("immutable binding".into()),
+                        Some(bound.to_string()),
+                    );
+                }
                 self.define(name, bound, *mutable, *name_span);
                 false
             }
@@ -332,7 +355,7 @@ impl Checker {
                     Expr::Borrow { mutable, .. } => Some(*mutable),
                     _ => None,
                 };
-                self.allow_borrow = true;
+                self.allow_borrow = borrowed.is_some();
                 let iter_ty = self.check_expr(iter, None);
                 self.allow_borrow = false;
                 let elem = match iter_ty.referent().clone() {
@@ -373,6 +396,7 @@ impl Checker {
                 let _ = self.check_expr(expr, None);
                 false
             }
+            Stmt::Block { body, .. } => self.check_block(body, ret, None),
         }
     }
 
@@ -671,7 +695,9 @@ impl Checker {
                 let ret = self.synth_call(callee, args, *span);
                 // A returned borrow reads as its referent unless it is passed
                 // straight on to a borrow parameter or returned again.
-                if ret.is_ref() && !expected.is_some_and(Type::is_ref) {
+                let kept =
+                    expected.is_some_and(Type::is_ref) || (allow_borrow && expected.is_none());
+                if ret.is_ref() && !kept {
                     ret.referent().clone()
                 } else {
                     ret

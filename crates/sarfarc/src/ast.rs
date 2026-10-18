@@ -159,6 +159,11 @@ pub enum Stmt {
         expr: Expr,
         span: Span,
     },
+    /// A bare `{ ... }`. Its bindings, and any borrow stored in them, end at `}`.
+    Block {
+        body: Block,
+        span: Span,
+    },
 }
 
 impl Stmt {
@@ -172,7 +177,8 @@ impl Stmt {
             | Stmt::If { span, .. }
             | Stmt::Repeat { span, .. }
             | Stmt::For { span, .. }
-            | Stmt::Expr { span, .. } => *span,
+            | Stmt::Expr { span, .. }
+            | Stmt::Block { span, .. } => *span,
         }
     }
 }

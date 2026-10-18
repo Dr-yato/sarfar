@@ -265,7 +265,7 @@ main {
 #[test]
 fn element_borrow_is_still_only_an_argument() {
     assert_static(
-        "main {\n    xs := [1]\n    y := &xs[0]\n    echo(1)\n}\n",
+        "main {\n    xs := [1]\n    y := [&xs[0]]\n    echo(1)\n}\n",
         "SFR-E0032",
     );
     assert_static(

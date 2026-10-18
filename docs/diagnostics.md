@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.6 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.7 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -215,7 +215,7 @@ Category `ownership`. A `string` or array declared outside `repeat` or `for` was
 <a id="sfr-e0031"></a>
 ### SFR-E0031 — reference type outside a parameter
 
-Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), or inside another type (`[&int]`, `-> [&int]`). Since v0.6 a function may return `&T` or `&mut T` as its whole return type. `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
+Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), or inside another type (`[&int]`, `-> [&int]`). Since v0.6 a function may return `&T` or `&mut T` as its whole return type, and since v0.7 a local may hold one. A `mut` borrow local (`mut r := &x`) is also this code: a borrow local cannot be re-pointed. `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
 
 <a id="sfr-e0032"></a>
 ### SFR-E0032 — borrow in the wrong place
@@ -241,6 +241,7 @@ Category `ownership`. A borrow overlapped another use of the same binding:
 - One call passed `&x` and also moved `x` in another argument.
 - The body of `for v in &xs` assigned to `xs`, assigned into `xs[i]`, or passed `&mut xs`.
 - The body of `for v in &mut xs` mentioned `xs` at all. Reach the elements through `v`.
+- While a borrow local `r := &xs` is live, `xs` was assigned, assigned into, lent as `&mut`, or moved. While `r := &mut xs` is live, `xs` was mentioned at all. The loan ends with the block that declares `r`.
 
 An element loan (`&xs[i]`, `&mut xs[i]`) counts as a loan of all of `xs`, so `f(&mut xs[0], &xs[1])` is this code even though the elements differ.
 

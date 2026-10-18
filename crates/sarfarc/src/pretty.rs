@@ -151,6 +151,17 @@ impl Printer {
                 else_branch,
                 ..
             } => self.print_if(cond, then_branch, else_branch, false),
+            Stmt::Block { body, .. } => {
+                self.write_indent();
+                self.out.push('{');
+                self.append_trailing_line(body.span.start.line);
+                self.out.push('\n');
+                self.print_body(body);
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(body.span));
+                self.out.push('\n');
+            }
             Stmt::Repeat { count, body, .. } => {
                 self.hoist_between(count.span().start.line, body.span.start.line);
                 if count.span().start.line != body.span.start.line {

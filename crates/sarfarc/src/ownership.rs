@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.6.
+//! Move and borrow checker for SARFAR v0.7.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -46,6 +46,19 @@ struct Mention {
     arg: usize,
     touch: Touch,
     span: Span,
+}
+
+/// A live loan of a binding: lent to a `for` loop over `&xs` / `&mut xs`, or
+/// held by a borrow local (`r := &xs`) until the end of its block.
+struct Loan {
+    scope: usize,
+    name: String,
+    exclusive: bool,
+    /// Who holds the loan, for messages: "a `for` loop" or "`r`".
+    holder: String,
+    /// Scope index whose end releases the loan. `None` for a loop, which
+    /// releases it explicitly when the loop ends.
+    region: Option<usize>,
 }
 
 /// Mentions collected while checking one call's arguments.
@@ -110,9 +123,8 @@ struct Checker<'a> {
     loop_depth: u32,
     /// One entry per call whose arguments are being checked, innermost last.
     calls: Vec<CallCx>,
-    /// Bindings lent to an enclosing `for v in &xs` or `for v in &mut xs`, as
-    /// (scope index, name, exclusive).
-    loop_borrows: Vec<(usize, String, bool)>,
+    /// Live loans from enclosing `for` loops and borrow locals.
+    loop_borrows: Vec<Loan>,
     /// Functions that return `&T` / `&mut T`.
     borrow_fns: std::collections::HashSet<String>,
 }
@@ -123,14 +135,41 @@ impl Checker<'_> {
         for stmt in &block.stmts {
             self.stmt(stmt);
         }
+        self.pop_scope();
+    }
+
+    /// Leave a scope and release the loans of the borrow locals declared in it.
+    fn pop_scope(&mut self) {
         self.scopes.pop();
+        let depth = self.scopes.len();
+        self.loop_borrows
+            .retain(|loan| loan.region.is_none_or(|region| region < depth));
     }
 
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let { name, init, .. } => {
                 self.expr(init, Mode::Move);
-                self.define(name, self.ty(init.span()));
+                let ty = self.ty(init.span());
+                // A borrow local lends its owners until the end of this block.
+                let roots = if ty.is_ref() {
+                    self.loan_roots(init)
+                } else {
+                    Vec::new()
+                };
+                self.define(name, ty);
+                let region = self.scopes.len() - 1;
+                for (owner, exclusive) in roots {
+                    if let Some(scope) = self.resolve(&owner) {
+                        self.loop_borrows.push(Loan {
+                            scope,
+                            name: owner,
+                            exclusive,
+                            holder: format!("`{name}`"),
+                            region: Some(region),
+                        });
+                    }
+                }
             }
             Stmt::Assign {
                 name,
@@ -195,8 +234,13 @@ impl Checker<'_> {
                                 self.expr(index, Mode::Move);
                             }
                             self.use_name(name, span, Mode::Borrow { mutable: *mutable });
-                            self.resolve(name)
-                                .map(|scope| (scope, name.to_string(), *mutable))
+                            self.resolve(name).map(|scope| Loan {
+                                scope,
+                                name: name.to_string(),
+                                exclusive: *mutable,
+                                holder: "a `for` loop".into(),
+                                region: None,
+                            })
                         }
                         None => {
                             self.expr(expr, Mode::Read);
@@ -226,7 +270,7 @@ impl Checker<'_> {
                 for stmt in &body.stmts {
                     self.stmt(stmt);
                 }
-                self.scopes.pop();
+                self.pop_scope();
                 self.loop_depth -= 1;
                 if pushed {
                     self.loop_borrows.pop();
@@ -235,6 +279,7 @@ impl Checker<'_> {
             // Discarding a returned borrow does not move anything.
             Stmt::Expr { expr, .. } if self.returns_borrow(expr) => self.expr(expr, Mode::Read),
             Stmt::Expr { expr, .. } => self.expr(expr, Mode::Move),
+            Stmt::Block { body, .. } => self.block(body),
         }
     }
 
@@ -353,14 +398,14 @@ impl Checker<'_> {
             );
             return;
         }
-        if self.exclusively_looped(name) {
+        if let Some(holder) = self.loan_on(name, true) {
             self.emit(
                 ErrorId::BorrowConflict,
                 span,
-                format!("cannot use `{name}` inside a `for` loop over `&mut {name}`"),
-                Some("Inside `for v in &mut xs`, reach the elements only through the loop variable. Copy anything else you need before the loop.".into()),
+                format!("cannot use `{name}` while {holder} borrows it with `&mut`"),
+                Some(format!("Reach `{name}` only through {holder} until that loan ends: the end of the loop, or the end of the block that declares the borrow local. Copy anything else you need before the borrow.")),
                 None,
-                Some("borrowed by a loop".into()),
+                Some("mutably borrowed".into()),
             );
             return;
         }
@@ -376,6 +421,19 @@ impl Checker<'_> {
             self.forbid_loop_borrowed(name, span, "mutably borrow");
         }
         if touch != Touch::Move {
+            return;
+        }
+        if let Some(holder) = self.loan_on(name, false) {
+            self.emit(
+                ErrorId::BorrowConflict,
+                span,
+                format!("cannot move `{name}` while {holder} borrows it"),
+                Some(format!(
+                    "Move `{name}` after the loan ends, or pass `clone({name})`."
+                )),
+                None,
+                Some("borrowed".into()),
+            );
             return;
         }
         if ty.is_ref() {
@@ -469,26 +527,48 @@ impl Checker<'_> {
     }
 
     fn forbid_loop_borrowed(&mut self, name: &str, span: Span, action: &str) {
-        let Some(scope) = self.resolve(name) else {
+        let Some(holder) = self.loan_on(name, false) else {
             return;
         };
-        if !self
-            .loop_borrows
-            .iter()
-            .any(|(s, n, _)| *s == scope && n == name)
-        {
-            return;
-        }
         self.emit(
             ErrorId::BorrowConflict,
             span,
-            format!("cannot {action} `{name}` while a `for` loop borrows it"),
+            format!("cannot {action} `{name}` while {holder} borrows it"),
             Some(format!(
-                "Loop over `clone({name})` if the body must change `{name}`, or collect the changes and apply them after the loop."
+                "Change `{name}` after the loan ends, or work on `clone({name})` while it is borrowed."
             )),
             None,
-            Some("borrowed by a loop".into()),
+            Some("borrowed".into()),
         );
+    }
+
+    /// Who holds a live loan of `name` (only `&mut` loans when `exclusive_only`).
+    fn loan_on(&self, name: &str, exclusive_only: bool) -> Option<String> {
+        let scope = self.resolve(name)?;
+        self.loop_borrows
+            .iter()
+            .rev()
+            .find(|loan| {
+                loan.scope == scope && loan.name == name && (loan.exclusive || !exclusive_only)
+            })
+            .map(|loan| loan.holder.clone())
+    }
+
+    /// The bindings a borrow expression lends, with whether the loan is `&mut`:
+    /// the root of `&place`, or every loan passed into a borrow-returning call.
+    fn loan_roots(&self, expr: &Expr) -> Vec<(String, bool)> {
+        match expr {
+            Expr::Borrow { mutable, expr, .. } => place_parts(expr)
+                .map(|(name, _, _)| vec![(name.to_string(), *mutable)])
+                .unwrap_or_default(),
+            Expr::Call { callee, args, .. } => match callee.as_ref() {
+                Expr::Name { name, .. } if self.borrow_fns.contains(name) => {
+                    args.iter().flat_map(|arg| self.loan_roots(arg)).collect()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
     }
 
     /// A call that returns a borrow may be read or passed on to a borrow
@@ -522,15 +602,6 @@ impl Checker<'_> {
             },
             _ => false,
         }
-    }
-
-    fn exclusively_looped(&self, name: &str) -> bool {
-        let Some(scope) = self.resolve(name) else {
-            return false;
-        };
-        self.loop_borrows
-            .iter()
-            .any(|(s, n, exclusive)| *exclusive && *s == scope && n == name)
     }
 
     /// Index of the scope that holds `name`.

@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.6.0"
+        "sarfar 0.7.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.6"),
+            stderr.contains("not implemented yet in v0.7"),
             "{command}: {stderr}"
         );
     }
@@ -301,5 +301,23 @@ fn run_returns_example_reads_and_passes_on_returned_borrows() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "ada\nlinus\n[0, 0, 2]\n"
+    );
+}
+
+#[test]
+fn run_locals_example_keeps_loans_for_a_block() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/locals.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "31\n[[0, 2], [31, 4]]\nlead: ada\nlinus\n"
     );
 }
