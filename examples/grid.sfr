@@ -1,0 +1,23 @@
+// Element borrows and `for x in &mut xs` (v0.5).
+
+inc(n: &mut int) -> int {
+    n = n + 1
+    return n
+}
+
+main {
+    mut grid := [[1, 2], [3]]
+    inc(&mut grid[1][0])
+    echo(grid) // [[1, 2], [4]]
+    for row in &mut grid {
+        for c in &mut row {
+            c = c * 10
+        }
+    }
+    echo(grid) // [[10, 20], [40]]
+    mut words := ["a", "b"]
+    for w in &mut words {
+        w = "{w}!"
+    }
+    echo(words)
+}

@@ -331,17 +331,6 @@ main {
 ",
         "SFR-E0032",
     );
-    assert_static(
-        "\
-main {
-    mut xs := [1]
-    for x in &mut xs {
-        echo(x)
-    }
-}
-",
-        "SFR-E0032",
-    );
 }
 
 #[test]

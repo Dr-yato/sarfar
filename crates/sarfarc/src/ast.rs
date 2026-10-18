@@ -264,6 +264,20 @@ impl Expr {
     }
 }
 
+/// A borrowable place: a name, or a name followed by indexes (`grid[r][c]`).
+/// Returns the root name, its span, and the index expressions left to right.
+pub fn place_parts(expr: &Expr) -> Option<(&str, Span, Vec<&Expr>)> {
+    match expr {
+        Expr::Name { name, span } => Some((name, *span, Vec::new())),
+        Expr::Index { recv, index, .. } => {
+            let (name, span, mut indexes) = place_parts(recv)?;
+            indexes.push(index);
+            Some((name, span, indexes))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum StrPart {
     Text(String),

@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.4.
+//! Move and borrow checker for SARFAR v0.5.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -102,8 +102,9 @@ struct Checker<'a> {
     loop_depth: u32,
     /// One entry per call whose arguments are being checked, innermost last.
     calls: Vec<CallCx>,
-    /// Bindings lent to an enclosing `for v in &xs`, as (scope index, name).
-    loop_borrows: Vec<(usize, String)>,
+    /// Bindings lent to an enclosing `for v in &xs` or `for v in &mut xs`, as
+    /// (scope index, name, exclusive).
+    loop_borrows: Vec<(usize, String, bool)>,
 }
 
 impl Checker<'_> {
@@ -175,13 +176,17 @@ impl Checker<'_> {
             } => {
                 // `for v in &xs` lends `xs` to the loop; `for v in xs` moves it.
                 let lent = match iter {
-                    Expr::Borrow { expr, .. } => match expr.as_ref() {
-                        Expr::Name { name, span } => {
-                            self.use_name(name, *span, Mode::Borrow { mutable: false });
-                            self.resolve(name).map(|scope| (scope, name.clone()))
+                    Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
+                        Some((name, span, indexes)) => {
+                            self.use_name(name, span, Mode::Borrow { mutable: *mutable });
+                            for index in indexes {
+                                self.expr(index, Mode::Move);
+                            }
+                            self.resolve(name)
+                                .map(|scope| (scope, name.to_string(), *mutable))
                         }
-                        other => {
-                            self.expr(other, Mode::Read);
+                        None => {
+                            self.expr(expr, Mode::Read);
                             None
                         }
                     },
@@ -191,6 +196,9 @@ impl Checker<'_> {
                     }
                 };
                 let elem = match self.ty(iter.span()).referent().clone() {
+                    Type::Array(inner) if matches!(iter, Expr::Borrow { mutable: true, .. }) => {
+                        Type::RefMut(inner)
+                    }
                     Type::Array(inner) if matches!(iter, Expr::Borrow { .. }) => Type::Ref(inner),
                     Type::Array(inner) => *inner,
                     other => other,
@@ -255,11 +263,16 @@ impl Checker<'_> {
                     self.call_conflicts(&cx.mentions);
                 }
             }
-            Expr::Borrow { mutable, expr, .. } => match expr.as_ref() {
-                Expr::Name { name, span } => {
-                    self.use_name(name, *span, Mode::Borrow { mutable: *mutable })
+            // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
+            // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
+            Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
+                Some((name, span, indexes)) => {
+                    self.use_name(name, span, Mode::Borrow { mutable: *mutable });
+                    for index in indexes {
+                        self.expr(index, Mode::Move);
+                    }
                 }
-                other => self.expr(other, Mode::Read),
+                None => self.expr(expr, Mode::Read),
             },
             // A read of a stored element copies it and leaves the array whole.
             Expr::Index { recv, index, span } => self.index(recv, index, *span, mode == Mode::Read),
@@ -313,6 +326,17 @@ impl Checker<'_> {
                 )),
                 Some(ty.to_string()),
                 Some("moved".into()),
+            );
+            return;
+        }
+        if self.exclusively_looped(name) {
+            self.emit(
+                ErrorId::BorrowConflict,
+                span,
+                format!("cannot use `{name}` inside a `for` loop over `&mut {name}`"),
+                Some("Inside `for v in &mut xs`, reach the elements only through the loop variable. Copy anything else you need before the loop.".into()),
+                None,
+                Some("borrowed by a loop".into()),
             );
             return;
         }
@@ -427,7 +451,7 @@ impl Checker<'_> {
         if !self
             .loop_borrows
             .iter()
-            .any(|(s, n)| *s == scope && n == name)
+            .any(|(s, n, _)| *s == scope && n == name)
         {
             return;
         }
@@ -441,6 +465,15 @@ impl Checker<'_> {
             None,
             Some("borrowed by a loop".into()),
         );
+    }
+
+    fn exclusively_looped(&self, name: &str) -> bool {
+        let Some(scope) = self.resolve(name) else {
+            return false;
+        };
+        self.loop_borrows
+            .iter()
+            .any(|(s, n, exclusive)| *exclusive && *s == scope && n == name)
     }
 
     /// Index of the scope that holds `name`.

@@ -300,35 +300,18 @@ impl Checker {
                 ..
             } => {
                 let borrowed = match iter {
-                    Expr::Borrow {
-                        mutable: true,
-                        span,
-                        ..
-                    } => {
-                        self.emit(
-                            ErrorId::BorrowPosition,
-                            *span,
-                            "`for` can only loop over a shared borrow",
-                            Some("Loop over `&name` and read each element. Looping over `&mut` is not in v0.4.".into()),
-                            Some("&[T]".into()),
-                            None,
-                        );
-                        true
-                    }
-                    Expr::Borrow { .. } => true,
-                    _ => false,
+                    Expr::Borrow { mutable, .. } => Some(*mutable),
+                    _ => None,
                 };
                 self.allow_borrow = true;
                 let iter_ty = self.check_expr(iter, None);
                 self.allow_borrow = false;
                 let elem = match iter_ty.referent().clone() {
-                    Type::Array(inner) => {
-                        if borrowed {
-                            Type::Ref(inner)
-                        } else {
-                            *inner
-                        }
-                    }
+                    Type::Array(inner) => match borrowed {
+                        Some(true) => Type::RefMut(inner),
+                        Some(false) => Type::Ref(inner),
+                        None => *inner,
+                    },
                     Type::Error => Type::Error,
                     other => {
                         self.emit(
@@ -646,11 +629,11 @@ impl Checker {
             let _ = self.check_expr(inner, None);
             return Type::Error;
         }
-        let Expr::Name { name, .. } = inner else {
+        let Some((name, _, _)) = place_parts(inner) else {
             self.emit(
                 ErrorId::BorrowPosition,
                 span,
-                "only a named value can be borrowed",
+                "only a named value, or an element of one, can be borrowed",
                 Some("Bind the value first, for example `tmp := ...`, then pass `&tmp`.".into()),
                 Some("name".into()),
                 None,
