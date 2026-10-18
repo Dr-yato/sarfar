@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.4.0"
+        "sarfar 0.5.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.4"),
+            stderr.contains("not implemented yet in v0.5"),
             "{command}: {stderr}"
         );
     }
@@ -266,4 +266,22 @@ fn borrow_error_examples_report_their_ids_as_json() {
             format!("docs/diagnostics.md#{}", id.to_lowercase())
         );
     }
+}
+
+#[test]
+fn run_grid_example_writes_elements_in_place() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/grid.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[[1, 2], [4]]\n[[10, 20], [40]]\n[\"a!\", \"b!\"]\n"
+    );
 }

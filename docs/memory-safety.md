@@ -1,6 +1,6 @@
-# Memory safety (v0.4)
+# Memory safety (v0.5)
 
-Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 adds **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
+Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
 The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` run it after a clean typecheck and before the interpreter. A move or borrow error is a static diagnostic: the program does not start, and `run` leaves stdout empty. Human text and `--output json` are two views of the same diagnostic.
 
@@ -80,7 +80,7 @@ echo(nums)   (* still here *)
 
 ## Borrows
 
-A borrow lends a value without moving it. v0.4 has two kinds, written where the value is lent:
+A borrow lends a value, or one element of an array, without moving it. There are two kinds, written where the value is lent:
 
 | Written at the use | Parameter type | The callee may |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ main {
 A borrow is never a value you can keep. That is the whole design, and it is why there are no lifetime annotations:
 
 - `&T` and `&mut T` are only legal as the **whole type of a function parameter** (`SFR-E0031` elsewhere: locals, return types, `[&int]`).
-- `&x` and `&mut x` are only legal **directly as a call argument** or as the **source of a `for` loop**, and only on a **name** (`SFR-E0032` elsewhere: `y := &x`, `echo(&x)`, `&(1 + 2)`, `&xs[0]`).
+- `&x` and `&mut x` are only legal **directly as a call argument** or as the **source of a `for` loop**, and only on a **place**: a name, or a name followed by indexes (`xs[i]`, `grid[r][c]`). Anything else is `SFR-E0032`: `y := &x`, `echo(&x)`, `&(1 + 2)`, `&f()`.
 
 SARFAR has no global variables, so a function can only reach a caller's value through a parameter. A loan made for a call therefore ends when the call returns, and a loan made for a loop ends when the loop ends. Nothing can outlive its owner, and the checker never has to reason about lifetimes.
 
@@ -129,13 +129,35 @@ Inside the callee, a borrowed parameter reads like the value it points at: `p + 
 5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. A name that shadows `xs` inside the body is a different binding and is not frozen.
 6. **A moved value cannot be borrowed** (`SFR-E0028`), and borrowing is not a move, so borrowing an outer value inside a loop is fine (no `SFR-E0030`).
 
-`for v in &mut xs` (writing elements through the loop variable) is not in v0.4 and is `SFR-E0032`.
+### Element borrows and `&mut` loops (v0.5)
+
+```sfr
+inc(n: &mut int) -> int {
+    n = n + 1
+    return n
+}
+
+main {
+    mut grid := [[1, 2], [3]]
+    inc(&mut grid[1][0])          (* [[1, 2], [4]] *)
+    for row in &mut grid {
+        for c in &mut row {
+            c = c * 10            (* writes grid in place *)
+        }
+    }
+    echo(grid)                    (* [[10, 20], [40]] *)
+}
+```
+
+7. **An element loan is a loan of the whole array.** `&xs[i]` and `&mut xs[i]` follow the same rules as `&xs` and `&mut xs`, so `f(&mut xs[0], &xs[1])` is `SFR-E0035` even though the elements differ. This is conservative; telling disjoint elements apart needs index analysis the checker does not do.
+8. **The index is checked when the loan is made.** `inc(&mut xs[5])` on a one-element array is the runtime error `SFR-E0021` before the call runs. While the loan exists no one can resize the array, so the loan stays in bounds.
+9. **`for v in &mut xs` hides `xs`.** The body may not mention `xs` at all, not even to read it (`SFR-E0035`). `v` is a `&mut` loan of the current element: assign it (`v = ...`), assign its elements (`v[i] = ...`), or lend it on (`&mut v`). Moving `v` is `SFR-E0034`. `xs` must be `mut` or a `&mut` parameter (`SFR-E0033`).
 
 Exclusivity is checked between the arguments of one call, not across a whole expression. `xs[bump(&mut xs)]` is accepted: evaluation is left to right, so `xs` is read (and copied) before `bump` runs, and the index applies to that copy. This is safe, but it can surprise. Prefer computing the index into a local first. A later release may reject it.
 
 ### How it runs
 
-The interpreter stores a loan as the owner's scope position and name. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place.
+The interpreter stores a loan as the owner's scope position, its name, and an index path for an element loan. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place. `for v in &mut xs` iterates the owner in place and lends each element as a loan with a path.
 
 ## Guarantees
 
@@ -151,13 +173,13 @@ The interpreter stores a loan as the owner's scope position and name. Reads, ass
 ## Limitations
 
 - References are second-class. They cannot be stored in a local, an array, or returned. Regions, stored references, and lifetime inference are later work.
-- Only a name can be borrowed. `&xs[0]` and `&(expr)` are rejected; bind a local first.
-- `for v in &mut xs` is not supported yet.
+- Only a place (a name and indexes) can be borrowed. `&(expr)` and `&f()` are rejected; bind a local first.
+- Element loans are not split: two loans of different elements of one array in the same call conflict.
 - `echo`, interpolation, comparisons, and element reads copy. They are not loans. The interpreter still deep-copies an array to read one element; that is a cost of the prototype interpreter, not the language.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - `name[i][j] = expr` is still a syntax error. Index assignment is one level, on a `mut` array, and it does not move the array.
-- The host process can still run out of memory. v0.4 does not impose a heap limit.
+- The host process can still run out of memory. v0.5 does not impose a heap limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.

@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4)
+# SARFAR types (v0.2, extended with borrow types in v0.4 and v0.5)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -14,7 +14,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
-| `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4) |
+| `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
 ### Borrow types

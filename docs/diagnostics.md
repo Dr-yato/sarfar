@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.4 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.5 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -220,7 +220,7 @@ Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than
 <a id="sfr-e0032"></a>
 ### SFR-E0032 — borrow in the wrong place
 
-Category `ownership`. `&expr` or `&mut expr` appeared somewhere other than directly as a function argument or as the source of a `for` loop, or the borrowed expression is not a plain name (`&(1 + 2)`, `&xs[0]`). Looping over `&mut xs` is also this code in v0.4. Pass `&name` straight into the call, bind a temporary to a name first, or use `clone`.
+Category `ownership`. `&expr` or `&mut expr` appeared somewhere other than directly as a function argument or as the source of a `for` loop, or the borrowed expression is not a place: a name, or a name followed by indexes such as `xs[i]` or `grid[r][c]` (`&(1 + 2)`, `&f()`, and `&[1, 2][0]` are this code). Pass `&name` straight into the call, bind a temporary to a name first, or use `clone`.
 
 <a id="sfr-e0033"></a>
 ### SFR-E0033 — borrow does not allow mutation
@@ -240,5 +240,8 @@ Category `ownership`. A borrow overlapped another use of the same binding:
 - One call passed `&mut x` and also mentioned `x` in another argument, including `&x`, a second `&mut x`, or a read such as `x[0]`.
 - One call passed `&x` and also moved `x` in another argument.
 - The body of `for v in &xs` assigned to `xs`, assigned into `xs[i]`, or passed `&mut xs`.
+- The body of `for v in &mut xs` mentioned `xs` at all. Reach the elements through `v`.
+
+An element loan (`&xs[i]`, `&mut xs[i]`) counts as a loan of all of `xs`, so `f(&mut xs[0], &xs[1])` is this code even though the elements differ.
 
 `actual_type` is `borrowed` or `borrowed by a loop`. Copy what you need into a local before the call, make the call in two steps, or loop over `clone(xs)` when the body must change `xs`. A name that shadows `xs` inside the loop is a different binding and is not affected.

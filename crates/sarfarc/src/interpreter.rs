@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.4.
+//! Interpreter for SARFAR v0.5.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -132,9 +132,11 @@ enum Op {
         name: String,
         mutable: bool,
     },
-    /// Push a loan of a binding for a call argument.
+    /// Push a loan of a binding, or of an element of it, for a call argument or
+    /// a `&mut` loop. Pops `depth` index values pushed before it.
     Borrow {
         name: String,
+        depth: usize,
         span: Span,
     },
     Assign {
@@ -221,6 +223,15 @@ enum Loop {
     Repeat {
         left: i64,
     },
+    /// `for v in &mut xs`: iterate the owner in place, lending each element.
+    ForLoan {
+        scope: usize,
+        owner: String,
+        path: Vec<usize>,
+        len: usize,
+        index: usize,
+        name: String,
+    },
     For {
         items: Vec<Value>,
         index: usize,
@@ -234,12 +245,15 @@ enum Value {
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
-    /// A loan of the binding `name` in `self.scopes[scope]`. Only ever stored in
-    /// a parameter slot. The borrow checker guarantees the owner's scope outlives
-    /// the call and that no one else writes the owner while the loan exists.
+    /// A loan of the binding `name` in `self.scopes[scope]`, or of the element
+    /// at `path` inside it. Only ever stored in a parameter slot or a `&mut`
+    /// loop variable. The borrow checker guarantees the owner's scope outlives
+    /// the loan and that no one else touches the owner while it exists, so the
+    /// path stays in bounds.
     Ref {
         scope: usize,
         name: String,
+        path: Vec<usize>,
     },
 }
 
@@ -294,13 +308,30 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
-            Op::Borrow { name, span } => {
+            Op::Borrow { name, depth, span } => {
+                let mut indexes = Vec::with_capacity(depth);
+                for _ in 0..depth {
+                    let i = self.pop_int(span)?;
+                    indexes.push(i);
+                }
+                indexes.reverse();
                 let Some(scope) = self.find_slot(&name) else {
                     return Err(self.internal(span, &format!("borrow of unknown name `{name}`")));
                 };
                 // Lending a loan passes on the original owner.
-                let (scope, name) = self.owner(scope, &name);
-                self.stack.push(Value::Ref { scope, name });
+                let (scope, owner, mut path) = self.owner(scope, &name);
+                for i in indexes {
+                    let len = match self.value_at(scope, &owner, &path) {
+                        Some(Value::Array(items)) => items.len(),
+                        _ => return Err(self.internal(span, "borrowed an element of a non-array")),
+                    };
+                    path.push(self.as_index(i, len, span)?);
+                }
+                self.stack.push(Value::Ref {
+                    scope,
+                    name: owner,
+                    path,
+                });
             }
             Op::Assign { name, span } => {
                 let value = self.pop(span)?;
@@ -427,6 +458,32 @@ impl Vm<'_> {
                 }
             }
             Op::For { name, after, span } => match self.pop(span)? {
+                Value::Ref {
+                    scope,
+                    name: owner,
+                    path,
+                } => {
+                    let len = match self.value_at(scope, &owner, &path) {
+                        Some(Value::Array(items)) => items.len(),
+                        _ => return Err(self.internal(span, "for loop loan was not an array")),
+                    };
+                    if len == 0 {
+                        self.set_ip(after);
+                    } else {
+                        self.frames
+                            .last_mut()
+                            .expect("frame")
+                            .loops
+                            .push(Loop::ForLoan {
+                                scope,
+                                owner,
+                                path,
+                                len,
+                                index: 0,
+                                name,
+                            });
+                    }
+                }
                 Value::Array(items) => {
                     if items.is_empty() {
                         self.set_ip(after);
@@ -451,6 +508,10 @@ impl Vm<'_> {
                         *index += 1;
                         *index >= items.len()
                     }
+                    Some(Loop::ForLoan { len, index, .. }) => {
+                        *index += 1;
+                        *index >= *len
+                    }
                     _ => {
                         return Err(
                             self.internal(Span::point(1, 1), "for continuation without a for")
@@ -466,6 +527,25 @@ impl Vm<'_> {
             Op::BindIter { span } => {
                 let (name, item) = match self.frames.last().and_then(|frame| frame.loops.last()) {
                     Some(Loop::For { items, index, name }) => (name.clone(), items[*index].clone()),
+                    Some(Loop::ForLoan {
+                        scope,
+                        owner,
+                        path,
+                        index,
+                        name,
+                        ..
+                    }) => {
+                        let mut path = path.clone();
+                        path.push(*index);
+                        (
+                            name.clone(),
+                            Value::Ref {
+                                scope: *scope,
+                                name: owner.clone(),
+                                path,
+                            },
+                        )
+                    }
                     _ => return Err(self.internal(span, "missing for binding")),
                 };
                 self.bind(&name, item, false);
@@ -616,15 +696,37 @@ impl Vm<'_> {
             .find(|&i| self.scopes[i].contains_key(name))
     }
 
-    /// Follow a loan to the binding that owns the value.
-    fn owner(&self, scope: usize, name: &str) -> (usize, String) {
+    /// Follow a loan to the binding that owns the value, and the element path.
+    fn owner(&self, scope: usize, name: &str) -> (usize, String, Vec<usize>) {
         match self.scopes[scope]
             .get(name)
             .and_then(|slot| slot.value.as_ref())
         {
-            Some(Value::Ref { scope, name }) => (*scope, name.clone()),
-            _ => (scope, name.to_string()),
+            Some(Value::Ref { scope, name, path }) => (*scope, name.clone(), path.clone()),
+            _ => (scope, name.to_string(), Vec::new()),
         }
+    }
+
+    fn value_at(&self, scope: usize, owner: &str, path: &[usize]) -> Option<&Value> {
+        let mut value = self.scopes.get(scope)?.get(owner)?.value.as_ref()?;
+        for &i in path {
+            match value {
+                Value::Array(items) => value = items.get(i)?,
+                _ => return None,
+            }
+        }
+        Some(value)
+    }
+
+    fn value_at_mut(&mut self, scope: usize, owner: &str, path: &[usize]) -> Option<&mut Value> {
+        let mut value = self.scopes.get_mut(scope)?.get_mut(owner)?.value.as_mut()?;
+        for &i in path {
+            match value {
+                Value::Array(items) => value = items.get_mut(i)?,
+                _ => return None,
+            }
+        }
+        Some(value)
     }
 
     fn lookup(&mut self, name: &str, span: Span, take: bool) -> Rt<Value> {
@@ -637,26 +739,29 @@ impl Vm<'_> {
                 .and_then(|slot| slot.value.as_ref()),
             Some(Value::Ref { .. })
         );
-        let (scope, owner) = self.owner(scope, name);
-        let slot = self.scopes[scope].get_mut(&owner);
+        if take && !borrowed {
+            return match self.scopes[scope]
+                .get_mut(name)
+                .and_then(|slot| slot.value.take())
+            {
+                Some(value) => Ok(value),
+                None => Err(self.internal(span, &format!("use of moved value `{name}`"))),
+            };
+        }
         // Reading through a loan copies; nothing is ever moved out of a loan.
-        let found = slot.map(|slot| {
-            if take && !borrowed {
-                slot.value.take()
-            } else {
-                slot.value.clone()
+        let (scope, owner, path) = self.owner(scope, name);
+        match self.value_at(scope, &owner, &path) {
+            Some(value) => Ok(value.clone()),
+            None if borrowed => {
+                Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
             }
-        });
-        match found {
-            Some(Some(value)) => Ok(value),
-            Some(None) => Err(self.internal(span, &format!("use of moved value `{name}`"))),
-            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
+            None => Err(self.internal(span, &format!("use of moved value `{name}`"))),
         }
     }
 
-    /// The slot an assignment to `name` writes: the owner when `name` is a loan.
-    /// Writing through `&mut` skips the `mut` check; the checker allowed it.
-    fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String)> {
+    /// Where an assignment to `name` writes: the owner (and element) when `name`
+    /// is a loan. Writing through `&mut` skips the `mut` check; the checker allowed it.
+    fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String, Vec<usize>)> {
         let Some(scope) = self.find_slot(name) else {
             return Err(self.internal(span, &format!("assignment to unknown name `{name}`")));
         };
@@ -672,33 +777,33 @@ impl Vm<'_> {
                 Some(format!("Declare it with `mut {name} := ...`.")),
             ));
         }
-        Ok((scope, name.to_string()))
+        Ok((scope, name.to_string(), Vec::new()))
     }
 
     fn assign(&mut self, name: &str, value: Value, span: Span) -> Rt<()> {
-        let (scope, owner) = self.writable(name, span)?;
-        match self.scopes[scope].get_mut(&owner) {
-            Some(slot) => {
+        let (scope, owner, path) = self.writable(name, span)?;
+        if path.is_empty() {
+            if let Some(slot) = self.scopes[scope].get_mut(&owner) {
                 slot.value = Some(value);
-                Ok(())
+                return Ok(());
             }
-            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
+        } else if let Some(target) = self.value_at_mut(scope, &owner, &path) {
+            *target = value;
+            return Ok(());
         }
+        Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
     }
 
     fn index_assign(&mut self, name: &str, index: Value, value: Value, span: Span) -> Rt<()> {
         let idx = self.expect_int(index, span)?;
-        let (scope, owner) = self.writable(name, span)?;
-        let len = match self.scopes[scope].get(&owner).map(|slot| &slot.value) {
-            Some(Some(Value::Array(items))) => items.len(),
-            Some(Some(_)) => return Err(self.internal(span, "index assignment on a non-array")),
-            _ => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
+        let (scope, owner, path) = self.writable(name, span)?;
+        let len = match self.value_at(scope, &owner, &path) {
+            Some(Value::Array(items)) => items.len(),
+            Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
+            None => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
         };
         let i = self.as_index(idx, len, span)?;
-        if let Some(Some(Value::Array(items))) = self.scopes[scope]
-            .get_mut(&owner)
-            .map(|slot| &mut slot.value)
-        {
+        if let Some(Value::Array(items)) = self.value_at_mut(scope, &owner, &path) {
             items[i] = value;
         }
         Ok(())
@@ -940,6 +1045,8 @@ impl Compiler<'_> {
                 // `xs` and moves of `v` in the body, so no one can tell it apart
                 // from iterating `xs` in place.
                 match iter {
+                    // `for v in &mut xs` iterates `xs` in place and lends each element.
+                    Expr::Borrow { mutable: true, .. } => self.expr(iter, Use::Read),
                     Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
                     _ => self.expr(iter, Use::Move),
                 }
@@ -1007,14 +1114,20 @@ impl Compiler<'_> {
                 });
             }
             Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
-            Expr::Borrow { expr, span, .. } => match expr.as_ref() {
-                Expr::Name { name, .. } => self.code.push(Op::Borrow {
-                    name: name.clone(),
+            Expr::Borrow { expr, span, .. } => match place_parts(expr) {
+                Some((name, _, indexes)) => {
+                    for index in &indexes {
+                        self.expr(index, Use::Move);
+                    }
+                    self.code.push(Op::Borrow {
+                        name: name.to_string(),
+                        depth: indexes.len(),
+                        span: *span,
+                    });
+                }
+                None => self.code.push(Op::Fail {
                     span: *span,
-                }),
-                _ => self.code.push(Op::Fail {
-                    span: *span,
-                    message: "borrowed something that is not a name",
+                    message: "borrowed something that is not a place",
                 }),
             },
             Expr::Unary { op, expr, span } => {
