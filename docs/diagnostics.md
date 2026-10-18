@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.5 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.6 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -215,7 +215,7 @@ Category `ownership`. A `string` or array declared outside `repeat` or `for` was
 <a id="sfr-e0031"></a>
 ### SFR-E0031 — reference type outside a parameter
 
-Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), as a return type, or inside another type (`[&int]`). `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
+Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), or inside another type (`[&int]`, `-> [&int]`). Since v0.6 a function may return `&T` or `&mut T` as its whole return type. `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
 
 <a id="sfr-e0032"></a>
 ### SFR-E0032 — borrow in the wrong place
@@ -245,3 +245,8 @@ Category `ownership`. A borrow overlapped another use of the same binding:
 An element loan (`&xs[i]`, `&mut xs[i]`) counts as a loan of all of `xs`, so `f(&mut xs[0], &xs[1])` is this code even though the elements differ.
 
 `actual_type` is `borrowed` or `borrowed by a loop`. Copy what you need into a local before the call, make the call in two steps, or loop over `clone(xs)` when the body must change `xs`. A name that shadows `xs` inside the loop is a different binding and is not affected.
+
+<a id="sfr-e0036"></a>
+### SFR-E0036 — returned borrow does not point into a parameter
+
+Category `ownership`. A function that returns `&T` or `&mut T` returned a borrow that is not rooted in one of its borrowed parameters: `return &local`, `return &loop_variable`, or a call such as `return first(&local)` whose borrowed argument is a local. When the function returns, its locals are dropped, so such a borrow would dangle. Return `&param` or `&param[i]` where `param` is a `&` or `&mut` parameter (a `&mut` result needs a `&mut` parameter), or return an owned value instead.

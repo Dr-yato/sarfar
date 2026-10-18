@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.5 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.6 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 127 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 139 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.5.0.
+All of the output shown in this README comes from actually running `sarfar` 0.6.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.5 |
+| Command | What it does in v0.6 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.5.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.6.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.5. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.6. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -330,6 +330,33 @@ $ sarfar run examples/grid.sfr
 ["a!", "b!"]
 ```
 
+A function can also return a borrow that points into one of its borrowed parameters. [`examples/returns.sfr`](examples/returns.sfr):
+
+```sfr
+first(xs: &[string]) -> &string {
+    return &xs[0]
+}
+
+slot(xs: &mut [int], i: int) -> &mut int {
+    return &mut xs[i]
+}
+
+inc(n: &mut int) -> int {
+    n = n + 1
+    return n
+}
+
+main {
+    names := ["ada", "linus"]
+    echo(first(&names))
+    mut counts := [0, 0, 0]
+    inc(slot(&mut counts, 2))
+    echo(counts)
+}
+```
+
+`return &local` is rejected (`SFR-E0036`), because the local would be gone by the time the caller used it.
+
 Full rules: [docs/memory-safety.md](docs/memory-safety.md#borrows).
 
 ## Structured diagnostics for AI agents
@@ -389,7 +416,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -413,10 +440,11 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
 | Borrowing: `&x` / `&mut x` arguments, `&T` / `&mut T` parameters, `for x in &xs`, exclusivity checks | ✅ Implemented and tested (second-class references) |
 | Element borrows (`&xs[i]`, `&mut grid[r][c]`) and `for x in &mut xs` | ✅ Implemented and tested |
+| Returned borrows (`-> &T`, `-> &mut T`) rooted in parameters | ✅ Implemented and tested |
 | JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
 | Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
 | `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
-| Stored and returned references, regions | 🗓️ Planned (next in phase 7) |
+| References stored in locals or data structures, regions | 🗓️ Planned (next in phase 7) |
 | IR, optimization, LLVM native executables | 🗓️ Planned |
 | Standard library, concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
@@ -429,13 +457,13 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 
 1. ✅ Compiler project, lexer, parser/AST, core statements (v0.1)
 2. ✅ Static typing and inference (v0.2)
-3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5) done; stored references and regions next
+3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5), returned borrows (v0.6) done; stored references and regions next
 4. 🗓️ Native code generation through LLVM, then measured optimization passes
 5. 🗓️ Standard library, concurrency, capability security
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), and [v0.5](docs/v0.5-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), and [v0.6](docs/v0.6-verification.md).
 
 ## Documentation
 

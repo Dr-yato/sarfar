@@ -48,6 +48,7 @@ pub enum ErrorId {
     BorrowMutability,
     MoveOutOfBorrow,
     BorrowConflict,
+    ReturnedBorrowOrigin,
 }
 
 impl ErrorId {
@@ -87,6 +88,7 @@ impl ErrorId {
         ErrorId::BorrowMutability,
         ErrorId::MoveOutOfBorrow,
         ErrorId::BorrowConflict,
+        ErrorId::ReturnedBorrowOrigin,
     ];
 
     pub fn code(self) -> &'static str {
@@ -126,6 +128,7 @@ impl ErrorId {
             ErrorId::BorrowMutability => "SFR-E0033",
             ErrorId::MoveOutOfBorrow => "SFR-E0034",
             ErrorId::BorrowConflict => "SFR-E0035",
+            ErrorId::ReturnedBorrowOrigin => "SFR-E0036",
         }
     }
 
@@ -166,6 +169,7 @@ impl ErrorId {
             ErrorId::BorrowMutability => "sfr-e0033",
             ErrorId::MoveOutOfBorrow => "sfr-e0034",
             ErrorId::BorrowConflict => "sfr-e0035",
+            ErrorId::ReturnedBorrowOrigin => "sfr-e0036",
         }
     }
 
@@ -192,7 +196,8 @@ impl ErrorId {
             | ErrorId::BorrowPosition
             | ErrorId::BorrowMutability
             | ErrorId::MoveOutOfBorrow
-            | ErrorId::BorrowConflict => Category::Ownership,
+            | ErrorId::BorrowConflict
+            | ErrorId::ReturnedBorrowOrigin => Category::Ownership,
             ErrorId::MissingMain
             | ErrorId::DuplicateMain
             | ErrorId::MissingReturn
@@ -445,7 +450,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 35);
+        assert_eq!(seen.len(), 36);
     }
 
     #[test]

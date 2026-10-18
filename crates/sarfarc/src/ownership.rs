@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.5.
+//! Move and borrow checker for SARFAR v0.6.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -76,6 +76,14 @@ pub fn check_moves(
         loop_depth: 0,
         calls: Vec::new(),
         loop_borrows: Vec::new(),
+        borrow_fns: program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(func) if func.ret.is_ref() => Some(func.name.clone()),
+                _ => None,
+            })
+            .collect(),
     };
     for item in &program.items {
         match item {
@@ -105,6 +113,8 @@ struct Checker<'a> {
     /// Bindings lent to an enclosing `for v in &xs` or `for v in &mut xs`, as
     /// (scope index, name, exclusive).
     loop_borrows: Vec<(usize, String, bool)>,
+    /// Functions that return `&T` / `&mut T`.
+    borrow_fns: std::collections::HashSet<String>,
 }
 
 impl Checker<'_> {
@@ -248,7 +258,7 @@ impl Checker<'_> {
                 self.expr(left, Mode::Read);
                 self.expr(right, Mode::Read);
             }
-            Expr::Call { args, .. } => {
+            Expr::Call { callee, args, span } => {
                 self.calls.push(CallCx {
                     arg: 0,
                     mentions: Vec::new(),
@@ -262,6 +272,7 @@ impl Checker<'_> {
                 if let Some(cx) = self.calls.pop() {
                     self.call_conflicts(&cx.mentions);
                 }
+                self.borrowed_result(callee, *span, mode);
             }
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
             // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
@@ -464,6 +475,29 @@ impl Checker<'_> {
             )),
             None,
             Some("borrowed by a loop".into()),
+        );
+    }
+
+    /// A call that returns a borrow may be read or passed on to a borrow
+    /// parameter, but a non-copy result cannot be moved out of it.
+    fn borrowed_result(&mut self, callee: &Expr, span: Span, mode: Mode) {
+        let Expr::Name { name, .. } = callee else {
+            return;
+        };
+        if mode != Mode::Move || !self.borrow_fns.contains(name) {
+            return;
+        }
+        let ty = self.ty(span);
+        if ty.is_ref() || ty.is_copy() || ty == Type::Error {
+            return;
+        }
+        self.emit(
+            ErrorId::MoveOutOfBorrow,
+            span,
+            format!("cannot move the value that `{name}` returns, because it is borrowed"),
+            Some("Read it in place, pass it straight to a `&` parameter, or wrap the call in `clone(...)` for an owned copy.".into()),
+            Some(ty.to_string()),
+            Some(format!("&{ty}")),
         );
     }
 

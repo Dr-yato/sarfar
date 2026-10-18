@@ -52,6 +52,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 
 **v0.5:** element borrows (`&xs[i]`, `&mut grid[r][c]`), checked as a loan of the whole array and bounds-checked when made, and `for v in &mut xs`, which writes elements in place and hides `xs` from the body. Stored and returned references and regions remain.
 
+**v0.6:** returned borrows. A function may return `&T` / `&mut T` rooted in a borrowed parameter (`SFR-E0036` otherwise). The caller reads the result or passes it straight on; it cannot be stored, so no lifetime syntax is needed. Storing references in locals and data structures, and regions, remain.
+
 ### 8. Native code generation
 
 Lower a checked IR through LLVM to a native executable. `sarfar build` is the command reserved for this.

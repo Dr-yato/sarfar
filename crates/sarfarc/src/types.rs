@@ -37,6 +37,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         functions: HashMap::new(),
         scopes: Vec::new(),
         allow_borrow: false,
+        param_scope: None,
     };
     cx.register(program);
     cx.check_items(program);
@@ -78,6 +79,9 @@ struct Checker {
     /// places a borrow may appear. `synth` consumes it, so nested expressions
     /// never inherit it.
     allow_borrow: bool,
+    /// Scope index holding the current function's parameters. A returned
+    /// borrow must root in one of them (`SFR-E0036`).
+    param_scope: Option<usize>,
 }
 
 impl Checker {
@@ -160,9 +164,17 @@ impl Checker {
             }
             self.define(&param.name, param.ty.clone(), false, param.name_span);
         }
-        if func.ret.contains_ref() {
-            self.ref_outside_param(func.name_span, &func.ret, "as a return type");
+        // A function may return `&T` / `&mut T` (v0.6), but not a type that
+        // contains a borrow inside it.
+        let nested_ret = if func.ret.is_ref() {
+            func.ret.referent().contains_ref()
+        } else {
+            func.ret.contains_ref()
+        };
+        if nested_ret {
+            self.ref_outside_param(func.name_span, &func.ret, "inside a return type");
         }
+        self.param_scope = Some(self.scopes.len() - 1);
         let returns = self.check_block(&func.body, Some(&func.ret), None);
         if !returns {
             self.emit(
@@ -180,6 +192,7 @@ impl Checker {
                 None,
             );
         }
+        self.param_scope = None;
         self.scopes.pop();
     }
 
@@ -265,6 +278,22 @@ impl Checker {
                             None,
                         );
                         let _ = self.check_expr(value, None);
+                    }
+                    Some(expected) if expected.is_ref() => {
+                        self.allow_borrow = true;
+                        let actual = self.check_expr(value, Some(expected));
+                        self.allow_borrow = false;
+                        let want_mut = matches!(expected, Type::RefMut(_));
+                        if actual != Type::Error && !self.rooted_in_param(value, want_mut) {
+                            self.emit(
+                                ErrorId::ReturnedBorrowOrigin,
+                                value.span(),
+                                "a returned borrow must point into a borrowed parameter",
+                                Some("Return `&param` or `&param[i]` for a `&` or `&mut` parameter. A borrow of a local would outlive it; return an owned value (`clone(...)`) instead.".into()),
+                                Some("borrow of a parameter".into()),
+                                None,
+                            );
+                        }
                     }
                     Some(expected) => {
                         let _ = self.check_expr(value, Some(expected));
@@ -436,6 +465,64 @@ impl Checker {
         );
     }
 
+    /// True when a returned borrow points into the caller's data: a borrow of a
+    /// borrowed parameter (or an element of one), or a call to a function
+    /// returning a borrow whose borrowed arguments are all rooted that way.
+    fn rooted_in_param(&self, expr: &Expr, want_mut: bool) -> bool {
+        match expr {
+            Expr::Borrow { expr, .. } => {
+                let Some((name, _, _)) = place_parts(expr) else {
+                    return false;
+                };
+                let Some(param_scope) = self.param_scope else {
+                    return false;
+                };
+                let Some(depth) = (0..self.scopes.len())
+                    .rev()
+                    .find(|&i| self.scopes[i].contains_key(name))
+                else {
+                    return false;
+                };
+                if depth != param_scope {
+                    return false;
+                }
+                match &self.scopes[depth][name].ty {
+                    Type::RefMut(_) => true,
+                    Type::Ref(_) => !want_mut,
+                    _ => false,
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                let Expr::Name { name, .. } = callee.as_ref() else {
+                    return false;
+                };
+                if !self.functions.get(name).is_some_and(|sig| sig.ret.is_ref()) {
+                    return false;
+                }
+                args.iter().all(|arg| match arg {
+                    Expr::Borrow { mutable, .. } => self.rooted_in_param(arg, *mutable),
+                    Expr::Call { .. } => {
+                        !self.returns_borrow(arg) || self.rooted_in_param(arg, false)
+                    }
+                    _ => true,
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn returns_borrow(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Name { name, .. } => {
+                    self.functions.get(name).is_some_and(|sig| sig.ret.is_ref())
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn shared_write(&mut self, name: &str, span: Span) {
         self.emit(
             ErrorId::BorrowMutability,
@@ -580,7 +667,16 @@ impl Checker {
             Expr::Binary {
                 op, left, right, ..
             } => self.synth_binary(*op, left, right),
-            Expr::Call { callee, args, span } => self.synth_call(callee, args, *span),
+            Expr::Call { callee, args, span } => {
+                let ret = self.synth_call(callee, args, *span);
+                // A returned borrow reads as its referent unless it is passed
+                // straight on to a borrow parameter or returned again.
+                if ret.is_ref() && !expected.is_some_and(Type::is_ref) {
+                    ret.referent().clone()
+                } else {
+                    ret
+                }
+            }
             Expr::Index { recv, index, .. } => {
                 let recv_ty = self.check_expr(recv, None);
                 match recv_ty {
