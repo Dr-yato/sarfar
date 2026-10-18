@@ -149,9 +149,12 @@ impl Checker<'_> {
                 value,
                 ..
             } => {
-                self.use_name(name, *name_span, Mode::Read);
+                // Same order as the interpreter: index, value, then the array.
+                // A move of `name` inside the index or value is then a use
+                // after move here, not a moved slot at run time.
                 self.expr(index, Mode::Move);
                 self.expr(value, Mode::Move);
+                self.use_name(name, *name_span, Mode::Read);
                 self.forbid_loop_borrowed(name, *name_span, "assign into");
             }
             Stmt::Echo { value, .. } => self.expr(value, Mode::Read),
@@ -188,10 +191,10 @@ impl Checker<'_> {
                 let lent = match iter {
                     Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
                         Some((name, span, indexes)) => {
-                            self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                             for index in indexes {
                                 self.expr(index, Mode::Move);
                             }
+                            self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                             self.resolve(name)
                                 .map(|scope| (scope, name.to_string(), *mutable))
                         }
@@ -229,6 +232,8 @@ impl Checker<'_> {
                     self.loop_borrows.pop();
                 }
             }
+            // Discarding a returned borrow does not move anything.
+            Stmt::Expr { expr, .. } if self.returns_borrow(expr) => self.expr(expr, Mode::Read),
             Stmt::Expr { expr, .. } => self.expr(expr, Mode::Move),
         }
     }
@@ -277,11 +282,12 @@ impl Checker<'_> {
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
             // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
             Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
+                // Indexes run before the loan is taken, so check them first.
                 Some((name, span, indexes)) => {
-                    self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                     for index in indexes {
                         self.expr(index, Mode::Move);
                     }
+                    self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                 }
                 None => self.expr(expr, Mode::Read),
             },
@@ -314,7 +320,14 @@ impl Checker<'_> {
                 );
             }
         } else {
-            self.expr(recv, Mode::Move);
+            // An element of a temporary is taken from that temporary. A returned
+            // borrow is copied when read, so reading its element is a read.
+            let recv_mode = if self.returns_borrow(recv) {
+                Mode::Read
+            } else {
+                Mode::Move
+            };
+            self.expr(recv, recv_mode);
             self.expr(index, Mode::Move);
         }
     }
@@ -499,6 +512,16 @@ impl Checker<'_> {
             Some(ty.to_string()),
             Some(format!("&{ty}")),
         );
+    }
+
+    fn returns_borrow(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Name { name, .. } => self.borrow_fns.contains(name),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn exclusively_looped(&self, name: &str) -> bool {

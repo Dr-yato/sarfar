@@ -178,11 +178,17 @@ main {
 11. **The caller reads it or passes it on, and nothing else.** `echo(first(&xs))`, `first(&xs) == "a"`, `"{first(&xs)}"`, and `show(first(&xs))` (to a `&` parameter) are fine, and so is copying an `int` or `bool` out of it (`n := slot(&mut xs, 0)`). Binding a `string` or array result with `:=`, putting it in an array literal, passing it by value, or looping over it is `SFR-E0034`; wrap the call in `clone(...)` instead.
 12. **It extends the original loan to the enclosing call.** The borrowed arguments of the inner call count as mentions in the outer call, so `peek(slot(&mut xs, 0), &xs)` is `SFR-E0035`.
 
+Reading an element of a returned borrow is a read: `echo(row(&grid, 0)[1])` works, and so does `clone(row(&grid, 0)[1])`. A call statement that discards a returned borrow (`first(&names)` on its own line) moves nothing.
+
 Why this is sound without lifetimes: a returned borrow can only exist as a temporary inside one expression of the caller, which is still running, and it points at a value the caller lent (or that the caller's caller lent). No statement runs while it exists, and rule 12 stops the rest of the expression from touching the owner.
 
 ### How it runs
 
 The interpreter stores a loan as the owner's scope position, its name, and an index path for an element loan. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place. `for v in &mut xs` iterates the owner in place and lends each element as a loan with a path. A returned borrow is the loan value itself; when the caller reads the result, the interpreter copies what the loan points at right after the call.
+
+### Evaluation order
+
+Indexes and the right-hand side run before the place they apply to. In `xs[i] = v`, `i` and then `v` run before `xs` is written. In `&xs[i]`, `i` runs before the loan is taken. The checker follows the same order, so a program that moves `xs` inside its own index or value (`xs[0] = drop(xs)`, `show(&xs[drop(xs)])`) is a use after move (`SFR-E0028`), found before the program runs.
 
 ## Guarantees
 
