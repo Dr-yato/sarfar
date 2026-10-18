@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.9 (`build`, `test`). |
+| 2 | Usage error, or a command that is not implemented in v0.10 (`build`, `test`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -251,3 +251,8 @@ An element loan (`&xs[i]`, `&mut xs[i]`) counts as a loan of all of `xs`, so `f(
 ### SFR-E0036 — returned borrow does not point into a parameter
 
 Category `ownership`. A function that returns `&T` or `&mut T` returned a borrow that is not rooted in one of its borrowed parameters: `return &local`, `return &loop_variable`, or a call such as `return first(&local)` whose borrowed argument is a local. When the function returns, its locals are dropped, so such a borrow would dangle. Return `&param` or `&param[i]` where `param` is a `&` or `&mut` parameter (a `&mut` result needs a `&mut` parameter), or return an owned value instead.
+
+<a id="sfr-e0037"></a>
+### SFR-E0037 — pop from an empty array
+
+Category `runtime`. `pop(&mut xs)` ran when `xs` had no elements. Output written before the error is kept. Check `len(xs) > 0` first.

@@ -408,6 +408,11 @@ fn source_lines(source: &str) -> Vec<String> {
     lines
 }
 
+/// Source text of an expression, as the formatter prints it. Used in hints.
+pub fn expr_text(expr: &Expr) -> String {
+    fmt_expr(expr, 0)
+}
+
 fn fmt_expr(expr: &Expr, min: u8) -> String {
     let prec = expr_prec(expr);
     let body = match expr {

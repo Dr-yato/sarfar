@@ -930,9 +930,10 @@ impl Checker {
             return Type::Error;
         };
 
-        if name == BUILTIN_LEN && !self.functions.contains_key(name) && self.lookup(name).is_none()
-        {
-            return self.synth_len(args, span);
+        if let Some(which) = Builtin::from_name(name) {
+            if !self.functions.contains_key(name) && self.lookup(name).is_none() {
+                return self.synth_builtin(which, args, span);
+            }
         }
 
         if let Some(binding) = self.lookup(name) {
@@ -990,36 +991,134 @@ impl Checker {
         sig.ret
     }
 
-    /// `len(x)`: number of elements of an array, or of Unicode scalars in a
-    /// string. Reads `x`; it is not moved.
-    fn synth_len(&mut self, args: &[Expr], span: Span) -> Type {
-        if args.len() != 1 {
+    /// Type a call to a built-in. `len`, `contains`, and `slice` read their
+    /// arguments; `push` and `pop` take `&mut [T]` first.
+    fn synth_builtin(&mut self, which: Builtin, args: &[Expr], span: Span) -> Type {
+        let name = which.name();
+        if args.len() != which.arity() {
             self.emit(
                 ErrorId::Arity,
                 span,
-                format!("`len` expects 1 argument, found {}", args.len()),
-                Some("Call it as `len(xs)` or `len(text)`.".into()),
+                format!(
+                    "`{name}` expects {} argument(s), found {}",
+                    which.arity(),
+                    args.len()
+                ),
+                Some(format!(
+                    "See `{name}` in docs/grammar.md, section Built-in functions."
+                )),
                 None,
                 None,
             );
             for arg in args {
                 let _ = self.check_expr(arg, None);
             }
-            return Type::Int;
+            return Type::Error;
         }
-        let ty = self.check_expr(&args[0], None);
+        match which {
+            Builtin::Len => {
+                let ty = self.check_expr(&args[0], None);
+                self.expect_sequence(&args[0], &ty, name);
+                Type::Int
+            }
+            Builtin::Contains => {
+                let ty = self.check_expr(&args[0], None);
+                match ty.referent().clone() {
+                    Type::Array(inner) => {
+                        let _ = self.check_expr(&args[1], Some(&inner));
+                    }
+                    Type::Error => {
+                        let _ = self.check_expr(&args[1], None);
+                    }
+                    other => {
+                        self.builtin_mismatch(&args[0], name, "array", &other);
+                        let _ = self.check_expr(&args[1], None);
+                    }
+                }
+                Type::Bool
+            }
+            Builtin::Slice => {
+                let ty = self.check_expr(&args[0], None);
+                let _ = self.check_expr(&args[1], Some(&Type::Int));
+                let _ = self.check_expr(&args[2], Some(&Type::Int));
+                if self.expect_sequence(&args[0], &ty, name) {
+                    ty.referent().clone()
+                } else {
+                    Type::Error
+                }
+            }
+            Builtin::Push | Builtin::Pop => {
+                self.allow_borrow = true;
+                let ty = self.check_expr(&args[0], None);
+                self.allow_borrow = false;
+                let elem = match ty {
+                    Type::RefMut(inner) => match *inner {
+                        Type::Array(elem) => Some(*elem),
+                        other => {
+                            self.builtin_mismatch(
+                                &args[0],
+                                name,
+                                "&mut [T]",
+                                &Type::RefMut(Box::new(other)),
+                            );
+                            None
+                        }
+                    },
+                    Type::Error => None,
+                    other => {
+                        let fix = match &args[0] {
+                            Expr::Name { name: owner, .. } => {
+                                format!("Lend the array mutably: `{name}(&mut {owner}, ...)`.")
+                            }
+                            Expr::Borrow { expr, .. } => format!(
+                                "Lend it mutably: `&mut {}`.",
+                                crate::pretty::expr_text(expr)
+                            ),
+                            _ => "Pass `&mut name` for a `mut` array.".into(),
+                        };
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            args[0].span(),
+                            format!("`{name}` expects `&mut [T]`, found `{other}`"),
+                            Some(fix),
+                            Some("&mut [T]".into()),
+                            Some(other.to_string()),
+                        );
+                        None
+                    }
+                };
+                if which == Builtin::Push {
+                    let _ = self.check_expr(&args[1], elem.as_ref());
+                    Type::Int
+                } else {
+                    elem.unwrap_or(Type::Error)
+                }
+            }
+        }
+    }
+
+    /// Accept an array or a string (or a borrow of one) for a reading built-in.
+    fn expect_sequence(&mut self, arg: &Expr, ty: &Type, name: &str) -> bool {
         match ty.referent() {
-            Type::Array(_) | Type::String | Type::Error => {}
-            other => self.emit(
-                ErrorId::TypeMismatch,
-                args[0].span(),
-                format!("`len` expects an array or a string, found `{other}`"),
-                Some("Pass an array or a string, for example `len([1, 2])`.".into()),
-                Some("array or string".into()),
-                Some(other.to_string()),
-            ),
+            Type::Array(_) | Type::String => true,
+            Type::Error => false,
+            other => {
+                let other = other.clone();
+                self.builtin_mismatch(arg, name, "array or string", &other);
+                false
+            }
         }
-        Type::Int
+    }
+
+    fn builtin_mismatch(&mut self, arg: &Expr, name: &str, expected: &str, actual: &Type) {
+        self.emit(
+            ErrorId::TypeMismatch,
+            arg.span(),
+            format!("`{name}` expects {expected}, found `{actual}`"),
+            Some(format!("Pass {expected} to `{name}`.")),
+            Some(expected.to_string()),
+            Some(actual.to_string()),
+        );
     }
 
     fn define(&mut self, name: &str, ty: Type, mutable: bool, span: Span) {

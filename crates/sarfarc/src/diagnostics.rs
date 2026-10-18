@@ -49,6 +49,7 @@ pub enum ErrorId {
     MoveOutOfBorrow,
     BorrowConflict,
     ReturnedBorrowOrigin,
+    EmptyPop,
 }
 
 impl ErrorId {
@@ -89,6 +90,7 @@ impl ErrorId {
         ErrorId::MoveOutOfBorrow,
         ErrorId::BorrowConflict,
         ErrorId::ReturnedBorrowOrigin,
+        ErrorId::EmptyPop,
     ];
 
     pub fn code(self) -> &'static str {
@@ -129,6 +131,7 @@ impl ErrorId {
             ErrorId::MoveOutOfBorrow => "SFR-E0034",
             ErrorId::BorrowConflict => "SFR-E0035",
             ErrorId::ReturnedBorrowOrigin => "SFR-E0036",
+            ErrorId::EmptyPop => "SFR-E0037",
         }
     }
 
@@ -170,6 +173,7 @@ impl ErrorId {
             ErrorId::MoveOutOfBorrow => "sfr-e0034",
             ErrorId::BorrowConflict => "sfr-e0035",
             ErrorId::ReturnedBorrowOrigin => "sfr-e0036",
+            ErrorId::EmptyPop => "sfr-e0037",
         }
     }
 
@@ -208,6 +212,7 @@ impl ErrorId {
             | ErrorId::IndexOob
             | ErrorId::NegativeRepeat
             | ErrorId::RecursionLimit
+            | ErrorId::EmptyPop
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -450,7 +455,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 36);
+        assert_eq!(seen.len(), 37);
     }
 
     #[test]

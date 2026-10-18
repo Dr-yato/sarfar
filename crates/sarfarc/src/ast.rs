@@ -273,14 +273,78 @@ impl Expr {
 }
 
 /// Built-in functions. A user function with the same name takes precedence.
-pub const BUILTIN_LEN: &str = "len";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    /// `len(x)`: elements of an array or Unicode scalars of a string (v0.8).
+    Len,
+    /// `push(&mut xs, v)`: append `v`, return the new length (v0.10).
+    Push,
+    /// `pop(&mut xs)`: remove and return the last element (v0.10).
+    Pop,
+    /// `contains(xs, v)`: whether `v == x` for some element (v0.10).
+    Contains,
+    /// `slice(x, start, end)`: copy of elements or scalars `start..end` (v0.10).
+    Slice,
+}
 
-/// True when `len(...)` in this program means the built-in.
-pub fn len_is_builtin(program: &Program) -> bool {
-    !program
+impl Builtin {
+    pub fn from_name(name: &str) -> Option<Builtin> {
+        match name {
+            "len" => Some(Builtin::Len),
+            "push" => Some(Builtin::Push),
+            "pop" => Some(Builtin::Pop),
+            "contains" => Some(Builtin::Contains),
+            "slice" => Some(Builtin::Slice),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Builtin::Len => "len",
+            Builtin::Push => "push",
+            Builtin::Pop => "pop",
+            Builtin::Contains => "contains",
+            Builtin::Slice => "slice",
+        }
+    }
+
+    pub fn arity(self) -> usize {
+        match self {
+            Builtin::Len | Builtin::Pop => 1,
+            Builtin::Push | Builtin::Contains => 2,
+            Builtin::Slice => 3,
+        }
+    }
+
+    /// Built-ins that only read their arguments. The others take `&mut` first,
+    /// so the borrow rules apply to them like to any call.
+    pub fn reads_only(self) -> bool {
+        matches!(self, Builtin::Len | Builtin::Contains | Builtin::Slice)
+    }
+}
+
+/// Names of the functions declared in `program`.
+pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
+    program
         .items
         .iter()
-        .any(|item| matches!(item, Item::Function(f) if f.name == BUILTIN_LEN))
+        .filter_map(|item| match item {
+            Item::Function(f) => Some(f.name.clone()),
+            Item::Main(_) => None,
+        })
+        .collect()
+}
+
+/// The built-in a call targets, unless a user function with that name exists.
+pub fn builtin_target(
+    callee: &Expr,
+    user_fns: &std::collections::HashSet<String>,
+) -> Option<Builtin> {
+    match callee {
+        Expr::Name { name, .. } if !user_fns.contains(name) => Builtin::from_name(name),
+        _ => None,
+    }
 }
 
 /// A borrowable place: a name, or a name followed by indexes (`grid[r][c]`).

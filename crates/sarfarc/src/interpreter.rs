@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.9.
+//! Interpreter for SARFAR v0.10.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -12,7 +12,7 @@
 //! Integer arithmetic uses checked `i64` operations. Overflow, division by zero,
 //! and remainder by zero are runtime diagnostics, not wrapping and not Rust panics.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 
 use crate::ast::*;
@@ -51,18 +51,18 @@ pub fn execute(
 ) -> ExecOutput {
     let mut functions = Vec::new();
     let mut main_index = None;
-    let builtin_len = len_is_builtin(program);
+    let user_fns = user_functions(program);
     for item in &program.items {
         match item {
             Item::Function(func) => {
-                functions.push(compile_function(func, types, builtin_len));
+                functions.push(compile_function(func, types, &user_fns));
             }
             Item::Main(main) => {
                 main_index = Some(functions.len());
                 functions.push(CompiledFn {
                     name: "<main>".to_string(),
                     params: Vec::new(),
-                    code: compile_block(&main.body, types, builtin_len),
+                    code: compile_block(&main.body, types, &user_fns),
                 });
             }
         }
@@ -133,8 +133,9 @@ enum Op {
         name: String,
         mutable: bool,
     },
-    /// Replace an array or string on top of the stack with its length.
-    Len {
+    /// Run a built-in on its arguments, which are on the stack.
+    Builtin {
+        which: Builtin,
         span: Span,
     },
     /// Replace a loan on top of the stack with a copy of what it points at.
@@ -320,19 +321,7 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
-            Op::Len { span } => {
-                let len = match self.pop(span)? {
-                    Value::Array(items) => items.len(),
-                    Value::Str(text) => text.chars().count(),
-                    _ => {
-                        return Err(
-                            self.internal(span, "len of a value that is not an array or string")
-                        )
-                    }
-                };
-                let len = i64::try_from(len).map_err(|_| self.overflow(span, "len"))?;
-                self.stack.push(Value::Int(len));
-            }
+            Op::Builtin { which, span } => self.builtin(which, span)?,
             Op::Deref { span } => match self.pop(span)? {
                 Value::Ref { scope, name, path } => {
                     let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
@@ -728,6 +717,108 @@ impl Vm<'_> {
         }
     }
 
+    fn builtin(&mut self, which: Builtin, span: Span) -> Rt<()> {
+        match which {
+            Builtin::Len => {
+                let len = match self.pop(span)? {
+                    Value::Array(items) => items.len(),
+                    Value::Str(text) => text.chars().count(),
+                    _ => {
+                        return Err(
+                            self.internal(span, "len of a value that is not an array or string")
+                        )
+                    }
+                };
+                let len = i64::try_from(len).map_err(|_| self.overflow(span, "len"))?;
+                self.stack.push(Value::Int(len));
+            }
+            Builtin::Push => {
+                let value = self.pop(span)?;
+                let items = self.loaned_array(span)?;
+                items.push(value);
+                let len = items.len();
+                let len = i64::try_from(len).map_err(|_| self.overflow(span, "push"))?;
+                self.stack.push(Value::Int(len));
+            }
+            Builtin::Pop => {
+                let popped = self.loaned_array(span)?.pop();
+                match popped {
+                    Some(value) => self.stack.push(value),
+                    None => {
+                        return Err(self.diag(
+                            ErrorId::EmptyPop,
+                            span,
+                            "cannot pop from an empty array",
+                            Some("Check `len(xs) > 0` before calling `pop`.".into()),
+                        ))
+                    }
+                }
+            }
+            Builtin::Contains => {
+                let needle = self.pop(span)?;
+                let Value::Array(items) = self.pop(span)? else {
+                    return Err(self.internal(span, "contains on a non-array"));
+                };
+                let mut found = false;
+                for item in &items {
+                    if self.values_equal(item, &needle, span)? {
+                        found = true;
+                        break;
+                    }
+                }
+                self.stack.push(Value::Bool(found));
+            }
+            Builtin::Slice => {
+                let end = self.pop_int(span)?;
+                let start = self.pop_int(span)?;
+                let value = self.pop(span)?;
+                let len = match &value {
+                    Value::Array(items) => items.len(),
+                    Value::Str(text) => text.chars().count(),
+                    _ => {
+                        return Err(
+                            self.internal(span, "slice of a value that is not an array or string")
+                        )
+                    }
+                };
+                let range = match (usize::try_from(start), usize::try_from(end)) {
+                    (Ok(s), Ok(e)) if s <= e && e <= len => s..e,
+                    _ => {
+                        return Err(self.diag(
+                            ErrorId::IndexOob,
+                            span,
+                            format!("slice {start}..{end} is out of bounds for length {len}"),
+                            Some("Use 0 <= start <= end <= len(x).".into()),
+                        ))
+                    }
+                };
+                let result = match value {
+                    Value::Array(items) => Value::Array(items[range].to_vec()),
+                    Value::Str(text) => {
+                        Value::Str(text.chars().skip(range.start).take(range.len()).collect())
+                    }
+                    _ => unreachable!("checked above"),
+                };
+                self.stack.push(result);
+            }
+        }
+        Ok(())
+    }
+
+    /// The array a `&mut` loan on top of the stack points at.
+    fn loaned_array(&mut self, span: Span) -> Rt<&mut Vec<Value>> {
+        let Value::Ref { scope, name, path } = self.pop(span)? else {
+            return Err(self.internal(span, "mutating built-in without a loan"));
+        };
+        if !matches!(self.value_at(scope, &name, &path), Some(Value::Array(_))) {
+            return Err(self.internal(span, &format!("loan of `{name}` is not a live array")));
+        }
+        match self.value_at_mut(scope, &name, &path) {
+            Some(Value::Array(items)) => Ok(items),
+            _ => unreachable!("checked just above"),
+        }
+    }
+
     /// Index of the innermost scope that defines `name`.
     fn find_slot(&self, name: &str) -> Option<usize> {
         (0..self.scopes.len())
@@ -960,23 +1051,31 @@ enum Use {
 struct Compiler<'a> {
     code: Vec<Op>,
     types: &'a HashMap<Span, Type>,
-    /// `len(...)` is the built-in, not a user function.
-    builtin_len: bool,
+    /// Declared functions; a call to another built-in name is the built-in.
+    user_fns: &'a HashSet<String>,
 }
 
-fn compile_function(func: &Function, types: &HashMap<Span, Type>, builtin_len: bool) -> CompiledFn {
+fn compile_function(
+    func: &Function,
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+) -> CompiledFn {
     CompiledFn {
         name: func.name.clone(),
         params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code: compile_block(&func.body, types, builtin_len),
+        code: compile_block(&func.body, types, user_fns),
     }
 }
 
-fn compile_block(block: &Block, types: &HashMap<Span, Type>, builtin_len: bool) -> Vec<Op> {
+fn compile_block(
+    block: &Block,
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+) -> Vec<Op> {
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
-        builtin_len,
+        user_fns,
     };
     compiler.block(block);
     compiler.code
@@ -1229,13 +1328,21 @@ impl Compiler<'_> {
                 }
             },
             Expr::Call { callee, args, span }
-                if self.builtin_len
-                    && matches!(callee.as_ref(), Expr::Name { name, .. } if name == BUILTIN_LEN) =>
+                if builtin_target(callee, self.user_fns).is_some() =>
             {
+                let Some(which) = builtin_target(callee, self.user_fns) else {
+                    return;
+                };
+                // `push` moves its value in; `pop` and `push` get a `&mut` loan.
+                let mode = if which.reads_only() {
+                    Use::Read
+                } else {
+                    Use::Move
+                };
                 for arg in args {
-                    self.expr(arg, Use::Read);
+                    self.expr(arg, mode);
                 }
-                self.code.push(Op::Len { span: *span });
+                self.code.push(Op::Builtin { which, span: *span });
             }
             Expr::Call { callee, args, span } => {
                 let Expr::Name { name, .. } = callee.as_ref() else {

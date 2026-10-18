@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.9.
+//! Move and borrow checker for SARFAR v0.10.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
@@ -92,7 +92,7 @@ pub fn check_moves(
         loop_depth: 0,
         calls: Vec::new(),
         loop_borrows: Vec::new(),
-        builtin_len: len_is_builtin(program),
+        user_fns: user_functions(program),
         borrow_fns: program
             .items
             .iter()
@@ -129,8 +129,8 @@ struct Checker<'a> {
     calls: Vec<CallCx>,
     /// Live loans from enclosing `for` loops and borrow locals.
     loop_borrows: Vec<Loan>,
-    /// `len(...)` is the built-in, which reads its argument.
-    builtin_len: bool,
+    /// Declared functions; a call to another built-in name is the built-in.
+    user_fns: HashSet<String>,
     /// Functions that return `&T` / `&mut T`.
     borrow_fns: HashSet<String>,
 }
@@ -342,9 +342,10 @@ impl Checker<'_> {
                 self.expr(left, Mode::Read);
                 self.expr(right, Mode::Read);
             }
+            // Reading built-ins (`len`, `contains`, `slice`) read every argument.
+            // `push` and `pop` take `&mut` and are checked like any call.
             Expr::Call { callee, args, .. }
-                if self.builtin_len
-                    && matches!(callee.as_ref(), Expr::Name { name, .. } if name == BUILTIN_LEN) =>
+                if builtin_target(callee, &self.user_fns).is_some_and(Builtin::reads_only) =>
             {
                 for arg in args {
                     self.expr(arg, Mode::Read);
