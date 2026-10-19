@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.13.
+//! Interpreter for SARFAR v0.14.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -75,7 +75,8 @@ pub fn execute(
                     code: compile_block(&main.body, types, &user_fns),
                 });
             }
-            Item::Struct(_) | Item::Enum(_) => {}
+            // `impl` blocks were rewritten into functions by the type checker.
+            Item::Struct(_) | Item::Enum(_) | Item::Impl(_) => {}
         }
     }
     let shapes = struct_fields(program)

@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, and enums in v0.13)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, and methods in v0.14)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -68,6 +68,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `Name(f: e, ...)` | `Name`. Every declared field once, each `e` checked against its field's type (`SFR-E0041`, `SFR-E0008`) |
 | `E.V` | `E`, for a variant `V` of enum `E` without fields (`SFR-E0040`, `SFR-E0041`) |
 | `E.V(f: e, ...)` | `E`. The variant's fields, checked like a struct literal |
+| `v.m(a, ...)` | Return type of method `m` of `v`'s struct or enum. Typed as `T.m(&v, a, ...)`, `T.m(&mut v, a, ...)`, or `T.m(v, a, ...)` by the `self` type, then rewritten into that call for the later passes (v0.14) |
+| `T.f(a, ...)` | Return type of the associated function `f` of `T` |
 | `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |
 
 ## Statements

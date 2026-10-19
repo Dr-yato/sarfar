@@ -1,0 +1,286 @@
+//! `impl` blocks (v0.14): methods and associated functions.
+//!
+//! Each function in `impl T` is registered as a plain function named `T.name`
+//! (a dot cannot appear in a SARFAR name, so it never collides). A call
+//! `value.name(args)` is type-checked as `T.name(receiver, args)`, where the
+//! receiver is `&value`, `&mut value`, or `value` as the method's `self`
+//! parameter says. The rewritten call is recorded in `rewrites`, and
+//! [`super::desugar`] applies it, so the move checker and the interpreter see
+//! ordinary calls and every borrow rule applies to receivers unchanged.
+
+use super::{Checker, FuncSig};
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::span::Span;
+
+impl Checker {
+    /// Register every function of every `impl` block under `Type.name`.
+    pub(super) fn register_impls(&mut self, program: &Program) {
+        for item in &program.items {
+            let Item::Impl(block) = item else {
+                continue;
+            };
+            if !self.impl_target_known(block) {
+                continue;
+            }
+            for method in &block.methods {
+                self.register_method(&block.type_name, method);
+            }
+        }
+    }
+
+    fn impl_target_known(&mut self, block: &ImplBlock) -> bool {
+        let name = &block.type_name;
+        if self.structs.contains_key(name) || self.enums.contains_key(name) {
+            return true;
+        }
+        self.emit(
+            ErrorId::UnknownType,
+            block.type_span,
+            format!("unknown type `{name}` in `impl`"),
+            Some(format!(
+                "Declare `struct {name} {{ ... }}` or `enum {name} {{ ... }}` first. Only structs and enums can have methods."
+            )),
+            None,
+            None,
+        );
+        false
+    }
+
+    fn register_method(&mut self, type_name: &str, method: &Function) {
+        let key = method_key(type_name, &method.name);
+        let is_variant = self
+            .enums
+            .get(type_name)
+            .is_some_and(|variants| variants.iter().any(|(v, _)| *v == method.name));
+        if self.functions.contains_key(&key) || is_variant {
+            let what = if is_variant {
+                "a variant"
+            } else {
+                "a function"
+            };
+            self.emit(
+                ErrorId::DuplicateDef,
+                method.name_span,
+                format!("`{type_name}` already has {what} named `{}`", method.name),
+                Some("Rename one of them. Variants, methods, and associated functions of a type share one namespace.".into()),
+                None,
+                None,
+            );
+            return;
+        }
+        let params: Vec<Type> = method
+            .params
+            .iter()
+            .map(|p| self.resolve_type_quiet(&p.ty))
+            .collect();
+        let ret = self.resolve_type_quiet(&method.ret);
+        self.check_self_param(type_name, method, params.first());
+        if method.params.first().is_some_and(|p| p.name == "self") {
+            self.self_methods.insert(key.clone());
+        }
+        self.functions.insert(key, FuncSig { params, ret });
+    }
+
+    /// `self` must come first, with type `T`, `&T`, or `&mut T` (`SFR-E0045`).
+    fn check_self_param(&mut self, type_name: &str, method: &Function, first: Option<&Type>) {
+        for (i, param) in method.params.iter().enumerate() {
+            if param.name != "self" {
+                continue;
+            }
+            let ok_type = i == 0
+                && first.is_some_and(|ty| match ty.referent() {
+                    Type::Struct(n) | Type::Enum(n) => n == type_name,
+                    Type::Error => true,
+                    _ => false,
+                });
+            if !ok_type {
+                self.emit(
+                    ErrorId::InvalidImpl,
+                    param.span,
+                    format!("`self` must be the first parameter, with type `{type_name}`, `&{type_name}`, or `&mut {type_name}`"),
+                    Some(format!("Write `self: &{type_name}` to read the value, `self: &mut {type_name}` to change it, or `self: {type_name}` to take it.")),
+                    Some(format!("&{type_name}")),
+                    Some(param.ty.to_string()),
+                );
+            }
+        }
+    }
+
+    /// Check the bodies of every `impl` function, named `Type.name`.
+    pub(super) fn check_impl(&mut self, block: &ImplBlock) {
+        if !self.structs.contains_key(&block.type_name)
+            && !self.enums.contains_key(&block.type_name)
+        {
+            return;
+        }
+        for method in &block.methods {
+            let mut func = method.clone();
+            func.name = method_key(&block.type_name, &method.name);
+            self.check_function(&func);
+        }
+    }
+
+    /// For a call whose callee is `recv.name`: the plain call it stands for,
+    /// or the type to use after a diagnostic. `None` when `recv.name(...)` is
+    /// not a method or associated-function call (an enum variant, or not a
+    /// field callee at all).
+    pub(super) fn method_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Result<Expr, Type>> {
+        let Expr::Field {
+            recv,
+            field,
+            field_span,
+            ..
+        } = callee
+        else {
+            return None;
+        };
+        // `Type.name(...)`: an associated function, unless it names a variant.
+        if let Some(type_name) = self.type_path(recv) {
+            let is_variant = self
+                .enums
+                .get(&type_name)
+                .is_some_and(|variants| variants.iter().any(|(v, _)| v == field));
+            if is_variant {
+                return None;
+            }
+            let key = method_key(&type_name, field);
+            if !self.functions.contains_key(&key) {
+                self.no_method(&type_name, field, *field_span, args);
+                return Some(Err(Type::Error));
+            }
+            return Some(Ok(plain_call(key, *field_span, args.to_vec(), span)));
+        }
+        let recv_ty = self.check_expr(recv, None);
+        let type_name = match recv_ty.referent() {
+            Type::Error => {
+                self.check_args_untyped(args);
+                return Some(Err(Type::Error));
+            }
+            Type::Struct(name) | Type::Enum(name) => name.clone(),
+            other => {
+                let other = other.to_string();
+                self.no_method(&other, field, *field_span, args);
+                return Some(Err(Type::Error));
+            }
+        };
+        let key = method_key(&type_name, field);
+        let Some(sig) = self.functions.get(&key) else {
+            self.no_method(&type_name, field, *field_span, args);
+            return Some(Err(Type::Error));
+        };
+        if !self.self_methods.contains(&key) {
+            self.emit(
+                ErrorId::NoSuchField,
+                *field_span,
+                format!("`{type_name}.{field}` is an associated function, not a method"),
+                Some(format!("Call it as `{type_name}.{field}(...)`.")),
+                None,
+                None,
+            );
+            self.check_args_untyped(args);
+            return Some(Err(Type::Error));
+        }
+        let (self_ty, ret) = (sig.params[0].clone(), sig.ret.clone());
+        if args.len() + 1 != sig.params.len() {
+            self.emit(
+                ErrorId::Arity,
+                span,
+                format!(
+                    "method `{type_name}.{field}` expects {} argument(s) after the receiver, found {}",
+                    sig.params.len() - 1,
+                    args.len()
+                ),
+                Some(format!(
+                    "Call it with {} argument(s); `self` is the value before the dot.",
+                    sig.params.len() - 1
+                )),
+                None,
+                None,
+            );
+            self.check_args_untyped(args);
+            return Some(Err(ret.referent().clone()));
+        }
+        let receiver = self.receiver(recv, &self_ty, *field_span);
+        // The rewritten call checks the receiver again; hand it the type found
+        // above instead. A returned borrow passed on stays a borrow there.
+        let seen = match &receiver {
+            Expr::Borrow { .. } => recv_ty,
+            _ => self.borrow_ret(recv).unwrap_or(recv_ty),
+        };
+        self.pretyped.insert(recv.span(), seen);
+        let mut all = Vec::with_capacity(args.len() + 1);
+        all.push(receiver);
+        all.extend(args.iter().cloned());
+        Some(Ok(plain_call(key, *field_span, all, span)))
+    }
+
+    /// The receiver as the method's first argument: lent as its `self` type
+    /// says. A call that already returns a borrow is passed on as it is.
+    fn receiver(&self, recv: &Expr, self_ty: &Type, field_span: Span) -> Expr {
+        let mutable = match self_ty {
+            Type::Ref(_) => false,
+            Type::RefMut(_) => true,
+            _ => return recv.clone(),
+        };
+        if self.returns_borrow(recv) {
+            return recv.clone();
+        }
+        Expr::Borrow {
+            mutable,
+            expr: Box::new(recv.clone()),
+            // `recv.name` is never typed itself on this path, so its span is
+            // free for the synthetic borrow.
+            span: Span::new(recv.span().start, field_span.end),
+        }
+    }
+
+    /// A bare struct or enum name that no local shadows.
+    fn type_path(&self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Name { name, .. }
+                if (self.structs.contains_key(name) || self.enums.contains_key(name))
+                    && self.lookup(name).is_none() =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn no_method(&mut self, type_name: &str, field: &str, span: Span, args: &[Expr]) {
+        self.emit(
+            ErrorId::NoSuchField,
+            span,
+            format!("type `{type_name}` has no method or associated function `{field}`"),
+            Some(format!(
+                "Declare it in `impl {type_name} {{ ... }}`, or check the spelling."
+            )),
+            None,
+            Some(field.to_string()),
+        );
+        self.check_args_untyped(args);
+    }
+
+    fn check_args_untyped(&mut self, args: &[Expr]) {
+        for arg in args {
+            let _ = self.check_expr(arg, None);
+        }
+    }
+}
+
+fn plain_call(key: String, name_span: Span, args: Vec<Expr>, span: Span) -> Expr {
+    Expr::Call {
+        callee: Box::new(Expr::Name {
+            name: key,
+            span: name_span,
+        }),
+        args,
+        span,
+    }
+}

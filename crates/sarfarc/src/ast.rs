@@ -19,6 +19,25 @@ pub enum Item {
     Struct(StructDecl),
     /// `enum Name { Variant(field: type, ...), Bare, ... }` (v0.13).
     Enum(EnumDecl),
+    /// `impl Type { functions }` (v0.14). The type checker rewrites these into
+    /// plain functions named `Type.name`, so later passes never see them.
+    Impl(ImplBlock),
+}
+
+/// Functions attached to a struct or enum. One whose first parameter is
+/// `self: T`, `self: &T`, or `self: &mut T` is a method, called `value.name()`;
+/// any other is an associated function, called `T.name()`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplBlock {
+    pub type_name: String,
+    pub type_span: Span,
+    pub methods: Vec<Function>,
+    pub span: Span,
+}
+
+/// How a method or associated function is named once it is a plain function.
+pub fn method_key(type_name: &str, method: &str) -> String {
+    format!("{type_name}.{method}")
 }
 
 /// A tagged union. Each variant has its own named fields, possibly none.
@@ -464,7 +483,7 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
             Item::Enum(e) => Some(e.name.clone()),
-            Item::Main(_) => None,
+            Item::Main(_) | Item::Impl(_) => None,
         })
         .collect()
 }

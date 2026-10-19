@@ -56,6 +56,25 @@ impl Printer {
     fn print_item(&mut self, item: &Item) {
         match item {
             Item::Main(main) => self.print_header_block("main", &main.body),
+            Item::Impl(block) => {
+                self.write_indent();
+                self.out.push_str(&format!("impl {} {{", block.type_name));
+                self.append_trailing_line(block.span.start.line);
+                self.out.push('\n');
+                self.indent += 1;
+                let mut prev = block.span.start.line;
+                for method in &block.methods {
+                    self.emit_gap(prev, method.span.start.line);
+                    self.print_item(&Item::Function(method.clone()));
+                    prev = last_line(method.span);
+                }
+                self.emit_gap(prev, last_line(block.span));
+                self.indent -= 1;
+                self.write_indent();
+                self.out.push('}');
+                self.append_trailing_line(last_line(block.span));
+                self.out.push('\n');
+            }
             Item::Function(func) => {
                 let params = func
                     .params
@@ -529,6 +548,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Function(func) => (func.span.start.line, last_line(func.span)),
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
+        Item::Impl(block) => (block.span.start.line, last_line(block.span)),
     }
 }
 

@@ -1,0 +1,275 @@
+//! After a clean type check: the program the move checker and the
+//! interpreter run. Method calls become the plain calls the type checker
+//! recorded, and `impl` functions become top-level functions named
+//! `Type.name`.
+
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::span::Span;
+
+pub(super) fn rewrite_program(program: &Program, calls: &HashMap<Span, Expr>) -> Program {
+    let rw = Rewriter { calls };
+    let mut items = Vec::with_capacity(program.items.len());
+    for item in &program.items {
+        match item {
+            Item::Impl(block) => {
+                for method in &block.methods {
+                    let mut func = rw.function(method);
+                    func.name = method_key(&block.type_name, &method.name);
+                    items.push(Item::Function(func));
+                }
+            }
+            Item::Function(func) => items.push(Item::Function(rw.function(func))),
+            Item::Main(main) => items.push(Item::Main(Main {
+                span: main.span,
+                body: rw.block(&main.body),
+            })),
+            other => items.push(other.clone()),
+        }
+    }
+    Program { items }
+}
+
+struct Rewriter<'a> {
+    calls: &'a HashMap<Span, Expr>,
+}
+
+impl Rewriter<'_> {
+    fn function(&self, func: &Function) -> Function {
+        Function {
+            body: self.block(&func.body),
+            ..func.clone()
+        }
+    }
+
+    fn block(&self, block: &Block) -> Block {
+        Block {
+            stmts: block.stmts.iter().map(|s| self.stmt(s)).collect(),
+            span: block.span,
+        }
+    }
+
+    fn stmt(&self, stmt: &Stmt) -> Stmt {
+        match stmt {
+            Stmt::Let {
+                mutable,
+                name,
+                name_span,
+                ty,
+                init,
+                span,
+            } => Stmt::Let {
+                mutable: *mutable,
+                name: name.clone(),
+                name_span: *name_span,
+                ty: ty.clone(),
+                init: self.expr(init),
+                span: *span,
+            },
+            Stmt::Assign {
+                name,
+                name_span,
+                value,
+                span,
+            } => Stmt::Assign {
+                name: name.clone(),
+                name_span: *name_span,
+                value: self.expr(value),
+                span: *span,
+            },
+            Stmt::PlaceAssign {
+                name,
+                name_span,
+                path,
+                value,
+                span,
+            } => Stmt::PlaceAssign {
+                name: name.clone(),
+                name_span: *name_span,
+                path: path
+                    .iter()
+                    .map(|step| match step {
+                        Step::Index(index) => Step::Index(self.expr(index)),
+                        field => field.clone(),
+                    })
+                    .collect(),
+                value: self.expr(value),
+                span: *span,
+            },
+            Stmt::Echo { value, span } => Stmt::Echo {
+                value: self.expr(value),
+                span: *span,
+            },
+            Stmt::Return { value, span } => Stmt::Return {
+                value: self.expr(value),
+                span: *span,
+            },
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => Stmt::If {
+                cond: self.expr(cond),
+                then_branch: self.block(then_branch),
+                else_branch: else_branch.as_ref().map(|branch| match branch {
+                    ElseBranch::Block(block) => ElseBranch::Block(self.block(block)),
+                    ElseBranch::If(inner) => ElseBranch::If(Box::new(self.stmt(inner))),
+                }),
+                span: *span,
+            },
+            Stmt::Repeat { count, body, span } => Stmt::Repeat {
+                count: self.expr(count),
+                body: self.block(body),
+                span: *span,
+            },
+            Stmt::For {
+                name,
+                name_span,
+                iter,
+                body,
+                span,
+            } => Stmt::For {
+                name: name.clone(),
+                name_span: *name_span,
+                iter: self.expr(iter),
+                body: self.block(body),
+                span: *span,
+            },
+            Stmt::Expr { expr, span } => Stmt::Expr {
+                expr: self.expr(expr),
+                span: *span,
+            },
+            Stmt::Block { body, span } => Stmt::Block {
+                body: self.block(body),
+                span: *span,
+            },
+            Stmt::While { cond, body, span } => Stmt::While {
+                cond: self.expr(cond),
+                body: self.block(body),
+                span: *span,
+            },
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => Stmt::Match {
+                subject: self.expr(subject),
+                arms: arms
+                    .iter()
+                    .map(|arm| MatchArm {
+                        body: self.block(&arm.body),
+                        ..arm.clone()
+                    })
+                    .collect(),
+                else_arm: else_arm.as_ref().map(|block| self.block(block)),
+                span: *span,
+            },
+            Stmt::Break { .. } | Stmt::Continue { .. } => stmt.clone(),
+        }
+    }
+
+    fn expr(&self, expr: &Expr) -> Expr {
+        if let Expr::Call { span, .. } = expr {
+            if let Some(plain) = self.calls.get(span) {
+                // The plain call's arguments may hold method calls of their own.
+                return self.children(plain);
+            }
+        }
+        self.children(expr)
+    }
+
+    fn children(&self, expr: &Expr) -> Expr {
+        let boxed = |e: &Expr| Box::new(self.expr(e));
+        match expr {
+            Expr::Str { parts, span } => Expr::Str {
+                parts: parts
+                    .iter()
+                    .map(|part| match part {
+                        StrPart::Expr(inner) => StrPart::Expr(self.expr(inner)),
+                        text => text.clone(),
+                    })
+                    .collect(),
+                span: *span,
+            },
+            Expr::Unary { op, expr, span } => Expr::Unary {
+                op: *op,
+                expr: boxed(expr),
+                span: *span,
+            },
+            Expr::Binary {
+                op,
+                left,
+                right,
+                span,
+            } => Expr::Binary {
+                op: *op,
+                left: boxed(left),
+                right: boxed(right),
+                span: *span,
+            },
+            Expr::Call { callee, args, span } => Expr::Call {
+                callee: boxed(callee),
+                args: args.iter().map(|a| self.expr(a)).collect(),
+                span: *span,
+            },
+            Expr::Index { recv, index, span } => Expr::Index {
+                recv: boxed(recv),
+                index: boxed(index),
+                span: *span,
+            },
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                span,
+            } => Expr::Field {
+                recv: boxed(recv),
+                field: field.clone(),
+                field_span: *field_span,
+                span: *span,
+            },
+            Expr::Struct {
+                enum_name,
+                name,
+                name_span,
+                fields,
+                span,
+            } => Expr::Struct {
+                enum_name: enum_name.clone(),
+                name: name.clone(),
+                name_span: *name_span,
+                fields: fields
+                    .iter()
+                    .map(|f| FieldInit {
+                        value: self.expr(&f.value),
+                        ..f.clone()
+                    })
+                    .collect(),
+                span: *span,
+            },
+            Expr::Array { elems, span } => Expr::Array {
+                elems: elems.iter().map(|e| self.expr(e)).collect(),
+                span: *span,
+            },
+            Expr::Clone { expr, span } => Expr::Clone {
+                expr: boxed(expr),
+                span: *span,
+            },
+            Expr::Borrow {
+                mutable,
+                expr,
+                span,
+            } => Expr::Borrow {
+                mutable: *mutable,
+                expr: boxed(expr),
+                span: *span,
+            },
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Name { .. } | Expr::Error { .. } => {
+                expr.clone()
+            }
+        }
+    }
+}

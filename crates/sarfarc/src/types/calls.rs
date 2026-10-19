@@ -33,7 +33,11 @@ impl Checker {
                     _ => false,
                 }
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { .. } => {
+                // A method call counts as the plain call it was rewritten to.
+                let Expr::Call { callee, args, .. } = self.plain(expr) else {
+                    return false;
+                };
                 let Expr::Name { name, .. } = callee.as_ref() else {
                     return false;
                 };
@@ -53,14 +57,30 @@ impl Checker {
     }
 
     pub(super) fn returns_borrow(&self, expr: &Expr) -> bool {
-        match expr {
+        self.borrow_ret(expr).is_some()
+    }
+
+    /// The `&T` / `&mut T` a call returns, when it returns a borrow. A method
+    /// call already checked counts as the plain call it was rewritten to.
+    pub(super) fn borrow_ret(&self, expr: &Expr) -> Option<Type> {
+        match self.plain(expr) {
             Expr::Call { callee, .. } => match callee.as_ref() {
-                Expr::Name { name, .. } => {
-                    self.functions.get(name).is_some_and(|sig| sig.ret.is_ref())
-                }
-                _ => false,
+                Expr::Name { name, .. } => self
+                    .functions
+                    .get(name)
+                    .map(|sig| sig.ret.clone())
+                    .filter(Type::is_ref),
+                _ => None,
             },
-            _ => false,
+            _ => None,
+        }
+    }
+
+    /// `expr`, or the plain call a checked method call stands for.
+    pub(super) fn plain<'a>(&'a self, expr: &'a Expr) -> &'a Expr {
+        match expr {
+            Expr::Call { span, .. } => self.rewrites.get(span).unwrap_or(expr),
+            _ => expr,
         }
     }
 

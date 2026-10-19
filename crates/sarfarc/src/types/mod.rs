@@ -11,10 +11,14 @@ use std::collections::HashMap;
 use crate::ast::*;
 
 mod calls;
+mod desugar;
+mod methods;
 mod stmts;
 mod user_types;
+
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
+use std::collections::HashSet;
 
 /// Diagnostics plus the type of every expression, in postorder.
 ///
@@ -25,6 +29,9 @@ pub struct TypeCheck {
     pub expr_types: Vec<Type>,
     /// Type of each expression node, keyed by that node's span.
     pub types_by_span: HashMap<Span, Type>,
+    /// The program later passes run (v0.14): method calls rewritten to plain
+    /// calls and `impl` functions moved to the top level as `Type.name`.
+    pub program: Program,
 }
 
 pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnostic> {
@@ -41,6 +48,9 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         functions: HashMap::new(),
         structs: HashMap::new(),
         enums: HashMap::new(),
+        self_methods: HashSet::new(),
+        rewrites: HashMap::new(),
+        pretyped: HashMap::new(),
         scopes: Vec::new(),
         allow_borrow: false,
         param_scope: None,
@@ -48,10 +58,12 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
     };
     cx.register(program);
     cx.check_items(program);
+    let rewritten = desugar::rewrite_program(program, &cx.rewrites);
     TypeCheck {
         diagnostics: cx.diagnostics,
         expr_types: cx.expr_types,
         types_by_span: cx.types_by_span,
+        program: rewritten,
     }
 }
 
@@ -85,6 +97,14 @@ struct Checker {
     structs: HashMap<String, user_types::Fields>,
     /// Declared enums: variants in declaration order, each with its fields (v0.13).
     enums: HashMap<String, Vec<(String, user_types::Fields)>>,
+    /// `Type.name` keys of `impl` functions that take `self` (v0.14).
+    self_methods: HashSet<String>,
+    /// Method calls, by call span, as the plain calls they stand for.
+    rewrites: HashMap<Span, Expr>,
+    /// Receivers already checked, by span, with the type their rewritten
+    /// call should see. Consumed by the next `check_expr` of that span, so a
+    /// chain of method calls is checked in linear time.
+    pretyped: HashMap<Span, Type>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Set right before checking a call argument or a `for` source, the only
     /// places a borrow may appear. `synth` consumes it, so nested expressions
@@ -121,7 +141,7 @@ impl Checker {
                         );
                     }
                 }
-                Item::Struct(_) | Item::Enum(_) => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Impl(_) => {}
                 Item::Function(func) => {
                     if self.functions.contains_key(&func.name) {
                         self.emit(
@@ -156,6 +176,7 @@ impl Checker {
                 }
             }
         }
+        self.register_impls(program);
         if mains == 0 {
             self.emit(
                 ErrorId::MissingMain,
@@ -172,6 +193,7 @@ impl Checker {
         for item in &program.items {
             match item {
                 Item::Struct(_) | Item::Enum(_) => {}
+                Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
                     let _ = self.check_block(&main.body, None, Vec::new());
@@ -239,7 +261,12 @@ impl Checker {
     }
 
     fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
-        let actual = self.synth(expr, expected);
+        // A method receiver is checked once, before its call is rewritten;
+        // checking the rewritten call reuses that type (see `methods.rs`).
+        let actual = match self.pretyped.remove(&expr.span()) {
+            Some(ty) => ty,
+            None => self.synth(expr, expected),
+        };
         let ty = if let Some(exp) = expected {
             if actual != Type::Error && *exp != Type::Error && actual != *exp {
                 if exp.is_ref() && actual == *exp.referent() {
@@ -339,7 +366,18 @@ impl Checker {
                 op, left, right, ..
             } => self.synth_binary(*op, left, right),
             Expr::Call { callee, args, span } => {
-                let ret = self.synth_call(callee, args, *span);
+                let ret = match self.method_call(callee, args, *span) {
+                    None => self.synth_call(callee, args, *span),
+                    Some(Err(ty)) => ty,
+                    Some(Ok(plain)) => {
+                        let ret = match &plain {
+                            Expr::Call { callee, args, .. } => self.synth_call(callee, args, *span),
+                            _ => Type::Error,
+                        };
+                        self.rewrites.insert(*span, plain);
+                        ret
+                    }
+                };
                 // A returned borrow reads as its referent unless it is passed
                 // straight on to a borrow parameter or returned again.
                 let kept =
