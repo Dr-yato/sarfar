@@ -50,6 +50,9 @@ impl Checker {
     }
 
     fn resolve_named(&mut self, name: &str, args: &[Type], span: Span, report: bool) -> Type {
+        if name == "Map" {
+            return self.resolve_map(args, span, report);
+        }
         let is_struct = self.structs.contains_key(name);
         if !is_struct && !self.enums.contains_key(name) {
             if report {
@@ -103,6 +106,32 @@ impl Checker {
         } else {
             Type::Enum(name.to_string(), resolved)
         }
+    }
+
+    /// `Map[K, V]` (v0.19) with an `int` or `string` key.
+    fn resolve_map(&mut self, args: &[Type], span: Span, report: bool) -> Type {
+        if args.len() != 2 {
+            if report {
+                self.emit(
+                    ErrorId::GenericArgs,
+                    span,
+                    format!("`Map` takes 2 type arguments, found {}", args.len()),
+                    Some("Write `Map[K, V]`, for example `Map[string, int]`.".into()),
+                    None,
+                    None,
+                );
+            }
+            return Type::Error;
+        }
+        let key = self.resolve_type_with(&args[0], span, report);
+        let value = self.resolve_type_with(&args[1], span, report);
+        if key == Type::Error || value == Type::Error {
+            return Type::Error;
+        }
+        if report && !self.check_map_key(&key, span) {
+            return Type::Error;
+        }
+        Type::Map(Box::new(key), Box::new(value))
     }
 
     /// Run `work` with `names` added to the type parameters in scope.
@@ -242,6 +271,10 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
             name.clone(),
             args.iter().map(|a| substitute(a, subst)).collect(),
         ),
+        Type::Map(key, value) => Type::Map(
+            Box::new(substitute(key, subst)),
+            Box::new(substitute(value, subst)),
+        ),
         other => other.clone(),
     }
 }
@@ -261,6 +294,7 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
         (Type::Array(p), Type::Array(a))
         | (Type::Ref(p), Type::Ref(a))
         | (Type::RefMut(p), Type::RefMut(a)) => unify(p, a, subst),
+        (Type::Map(pk, pv), Type::Map(ak, av)) => super::maps::unify_map((pk, pv), (ak, av), subst),
         (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
             pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
         }
@@ -285,6 +319,10 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
             for arg in args {
                 collect_vars(arg, out);
             }
+        }
+        Type::Map(key, value) => {
+            collect_vars(key, out);
+            collect_vars(value, out);
         }
         _ => {}
     }

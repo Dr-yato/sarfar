@@ -413,6 +413,13 @@ impl Compiler<'_> {
             // The callee only reads its `&T` parameter, so the temporary
             // itself can stand in for the loan.
             Expr::TempRef { expr, .. } => self.expr(expr, Use::Move),
+            Expr::MapLit { entries, .. } => {
+                for (key, value) in entries {
+                    self.expr(key, Use::Move);
+                    self.expr(value, Use::Move);
+                }
+                self.code.push(Op::MakeMap(entries.len()));
+            }
             Expr::Try { expr, span } => {
                 self.expr(expr, mode);
                 self.code.push(Op::Try {

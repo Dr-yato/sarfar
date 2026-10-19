@@ -5,6 +5,7 @@
 //! (clone, drop, equality, printing) uses an explicit stack, so the depth of a
 //! value is limited by memory, not by the host thread's stack.
 
+use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -26,6 +27,8 @@ pub(super) enum Value {
         shape: Rc<Shape>,
         fields: Fields,
     },
+    /// `Map[K, V]` (v0.19), kept in key order.
+    Map(BTreeMap<MapKey, Value>),
     /// A loan of the binding `name` in `scopes[scope]`, or of the part at
     /// `path` inside it (array elements and struct fields, by position). Only
     /// ever stored in a parameter slot, a borrow local, or a `&mut` loop
@@ -37,6 +40,30 @@ pub(super) enum Value {
         name: String,
         path: Vec<usize>,
     },
+}
+
+/// A map key. `int` and `string` only, so keys have an order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum MapKey {
+    Int(i64),
+    Str(String),
+}
+
+impl MapKey {
+    pub(super) fn from_value(value: Value) -> Option<MapKey> {
+        match value {
+            Value::Int(n) => Some(MapKey::Int(n)),
+            Value::Str(s) => Some(MapKey::Str(s)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn to_value(&self) -> Value {
+        match self {
+            MapKey::Int(n) => Value::Int(*n),
+            MapKey::Str(s) => Value::Str(s.clone()),
+        }
+    }
 }
 
 /// The fields of a struct or variant value. Dropping them tears the whole
@@ -66,6 +93,7 @@ impl Drop for Fields {
                 // drop does not recurse.
                 Value::Struct { mut fields, .. } => pending.append(&mut fields.0),
                 Value::Array(items) => pending.extend(items),
+                Value::Map(map) => pending.extend(map.into_values()),
                 _ => {}
             }
         }
@@ -77,6 +105,7 @@ enum CloneTask<'a> {
     Visit(&'a Value),
     Struct(Rc<Shape>, usize),
     Array(usize),
+    Map(Vec<MapKey>),
 }
 
 impl Clone for Value {
@@ -104,7 +133,15 @@ impl Clone for Value {
                         tasks.push(CloneTask::Struct(Rc::clone(shape), fields.len()));
                         tasks.extend(fields.iter().rev().map(CloneTask::Visit));
                     }
+                    Value::Map(map) => {
+                        tasks.push(CloneTask::Map(map.keys().cloned().collect()));
+                        tasks.extend(map.values().rev().map(CloneTask::Visit));
+                    }
                 },
+                CloneTask::Map(keys) => {
+                    let values = done.split_off(done.len() - keys.len());
+                    done.push(Value::Map(keys.into_iter().zip(values).collect()));
+                }
                 CloneTask::Array(n) => {
                     let items = done.split_off(done.len() - n);
                     done.push(Value::Array(items));
@@ -153,6 +190,12 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
                 }
                 pairs.extend(a.iter().zip(b.iter()));
             }
+            (Value::Map(a), Value::Map(b)) => {
+                if a.len() != b.len() || !a.keys().eq(b.keys()) {
+                    return Some(false);
+                }
+                pairs.extend(a.values().zip(b.values()));
+            }
             _ => return None,
         }
     }
@@ -197,6 +240,21 @@ fn render(root: &Value, nested: bool) -> String {
                 pieces.push(Piece::Text("]".into()));
                 for (i, item) in items.iter().enumerate().rev() {
                     pieces.push(Piece::Value(item, true));
+                    if i > 0 {
+                        pieces.push(Piece::Text(", ".into()));
+                    }
+                }
+            }
+            Value::Map(map) => {
+                out.push('{');
+                pieces.push(Piece::Text("}".into()));
+                for (i, (key, value)) in map.iter().enumerate().rev() {
+                    pieces.push(Piece::Value(value, true));
+                    let shown = match key {
+                        MapKey::Int(n) => n.to_string(),
+                        MapKey::Str(s) => format!("\"{}\"", escape_display(s)),
+                    };
+                    pieces.push(Piece::Text(format!("{shown}: ")));
                     if i > 0 {
                         pieces.push(Piece::Text(", ".into()));
                     }

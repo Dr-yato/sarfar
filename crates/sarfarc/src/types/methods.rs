@@ -186,6 +186,17 @@ impl Checker {
                 return Some(Err(Type::Error));
             }
             Type::Struct(name, _) | Type::Enum(name, _) => name.clone(),
+            // Maps have built-in methods (v0.19).
+            Type::Map(..) => {
+                return Some(self.map_method(
+                    recv,
+                    recv_ty.clone(),
+                    field,
+                    *field_span,
+                    args,
+                    span,
+                ));
+            }
             other => {
                 let other = other.to_string();
                 self.no_method(&other, field, *field_span, args);
@@ -229,7 +240,34 @@ impl Checker {
             self.check_args_untyped(args);
             return Some(Err(ret.referent().clone()));
         }
-        let receiver = self.receiver(recv, &self_ty, ret.is_ref(), *field_span);
+        let call = self.lowered_call(
+            recv,
+            recv_ty,
+            &self_ty,
+            ret.is_ref(),
+            *field_span,
+            &key,
+            args,
+            span,
+        );
+        Some(Ok(call))
+    }
+
+    /// `recv.name(args)` as the plain call `key(receiver, args)`, with the
+    /// receiver lent as `self_ty` says.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lowered_call(
+        &mut self,
+        recv: &Expr,
+        recv_ty: Type,
+        self_ty: &Type,
+        ret_is_ref: bool,
+        field_span: Span,
+        key: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Expr {
+        let receiver = self.receiver(recv, self_ty, ret_is_ref, field_span);
         // The rewritten call checks the receiver again; hand it the type found
         // above instead. A returned borrow passed on stays a borrow there.
         let seen = match &receiver {
@@ -240,7 +278,7 @@ impl Checker {
         let mut all = Vec::with_capacity(args.len() + 1);
         all.push(receiver);
         all.extend(args.iter().cloned());
-        Some(Ok(plain_call(key, *field_span, all, span)))
+        plain_call(key.to_string(), field_span, all, span)
     }
 
     /// The receiver as the method's first argument: lent as its `self` type

@@ -96,6 +96,8 @@ Core operations that are not syntax: collections beyond arrays, strings, I/O beh
 
 **v0.15:** a string and number library: `split`, `join`, `trim`, `chars`, `upper`, `lower`, `starts_with`, `ends_with`, `replace`, `to_string`, substring `contains`, `abs`, `min`, `max`, checked `pow`, and in-place `sort` and `reverse`. `+` joins strings. New runtime id `SFR-E0047`. Functions that can fail without a crash (`parse_int`, `find`) wait for `Option` and `Result`, which need generics.
 
+**v0.19:** `Map[K, V]` with `int` or `string` keys, `{k: v}` literals, and `insert` / `remove` / `get` / `has` / `len` / `keys` / `values`, kept in key order for deterministic output.
+
 **v0.18:** input and output: `args()`, `read_line()`, `print(x)`, `read_file(path)`, and `write_file(path, text)`, with output streamed as the program runs.
 
 ### 11. Concurrency and capability security

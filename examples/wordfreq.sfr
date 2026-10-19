@@ -1,0 +1,54 @@
+// Maps (v0.19): count words from standard input and print the most common.
+//
+//     cat README.md | sarfar run examples/wordfreq.sfr -- 5
+
+clean(word: string) -> string {
+    mut kept: [string] := []
+    for c in chars(lower(word)) {
+        if contains("abcdefghijklmnopqrstuvwxyz", c) {
+            push(&mut kept, c)
+        }
+    }
+    return join(kept, "")
+}
+
+main {
+    argv := args()
+    mut top := 5
+    if len(argv) > 0 {
+        top = parse_int(argv[0])?
+    }
+    mut counts: Map[string, int] := {}
+    while true {
+        match read_line() {
+            Some(value) {
+                for raw in split(value, " ") {
+                    word := clean(raw)
+                    if len(word) > 3 {
+                        n := counts.get(clone(word)).unwrap_or(0)
+                        counts.insert(word, n + 1)
+                    }
+                }
+            }
+            None {
+                break
+            }
+        }
+    }
+    // Pick the largest count `top` times; ties go to the earlier word.
+    mut shown := 0
+    while shown < top && counts.len() > 0 {
+        mut best := ""
+        mut most := 0
+        for word in counts.keys() {
+            n := counts.get(clone(word)).unwrap_or(0)
+            if n > most {
+                best = word
+                most = n
+            }
+        }
+        echo("{most} {best}")
+        counts.remove(best)
+        shown = shown + 1
+    }
+}

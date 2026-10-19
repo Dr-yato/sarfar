@@ -87,6 +87,8 @@ pub(super) enum Op {
     Dup,
     Pop,
     MakeArray(usize),
+    /// Pop `n` key-value pairs, pushed key first, and build a map (v0.19).
+    MakeMap(usize),
     Index {
         span: Span,
     },

@@ -14,6 +14,7 @@ mod builtins;
 mod calls;
 mod desugar;
 mod generics;
+mod maps;
 mod methods;
 mod results;
 mod stmts;
@@ -489,6 +490,7 @@ impl Checker {
             ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
             Expr::Try { expr, span } => self.synth_try(expr, *span),
+            Expr::MapLit { entries, span } => self.synth_map_literal(entries, *span, expected),
             Expr::TempRef { expr, .. } => match self.check_expr(expr, None) {
                 Type::Error => Type::Error,
                 ty => Type::Ref(Box::new(ty)),
@@ -594,7 +596,11 @@ impl Checker {
             }
             BinOp::Eq | BinOp::NotEq => {
                 let l = self.check_expr(left, None);
-                let r = self.check_expr(right, None);
+                // An empty `[]` or `{}` takes its type from the other side.
+                let empty = matches!(right, Expr::Array { elems, .. } if elems.is_empty())
+                    || matches!(right, Expr::MapLit { entries, .. } if entries.is_empty());
+                let hint = (empty && l != Type::Error).then(|| l.clone());
+                let r = self.check_expr(right, hint.as_ref());
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
