@@ -15,6 +15,7 @@ mod calls;
 mod desugar;
 mod generics;
 mod methods;
+mod results;
 mod stmts;
 mod user_types;
 
@@ -52,6 +53,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         enums: HashMap::new(),
         type_params: HashMap::new(),
         type_scope: Vec::new(),
+        current_ret: None,
         self_methods: HashSet::new(),
         rewrites: HashMap::new(),
         pretyped: HashMap::new(),
@@ -105,6 +107,8 @@ struct Checker {
     type_params: HashMap<String, Vec<String>>,
     /// Type parameters visible where a type is being resolved.
     type_scope: Vec<String>,
+    /// Return type of the function being checked; `None` in `main` (v0.17).
+    current_ret: Option<Type>,
     /// `Type.name` keys of `impl` functions that take `self` (v0.14).
     self_methods: HashSet<String>,
     /// Method calls, by call span, as the plain calls they stand for.
@@ -245,6 +249,7 @@ impl Checker {
         }
         self.param_scope = Some(self.scopes.len() - 1);
         let ret = self.resolve_type(&func.ret, func.name_span);
+        let outer_ret = self.current_ret.replace(ret.clone());
         let returns = self.check_block(&func.body, Some(&ret), Vec::new());
         if !returns {
             self.emit(
@@ -263,6 +268,7 @@ impl Checker {
             );
         }
         self.param_scope = None;
+        self.current_ret = outer_ret;
         self.scopes.pop();
     }
 
@@ -298,7 +304,9 @@ impl Checker {
         } else {
             actual
         };
-        self.expr_types.push(ty.clone());
+        if !crate::prelude::in_prelude(expr.span().start.line) {
+            self.expr_types.push(ty.clone());
+        }
         self.types_by_span.insert(expr.span(), ty.clone());
         ty
     }
@@ -480,6 +488,11 @@ impl Checker {
                 expected,
             ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
+            Expr::Try { expr, span } => self.synth_try(expr, *span),
+            Expr::TempRef { expr, .. } => match self.check_expr(expr, None) {
+                Type::Error => Type::Error,
+                ty => Type::Ref(Box::new(ty)),
+            },
             Expr::Clone { expr, .. } => self.check_expr(expr, expected.map(Type::referent)),
             Expr::Borrow {
                 mutable,

@@ -185,6 +185,15 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         Builtin::Replace => (vec![string(), string(), string()], string()),
         Builtin::Abs => (vec![Type::Int], Type::Int),
         Builtin::Min | Builtin::Max | Builtin::Pow => (vec![Type::Int, Type::Int], Type::Int),
+        // The prelude's types (v0.17).
+        Builtin::ParseInt => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Int, Type::String]),
+        ),
+        Builtin::Find => (
+            vec![string(), string()],
+            Type::Enum("Option".into(), vec![Type::Int]),
+        ),
         _ => (Vec::new(), Type::Error),
     }
 }

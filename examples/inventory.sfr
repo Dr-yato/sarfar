@@ -1,23 +1,5 @@
-// Generics (v0.16): a reusable Option and a generic lookup table, used for
-// two different element types without writing either one twice.
-
-enum Option[T] {
-    Some(value: T),
-    None
-}
-
-impl Option {
-    unwrap_or(self: Option[T], fallback: T) -> T {
-        match self {
-            Some(value) {
-                return value
-            }
-            None {
-                return fallback
-            }
-        }
-    }
-}
+// Generics (v0.16): a generic lookup table used for two element types,
+// returning the prelude's `Option` (v0.17) for a key that may be missing.
 
 struct Entry[V] {
     key: string,

@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.16.
+//! Move and borrow checker for SARFAR v0.17.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
@@ -391,6 +391,12 @@ impl Checker<'_> {
                 _ => self.expr(expr, Mode::Read),
             },
             Expr::Unary { expr, .. } => self.expr(expr, Mode::Read),
+            // `x?` takes `x` as the surrounding use does: a read copies, a
+            // move moves. Its early return releases nothing a statement-level
+            // `return` would not.
+            Expr::Try { expr, .. } => self.expr(expr, mode),
+            // The temporary is consumed by the call that borrows it.
+            Expr::TempRef { expr, .. } => self.expr(expr, Mode::Move),
             Expr::Binary { left, right, .. } => {
                 // Both sides, including `&&` and `||`. Execution may skip the
                 // right side; rejecting that move is conservative.

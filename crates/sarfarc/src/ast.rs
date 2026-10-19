@@ -394,6 +394,20 @@ pub enum Expr {
         fields: Vec<FieldInit>,
         span: Span,
     },
+    /// `expr?` (v0.17): the payload of a `Some` / `Ok`. On `None` / `Err` the
+    /// enclosing function returns it; in `main` the program stops.
+    Try {
+        expr: Box<Expr>,
+        span: Span,
+    },
+    /// A temporary lent as `&T` for exactly one call: the receiver of a
+    /// `self: &T` method called on a value with no name (v0.17). Only the
+    /// method rewrite creates it, and never for a method that returns a
+    /// borrow, which could outlive the temporary. Not written in source.
+    TempRef {
+        expr: Box<Expr>,
+        span: Span,
+    },
     /// Deep copy. The operand is read, not moved.
     Clone {
         expr: Box<Expr>,
@@ -424,6 +438,8 @@ impl Expr {
             | Expr::Call { span, .. }
             | Expr::Index { span, .. }
             | Expr::Field { span, .. }
+            | Expr::Try { span, .. }
+            | Expr::TempRef { span, .. }
             | Expr::Struct { span, .. }
             | Expr::Array { span, .. }
             | Expr::Clone { span, .. }

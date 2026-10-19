@@ -1,6 +1,6 @@
 //! Running the built-in functions (see `crate::builtins`).
 
-use super::value::{display_value, Value};
+use super::value::{display_value, Fields, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -209,6 +209,26 @@ impl Vm<'_> {
                 let base = self.pop_int(span)?;
                 Value::Int(self.power(base, exp, span)?)
             }
+            Builtin::ParseInt => {
+                let text = self.pop_str(span)?;
+                match parse_int_literal(&text) {
+                    Ok(n) => self.variant("Result.Ok", vec![Value::Int(n)], span)?,
+                    Err(why) => self.variant("Result.Err", vec![Value::Str(why)], span)?,
+                }
+            }
+            Builtin::Find => {
+                let part = self.pop_str(span)?;
+                let text = self.pop_str(span)?;
+                match text.find(part.as_str()) {
+                    Some(byte) => {
+                        let index = text[..byte].chars().count();
+                        let index =
+                            i64::try_from(index).map_err(|_| self.overflow(span, "find"))?;
+                        self.variant("Option.Some", vec![Value::Int(index)], span)?
+                    }
+                    None => self.variant("Option.None", Vec::new(), span)?,
+                }
+            }
             _ => return Err(self.internal(span, "built-in has no runner")),
         };
         Ok(value)
@@ -251,6 +271,18 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// A value of a prelude variant, such as `Option.Some(value: 3)`.
+    fn variant(&self, key: &str, fields: Vec<Value>, span: Span) -> Rt<Value> {
+        let shape =
+            self.shapes.get(key).cloned().ok_or_else(|| {
+                self.internal(span, &format!("prelude variant `{key}` is missing"))
+            })?;
+        Ok(Value::Struct {
+            shape,
+            fields: Fields(fields),
+        })
+    }
+
     fn pop_str(&mut self, span: Span) -> Rt<String> {
         match self.pop(span)? {
             Value::Str(text) => Ok(text),
@@ -261,4 +293,15 @@ impl Vm<'_> {
 
 fn strings<'a>(parts: impl Iterator<Item = &'a str>) -> Value {
     Value::Array(parts.map(|part| Value::Str(part.to_string())).collect())
+}
+
+/// What an `int` literal spells: an optional `-`, then ASCII digits, within
+/// range. Rust's own parser would also accept a leading `+`.
+fn parse_int_literal(text: &str) -> Result<i64, String> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("`{text}` is not an integer"));
+    }
+    text.parse::<i64>()
+        .map_err(|_| format!("`{text}` does not fit in an int"))
 }

@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.16 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.17 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 261 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 273 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.16.0.
+All of the output shown in this README comes from actually running `sarfar` 0.17.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.16 |
+| Command | What it does in v0.17 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.16.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.17.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.16. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.17. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -573,26 +573,8 @@ The full list of built-ins is in [docs/grammar.md](docs/grammar.md#built-in-func
 [`examples/inventory.sfr`](examples/inventory.sfr):
 
 ```sfr
-// Generics (v0.16): a reusable Option and a generic lookup table, used for
-// two different element types without writing either one twice.
-
-enum Option[T] {
-    Some(value: T),
-    None
-}
-
-impl Option {
-    unwrap_or(self: Option[T], fallback: T) -> T {
-        match self {
-            Some(value) {
-                return value
-            }
-            None {
-                return fallback
-            }
-        }
-    }
-}
+// Generics (v0.16): a generic lookup table used for two element types,
+// returning the prelude's `Option` (v0.17) for a key that may be missing.
 
 struct Entry[V] {
     key: string,
@@ -645,6 +627,50 @@ Option.None
 ```
 
 Type arguments are inferred: `Table.new()` learns `V` from the annotation, `Option.Some(value: ...)` from its field. A type parameter cannot stand for a borrow, which keeps references out of data structures.
+
+### Errors as values: `Option`, `Result`, and `?`
+
+[`examples/sum.sfr`](examples/sum.sfr):
+
+```sfr
+// Errors as values (v0.17): `parse_int` returns a `Result`, and `?` passes a
+// failure up to the caller. In `main`, a failed `?` stops the program with
+// the error.
+
+total(fields: [string]) -> Result[int, string] {
+    mut sum := 0
+    for f in fields {
+        sum = sum + parse_int(trim(f))?
+    }
+    return Result.Ok(value: sum)
+}
+
+main {
+    echo(total(split("4, 5, 6", ",")))
+    match total(split("4, five, 6", ",")) {
+        Ok(value) {
+            echo(value)
+        }
+        Err(error) {
+            echo("bad input: " + error)
+        }
+    }
+    at := find("key=value", "=").unwrap_or(-1)
+    echo(at)
+    n := parse_int("12")?
+    echo(n * 2)
+}
+```
+
+```console
+$ sarfar run examples/sum.sfr
+Result.Ok(value: 15)
+bad input: `five` is not an integer
+3
+24
+```
+
+`Option` and `Result` come from the prelude. `x?` hands a failure to the caller; in `main` it stops the program with the error instead (`SFR-E0050`).
 
 ### `repeat`
 
@@ -917,7 +943,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -939,6 +965,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (no generics or `match` expressions yet) |
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (no traits yet) |
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (no bounds yet) |
+| Prelude `Option` / `Result`, the `?` operator, `parse_int`, `find` (v0.17) | ✅ Implemented and tested |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
@@ -971,7 +998,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), and [v0.16](docs/v0.16-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), and [v0.17](docs/v0.17-verification.md).
 
 ## Documentation
 

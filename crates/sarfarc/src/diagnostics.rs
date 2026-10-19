@@ -67,6 +67,8 @@ pub enum ErrorId {
     TooDeep,
     InvalidArgument,
     GenericArgs,
+    TryMisuse,
+    Unhandled,
 }
 
 impl ErrorId {
@@ -119,6 +121,8 @@ impl ErrorId {
         ErrorId::TooDeep,
         ErrorId::InvalidArgument,
         ErrorId::GenericArgs,
+        ErrorId::TryMisuse,
+        ErrorId::Unhandled,
     ];
 
     pub fn code(self) -> &'static str {
@@ -171,6 +175,8 @@ impl ErrorId {
             ErrorId::TooDeep => "SFR-E0046",
             ErrorId::InvalidArgument => "SFR-E0047",
             ErrorId::GenericArgs => "SFR-E0048",
+            ErrorId::TryMisuse => "SFR-E0049",
+            ErrorId::Unhandled => "SFR-E0050",
         }
     }
 
@@ -224,6 +230,8 @@ impl ErrorId {
             ErrorId::TooDeep => "sfr-e0046",
             ErrorId::InvalidArgument => "sfr-e0047",
             ErrorId::GenericArgs => "sfr-e0048",
+            ErrorId::TryMisuse => "sfr-e0049",
+            ErrorId::Unhandled => "sfr-e0050",
         }
     }
 
@@ -245,7 +253,8 @@ impl ErrorId {
             | ErrorId::NoSuchField
             | ErrorId::StructLiteral
             | ErrorId::MatchPattern
-            | ErrorId::GenericArgs => Category::Type,
+            | ErrorId::GenericArgs
+            | ErrorId::TryMisuse => Category::Type,
             ErrorId::UnknownType => Category::Name,
             ErrorId::RecursiveStruct | ErrorId::MatchNotExhaustive | ErrorId::InvalidImpl => {
                 Category::Structure
@@ -273,6 +282,7 @@ impl ErrorId {
             | ErrorId::RecursionLimit
             | ErrorId::EmptyPop
             | ErrorId::InvalidArgument
+            | ErrorId::Unhandled
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -515,7 +525,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 48);
+        assert_eq!(seen.len(), 50);
     }
 
     #[test]

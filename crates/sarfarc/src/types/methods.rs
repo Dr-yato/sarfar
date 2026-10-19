@@ -229,7 +229,7 @@ impl Checker {
             self.check_args_untyped(args);
             return Some(Err(ret.referent().clone()));
         }
-        let receiver = self.receiver(recv, &self_ty, *field_span);
+        let receiver = self.receiver(recv, &self_ty, ret.is_ref(), *field_span);
         // The rewritten call checks the receiver again; hand it the type found
         // above instead. A returned borrow passed on stays a borrow there.
         let seen = match &receiver {
@@ -245,7 +245,7 @@ impl Checker {
 
     /// The receiver as the method's first argument: lent as its `self` type
     /// says. A call that already returns a borrow is passed on as it is.
-    fn receiver(&self, recv: &Expr, self_ty: &Type, field_span: Span) -> Expr {
+    fn receiver(&self, recv: &Expr, self_ty: &Type, ret_is_ref: bool, field_span: Span) -> Expr {
         let mutable = match self_ty {
             Type::Ref(_) => false,
             Type::RefMut(_) => true,
@@ -253,6 +253,16 @@ impl Checker {
         };
         if self.returns_borrow(recv) {
             return recv.clone();
+        }
+        // A temporary may be lent for one reading call (v0.17): it lives
+        // until the call ends. Not for `&mut self`, and not when the method
+        // returns a borrow, which could point into the temporary afterwards.
+        let named = place_parts(recv).is_some_and(|(root, _, _)| self.lookup(root).is_some());
+        if !named && !mutable && !ret_is_ref {
+            return Expr::TempRef {
+                expr: Box::new(recv.clone()),
+                span: Span::new(recv.span().start, field_span.end),
+            };
         }
         Expr::Borrow {
             mutable,

@@ -19,24 +19,32 @@ impl Checker {
     /// Record every struct and enum, resolve their field types, and reject a
     /// type no value can ever have.
     pub(super) fn register_user_types(&mut self, program: &Program) {
-        let mut taken: HashSet<String> = HashSet::new();
+        // Name -> span of the declaration that owns it. A later duplicate is
+        // reported once and then ignored, so it cannot replace the first
+        // (which may be the prelude's) and cause follow-on errors.
+        let mut taken: HashMap<String, Span> = HashMap::new();
         for item in &program.items {
             let (name, span) = match item {
                 Item::Struct(decl) => (&decl.name, decl.name_span),
                 Item::Enum(decl) => (&decl.name, decl.name_span),
                 _ => continue,
             };
-            if !taken.insert(name.clone()) {
-                self.emit(
-                    ErrorId::DuplicateDef,
-                    span,
-                    format!("type `{name}` is already defined"),
-                    Some("Structs and enums share one namespace. Rename one of them.".into()),
-                    None,
-                    None,
-                );
+            if let Some(first) = taken.get(name) {
+                let (message, fix) = if crate::prelude::in_prelude(first.start.line) {
+                    (
+                        format!("`{name}` is part of the prelude and cannot be declared again"),
+                        format!("Use the prelude's `{name}`, or give your type another name. You may add methods with `impl {name} {{ ... }}`."),
+                    )
+                } else {
+                    (
+                        format!("type `{name}` is already defined"),
+                        "Structs and enums share one namespace. Rename one of them.".to_string(),
+                    )
+                };
+                self.emit(ErrorId::DuplicateDef, span, message, Some(fix), None, None);
                 continue;
             }
+            taken.insert(name.clone(), span);
             match item {
                 Item::Struct(decl) => {
                     let params = self.declare_type_params(&decl.type_params);
@@ -55,15 +63,16 @@ impl Checker {
         }
         // Field types may name types declared later, so resolve them now that
         // every name is known.
+        let owns = |name: &str, span: Span| taken.get(name) == Some(&span);
         for item in &program.items {
             match item {
-                Item::Struct(decl) if self.structs.contains_key(&decl.name) => {
+                Item::Struct(decl) if owns(&decl.name, decl.name_span) => {
                     let params = self.type_params[&decl.name].clone();
                     let resolved =
                         self.with_type_scope(&params, |cx| cx.resolve_fields(&decl.fields));
                     self.structs.insert(decl.name.clone(), resolved);
                 }
-                Item::Enum(decl) if self.enums.contains_key(&decl.name) => {
+                Item::Enum(decl) if owns(&decl.name, decl.name_span) => {
                     let params = self.type_params[&decl.name].clone();
                     let mut variants = Vec::new();
                     for variant in &decl.variants {

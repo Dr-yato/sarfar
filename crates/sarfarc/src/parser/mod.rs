@@ -253,7 +253,10 @@ impl Parser<'_> {
         // Like an operator chain, each call, index, or field nests one level.
         let base = self.depth;
         loop {
-            let postfix = self.at(Tk::LParen) || self.at(Tk::LBracket) || self.at(Tk::Dot);
+            let postfix = self.at(Tk::LParen)
+                || self.at(Tk::LBracket)
+                || self.at(Tk::Dot)
+                || self.at(Tk::Question);
             if postfix && !self.enter() {
                 break;
             }
@@ -279,6 +282,12 @@ impl Parser<'_> {
                 expr = Expr::Index {
                     recv: Box::new(expr),
                     index: Box::new(index),
+                    span,
+                };
+            } else if self.eat(Tk::Question) {
+                let span = Span::new(expr.span().start, self.prev_span.end);
+                expr = Expr::Try {
+                    expr: Box::new(expr),
                     span,
                 };
             } else if self.eat(Tk::Dot) {

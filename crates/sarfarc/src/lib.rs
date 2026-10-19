@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.16.
+//! SARFAR compiler library (`sarfarc`) v0.17.
 //!
 //! Pipeline implemented here:
 //!
@@ -21,6 +21,7 @@ pub mod interpreter;
 pub mod lexer;
 pub mod ownership;
 pub mod parser;
+pub mod prelude;
 pub mod pretty;
 pub mod span;
 pub mod types;
@@ -138,7 +139,8 @@ fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnos
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
-    let typed = typecheck(path, source, &parsed.program);
+    let program = prelude::with_prelude(parsed.program);
+    let typed = typecheck(path, source, &program);
     Ok(Analysis {
         diagnostics: typed.diagnostics,
         expr_types: typed.expr_types,
@@ -163,7 +165,8 @@ fn compile(
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
     }
-    let typed = types::typecheck(path, source, &parsed.program);
+    let program = prelude::with_prelude(parsed.program);
+    let typed = types::typecheck(path, source, &program);
     if !typed.diagnostics.is_empty() {
         return Err(typed.diagnostics);
     }

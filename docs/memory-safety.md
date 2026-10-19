@@ -1,4 +1,4 @@
-# Memory safety (v0.16)
+# Memory safety (v0.17)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -68,6 +68,12 @@ Struct fields (v0.12) work the same way. `echo(u.name)` and `u.age + 1` read. `n
 ## Method receivers (v0.14)
 
 A method call is checked and run as the plain call it stands for: `p.shift(1)` is `Point.shift(&mut p, 1)`, so the receiver follows the rules for a call argument. `self: &T` lends the receiver, `self: &mut T` lends it exclusively (no other argument may mention it), and `self: T` moves it. Arguments run left to right after the receiver is lent. A method may return a borrow of `self`, which is a borrowed parameter, and the caller may keep it in a borrow local. There are no two-phase borrows: `xs.add(xs.total())` is a conflict, as it would be written `T.add(&mut xs, T.total(&xs))`.
+
+## `?` and temporaries (v0.17)
+
+`x?` takes `x` the way the surrounding expression does: in `n := parse_int(s)?` the result is moved, and `echo(o?)` reads `o`. On failure `?` returns from the function. That is a `return` in the middle of an expression, so the interpreter cuts its operand stack back to the frame's base on every return.
+
+A `self: &T` method may borrow a temporary for one call (`parse_int(s).is_ok()`). That is sound because the temporary outlives the call, the method cannot move out of `self` (`SFR-E0034`), and it cannot write through it. A method that returns a borrow could hand back a pointer into the temporary after it is gone, so it still needs a named receiver, as does any `&mut self` method.
 
 ## Generics (v0.16)
 

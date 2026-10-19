@@ -67,20 +67,20 @@ struct Pair[A, B] {
     second: B
 }
 
-enum Option[T] {
+enum Maybe[T] {
     Some(value: T),
     None
 }
 
-find_index(xs: &[string], want: string) -> Option[int] {
+find_index(xs: &[string], want: string) -> Maybe[int] {
     mut i := 0
     for x in &xs {
         if x == want {
-            return Option.Some(value: i)
+            return Maybe.Some(value: i)
         }
         i = i + 1
     }
-    return Option.None
+    return Maybe.None
 }
 
 main {
@@ -97,13 +97,13 @@ main {
             echo(\"none\")
         }
     }
-    nothing: Option[string] := Option.None
+    nothing: Maybe[string] := Maybe.None
     echo(nothing)
     pairs: [Pair[int, bool]] := [Pair(first: 2, second: false)]
     echo(pairs[0].second)
 }
 ",
-        "Pair(first: 1, second: \"one\")\none!\n101\nOption.None\nfalse\n",
+        "Pair(first: 1, second: \"one\")\none!\n101\nMaybe.None\nfalse\n",
     );
 }
 
@@ -111,13 +111,13 @@ main {
 fn methods_on_generic_types() {
     assert_run(
         "\
-enum Option[T] {
+enum Maybe[T] {
     Some(value: T),
     None
 }
 
-impl Option {
-    is_some(self: &Option[T]) -> bool {
+impl Maybe {
+    is_some(self: &Maybe[T]) -> bool {
         match self {
             Some(value) {
                 return true
@@ -128,7 +128,7 @@ impl Option {
         }
     }
 
-    unwrap_or(self: Option[T], fallback: T) -> T {
+    unwrap_or(self: Maybe[T], fallback: T) -> T {
         match self {
             Some(value) {
                 return value
@@ -159,10 +159,10 @@ impl Stack {
 }
 
 main {
-    a := Option.Some(value: \"x\")
+    a := Maybe.Some(value: \"x\")
     echo(a.is_some())
     echo(a.unwrap_or(\"fallback\"))
-    b: Option[int] := Option.None
+    b: Maybe[int] := Maybe.None
     echo(b.unwrap_or(7))
     mut s: Stack[string] := Stack.empty()
     s.put(\"one\")
@@ -208,7 +208,7 @@ fn type_arguments_must_agree() {
 #[test]
 fn uninferable_and_misapplied_type_arguments() {
     assert_static(
-        "enum Option[T] {\n    Some(value: T),\n    None\n}\nmain {\n    x := Option.None\n}\n",
+        "enum Maybe[T] {\n    Some(value: T),\n    None\n}\nmain {\n    x := Maybe.None\n}\n",
         "SFR-E0048",
     );
     assert_static(

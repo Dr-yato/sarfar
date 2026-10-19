@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.16)
+# SARFAR grammar (v0.17)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -9,7 +9,7 @@ The parser is recursive descent over this grammar. It is not ambiguous on purpos
 ```ebnf
 source       = { token } ;
 token        = newline | comment | ident | keyword | int | string
-             | operator | delimiter ;
+             | operator | delimiter ;      (* "?" is an operator since v0.17 *)
 
 comment      = "//", { any character except newline } ;
 newline      = "\n" | "\r" | "\r\n" ;
@@ -105,7 +105,7 @@ addition     = multiplication, { ( "+" | "-" ), multiplication } ;
 multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
 unary        = ( "-" | "!" ), unary | borrow | postfix ;
 borrow       = "&", [ "mut" ], unary ;         (* call arguments and for sources only *)
-postfix      = primary, { call | index | field } ;
+postfix      = primary, { call | index | field | "?" } ;      (* "?" since v0.17 *)
 call         = "(", [ arg list | field list ], ")" ;
 index        = "[", expr, "]" ;
 field        = ".", ident ;
@@ -219,11 +219,6 @@ main {
 ## Generics (v0.16)
 
 ```sfr
-enum Option[T] {
-    Some(value: T),
-    None
-}
-
 struct Pair[A, B] {
     first: A,
     second: B
@@ -248,6 +243,38 @@ Type arguments are never written at a use. They are inferred from the call's arg
 Inside a generic item, nothing is known about a type parameter. A value of type `T` can be moved, borrowed, compared with `==` and `!=`, printed, and passed to `to_string`. Arithmetic and `<` on `T` are `SFR-E0008`. A `T` value is always moved, never copied implicitly, even if the caller uses `int`; `clone` copies it.
 
 A type parameter never stands for a borrow (`SFR-E0031`). `wrap(&y)` for `wrap[T](a: T) -> [T]` is rejected, because generic code may store a `T` and borrows cannot be stored. Declare the parameter as `&T` to take a borrow.
+
+## Option, Result, and `?` (v0.17)
+
+Every program starts with a prelude (`crates/sarfarc/src/prelude.sfr`) that declares:
+
+```sfr
+enum Option[T] {
+    Some(value: T),
+    None
+}
+
+enum Result[T, E] {
+    Ok(value: T),
+    Err(error: E)
+}
+```
+
+with the methods `is_some`, `is_none`, and `unwrap_or` on `Option`, and `is_ok`, `is_err`, `unwrap_or`, and `ok` on `Result`. The names `Option` and `Result` are taken (`SFR-E0007`). A program may add methods to them in its own `impl` blocks.
+
+`expr?` is a postfix operator. On `Option[T]` or `Result[T, E]` it gives the `T` of a `Some` or `Ok`. On `None` or `Err(e)` it returns that failure from the enclosing function, which must return an `Option`, or a `Result` with the same error type `E` (`SFR-E0049`). In `main`, a failed `?` stops the program with the failure in the message (`SFR-E0050`), which makes `?` a safe way to say "this must work" in a script.
+
+```sfr
+total(fields: [string]) -> Result[int, string] {
+    mut sum := 0
+    for f in fields {
+        sum = sum + parse_int(trim(f))?
+    }
+    return Result.Ok(value: sum)
+}
+```
+
+A method that takes `self: &T` may be called on a temporary since v0.17: `parse_int(s).is_ok()`. The temporary lives until the call ends. A `&mut self` method, or one that returns a borrow, still needs a named receiver (`SFR-E0032`).
 
 ## Nesting limit
 
@@ -362,11 +389,13 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `replace(s, from, to)` | `string` | Every occurrence of `from` replaced. An empty `from` is `SFR-E0047`. |
 | `abs(n)`, `min(a, b)`, `max(a, b)` | `int` | `abs` of the smallest `int` is `SFR-E0020`. |
 | `pow(base, exp)` | `int` | Checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. |
+| `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
+| `find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the first occurrence of `part` (v0.17). |
 
 `string + string` joins two strings (v0.15). The left operand decides: `+` adds two `int`s or joins two `string`s, and mixing them is `SFR-E0008`. Use `to_string(n)` to put a number in a string, or interpolation: `"total {n}"`.
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.16 leaves out
+## What v0.17 leaves out
 
 The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

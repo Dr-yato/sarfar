@@ -34,6 +34,8 @@ struct Compiler<'a> {
     types: &'a HashMap<Span, Type>,
     /// Declared functions; a call to another built-in name is the built-in.
     user_fns: &'a HashSet<String>,
+    /// Compiling `main`, where a failed `?` stops the program.
+    in_main: bool,
 }
 
 pub(super) fn compile_function(
@@ -44,7 +46,7 @@ pub(super) fn compile_function(
     CompiledFn {
         name: func.name.clone(),
         params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code: compile_block(&func.body, types, user_fns),
+        code: compile_block(&func.body, types, user_fns, false),
     }
 }
 
@@ -52,11 +54,13 @@ pub(super) fn compile_block(
     block: &Block,
     types: &HashMap<Span, Type>,
     user_fns: &HashSet<String>,
+    in_main: bool,
 ) -> Vec<Op> {
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
         user_fns,
+        in_main,
         depth: 0,
         loops: Vec::new(),
     };
@@ -406,6 +410,16 @@ impl Compiler<'_> {
                 });
             }
             Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
+            // The callee only reads its `&T` parameter, so the temporary
+            // itself can stand in for the loan.
+            Expr::TempRef { expr, .. } => self.expr(expr, Use::Move),
+            Expr::Try { expr, span } => {
+                self.expr(expr, mode);
+                self.code.push(Op::Try {
+                    in_main: self.in_main,
+                    span: *span,
+                });
+            }
             Expr::Borrow { expr, span, .. } => match place_parts(expr) {
                 Some((name, _, steps)) => {
                     let mut ops = Vec::with_capacity(steps.len());

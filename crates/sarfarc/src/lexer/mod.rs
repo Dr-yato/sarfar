@@ -34,7 +34,14 @@ pub struct LexOutput {
 }
 
 pub fn lex(file: &str, source: &str) -> LexOutput {
+    lex_at(file, source, 1)
+}
+
+/// Lex `source` as if it began on line `first_line`. The prelude uses this
+/// so its spans never coincide with the program's.
+pub fn lex_at(file: &str, source: &str, first_line: u32) -> LexOutput {
     let mut lexer = Lexer::new(file, source);
+    lexer.line = first_line;
     let mut tokens = Vec::new();
     loop {
         let tok = lexer.next_token();
@@ -159,6 +166,7 @@ impl<'a> Lexer<'a> {
                 '*' => TokenKind::Star,
                 '/' => TokenKind::Slash,
                 '%' => TokenKind::Percent,
+                '?' => TokenKind::Question,
                 '=' => TokenKind::Eq,
                 '<' => TokenKind::Lt,
                 '>' => TokenKind::Gt,

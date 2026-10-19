@@ -1,0 +1,93 @@
+// The SARFAR prelude (v0.17): declared before every program. These names are
+// taken; a program cannot declare its own `Option` or `Result`.
+
+enum Option[T] {
+    Some(value: T),
+    None
+}
+
+impl Option {
+    is_some(self: &Option[T]) -> bool {
+        match self {
+            Some(value) {
+                return true
+            }
+            None {
+                return false
+            }
+        }
+    }
+
+    is_none(self: &Option[T]) -> bool {
+        match self {
+            Some(value) {
+                return false
+            }
+            None {
+                return true
+            }
+        }
+    }
+
+    unwrap_or(self: Option[T], fallback: T) -> T {
+        match self {
+            Some(value) {
+                return value
+            }
+            None {
+                return fallback
+            }
+        }
+    }
+}
+
+enum Result[T, E] {
+    Ok(value: T),
+    Err(error: E)
+}
+
+impl Result {
+    is_ok(self: &Result[T, E]) -> bool {
+        match self {
+            Ok(value) {
+                return true
+            }
+            Err(error) {
+                return false
+            }
+        }
+    }
+
+    is_err(self: &Result[T, E]) -> bool {
+        match self {
+            Ok(value) {
+                return false
+            }
+            Err(error) {
+                return true
+            }
+        }
+    }
+
+    unwrap_or(self: Result[T, E], fallback: T) -> T {
+        match self {
+            Ok(value) {
+                return value
+            }
+            Err(error) {
+                return fallback
+            }
+        }
+    }
+
+    ok(self: Result[T, E]) -> Option[T] {
+        match self {
+            Ok(value) {
+                return Option.Some(value: value)
+            }
+            Err(error) {
+                return Option.None
+            }
+        }
+    }
+}

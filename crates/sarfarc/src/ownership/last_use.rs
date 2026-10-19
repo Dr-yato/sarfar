@@ -117,9 +117,11 @@ fn expr_uses(expr: &Expr, names: &HashSet<String>) -> bool {
             StrPart::Expr(inner) => expr_uses(inner, names),
             StrPart::Text(_) => false,
         }),
-        Expr::Unary { expr, .. } | Expr::Clone { expr, .. } | Expr::Borrow { expr, .. } => {
-            expr_uses(expr, names)
-        }
+        Expr::Unary { expr, .. }
+        | Expr::Clone { expr, .. }
+        | Expr::Borrow { expr, .. }
+        | Expr::Try { expr, .. }
+        | Expr::TempRef { expr, .. } => expr_uses(expr, names),
         Expr::Binary { left, right, .. } => expr_uses(left, names) || expr_uses(right, names),
         Expr::Call { callee, args, .. } => {
             expr_uses(callee, names) || args.iter().any(|arg| expr_uses(arg, names))
