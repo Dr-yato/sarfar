@@ -291,3 +291,8 @@ Category `type`. This covers a `match` on a value that is not an enum, an arm na
 ### SFR-E0044 — `match` does not cover every variant
 
 Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`.
+
+<a id="sfr-e0046"></a>
+### SFR-E0046 — nested too deeply
+
+Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1 + ...`), postfix chains (`a.b().c[0]...`), or string interpolations are nested more than 1000 levels deep. The lexer or parser stops at the limit and reports this once, so no later pass sees a tree that deep and the compiler never runs out of stack. Split the code, for example by binding parts of an expression to locals. The limit is `sarfarc::MAX_NESTING`.

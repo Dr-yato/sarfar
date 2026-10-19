@@ -24,6 +24,7 @@ pub mod pretty;
 pub mod span;
 pub mod types;
 
+pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
@@ -42,8 +43,34 @@ pub use types::{typecheck, TypeCheck};
 /// Crate version. The CLI prints this from `sarfar --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Stack for the compiler thread. Every pass recurses over the tree, and
+/// [`MAX_NESTING`] bounds how deep it goes; this leaves room for that depth in
+/// unoptimized builds too. It is address space: pages are only used as the
+/// stack actually grows.
+const COMPILER_STACK_BYTES: usize = 256 * 1024 * 1024;
+
+/// Run `work` on a thread with [`COMPILER_STACK_BYTES`] of stack, as rustc
+/// does, so deep but legal programs do not depend on the caller's stack size.
+fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("sarfarc".into())
+            .stack_size(COMPILER_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .expect("the operating system refused to start the compiler thread");
+        match handle.join() {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
+}
+
 /// Lex, parse, typecheck, and move-check `source`. Does not execute it.
 pub fn check_source(path: &str, source: &str) -> Report {
+    on_compiler_stack(|| check_source_here(path, source))
+}
+
+fn check_source_here(path: &str, source: &str) -> Report {
     match compile(path, source) {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
@@ -56,6 +83,10 @@ pub fn check_source(path: &str, source: &str) -> Report {
 /// runtime diagnostic stops the program. Static errors leave `stdout` empty
 /// because the program is not started.
 pub fn run_source(path: &str, source: &str) -> Report {
+    on_compiler_stack(|| run_source_here(path, source))
+}
+
+fn run_source_here(path: &str, source: &str) -> Report {
     let (program, types) = match compile(path, source) {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics),
@@ -74,6 +105,10 @@ pub fn run_source(path: &str, source: &str) -> Report {
 /// parse error is returned as a report and nothing is printed. Type errors do
 /// not block formatting.
 pub fn format_source(path: &str, source: &str) -> Result<String, Report> {
+    on_compiler_stack(|| format_source_here(path, source))
+}
+
+fn format_source_here(path: &str, source: &str) -> Result<String, Report> {
     let lexed = lex(path, source);
     if !lexed.diagnostics.is_empty() {
         return Err(Report::failure("", lexed.diagnostics));
@@ -90,6 +125,10 @@ pub fn format_source(path: &str, source: &str) -> Result<String, Report> {
 /// Lex or parse errors are `Err` and carry no expression types. A program that
 /// only fails type checking is `Ok` with diagnostics and one type per expression.
 pub fn analyze_source(path: &str, source: &str) -> Result<Analysis, Vec<Diagnostic>> {
+    on_compiler_stack(|| analyze_source_here(path, source))
+}
+
+fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnostic>> {
     let lexed = lex(path, source);
     if !lexed.diagnostics.is_empty() {
         return Err(lexed.diagnostics);

@@ -184,6 +184,10 @@ An enum may contain itself, for example `enum List { Cons(head: int, tail: List)
 
 `enum` and `match` are reserved words since v0.13.
 
+## Nesting limit
+
+Expressions, blocks, `else if` chains, operator and postfix chains, and string interpolations may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
+
 ## Names and bindings
 
 A binding is immutable unless it starts with `mut`.
