@@ -46,6 +46,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.13:** enums with named-field variants (`Shape.Circle(r: 2)`, `Shape.Empty`) and an exhaustive `match` statement that binds variant fields. Recursive enums are allowed when some variant can be built without recursion. New ids `SFR-E0043` (invalid arm) and `SFR-E0044` (non-exhaustive). Methods, generics, and `match` as an expression remain.
 
+**v0.14:** `impl` blocks with methods (`self: T`, `&T`, `&mut T`) and associated functions. A method call is rewritten into a plain call after type checking, so ownership and borrowing need no new rules. New id `SFR-E0045`. Traits, generics, and methods on built-in types remain.
+
 ### 7. Memory safety
 
 Ownership, borrowing, and regions, without a mandatory garbage collector.
