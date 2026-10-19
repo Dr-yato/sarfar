@@ -1,0 +1,56 @@
+// Enums and match (v0.13): a tiny expression evaluator and a stack machine.
+
+enum Expr {
+    Num(n: int),
+    Add(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr),
+    Neg(inner: Expr)
+}
+
+eval(e: &Expr) -> int {
+    match e {
+        Num(n) {
+            return n
+        }
+        Add(left, right) {
+            return eval(&left) + eval(&right)
+        }
+        Mul(left: a, right: b) {
+            return eval(&a) * eval(&b)
+        }
+        Neg(inner) {
+            return -eval(&inner)
+        }
+    }
+}
+
+enum Op {
+    Push(n: int),
+    Add,
+    Print
+}
+
+main {
+    // (2 + 3) * -4
+    e := Expr.Mul(left: Expr.Add(left: Expr.Num(n: 2), right: Expr.Num(n: 3)), right: Expr.Neg(inner: Expr.Num(n: 4)))
+    echo(eval(&e))
+
+    program := [Op.Push(n: 40), Op.Push(n: 2), Op.Add, Op.Print]
+    mut stack: [int] := []
+    for op in &program {
+        match op {
+            Push(n) {
+                push(&mut stack, n)
+            }
+            Add {
+                b := pop(&mut stack)
+                a := pop(&mut stack)
+                push(&mut stack, a + b)
+            }
+            Print {
+                echo(stack)
+            }
+        }
+    }
+    echo(program[3])
+}

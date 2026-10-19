@@ -1,4 +1,4 @@
-# Memory safety (v0.12)
+# Memory safety (v0.13)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -11,6 +11,7 @@ The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` r
 | `int`, `bool` | Copy. Passing, assigning, or reading one leaves the original usable. |
 | `string` | Move. The source binding is empty after the move. |
 | `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
+| An enum value (v0.13) | Move, like a struct, even for a variant without fields. |
 | A struct (v0.12) | Move, even when every field is `int`. A field read with `p.f` follows the same rules as an element read: a read copies, and moving a `string`, array, or struct field out of a stored value is `SFR-E0029`. |
 
 There is no garbage collector. A value is dropped when its binding ends, when it is moved into a new owner and the previous owner is overwritten, or when an expression statement discards it. The interpreter stores a moved slot as empty. A later use of that slot is a bug in the checker (`SFR-E0025`), not a second user-facing error: the checker is supposed to reject it first.
@@ -65,6 +66,8 @@ Partial moves (a hole left inside an array) are not implemented. The whole array
 Struct fields (v0.12) work the same way. `echo(u.name)` and `u.age + 1` read. `n := u.name` is `SFR-E0029`; write `n := clone(u.name)`. A field of a temporary may be moved out: `make().name`. A struct literal moves each field value into the new struct, left to right in the order written.
 
 ## Control flow
+
+`match` (v0.13) reads its subject, as `if` reads its condition: the subject is copied for the match and stays usable. The arm bindings are owned copies of the fields, so they may be moved. Each arm starts from the state before the `match`. Afterwards a binding is live only if it is live at the end of every arm, the same rule as `if` / `else`.
 
 After `if` / `else`, a binding is still live only when it is live on both paths. A move on one side only makes the name moved after the `if`, including when there is no `else`. That rejects some programs a run would have survived. It does not accept a use that might be a use after move.
 

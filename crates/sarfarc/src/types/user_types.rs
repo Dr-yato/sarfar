@@ -1,0 +1,701 @@
+//! User-declared types: structs (v0.12) and enums with `match` (v0.13).
+//!
+//! Registration resolves every written type name, rejects types no value can
+//! ever have (`SFR-E0042`), and the checks below type field reads, struct and
+//! variant literals, and `match` statements.
+
+use std::collections::{HashMap, HashSet};
+
+use super::{Checker, Seed};
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::span::Span;
+
+/// Field names and types, in declaration order.
+pub(super) type Fields = Vec<(String, Type)>;
+
+impl Checker {
+    /// Record every struct and enum, resolve their field types, and reject a
+    /// type no value can ever have.
+    pub(super) fn register_user_types(&mut self, program: &Program) {
+        let mut taken: HashSet<String> = HashSet::new();
+        for item in &program.items {
+            let (name, span) = match item {
+                Item::Struct(decl) => (&decl.name, decl.name_span),
+                Item::Enum(decl) => (&decl.name, decl.name_span),
+                _ => continue,
+            };
+            if !taken.insert(name.clone()) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    span,
+                    format!("type `{name}` is already defined"),
+                    Some("Structs and enums share one namespace. Rename one of them.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            match item {
+                Item::Struct(decl) => {
+                    let fields = self.unique_fields(&decl.fields, &decl.name);
+                    self.structs.insert(decl.name.clone(), fields);
+                }
+                Item::Enum(decl) => {
+                    let variants = self.unique_variants(decl);
+                    self.enums.insert(decl.name.clone(), variants);
+                }
+                _ => {}
+            }
+        }
+        // Field types may name types declared later, so resolve them now that
+        // every name is known.
+        for item in &program.items {
+            match item {
+                Item::Struct(decl) if self.structs.contains_key(&decl.name) => {
+                    let resolved = self.resolve_fields(&decl.fields);
+                    self.structs.insert(decl.name.clone(), resolved);
+                }
+                Item::Enum(decl) if self.enums.contains_key(&decl.name) => {
+                    let mut variants = Vec::new();
+                    for variant in &decl.variants {
+                        let fields = self.resolve_fields(&variant.fields);
+                        variants.push((variant.name.clone(), fields));
+                    }
+                    let known: Vec<String> = self.enums[&decl.name]
+                        .iter()
+                        .map(|(name, _)| name.clone())
+                        .collect();
+                    variants.retain(|(name, _)| known.contains(name));
+                    variants.dedup_by(|a, b| a.0 == b.0);
+                    self.enums.insert(decl.name.clone(), variants);
+                }
+                _ => {}
+            }
+        }
+        self.reject_unbuildable(program);
+    }
+
+    fn unique_fields(&mut self, decls: &[FieldDecl], owner: &str) -> Fields {
+        let mut fields: Fields = Vec::new();
+        for field in decls {
+            if fields.iter().any(|(name, _)| *name == field.name) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    field.name_span,
+                    format!("field `{}` is already declared in `{owner}`", field.name),
+                    Some("Rename one of the fields, or remove the duplicate.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            fields.push((field.name.clone(), field.ty.clone()));
+        }
+        fields
+    }
+
+    fn unique_variants(&mut self, decl: &EnumDecl) -> Vec<(String, Fields)> {
+        let mut variants: Vec<(String, Fields)> = Vec::new();
+        for variant in &decl.variants {
+            if variants.iter().any(|(name, _)| *name == variant.name) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    variant.name_span,
+                    format!(
+                        "variant `{}` is already declared in `{}`",
+                        variant.name, decl.name
+                    ),
+                    Some("Rename one of the variants, or remove the duplicate.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            let owner = variant_key(&decl.name, &variant.name);
+            let fields = self.unique_fields(&variant.fields, &owner);
+            variants.push((variant.name.clone(), fields));
+        }
+        variants
+    }
+
+    /// Resolve each field's type. A borrow inside a field is `SFR-E0031`.
+    fn resolve_fields(&mut self, decls: &[FieldDecl]) -> Fields {
+        let mut fields: Fields = Vec::new();
+        for field in decls {
+            if fields.iter().any(|(name, _)| *name == field.name) {
+                continue;
+            }
+            if field.ty.contains_ref() {
+                self.ref_outside_param(field.span, &field.ty, "inside a struct or variant field");
+            }
+            let ty = self.resolve_type(&field.ty, field.span);
+            fields.push((field.name.clone(), ty));
+        }
+        fields
+    }
+
+    /// A struct is buildable when all its fields are; an enum when some
+    /// variant's fields all are. Arrays are always buildable (they may be
+    /// empty). Anything left unbuildable is `SFR-E0042`.
+    fn reject_unbuildable(&mut self, program: &Program) {
+        let mut built: HashSet<String> = HashSet::new();
+        loop {
+            let before = built.len();
+            for (name, fields) in &self.structs {
+                if fields.iter().all(|(_, ty)| buildable(ty, &built)) {
+                    built.insert(name.clone());
+                }
+            }
+            for (name, variants) in &self.enums {
+                let some = variants
+                    .iter()
+                    .any(|(_, fields)| fields.iter().all(|(_, ty)| buildable(ty, &built)));
+                if some {
+                    built.insert(name.clone());
+                }
+            }
+            if built.len() == before {
+                break;
+            }
+        }
+        for item in &program.items {
+            let (name, span, kind) = match item {
+                Item::Struct(decl) => (&decl.name, decl.name_span, "struct"),
+                Item::Enum(decl) => (&decl.name, decl.name_span, "enum"),
+                _ => continue,
+            };
+            let declared = self.structs.contains_key(name) || self.enums.contains_key(name);
+            if declared && !built.contains(name) {
+                self.emit(
+                    ErrorId::RecursiveStruct,
+                    span,
+                    format!("{kind} `{name}` contains itself, so no value of it can be built"),
+                    Some("Put the inner value in an array, for example `kids: [Tree]`, or give the enum a variant that does not contain it, such as `Nil`.".into()),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    /// The type as written, with every type name resolved to a struct or an
+    /// enum. An unknown name is `SFR-E0039` and turns the whole type into the
+    /// poison `Error`.
+    pub(super) fn resolve_type(&mut self, ty: &Type, span: Span) -> Type {
+        self.resolve_type_with(ty, span, true)
+    }
+
+    /// Like [`Self::resolve_type`] but silent. Used for function signatures at
+    /// registration; `check_function` reports their errors once.
+    pub(super) fn resolve_type_quiet(&mut self, ty: &Type) -> Type {
+        self.resolve_type_with(ty, Span::point(1, 1), false)
+    }
+
+    fn resolve_type_with(&mut self, ty: &Type, span: Span, report: bool) -> Type {
+        let wrap = |inner: Type, make: fn(Box<Type>) -> Type| match inner {
+            Type::Error => Type::Error,
+            inner => make(Box::new(inner)),
+        };
+        match ty {
+            Type::Named(name) if self.structs.contains_key(name) => Type::Struct(name.clone()),
+            Type::Named(name) if self.enums.contains_key(name) => Type::Enum(name.clone()),
+            Type::Named(name) => {
+                if report {
+                    self.emit(
+                        ErrorId::UnknownType,
+                        span,
+                        format!("unknown type `{name}`"),
+                        Some(format!(
+                            "Declare it with `struct {name} {{ field: type }}` or `enum {name} {{ Variant }}`, or use `int`, `string`, `bool`, or `[T]`."
+                        )),
+                        None,
+                        None,
+                    );
+                }
+                Type::Error
+            }
+            Type::Array(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Array),
+            Type::Ref(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Ref),
+            Type::RefMut(inner) => wrap(self.resolve_type_with(inner, span, report), Type::RefMut),
+            other => other.clone(),
+        }
+    }
+
+    /// Type of `field` on a value of type `recv` (already a referent).
+    /// A missing field, or a value that is not a struct, is `SFR-E0040`.
+    pub(super) fn field_type(&mut self, recv: &Type, field: &str, span: Span) -> Type {
+        let struct_name = match recv {
+            Type::Error => return Type::Error,
+            Type::Struct(name) => name,
+            Type::Enum(name) => {
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("an enum value has no fields to read; `.{field}` on `{name}` is not allowed"),
+                    Some("Read a variant's fields with `match`, for example `match v { Variant(field) { ... } }`.".into()),
+                    Some("struct".into()),
+                    Some(name.clone()),
+                );
+                return Type::Error;
+            }
+            other => {
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("type `{other}` has no fields, so `.{field}` does not exist"),
+                    Some("Only struct values have fields. Index an array with `[i]`.".into()),
+                    Some("struct".into()),
+                    Some(other.to_string()),
+                );
+                return Type::Error;
+            }
+        };
+        let fields = self.structs.get(struct_name).cloned().unwrap_or_default();
+        match fields.iter().find(|(name, _)| name == field) {
+            Some((_, ty)) => ty.clone(),
+            None => {
+                let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("struct `{struct_name}` has no field `{field}`"),
+                    Some(format!("Its fields are: {}.", names.join(", "))),
+                    None,
+                    Some(field.to_string()),
+                );
+                Type::Error
+            }
+        }
+    }
+
+    /// The enum named by `expr` when it is a bare enum name that no local
+    /// shadows, as in `Shape.Empty` or `Shape.Circle(...)`.
+    pub(super) fn enum_path(&self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Name { name, .. }
+                if self.enums.contains_key(name) && self.lookup(name).is_none() =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Fields of `Enum.Variant`, or `SFR-E0040` when the enum has no such
+    /// variant.
+    fn variant_fields(&mut self, enum_name: &str, variant: &str, span: Span) -> Option<Fields> {
+        let variants = self.enums.get(enum_name).cloned().unwrap_or_default();
+        match variants.iter().find(|(name, _)| name == variant) {
+            Some((_, fields)) => Some(fields.clone()),
+            None => {
+                let names: Vec<&str> = variants.iter().map(|(name, _)| name.as_str()).collect();
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("enum `{enum_name}` has no variant `{variant}`"),
+                    Some(format!("Its variants are: {}.", names.join(", "))),
+                    None,
+                    Some(variant.to_string()),
+                );
+                None
+            }
+        }
+    }
+
+    /// `Enum.Variant` without parentheses: only for a variant with no fields.
+    pub(super) fn synth_unit_variant(
+        &mut self,
+        enum_name: &str,
+        variant: &str,
+        span: Span,
+    ) -> Type {
+        let Some(fields) = self.variant_fields(enum_name, variant, span) else {
+            return Type::Error;
+        };
+        if !fields.is_empty() {
+            let example = example_fields(&fields);
+            self.emit(
+                ErrorId::StructLiteral,
+                span,
+                format!("variant `{enum_name}.{variant}` has fields, so it needs them"),
+                Some(format!("Write `{enum_name}.{variant}({example})`.")),
+                None,
+                None,
+            );
+        }
+        Type::Enum(enum_name.to_string())
+    }
+
+    /// `Enum.Variant(...)` written like a call: positional arguments, or `()`
+    /// on a variant without fields.
+    pub(super) fn positional_variant(
+        &mut self,
+        enum_name: &str,
+        variant: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        if let Some(fields) = self.variant_fields(enum_name, variant, span) {
+            let fix = if fields.is_empty() {
+                format!("`{enum_name}.{variant}` has no fields. Write it without parentheses.")
+            } else {
+                format!(
+                    "Write `{enum_name}.{variant}({})`.",
+                    example_fields(&fields)
+                )
+            };
+            self.emit(
+                ErrorId::StructLiteral,
+                span,
+                format!("variant `{enum_name}.{variant}` is built with named fields"),
+                Some(fix),
+                None,
+                None,
+            );
+        }
+        for arg in args {
+            let _ = self.check_expr(arg, None);
+        }
+        Type::Enum(enum_name.to_string())
+    }
+
+    /// `Name(field: value, ...)` for a struct, or `Enum.Variant(field: value,
+    /// ...)`: every declared field named exactly once.
+    pub(super) fn synth_struct_literal(
+        &mut self,
+        enum_name: Option<&(String, Span)>,
+        name: &str,
+        name_span: Span,
+        inits: &[FieldInit],
+        span: Span,
+    ) -> Type {
+        let target = match enum_name {
+            Some((enum_name, enum_span)) => {
+                self.variant_target(enum_name, *enum_span, name, name_span)
+            }
+            None => self.struct_target(name, name_span, span),
+        };
+        let Some((label, fields, ty)) = target else {
+            for init in inits {
+                let _ = self.check_expr(&init.value, None);
+            }
+            return Type::Error;
+        };
+        self.check_field_inits(&label, &fields, inits, span);
+        ty
+    }
+
+    fn struct_target(
+        &mut self,
+        name: &str,
+        name_span: Span,
+        span: Span,
+    ) -> Option<(String, Fields, Type)> {
+        if let Some(binding) = self.lookup(name) {
+            self.emit(
+                ErrorId::StructLiteral,
+                name_span,
+                format!(
+                    "`{name}` is a local of type `{}` here, so it cannot build a struct",
+                    binding.ty
+                ),
+                Some(format!(
+                    "Rename the local. It hides the struct `{name}` for the rest of its block."
+                )),
+                None,
+                Some(binding.ty.to_string()),
+            );
+            return None;
+        }
+        if let Some(fields) = self.structs.get(name).cloned() {
+            return Some((name.to_string(), fields, Type::Struct(name.to_string())));
+        }
+        if self.functions.contains_key(name) {
+            self.emit(
+                ErrorId::StructLiteral,
+                span,
+                format!("named fields are only for structs and enum variants, and `{name}` is a function"),
+                Some(format!(
+                    "`{name}` is a function. Pass its arguments by position: `{name}(a, b)`."
+                )),
+                None,
+                None,
+            );
+        } else {
+            self.undefined(name, name_span);
+        }
+        None
+    }
+
+    fn variant_target(
+        &mut self,
+        enum_name: &str,
+        enum_span: Span,
+        variant: &str,
+        variant_span: Span,
+    ) -> Option<(String, Fields, Type)> {
+        let probe = Expr::Name {
+            name: enum_name.to_string(),
+            span: enum_span,
+        };
+        if self.enum_path(&probe).is_none() {
+            self.emit(
+                ErrorId::StructLiteral,
+                enum_span,
+                format!("`{enum_name}.{variant}(...)` needs `{enum_name}` to be an enum"),
+                Some("Named fields build a struct, `Name(field: value)`, or an enum variant, `Enum.Variant(field: value)`.".into()),
+                None,
+                None,
+            );
+            return None;
+        }
+        let fields = self.variant_fields(enum_name, variant, variant_span)?;
+        Some((
+            variant_key(enum_name, variant),
+            fields,
+            Type::Enum(enum_name.to_string()),
+        ))
+    }
+
+    fn check_field_inits(&mut self, label: &str, fields: &Fields, inits: &[FieldInit], span: Span) {
+        let mut seen: Vec<&str> = Vec::new();
+        for init in inits {
+            let declared = fields.iter().find(|(field, _)| *field == init.name);
+            if seen.contains(&init.name.as_str()) {
+                self.emit(
+                    ErrorId::StructLiteral,
+                    init.name_span,
+                    format!("field `{}` is given twice", init.name),
+                    Some("Name each field once.".into()),
+                    None,
+                    None,
+                );
+            } else if declared.is_none() {
+                let names = fields.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>();
+                let fix = if names.is_empty() {
+                    format!("`{label}` has no fields. Write it without parentheses.")
+                } else {
+                    format!("Its fields are: {}.", names.join(", "))
+                };
+                self.emit(
+                    ErrorId::StructLiteral,
+                    init.name_span,
+                    format!("`{label}` has no field `{}`", init.name),
+                    Some(fix),
+                    None,
+                    None,
+                );
+            }
+            seen.push(&init.name);
+            let expected = declared.map(|(_, ty)| ty.clone());
+            let _ = self.check_expr(&init.value, expected.as_ref());
+        }
+        let missing: Vec<&str> = fields
+            .iter()
+            .map(|(field, _)| field.as_str())
+            .filter(|field| !seen.contains(field))
+            .collect();
+        if !missing.is_empty() {
+            self.emit(
+                ErrorId::StructLiteral,
+                span,
+                format!("missing field(s) in `{label}`: {}", missing.join(", ")),
+                Some("Give every field a value. SARFAR has no default field values.".into()),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// `Name(a, b)` where `Name` is a struct: fields must be named.
+    pub(super) fn positional_struct(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+        let fields = self.structs.get(name).cloned().unwrap_or_default();
+        self.emit(
+            ErrorId::StructLiteral,
+            span,
+            format!("struct `{name}` is built with named fields"),
+            Some(format!("Write `{name}({})`.", example_fields(&fields))),
+            None,
+            None,
+        );
+        for arg in args {
+            let _ = self.check_expr(arg, None);
+        }
+        Type::Struct(name.to_string())
+    }
+
+    /// Check a `match`. Returns true when every arm returns and the arms
+    /// cover every variant (or there is an `else`).
+    pub(super) fn check_match(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        else_arm: &Option<Block>,
+        ret: Option<&Type>,
+    ) -> bool {
+        let subject_ty = self.check_expr(subject, None);
+        let enum_name = match subject_ty.referent() {
+            Type::Enum(name) => Some(name.clone()),
+            Type::Error => None,
+            other => {
+                self.emit(
+                    ErrorId::MatchPattern,
+                    subject.span(),
+                    format!("`match` needs an enum value, found `{other}`"),
+                    Some("Match on an enum. For other values, use `if` / `else if`.".into()),
+                    Some("enum".into()),
+                    Some(other.to_string()),
+                );
+                None
+            }
+        };
+        let variants: HashMap<String, Fields> = enum_name
+            .as_ref()
+            .and_then(|name| self.enums.get(name).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let mut covered: Vec<&str> = Vec::new();
+        let mut all_return = true;
+        for arm in arms {
+            let seeds = self.arm_seeds(enum_name.as_deref(), &variants, arm, &covered);
+            covered.push(&arm.variant);
+            all_return &= self.check_block(&arm.body, ret, seeds);
+        }
+        if let Some(block) = else_arm {
+            all_return &= self.check_block(block, ret, Vec::new());
+        }
+        let Some(enum_name) = enum_name else {
+            return false;
+        };
+        let order = self.enums.get(&enum_name).cloned().unwrap_or_default();
+        let missing: Vec<&str> = order
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !covered.contains(name))
+            .collect();
+        if else_arm.is_none() && !missing.is_empty() {
+            self.emit(
+                ErrorId::MatchNotExhaustive,
+                subject.span(),
+                format!(
+                    "`match` on `{enum_name}` does not cover: {}",
+                    missing.join(", ")
+                ),
+                Some(
+                    "Add an arm for each missing variant, or an `else { ... }` arm at the end."
+                        .into(),
+                ),
+                None,
+                Some(missing.join(", ")),
+            );
+            return false;
+        }
+        all_return
+    }
+
+    /// Validate one arm's variant and bindings, and return the locals it binds.
+    fn arm_seeds(
+        &mut self,
+        enum_name: Option<&str>,
+        variants: &HashMap<String, Fields>,
+        arm: &MatchArm,
+        covered: &[&str],
+    ) -> Vec<Seed> {
+        let Some(enum_name) = enum_name else {
+            return arm
+                .bindings
+                .iter()
+                .map(|b| seed(&b.name, Type::Error, b.name_span))
+                .collect();
+        };
+        let Some(fields) = variants.get(&arm.variant) else {
+            let mut names: Vec<&str> = variants.keys().map(String::as_str).collect();
+            names.sort_unstable();
+            self.emit(
+                ErrorId::MatchPattern,
+                arm.variant_span,
+                format!("enum `{enum_name}` has no variant `{}`", arm.variant),
+                Some(format!("Its variants are: {}.", names.join(", "))),
+                None,
+                Some(arm.variant.clone()),
+            );
+            return arm
+                .bindings
+                .iter()
+                .map(|b| seed(&b.name, Type::Error, b.name_span))
+                .collect();
+        };
+        if covered.contains(&arm.variant.as_str()) {
+            self.emit(
+                ErrorId::MatchPattern,
+                arm.variant_span,
+                format!(
+                    "variant `{}` already has an arm in this `match`",
+                    arm.variant
+                ),
+                Some("Remove the second arm; only the first one could ever run.".into()),
+                None,
+                None,
+            );
+        }
+        let mut seeds = Vec::new();
+        for binding in &arm.bindings {
+            let ty = match fields.iter().find(|(name, _)| *name == binding.field) {
+                Some((_, ty)) => ty.clone(),
+                None => {
+                    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                    let fix = if names.is_empty() {
+                        format!(
+                            "`{}` has no fields. Write the arm as `{} {{ ... }}`.",
+                            arm.variant, arm.variant
+                        )
+                    } else {
+                        format!(
+                            "Its fields are: {}. Rename with `field: name`.",
+                            names.join(", ")
+                        )
+                    };
+                    self.emit(
+                        ErrorId::MatchPattern,
+                        binding.field_span,
+                        format!("variant `{}` has no field `{}`", arm.variant, binding.field),
+                        Some(fix),
+                        None,
+                        Some(binding.field.clone()),
+                    );
+                    Type::Error
+                }
+            };
+            // The move checker reads binding types from here.
+            self.types_by_span.insert(binding.name_span, ty.clone());
+            seeds.push(seed(&binding.name, ty, binding.name_span));
+        }
+        seeds
+    }
+}
+
+fn seed(name: &str, ty: Type, span: Span) -> Seed {
+    Seed {
+        name: name.to_string(),
+        ty,
+        mutable: false,
+        span,
+    }
+}
+
+fn buildable(ty: &Type, built: &HashSet<String>) -> bool {
+    match ty {
+        Type::Struct(name) | Type::Enum(name) => built.contains(name),
+        _ => true,
+    }
+}
+
+fn example_fields(fields: &Fields) -> String {
+    fields
+        .iter()
+        .map(|(field, _)| format!("{field}: ..."))
+        .collect::<Vec<_>>()
+        .join(", ")
+}

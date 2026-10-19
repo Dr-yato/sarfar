@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.12)
+# SARFAR grammar (v0.13)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -55,24 +55,32 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct ;
+item         = function | main | struct | enum ;
 main         = "main", block ;
 struct       = "struct", ident, "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
                { newline }, "}" ;
 field decl   = ident, ":", type ;
+enum         = "enum", ident, "{", { newline },
+               variant, { { newline }, ",", { newline }, variant },
+               { newline }, "}" ;
+variant      = ident, [ "(", field decl, { ",", field decl }, ")" ] ;
 function     = ident, "(", [ param list ], ")", "->", type, block ;
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
-             | ident ;                        (* a declared struct *)
+             | ident ;                        (* a declared struct or enum *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
 
 stmt         = let | assign | echo | return | if | repeat | for | while
-             | break | continue | block | expr ;
+             | break | continue | match | block | expr ;
+match        = "match", expr, "{", { newline },
+               { arm, { newline } }, [ "else", block, { newline } ], "}" ;
+arm          = ident, [ "(", binding, { ",", binding }, ")" ], block ;
+binding      = ident, [ ":", ident ] ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
              | ident, step, { step }, "=", expr ;
@@ -138,6 +146,44 @@ A struct may contain arrays of itself (`kids: [Tree]`) but not itself directly o
 
 `struct` is a reserved word since v0.12.
 
+## Enums and `match` (v0.13)
+
+```sfr
+enum Shape {
+    Circle(r: int),
+    Rect(w: int, h: int),
+    Empty
+}
+
+area(s: &Shape) -> int {
+    match s {
+        Circle(r) {
+            return 3 * r * r
+        }
+        Rect(w, h: height) {
+            return w * height
+        }
+        Empty {
+            return 0
+        }
+    }
+}
+```
+
+An enum is declared at the top level and has at least one variant. A variant has named fields in parentheses, or none. Variants are separated by commas, with no trailing comma. Enums, structs, and functions share one namespace (`SFR-E0007`). Variant names only need to be unique inside their enum.
+
+A value names its enum: `Shape.Empty`, `Shape.Circle(r: 2)`. A variant with fields is built with every field named once, like a struct (`SFR-E0041`). `Shape.Circle`, `Shape.Circle(2)`, and `Shape.Empty()` are `SFR-E0041`. An unknown variant is `SFR-E0040`. A local with the enum's name hides the enum for the rest of its block.
+
+`match subject { ... }` is a statement. The subject must be an enum value or a borrow of one (`SFR-E0043`). Each arm names a variant of that enum, without the enum prefix, and may bind fields: `Circle(r)` binds field `r` to a local `r`, and `Rect(h: height)` binds it to `height`. An arm does not have to bind every field. Bindings are immutable copies. `else { ... }` matches every variant without an arm and must come last. A `match` without `else` must have an arm for every variant (`SFR-E0044`). A variant listed twice, an unknown variant, or an unknown field is `SFR-E0043`.
+
+A `match` returns on every path when it covers every variant and every arm returns. `break` and `continue` inside an arm act on the enclosing loop.
+
+`echo` prints a variant as its literal: `Shape.Circle(r: 2)`, `Shape.Empty`. `==` compares the variant, then the fields. There is no field access on an enum value (`SFR-E0040`); read fields with `match`.
+
+An enum may contain itself, for example `enum List { Cons(head: int, tail: List), Nil }`, as long as some variant can be built without it. `enum Loop { More(next: Loop) }` cannot be built and is `SFR-E0042`.
+
+`enum` and `match` are reserved words since v0.13.
+
 ## Names and bindings
 
 A binding is immutable unless it starts with `mut`.
@@ -161,7 +207,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -190,7 +236,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
-| `Name` | A declared struct (v0.12) |
+| `Name` | A declared struct (v0.12) or enum (v0.13) |
 
 Precedence, tightest first:
 
@@ -238,6 +284,6 @@ A function or struct you declare yourself with one of these names takes preceden
 
 `push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.12 leaves out
+## What v0.13 leaves out
 
-The grammar has no methods, no enums, no generics, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no methods, no generics, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

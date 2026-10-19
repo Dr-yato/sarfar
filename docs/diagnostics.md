@@ -270,7 +270,7 @@ Category `name`. A type position (a parameter, a return type, a local's annotati
 <a id="sfr-e0040"></a>
 ### SFR-E0040 — no such field
 
-Category `type`. `value.field` read or assigned a field the struct does not declare, or used `.` on a value that is not a struct (`int`, `string`, `bool`, or an array). The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+Category `type`. `value.field` read or assigned a field the struct does not declare, or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
 
 <a id="sfr-e0041"></a>
 ### SFR-E0041 — invalid struct literal
@@ -281,3 +281,13 @@ Category `type`. A struct literal must name every declared field exactly once: `
 ### SFR-E0042 — struct contains itself
 
 Category `structure`. A struct holds itself through its fields, directly (`struct A { a: A }`) or through other structs (`A { b: B }`, `B { a: A }`), so no value of it could ever be built. Holding it inside an array is fine, because an array may be empty: `struct Tree { value: int, kids: [Tree] }`.
+
+<a id="sfr-e0043"></a>
+### SFR-E0043 — invalid `match` arm
+
+Category `type`. This covers a `match` on a value that is not an enum, an arm naming a variant the enum does not have, two arms for one variant, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
+
+<a id="sfr-e0044"></a>
+### SFR-E0044 — `match` does not cover every variant
+
+Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`.

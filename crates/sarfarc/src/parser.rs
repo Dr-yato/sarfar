@@ -79,12 +79,15 @@ impl Parser<'_> {
         if self.at(Tk::Struct) {
             return Some(Item::Struct(self.parse_struct()));
         }
+        if self.at(Tk::Enum) {
+            return Some(Item::Enum(self.parse_enum()));
+        }
         if self.at(Tk::Ident) {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, or a struct declaration",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, or `struct Name { field: type }`.".into()),
+            "expected `main`, a function, a struct, or an enum declaration",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, or `enum Name { Variant }`.".into()),
         );
         self.sync_toplevel();
         None
@@ -163,6 +166,125 @@ impl Parser<'_> {
             fields,
             span: Span::new(start, self.prev_span.end),
         }
+    }
+
+    /// `enum Name { Variant(field: type, ...), Bare, ... }`. Variants are
+    /// separated by commas; newlines around them are allowed. At least one
+    /// variant, no trailing comma.
+    fn parse_enum(&mut self) -> EnumDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let mut variants = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return EnumDecl {
+                name,
+                name_span,
+                variants,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        if self.at(Tk::RBrace) {
+            self.error_here(
+                "an enum needs at least one variant",
+                Some("Declare a variant, for example `enum Answer { Yes, No }`.".into()),
+            );
+        }
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let variant_start = self.peek().span.start;
+            let (vname, vname_span) = self.expect_ident();
+            if vname.is_empty() {
+                break;
+            }
+            let fields = if self.eat(Tk::LParen) {
+                self.parse_variant_fields()
+            } else {
+                Vec::new()
+            };
+            variants.push(VariantDecl {
+                name: vname,
+                name_span: vname_span,
+                fields,
+                span: Span::new(variant_start, self.prev_span.end),
+            });
+            self.skip_nl();
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            self.skip_nl();
+            if self.at(Tk::RBrace) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last variant.".into()),
+                );
+            }
+        }
+        self.skip_nl();
+        if !self.eat(Tk::RBrace) {
+            self.error_here(
+                "expected `,` or `}` in an enum declaration",
+                Some("Separate variants with commas and close the enum with `}`.".into()),
+            );
+            while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+            self.eat(Tk::RBrace);
+        }
+        EnumDecl {
+            name,
+            name_span,
+            variants,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// After `(`: `field: type, ...)`. A variant written with `()` needs a field.
+    fn parse_variant_fields(&mut self) -> Vec<FieldDecl> {
+        let mut fields = Vec::new();
+        if self.at(Tk::RParen) {
+            self.error_here(
+                "a variant with parentheses needs at least one field",
+                Some("Drop the `()` for a variant without fields.".into()),
+            );
+        }
+        while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            let field_start = self.peek().span.start;
+            let (fname, fname_span) = self.expect_ident();
+            if fname.is_empty() || !self.eat(Tk::Colon) {
+                if !fname.is_empty() {
+                    self.error_here(
+                        "expected `:` and a type after the field name",
+                        Some("Write fields as `name: type`.".into()),
+                    );
+                }
+                break;
+            }
+            let ty = self.parse_type();
+            fields.push(FieldDecl {
+                name: fname,
+                name_span: fname_span,
+                ty,
+                span: Span::new(field_start, self.prev_span.end),
+            });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            if self.at(Tk::RParen) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field.".into()),
+                );
+            }
+        }
+        if !self.expect(Tk::RParen, "`)`") {
+            while !self.at(Tk::RParen) && !self.at(Tk::Eof) && !self.at(Tk::Newline) {
+                self.bump();
+            }
+            self.eat(Tk::RParen);
+        }
+        fields
     }
 
     fn parse_function(&mut self) -> Function {
@@ -297,6 +419,9 @@ impl Parser<'_> {
         }
         if self.at(Tk::For) {
             return self.parse_for();
+        }
+        if self.at(Tk::Match) {
+            return self.parse_match();
         }
         if self.at(Tk::Return) {
             return self.parse_return();
@@ -496,6 +621,103 @@ impl Parser<'_> {
         }
     }
 
+    /// `match subject { Variant(bindings) { ... } ... else { ... } }`. Arms
+    /// are separated by newlines. `else`, if present, is checked to be last by
+    /// the type checker, so a misplaced one gets a precise diagnostic.
+    fn parse_match(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let subject = self.parse_expr();
+        let mut arms = Vec::new();
+        let mut else_arm: Option<Block> = None;
+        let mut misplaced_else: Option<Span> = None;
+        if !self.expect(Tk::LBrace, "`{`") {
+            return Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let before = self.pos;
+            if self.at(Tk::Else) {
+                let else_span = self.bump().span;
+                let block = self.parse_block();
+                if else_arm.is_some() {
+                    misplaced_else.get_or_insert(else_span);
+                }
+                else_arm = Some(block);
+            } else {
+                let arm_start = self.peek().span.start;
+                let (variant, variant_span) = self.expect_ident();
+                if !variant.is_empty() && else_arm.is_some() {
+                    misplaced_else.get_or_insert(variant_span);
+                }
+                let bindings = if self.eat(Tk::LParen) {
+                    self.parse_pattern_bindings()
+                } else {
+                    Vec::new()
+                };
+                let body = self.parse_block();
+                arms.push(MatchArm {
+                    variant,
+                    variant_span,
+                    bindings,
+                    body,
+                    span: Span::new(arm_start, self.prev_span.end),
+                });
+            }
+            self.skip_nl();
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        self.expect(Tk::RBrace, "`}`");
+        if let Some(span) = misplaced_else {
+            self.error_id(
+                span,
+                ErrorId::MatchPattern,
+                "`else` must be the last arm of a `match`, and there can be only one",
+                Some("Move the `else` arm to the end.".into()),
+            );
+        }
+        Stmt::Match {
+            subject,
+            arms,
+            else_arm,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// After `(` in a pattern: `field` or `field: name`, comma-separated.
+    fn parse_pattern_bindings(&mut self) -> Vec<PatBinding> {
+        let mut bindings = Vec::new();
+        while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            let (field, field_span) = self.expect_ident();
+            if field.is_empty() {
+                break;
+            }
+            let (name, name_span) = if self.eat(Tk::Colon) {
+                self.expect_ident()
+            } else {
+                (field.clone(), field_span)
+            };
+            bindings.push(PatBinding {
+                field,
+                field_span,
+                name,
+                name_span,
+            });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        self.expect(Tk::RParen, "`)`");
+        bindings
+    }
+
     fn consume_else(&mut self) -> bool {
         let mark = self.mark();
         self.skip_nl();
@@ -678,8 +900,20 @@ impl Parser<'_> {
     /// struct (`SFR-E0041` when it is a function).
     fn parse_struct_literal(&mut self, callee: Expr) -> Expr {
         self.bump();
+        let mut enum_name = None;
         let (name, name_span) = match &callee {
             Expr::Name { name, span } => (name.clone(), *span),
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                ..
+            } if matches!(recv.as_ref(), Expr::Name { .. }) => {
+                if let Expr::Name { name, span } = recv.as_ref() {
+                    enum_name = Some((name.clone(), *span));
+                }
+                (field.clone(), *field_span)
+            }
             other => {
                 self.error(
                     other.span(),
@@ -730,6 +964,7 @@ impl Parser<'_> {
             self.eat(Tk::RParen);
         }
         Expr::Struct {
+            enum_name,
             name,
             name_span,
             fields,
@@ -895,13 +1130,14 @@ impl Parser<'_> {
             return Type::Array(Box::new(inner));
         }
         if let TokenKind::Ident(name) = &self.peek().kind {
-            // Whether a struct by that name exists is a type-checker rule (SFR-E0039).
+            // Whether a struct or enum by that name exists is a type-checker
+            // rule (SFR-E0039).
             let name = name.clone();
             self.bump();
-            return Type::Struct(name);
+            return Type::Named(name);
         }
         self.error_here(
-            "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, or a struct name)",
+            "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, or a struct or enum name)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error
