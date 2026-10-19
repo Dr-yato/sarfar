@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.11 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.12 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 195 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 212 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.11.0.
+All of the output shown in this README comes from actually running `sarfar` 0.12.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.11 |
+| Command | What it does in v0.12 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.11.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.12.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.11. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.12. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -292,6 +292,59 @@ main {
 ```
 
 `break` and `continue` work in `while`, `for`, and `repeat`, and always act on the innermost loop.
+
+### Structs
+
+[`examples/shapes.sfr`](examples/shapes.sfr):
+
+```sfr
+// Structs (v0.12): declare, build with named fields, read and write fields,
+// and lend a struct or one of its fields.
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Shape {
+    name: string,
+    corners: [Point]
+}
+
+perimeter_x(s: &Shape) -> int {
+    mut total := 0
+    for c in &s.corners {
+        total = total + c.x
+    }
+    return total
+}
+
+nudge(p: &mut Point) -> int {
+    p.x = p.x + 1
+    return p.x
+}
+
+main {
+    mut tri := Shape(name: "tri", corners: [Point(x: 0, y: 0), Point(x: 4, y: 0)])
+    push(&mut tri.corners, Point(x: 2, y: 3))
+    tri.corners[1].y = 1
+    nudge(&mut tri.corners[0])
+    echo(tri)
+    echo("{tri.name} has {len(tri.corners)} corners")
+    echo(perimeter_x(&tri)) // 1 + 4 + 2
+    echo(tri.corners[2] == Point(x: 2, y: 3))
+}
+```
+
+```console
+$ sarfar run examples/shapes.sfr
+Shape(name: "tri", corners: [Point(x: 1, y: 0), Point(x: 4, y: 1), Point(x: 2, y: 3)])
+tri has 3 corners
+7
+true
+```
+
+A struct literal names every field, `Point(x: 2, y: 3)`, so it never collides with a `{ ... }` block. Structs move like arrays, a field read copies, and `&tri.corners` or `&mut tri.corners[0]` lends the whole struct, so every borrow rule above applies to fields unchanged.
 
 ### `repeat`
 
@@ -564,7 +617,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -582,6 +635,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Lexer, parser, AST, formal grammar | ✅ Implemented and tested |
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
+| Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested (no methods, enums, or generics yet) |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
@@ -607,13 +661,13 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 
 1. ✅ Compiler project, lexer, parser/AST, core statements (v0.1)
 2. ✅ Static typing and inference (v0.2)
-3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5), returned borrows (v0.6), borrow locals (v0.7), last-use loans (v0.9) done; stored references and regions next
+3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5), returned borrows (v0.6), borrow locals (v0.7), last-use loans (v0.9), field borrows (v0.12) done; stored references and regions next
 4. 🗓️ Native code generation through LLVM, then measured optimization passes
 5. 🗓️ Standard library, concurrency, capability security
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), and [v0.11](docs/v0.11-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), and [v0.12](docs/v0.12-verification.md).
 
 ## Documentation
 

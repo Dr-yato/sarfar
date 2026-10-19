@@ -1,4 +1,4 @@
-# Memory safety (v0.11)
+# Memory safety (v0.12)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -11,6 +11,7 @@ The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` r
 | `int`, `bool` | Copy. Passing, assigning, or reading one leaves the original usable. |
 | `string` | Move. The source binding is empty after the move. |
 | `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
+| A struct (v0.12) | Move, even when every field is `int`. A field read with `p.f` follows the same rules as an element read: a read copies, and moving a `string`, array, or struct field out of a stored value is `SFR-E0029`. |
 
 There is no garbage collector. A value is dropped when its binding ends, when it is moved into a new owner and the previous owner is overwritten, or when an expression statement discards it. The interpreter stores a moved slot as empty. A later use of that slot is a bug in the checker (`SFR-E0025`), not a second user-facing error: the checker is supposed to reject it first.
 
@@ -60,6 +61,8 @@ first := clone(words[0]) (* owned copy *)
 ```
 
 Partial moves (a hole left inside an array) are not implemented. The whole array moves, or an element is copied with `clone`.
+
+Struct fields (v0.12) work the same way. `echo(u.name)` and `u.age + 1` read. `n := u.name` is `SFR-E0029`; write `n := clone(u.name)`. A field of a temporary may be moved out: `make().name`. A struct literal moves each field value into the new struct, left to right in the order written.
 
 ## Control flow
 
@@ -150,6 +153,9 @@ main {
 ```
 
 7. **An element loan is a loan of the whole array.** `&xs[i]` and `&mut xs[i]` follow the same rules as `&xs` and `&mut xs`, so `f(&mut xs[0], &xs[1])` is `SFR-E0035` even though the elements differ. This is conservative; telling disjoint elements apart needs index analysis the checker does not do.
+
+**Field loans (v0.12).** Rule 7 covers fields too: a field loan is a loan of the whole value. `&p.x`, `&mut p.items`, and `&mut shape.corners[0].y` lend `p` or `shape` as a whole, exactly like an element loan. So `both(&mut p.x, &p.y)` is `SFR-E0035`, and under `r := &mut p.x` nothing else may mention `p` until `r`'s last use. `push(&mut p.items, v)` needs `p` to be `mut` or a `&mut` parameter. Splitting a loan by field is not implemented.
+
 8. **The index is checked when the loan is made.** `inc(&mut xs[5])` on a one-element array is the runtime error `SFR-E0021` before the call runs. While the loan exists no one can resize the array, so the loan stays in bounds.
 9. **`for v in &mut xs` hides `xs`.** The body may not mention `xs` at all, not even to read it (`SFR-E0035`). `v` is a `&mut` loan of the current element: assign it (`v = ...`), assign its elements (`v[i] = ...`), or lend it on (`&mut v`). Moving `v` is `SFR-E0034`. `xs` must be `mut` or a `&mut` parameter (`SFR-E0033`).
 
@@ -232,7 +238,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 ## Limitations
 
-- References are second-class. A borrow local keeps a loan at most until the end of its block, and a reference cannot be stored in an array or outlive its block. Regions are later work.
+- References are second-class. A borrow local keeps a loan at most until the end of its block, and a reference cannot be stored in an array or a struct field (`SFR-E0031`) or outlive its block. Regions are later work.
+- Loans of different fields of one struct are not split: `&mut p.x` and `&p.y` in one call conflict.
 - Last use is measured in whole statements of the declaring block. `xs[0] = r` still conflicts when `r` borrows `xs`, even though `r` is read before the write, and `if r > 0 { xs = [9] }` keeps the loan through the whole `if` because its condition uses `r`.
 - A borrow local cannot be returned, even when it borrows a parameter; return `&param[...]` directly.
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.

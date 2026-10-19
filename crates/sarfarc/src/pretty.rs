@@ -70,7 +70,43 @@ impl Printer {
                 }
                 self.print_header_block(&header, &func.body);
             }
+            Item::Struct(decl) => self.print_struct(decl),
         }
+    }
+
+    /// One field per line, comma-separated, no trailing comma.
+    fn print_struct(&mut self, decl: &StructDecl) {
+        self.write_indent();
+        self.out.push_str(&format!("struct {} {{", decl.name));
+        self.append_trailing_line(decl.span.start.line);
+        self.out.push('\n');
+        self.indent += 1;
+        let mut prev = decl.span.start.line;
+        for (i, field) in decl.fields.iter().enumerate() {
+            let line = field.span.start.line;
+            self.emit_gap(prev, line);
+            self.write_indent();
+            self.out.push_str(&format!("{}: {}", field.name, field.ty));
+            if i + 1 < decl.fields.len() {
+                self.out.push(',');
+            }
+            if line != decl.span.start.line {
+                self.append_trailing_line(line);
+            }
+            self.out.push('\n');
+            prev = line;
+        }
+        let end = last_line(decl.span);
+        if end > prev {
+            self.emit_gap(prev, end);
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.out.push('}');
+        if end != prev {
+            self.append_trailing_line(end);
+        }
+        self.out.push('\n');
     }
 
     fn print_header_block(&mut self, header: &str, block: &Block) {
@@ -127,16 +163,19 @@ impl Printer {
             } => {
                 self.simple(*span, &format!("{name} = {}", fmt_expr(value, 0)));
             }
-            Stmt::IndexAssign {
+            Stmt::PlaceAssign {
                 name,
-                indexes,
+                path,
                 value,
                 span,
                 ..
             } => {
-                let path: String = indexes
+                let path: String = path
                     .iter()
-                    .map(|index| format!("[{}]", fmt_expr(index, 0)))
+                    .map(|step| match step {
+                        Step::Index(index) => format!("[{}]", fmt_expr(index, 0)),
+                        Step::Field { name, .. } => format!(".{name}"),
+                    })
                     .collect();
                 self.simple(*span, &format!("{name}{path} = {}", fmt_expr(value, 0)));
             }
@@ -399,6 +438,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
     match item {
         Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
         Item::Function(func) => (func.span.start.line, last_line(func.span)),
+        Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
     }
 }
 
@@ -466,6 +506,15 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
         Expr::Index { recv, index, .. } => {
             format!("{}[{}]", fmt_expr(recv, POSTFIX_PREC), fmt_expr(index, 0))
         }
+        Expr::Field { recv, field, .. } => format!("{}.{field}", fmt_expr(recv, POSTFIX_PREC)),
+        Expr::Struct { name, fields, .. } => {
+            let rendered = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name, fmt_expr(&f.value, 0)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{name}({rendered})")
+        }
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
         Expr::Borrow { mutable, expr, .. } => {
             let symbol = if *mutable { "&mut " } else { "&" };
@@ -492,7 +541,7 @@ fn expr_prec(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => op.precedence(),
         Expr::Unary { .. } | Expr::Borrow { .. } => UNARY_PREC,
-        Expr::Call { .. } | Expr::Index { .. } => POSTFIX_PREC,
+        Expr::Call { .. } | Expr::Index { .. } | Expr::Field { .. } => POSTFIX_PREC,
         _ => 9,
     }
 }

@@ -1,11 +1,11 @@
-//! Abstract syntax tree for the SARFAR v0.1 grammar.
+//! Abstract syntax tree for the SARFAR grammar.
 //!
 //! The tree is what the checker, the temporary interpreter, and the formatter share.
 //! It is not an intermediate representation for native code generation.
 
 use crate::span::Span;
 
-/// A whole source file: function declarations and exactly one `main` block.
+/// A whole source file: struct and function declarations and exactly one `main` block.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub items: Vec<Item>,
@@ -15,6 +15,26 @@ pub struct Program {
 pub enum Item {
     Main(Main),
     Function(Function),
+    /// `struct Name { field: type, ... }` (v0.12).
+    Struct(StructDecl),
+}
+
+/// A named record type. Fields are kept in declaration order, which is also
+/// the order `echo` prints them in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Type,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,11 +75,14 @@ pub enum Type {
     Array(Box<Type>),
     Ref(Box<Type>),
     RefMut(Box<Type>),
+    /// A declared struct, by name (v0.12). The type checker rejects a name
+    /// that no `struct` declares (`SFR-E0039`).
+    Struct(String),
     Error,
 }
 
 impl Type {
-    /// `int` and `bool` are copied. `string` and `[T]` are moved.
+    /// `int` and `bool` are copied. `string`, `[T]`, and structs are moved.
     pub fn is_copy(&self) -> bool {
         matches!(self, Type::Int | Type::Bool)
     }
@@ -95,6 +118,7 @@ impl std::fmt::Display for Type {
             Type::Array(inner) => write!(f, "[{inner}]"),
             Type::Ref(inner) => write!(f, "&{inner}"),
             Type::RefMut(inner) => write!(f, "&mut {inner}"),
+            Type::Struct(name) => write!(f, "{name}"),
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -122,12 +146,13 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// `name[i] = value`, or nested: `name[i][j] = value` (v0.8). `indexes`
-    /// is left to right and never empty.
-    IndexAssign {
+    /// Assignment into a place: `name[i] = value`, nested `name[i][j]` (v0.8),
+    /// or through fields, `p.x`, `line.a.x`, `ps[0].x` (v0.12). `path` is left
+    /// to right and never empty.
+    PlaceAssign {
         name: String,
         name_span: Span,
-        indexes: Vec<Expr>,
+        path: Vec<Step>,
         value: Expr,
         span: Span,
     },
@@ -187,7 +212,7 @@ impl Stmt {
         match self {
             Stmt::Let { span, .. }
             | Stmt::Assign { span, .. }
-            | Stmt::IndexAssign { span, .. }
+            | Stmt::PlaceAssign { span, .. }
             | Stmt::Echo { span, .. }
             | Stmt::Return { span, .. }
             | Stmt::If { span, .. }
@@ -200,6 +225,15 @@ impl Stmt {
             | Stmt::Continue { span } => *span,
         }
     }
+}
+
+/// One step of an assignment target after its root name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// `[expr]`
+    Index(Expr),
+    /// `.name`
+    Field { name: String, span: Span },
 }
 
 /// `else` is either a block or an `else if`.
@@ -252,6 +286,21 @@ pub enum Expr {
         elems: Vec<Expr>,
         span: Span,
     },
+    /// `recv.field` (v0.12).
+    Field {
+        recv: Box<Expr>,
+        field: String,
+        field_span: Span,
+        span: Span,
+    },
+    /// `Name(field: value, ...)` (v0.12). Fields are evaluated in the order
+    /// written, which may differ from the declaration order.
+    Struct {
+        name: String,
+        name_span: Span,
+        fields: Vec<FieldInit>,
+        span: Span,
+    },
     /// Deep copy. The operand is read, not moved.
     Clone {
         expr: Box<Expr>,
@@ -281,12 +330,22 @@ impl Expr {
             | Expr::Binary { span, .. }
             | Expr::Call { span, .. }
             | Expr::Index { span, .. }
+            | Expr::Field { span, .. }
+            | Expr::Struct { span, .. }
             | Expr::Array { span, .. }
             | Expr::Clone { span, .. }
             | Expr::Borrow { span, .. }
             | Expr::Error { span } => *span,
         }
     }
+}
+
+/// `name: value` inside a struct literal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldInit {
+    pub name: String,
+    pub name_span: Span,
+    pub value: Expr,
 }
 
 /// Built-in functions. A user function with the same name takes precedence.
@@ -341,14 +400,31 @@ impl Builtin {
     }
 }
 
-/// Names of the functions declared in `program`.
+/// Names of the functions and structs declared in `program`. Either one
+/// takes precedence over a built-in with the same name.
 pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
     program
         .items
         .iter()
         .filter_map(|item| match item {
             Item::Function(f) => Some(f.name.clone()),
+            Item::Struct(s) => Some(s.name.clone()),
             Item::Main(_) => None,
+        })
+        .collect()
+}
+
+/// Field names of every struct, in declaration order.
+pub fn struct_fields(program: &Program) -> std::collections::HashMap<String, Vec<String>> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(s) => Some((
+                s.name.clone(),
+                s.fields.iter().map(|f| f.name.clone()).collect(),
+            )),
+            _ => None,
         })
         .collect()
 }
@@ -364,18 +440,48 @@ pub fn builtin_target(
     }
 }
 
-/// A borrowable place: a name, or a name followed by indexes (`grid[r][c]`).
-/// Returns the root name, its span, and the index expressions left to right.
-pub fn place_parts(expr: &Expr) -> Option<(&str, Span, Vec<&Expr>)> {
+/// One step of a place, borrowed from the expression it came from.
+#[derive(Debug, Clone, Copy)]
+pub enum PlaceStep<'a> {
+    Index(&'a Expr),
+    Field(&'a str, Span),
+}
+
+/// A borrowable place: a name followed by zero or more indexes and fields
+/// (`grid[r][c]`, `p.x`, `ps[0].x`). Returns the root name, its span, and the
+/// steps left to right.
+pub fn place_parts(expr: &Expr) -> Option<(&str, Span, Vec<PlaceStep<'_>>)> {
     match expr {
         Expr::Name { name, span } => Some((name, *span, Vec::new())),
         Expr::Index { recv, index, .. } => {
-            let (name, span, mut indexes) = place_parts(recv)?;
-            indexes.push(index);
-            Some((name, span, indexes))
+            let (name, span, mut steps) = place_parts(recv)?;
+            steps.push(PlaceStep::Index(index));
+            Some((name, span, steps))
+        }
+        Expr::Field {
+            recv,
+            field,
+            field_span,
+            ..
+        } => {
+            let (name, span, mut steps) = place_parts(recv)?;
+            steps.push(PlaceStep::Field(field, *field_span));
+            Some((name, span, steps))
         }
         _ => None,
     }
+}
+
+/// The index expressions of a place, left to right. Field steps carry no
+/// expression to evaluate.
+pub fn place_indexes<'a>(steps: &[PlaceStep<'a>]) -> Vec<&'a Expr> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            PlaceStep::Index(index) => Some(*index),
+            PlaceStep::Field(..) => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
