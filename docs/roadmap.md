@@ -96,11 +96,15 @@ Core operations that are not syntax: collections beyond arrays, strings, I/O beh
 
 **v0.15:** a string and number library: `split`, `join`, `trim`, `chars`, `upper`, `lower`, `starts_with`, `ends_with`, `replace`, `to_string`, substring `contains`, `abs`, `min`, `max`, checked `pow`, and in-place `sort` and `reverse`. `+` joins strings. New runtime id `SFR-E0047`. Functions that can fail without a crash (`parse_int`, `find`) wait for `Option` and `Result`, which need generics.
 
+**v0.18:** input and output: `args()`, `read_line()`, `print(x)`, `read_file(path)`, and `write_file(path, text)`, with output streamed as the program runs.
+
 ### 11. Concurrency and capability security
 
 Structured concurrency, and permissions such as `@allow(filesystem.read)` enforced by the language and, later, by an OS sandbox.
 
 **v0.1:** not started. See `security.md`.
+
+**v0.18:** the first capability. File access is denied unless `sarfar run` grants it with `--allow-read[=DIR]` or `--allow-write[=DIR]`, after resolving `..` and symbolic links. Denials are `Result.Err` values. Declaring the expected access in source with `@allow(...)`, network access, and an OS sandbox remain.
 
 ### 12. Benchmarking
 

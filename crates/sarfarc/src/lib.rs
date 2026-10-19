@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.17.
+//! SARFAR compiler library (`sarfarc`) v0.18.
 //!
 //! Pipeline implemented here:
 //!
@@ -23,6 +23,7 @@ pub mod ownership;
 pub mod parser;
 pub mod prelude;
 pub mod pretty;
+pub mod run_options;
 pub mod span;
 pub mod types;
 
@@ -30,6 +31,7 @@ pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
+pub use run_options::{Access, Input, RunOptions};
 pub use span::{Pos, Span};
 
 use ast::Program;
@@ -85,15 +87,21 @@ fn check_source_here(path: &str, source: &str) -> Report {
 /// runtime diagnostic stops the program. Static errors leave `stdout` empty
 /// because the program is not started.
 pub fn run_source(path: &str, source: &str) -> Report {
-    on_compiler_stack(|| run_source_here(path, source))
+    run_source_with(path, source, &RunOptions::default())
 }
 
-fn run_source_here(path: &str, source: &str) -> Report {
+/// Like [`run_source`], with arguments, standard input, output streaming, and
+/// file permissions from `options` (v0.18).
+pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
+    on_compiler_stack(|| run_source_here(path, source, options))
+}
+
+fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     let (program, types) = match compile(path, source) {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics),
     };
-    let exec = execute(path, source, &program, &types);
+    let exec = execute(path, source, &program, &types, options);
     if exec.diagnostics.is_empty() {
         Report::success(exec.stdout)
     } else {

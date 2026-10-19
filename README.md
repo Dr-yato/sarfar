@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.17 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.18 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 273 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 281 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.17.0.
+All of the output shown in this README comes from actually running `sarfar` 0.18.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.17 |
+| Command | What it does in v0.18 |
 | --- | --- |
-| `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
+| `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.17.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.18.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.17. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.18. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -672,6 +672,69 @@ bad input: `five` is not an integer
 
 `Option` and `Result` come from the prelude. `x?` hands a failure to the caller; in `main` it stops the program with the error instead (`SFR-E0050`).
 
+### Input, output, and permissions
+
+[`examples/grep.sfr`](examples/grep.sfr) reads a file named on the command line, or standard input:
+
+```sfr
+// Input and output (v0.18): a tiny `grep`. Reads a file named on the command
+// line, or standard input, and prints the lines that contain a word.
+//
+//     sarfar run --allow-read examples/grep.sfr -- WORD [FILE]
+
+lines_of(argv: &[string]) -> Result[[string], string] {
+    if len(argv) >= 2 {
+        text := read_file(argv[1])?
+        return Result.Ok(value: split(text, "\n"))
+    }
+    mut lines: [string] := []
+    while true {
+        match read_line() {
+            Some(value) {
+                push(&mut lines, value)
+            }
+            None {
+                break
+            }
+        }
+    }
+    return Result.Ok(value: lines)
+}
+
+main {
+    argv := args()
+    if len(argv) == 0 {
+        echo("usage: grep.sfr -- WORD [FILE]")
+    } else {
+        word := clone(argv[0])
+        mut hits := 0
+        for line in lines_of(&argv)? {
+            if contains(line, word) {
+                hits = hits + 1
+                echo("{hits}: {line}")
+            }
+        }
+        print("matches: ")
+        echo(hits)
+    }
+}
+```
+
+```console
+$ printf 'alpha\nbeta gamma\nalphabet\n' | sarfar run examples/grep.sfr -- alpha
+1: alpha
+2: alphabet
+matches: 2
+$ sarfar run examples/grep.sfr -- echo examples/hello.sfr
+error[SFR-E0050]: unhandled error: permission denied: reading `examples/hello.sfr` needs `--allow-read` (for example `sarfar run --allow-read=DIR ...`)
+$ sarfar run --allow-read=examples examples/grep.sfr -- echo examples/hello.sfr
+1:     echo("Hello from {name}")
+2:     echo(number + 50)
+matches: 2
+```
+
+A program reads files only if the person running it says so, with `--allow-read` or `--allow-write`, optionally limited to a directory. See [docs/security.md](docs/security.md).
+
 ### `repeat`
 
 ```sfr
@@ -943,7 +1006,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -966,6 +1029,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (no traits yet) |
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (no bounds yet) |
 | Prelude `Option` / `Result`, the `?` operator, `parse_int`, `find` (v0.17) | ✅ Implemented and tested |
+| Input and output: `args`, `read_line`, `print`, `read_file`, `write_file`, with `--allow-read` / `--allow-write` permissions (v0.18) | ✅ Implemented and tested (files only; no network or processes) |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
@@ -998,7 +1062,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), and [v0.17](docs/v0.17-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), and [v0.18](docs/v0.18-verification.md).
 
 ## Documentation
 

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.17)
+# SARFAR grammar (v0.18)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -391,11 +391,16 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `pow(base, exp)` | `int` | Checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. |
 | `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
 | `find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the first occurrence of `part` (v0.17). |
+| `args()` | `[string]` | The program's arguments: everything after `--` on the `sarfar run` command line (v0.18). |
+| `read_line()` | `Option[string]` | The next line of standard input without its line ending, or `None` at the end (v0.18). |
+| `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
+| `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18). |
+| `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
 
 `string + string` joins two strings (v0.15). The left operand decides: `+` adds two `int`s or joins two `string`s, and mixing them is `SFR-E0008`. Use `to_string(n)` to put a number in a string, or interpolation: `"total {n}"`.
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.17 leaves out
+## What v0.18 leaves out
 
 The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

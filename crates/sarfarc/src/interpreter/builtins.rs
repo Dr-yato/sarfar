@@ -97,6 +97,14 @@ impl Vm<'_> {
                 self.stack.push(result);
             }
             Builtin::Sort | Builtin::Reverse => self.reorder(which, span)?,
+            Builtin::Args
+            | Builtin::ReadLine
+            | Builtin::Print
+            | Builtin::ReadFile
+            | Builtin::WriteFile => {
+                let value = self.io_builtin(which, span)?;
+                self.stack.push(value);
+            }
             other => {
                 let value = self.text_or_number(other, span)?;
                 self.stack.push(value);
@@ -272,7 +280,7 @@ impl Vm<'_> {
     }
 
     /// A value of a prelude variant, such as `Option.Some(value: 3)`.
-    fn variant(&self, key: &str, fields: Vec<Value>, span: Span) -> Rt<Value> {
+    pub(super) fn variant(&self, key: &str, fields: Vec<Value>, span: Span) -> Rt<Value> {
         let shape =
             self.shapes.get(key).cloned().ok_or_else(|| {
                 self.internal(span, &format!("prelude variant `{key}` is missing"))
@@ -283,7 +291,7 @@ impl Vm<'_> {
         })
     }
 
-    fn pop_str(&mut self, span: Span) -> Rt<String> {
+    pub(super) fn pop_str(&mut self, span: Span) -> Rt<String> {
         match self.pop(span)? {
             Value::Str(text) => Ok(text),
             _ => Err(self.internal(span, "expected a string value")),
