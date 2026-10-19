@@ -1,0 +1,162 @@
+//! The interpreter's instruction set and its per-frame loop state.
+
+use super::value::Value;
+use crate::ast::*;
+use crate::span::Span;
+
+#[derive(Clone)]
+pub(super) enum Op {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Load {
+        name: String,
+        span: Span,
+        /// Take a non-copy slot. A copy or a read leaves the slot filled.
+        take: bool,
+    },
+    Bind {
+        name: String,
+        mutable: bool,
+    },
+    /// Run a built-in on its arguments, which are on the stack.
+    Builtin {
+        which: Builtin,
+        span: Span,
+    },
+    /// Replace a loan on top of the stack with a copy of what it points at.
+    /// Emitted after a call that returns a borrow when the result is read.
+    Deref {
+        span: Span,
+    },
+    /// Push a loan of a binding, or of a part of it, for a call argument or a
+    /// `&mut` loop. Pops one value per `PathOp::Index`, pushed before it.
+    Borrow {
+        name: String,
+        path: Vec<PathOp>,
+        span: Span,
+    },
+    Assign {
+        name: String,
+        span: Span,
+    },
+    /// Pops the value, then one index per `PathOp::Index`, and writes the
+    /// place `name` followed by `path`.
+    PlaceAssign {
+        name: String,
+        path: Vec<PathOp>,
+        span: Span,
+    },
+    /// Pop a struct, push a copy of one field.
+    Field {
+        name: String,
+        span: Span,
+    },
+    /// Pop a struct or variant, push whether it is the variant `key`
+    /// (`Enum.Variant`).
+    IsVariant {
+        key: String,
+        span: Span,
+    },
+    /// Pop one value per field, in the order written, and build a struct, or
+    /// the enum variant whose key is `name`.
+    MakeStruct {
+        name: String,
+        fields: Vec<String>,
+        span: Span,
+    },
+    Neg {
+        span: Span,
+    },
+    Not {
+        span: Span,
+    },
+    Binary {
+        op: BinOp,
+        span: Span,
+    },
+    Jump(usize),
+    JumpIfFalse {
+        target: usize,
+        span: Span,
+    },
+    JumpIfTrue {
+        target: usize,
+        span: Span,
+    },
+    Dup,
+    Pop,
+    MakeArray(usize),
+    Index {
+        span: Span,
+    },
+    Echo,
+    Concat {
+        span: Span,
+    },
+    Stringify,
+    Call {
+        name: String,
+        argc: usize,
+        span: Span,
+    },
+    Return {
+        span: Span,
+    },
+    Enter,
+    Exit,
+    /// Drop the innermost `repeat` / `for` bookkeeping of this frame. Emitted
+    /// by `break` before it jumps out of such a loop.
+    PopLoop,
+    Repeat {
+        after: usize,
+        span: Span,
+    },
+    RepeatNext {
+        body: usize,
+        span: Span,
+    },
+    For {
+        name: String,
+        after: usize,
+        span: Span,
+    },
+    ForNext {
+        body: usize,
+    },
+    BindIter {
+        span: Span,
+    },
+    Fail {
+        span: Span,
+        message: &'static str,
+    },
+}
+
+/// One step of a place after its root name. Indexes come from the stack;
+/// fields are resolved by name against the struct found at run time.
+#[derive(Clone)]
+pub(super) enum PathOp {
+    Index,
+    Field(String),
+}
+
+pub(super) enum Loop {
+    Repeat {
+        left: i64,
+    },
+    /// `for v in &mut xs`: iterate the owner in place, lending each element.
+    ForLoan {
+        scope: usize,
+        owner: String,
+        path: Vec<usize>,
+        len: usize,
+        index: usize,
+        name: String,
+    },
+    For {
+        items: Vec<Value>,
+        index: usize,
+        name: String,
+    },
+}

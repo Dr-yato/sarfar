@@ -1,0 +1,602 @@
+//! Lowering of a checked AST to the interpreter's ops. Blocks, loops, and
+//! `match` arms open and close scopes explicitly, so `break` and `continue`
+//! can unwind exactly the blocks they leave.
+
+use std::collections::{HashMap, HashSet};
+
+use super::ops::{Op, PathOp};
+use super::CompiledFn;
+use crate::ast::*;
+use crate::span::Span;
+
+#[derive(Clone, Copy)]
+enum Use {
+    Move,
+    Read,
+}
+
+/// A loop being compiled: where `break` and `continue` jump, and how many open
+/// blocks they must close on the way.
+struct LoopCx {
+    /// Open-block depth just outside the loop body.
+    body_depth: usize,
+    /// `repeat` and `for` keep an entry in `Frame::loops` that `break` must drop.
+    frame_loop: bool,
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+}
+
+struct Compiler<'a> {
+    code: Vec<Op>,
+    /// Number of `Enter`s not yet matched by an `Exit` on the straight-line path.
+    depth: usize,
+    loops: Vec<LoopCx>,
+    types: &'a HashMap<Span, Type>,
+    /// Declared functions; a call to another built-in name is the built-in.
+    user_fns: &'a HashSet<String>,
+}
+
+pub(super) fn compile_function(
+    func: &Function,
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+) -> CompiledFn {
+    CompiledFn {
+        name: func.name.clone(),
+        params: func.params.iter().map(|param| param.name.clone()).collect(),
+        code: compile_block(&func.body, types, user_fns),
+    }
+}
+
+pub(super) fn compile_block(
+    block: &Block,
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+) -> Vec<Op> {
+    let mut compiler = Compiler {
+        code: Vec::new(),
+        types,
+        user_fns,
+        depth: 0,
+        loops: Vec::new(),
+    };
+    compiler.block(block);
+    compiler.code
+}
+
+/// Hidden local holding a `match` subject. `$` cannot start a SARFAR name.
+const MATCH_SLOT: &str = "$match";
+
+fn is_place(expr: &Expr) -> bool {
+    place_parts(expr).is_some()
+}
+
+impl Compiler<'_> {
+    fn block(&mut self, block: &Block) {
+        self.enter();
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        self.exit();
+    }
+
+    fn enter(&mut self) {
+        self.code.push(Op::Enter);
+        self.depth += 1;
+    }
+
+    fn exit(&mut self) {
+        self.code.push(Op::Exit);
+        self.depth -= 1;
+    }
+
+    fn open_loop(&mut self, frame_loop: bool) {
+        self.loops.push(LoopCx {
+            body_depth: self.depth,
+            frame_loop,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+        });
+    }
+
+    /// Point the loop's `continue`s at `next` and its `break`s at `after`.
+    fn close_loop(&mut self, next: usize, after: usize) {
+        if let Some(cx) = self.loops.pop() {
+            for jump in cx.continues {
+                self.patch_jump(jump, next);
+            }
+            for jump in cx.breaks {
+                self.patch_jump(jump, after);
+            }
+        }
+    }
+
+    /// `break` / `continue`: close the blocks opened since the loop body began,
+    /// then jump. Only `break` drops the loop's frame entry.
+    fn loop_jump(&mut self, is_break: bool) {
+        let Some(cx) = self.loops.last() else {
+            return;
+        };
+        let (open, frame_loop) = (self.depth - cx.body_depth, cx.frame_loop);
+        for _ in 0..open {
+            self.code.push(Op::Exit);
+        }
+        if is_break && frame_loop {
+            self.code.push(Op::PopLoop);
+        }
+        let jump = self.emit(Op::Jump(0));
+        if let Some(cx) = self.loops.last_mut() {
+            if is_break {
+                cx.breaks.push(jump);
+            } else {
+                cx.continues.push(jump);
+            }
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let {
+                name,
+                init,
+                mutable,
+                ..
+            } => {
+                self.expr(init, Use::Move);
+                self.code.push(Op::Bind {
+                    name: name.clone(),
+                    mutable: *mutable,
+                });
+            }
+            Stmt::Assign {
+                name, value, span, ..
+            } => {
+                self.expr(value, Use::Move);
+                self.code.push(Op::Assign {
+                    name: name.clone(),
+                    span: *span,
+                });
+            }
+            Stmt::PlaceAssign {
+                name,
+                path,
+                value,
+                span,
+                ..
+            } => {
+                let mut ops = Vec::with_capacity(path.len());
+                for step in path {
+                    match step {
+                        Step::Index(index) => {
+                            self.expr(index, Use::Move);
+                            ops.push(PathOp::Index);
+                        }
+                        Step::Field { name, .. } => ops.push(PathOp::Field(name.clone())),
+                    }
+                }
+                self.expr(value, Use::Move);
+                self.code.push(Op::PlaceAssign {
+                    name: name.clone(),
+                    path: ops,
+                    span: *span,
+                });
+            }
+            Stmt::Echo { value, .. } => {
+                self.expr(value, Use::Read);
+                self.code.push(Op::Echo);
+            }
+            Stmt::Return { value, span } => {
+                self.expr(value, Use::Move);
+                self.code.push(Op::Return { span: *span });
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => {
+                self.expr(cond, Use::Read);
+                let jump_else = self.emit(Op::JumpIfFalse {
+                    target: 0,
+                    span: *span,
+                });
+                self.block(then_branch);
+                let jump_end = self.emit(Op::Jump(0));
+                let else_ip = self.code.len();
+                match else_branch {
+                    None => {}
+                    Some(ElseBranch::Block(block)) => self.block(block),
+                    Some(ElseBranch::If(inner)) => self.stmt(inner),
+                }
+                let end = self.code.len();
+                self.patch_jump_if_false(jump_else, else_ip);
+                self.patch_jump(jump_end, end);
+            }
+            Stmt::Repeat { count, body, span } => {
+                self.expr(count, Use::Read);
+                let setup = self.emit(Op::Repeat {
+                    after: 0,
+                    span: *span,
+                });
+                let body_ip = self.code.len();
+                self.open_loop(true);
+                self.block(body);
+                let next = self.code.len();
+                self.code.push(Op::RepeatNext {
+                    body: body_ip,
+                    span: *span,
+                });
+                let after = self.code.len();
+                self.close_loop(next, after);
+                self.code[setup] = Op::Repeat { after, span: *span };
+            }
+            Stmt::For {
+                name,
+                iter,
+                body,
+                span,
+                ..
+            } => {
+                // `for v in &xs` iterates a copy; the checker forbids writes to
+                // `xs` and moves of `v` in the body, so no one can tell it apart
+                // from iterating `xs` in place.
+                match iter {
+                    // `for v in &mut xs` iterates `xs` in place and lends each element.
+                    Expr::Borrow { mutable: true, .. } => self.expr(iter, Use::Read),
+                    Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
+                    _ => self.expr(iter, Use::Move),
+                }
+                let setup = self.emit(Op::For {
+                    name: name.clone(),
+                    after: 0,
+                    span: *span,
+                });
+                let body_ip = self.code.len();
+                self.open_loop(true);
+                self.enter();
+                self.code.push(Op::BindIter { span: *span });
+                for stmt in &body.stmts {
+                    self.stmt(stmt);
+                }
+                self.exit();
+                let next = self.code.len();
+                self.code.push(Op::ForNext { body: body_ip });
+                let after = self.code.len();
+                self.close_loop(next, after);
+                self.code[setup] = Op::For {
+                    name: name.clone(),
+                    after,
+                    span: *span,
+                };
+            }
+            Stmt::Expr { expr, .. } => {
+                self.expr(expr, Use::Move);
+                self.code.push(Op::Pop);
+            }
+            Stmt::Block { body, .. } => self.block(body),
+            Stmt::While { cond, body, span } => {
+                let top = self.code.len();
+                self.expr(cond, Use::Read);
+                let exit_jump = self.emit(Op::JumpIfFalse {
+                    target: 0,
+                    span: *span,
+                });
+                self.open_loop(false);
+                self.block(body);
+                self.code.push(Op::Jump(top));
+                let after = self.code.len();
+                self.close_loop(top, after);
+                self.patch_jump_if_false(exit_jump, after);
+            }
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => self.match_stmt(subject, arms, else_arm, *span),
+            Stmt::Break { .. } => self.loop_jump(true),
+            Stmt::Continue { .. } => self.loop_jump(false),
+        }
+    }
+
+    /// The subject goes into a hidden local for the whole `match`. Each arm
+    /// tests the variant, binds copies of the fields it names in its own
+    /// scope, and jumps to the end.
+    fn match_stmt(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        else_arm: &Option<Block>,
+        span: Span,
+    ) {
+        let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
+            Some(Type::Enum(name)) => name.clone(),
+            _ => String::new(),
+        };
+        self.expr(subject, Use::Read);
+        self.enter();
+        self.code.push(Op::Bind {
+            name: MATCH_SLOT.to_string(),
+            mutable: false,
+        });
+        let mut ends = Vec::new();
+        for arm in arms {
+            self.load_match_slot(span);
+            self.code.push(Op::IsVariant {
+                key: variant_key(&enum_name, &arm.variant),
+                span,
+            });
+            let skip = self.emit(Op::JumpIfFalse { target: 0, span });
+            self.enter();
+            for binding in &arm.bindings {
+                self.load_match_slot(span);
+                self.code.push(Op::Field {
+                    name: binding.field.clone(),
+                    span,
+                });
+                self.code.push(Op::Bind {
+                    name: binding.name.clone(),
+                    mutable: false,
+                });
+            }
+            for stmt in &arm.body.stmts {
+                self.stmt(stmt);
+            }
+            self.exit();
+            ends.push(self.emit(Op::Jump(0)));
+            let next = self.code.len();
+            self.patch_jump_if_false(skip, next);
+        }
+        match else_arm {
+            Some(block) => self.block(block),
+            None => self.code.push(Op::Fail {
+                span,
+                message: "no `match` arm matched",
+            }),
+        }
+        let end = self.code.len();
+        for jump in ends {
+            self.patch_jump(jump, end);
+        }
+        self.exit();
+    }
+
+    fn load_match_slot(&mut self, span: Span) {
+        self.code.push(Op::Load {
+            name: MATCH_SLOT.to_string(),
+            span,
+            take: false,
+        });
+    }
+
+    fn non_copy(&self, span: Span) -> bool {
+        match self.types.get(&span) {
+            Some(ty) => !ty.is_copy(),
+            None => true,
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr, mode: Use) {
+        match expr {
+            Expr::Error { span } => self.code.push(Op::Fail {
+                span: *span,
+                message: "evaluated an invalid expression",
+            }),
+            Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
+            Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
+            Expr::Str { parts, span } => {
+                self.code.push(Op::Str(String::new()));
+                for part in parts {
+                    match part {
+                        StrPart::Text(text) => self.code.push(Op::Str(text.clone())),
+                        StrPart::Expr(inner) => {
+                            self.expr(inner, Use::Read);
+                            self.code.push(Op::Stringify);
+                        }
+                    }
+                    self.code.push(Op::Concat { span: *span });
+                }
+            }
+            Expr::Name { name, span } => {
+                let take = matches!(mode, Use::Move) && self.non_copy(*span);
+                self.code.push(Op::Load {
+                    name: name.clone(),
+                    span: *span,
+                    take,
+                });
+            }
+            Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
+            Expr::Borrow { expr, span, .. } => match place_parts(expr) {
+                Some((name, _, steps)) => {
+                    let mut ops = Vec::with_capacity(steps.len());
+                    for step in &steps {
+                        match step {
+                            PlaceStep::Index(index) => {
+                                self.expr(index, Use::Move);
+                                ops.push(PathOp::Index);
+                            }
+                            PlaceStep::Field(field, _) => {
+                                ops.push(PathOp::Field(field.to_string()))
+                            }
+                        }
+                    }
+                    self.code.push(Op::Borrow {
+                        name: name.to_string(),
+                        path: ops,
+                        span: *span,
+                    });
+                }
+                None => self.code.push(Op::Fail {
+                    span: *span,
+                    message: "borrowed something that is not a place",
+                }),
+            },
+            Expr::Unary { op, expr, span } => {
+                self.expr(expr, Use::Read);
+                match op {
+                    UnaryOp::Neg => self.code.push(Op::Neg { span: *span }),
+                    UnaryOp::Not => self.code.push(Op::Not { span: *span }),
+                }
+            }
+            Expr::Binary {
+                op,
+                left,
+                right,
+                span,
+            } => match op {
+                BinOp::And => {
+                    self.expr(left, Use::Read);
+                    self.code.push(Op::Dup);
+                    let jump = self.emit(Op::JumpIfFalse {
+                        target: 0,
+                        span: *span,
+                    });
+                    self.code.push(Op::Pop);
+                    self.expr(right, Use::Read);
+                    let end = self.code.len();
+                    self.patch_jump_if_false(jump, end);
+                }
+                BinOp::Or => {
+                    self.expr(left, Use::Read);
+                    self.code.push(Op::Dup);
+                    let jump = self.emit(Op::JumpIfTrue {
+                        target: 0,
+                        span: *span,
+                    });
+                    self.code.push(Op::Pop);
+                    self.expr(right, Use::Read);
+                    let end = self.code.len();
+                    self.patch_jump_if_true(jump, end);
+                }
+                other => {
+                    self.expr(left, Use::Read);
+                    self.expr(right, Use::Read);
+                    self.code.push(Op::Binary {
+                        op: *other,
+                        span: *span,
+                    });
+                }
+            },
+            Expr::Call { callee, args, span }
+                if builtin_target(callee, self.user_fns).is_some() =>
+            {
+                let Some(which) = builtin_target(callee, self.user_fns) else {
+                    return;
+                };
+                // `push` moves its value in; `pop` and `push` get a `&mut` loan.
+                let mode = if which.reads_only() {
+                    Use::Read
+                } else {
+                    Use::Move
+                };
+                for arg in args {
+                    self.expr(arg, mode);
+                }
+                self.code.push(Op::Builtin { which, span: *span });
+            }
+            Expr::Call { callee, args, span } => {
+                let Expr::Name { name, .. } = callee.as_ref() else {
+                    self.code.push(Op::Fail {
+                        span: *span,
+                        message: "call target was not a name",
+                    });
+                    return;
+                };
+                for arg in args {
+                    self.expr(arg, Use::Move);
+                }
+                self.code.push(Op::Call {
+                    name: name.clone(),
+                    argc: args.len(),
+                    span: *span,
+                });
+                // A call whose result is read (not passed on as a borrow) gets a
+                // copy of what a returned loan points at. For any other result
+                // `Deref` does nothing.
+                if !self.types.get(span).is_some_and(Type::is_ref) {
+                    self.code.push(Op::Deref { span: *span });
+                }
+            }
+            Expr::Index { recv, index, span } => {
+                let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };
+                self.expr(recv, recv_mode);
+                self.expr(index, Use::Move);
+                self.code.push(Op::Index { span: *span });
+            }
+            // `Enum.Variant`: the type checker gives a type name no type of its own.
+            Expr::Field {
+                recv, field, span, ..
+            } if matches!(recv.as_ref(), Expr::Name { .. })
+                && !self.types.contains_key(&recv.span()) =>
+            {
+                if let Expr::Name { name, .. } = recv.as_ref() {
+                    self.code.push(Op::MakeStruct {
+                        name: variant_key(name, field),
+                        fields: Vec::new(),
+                        span: *span,
+                    });
+                }
+            }
+            Expr::Field {
+                recv, field, span, ..
+            } => {
+                let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };
+                self.expr(recv, recv_mode);
+                self.code.push(Op::Field {
+                    name: field.clone(),
+                    span: *span,
+                });
+            }
+            Expr::Array { elems, .. } => {
+                for elem in elems {
+                    self.expr(elem, Use::Move);
+                }
+                self.code.push(Op::MakeArray(elems.len()));
+            }
+            Expr::Struct {
+                enum_name,
+                name,
+                fields,
+                span,
+                ..
+            } => {
+                for field in fields {
+                    self.expr(&field.value, Use::Move);
+                }
+                let name = match enum_name {
+                    Some((enum_name, _)) => variant_key(enum_name, name),
+                    None => name.clone(),
+                };
+                self.code.push(Op::MakeStruct {
+                    name,
+                    fields: fields.iter().map(|f| f.name.clone()).collect(),
+                    span: *span,
+                });
+            }
+        }
+    }
+
+    fn emit(&mut self, op: Op) -> usize {
+        let index = self.code.len();
+        self.code.push(op);
+        index
+    }
+
+    fn patch_jump(&mut self, index: usize, target: usize) {
+        if let Op::Jump(slot) = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+
+    fn patch_jump_if_false(&mut self, index: usize, target: usize) {
+        if let Op::JumpIfFalse { target: slot, .. } = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+
+    fn patch_jump_if_true(&mut self, index: usize, target: usize) {
+        if let Op::JumpIfTrue { target: slot, .. } = &mut self.code[index] {
+            *slot = target;
+        }
+    }
+}
