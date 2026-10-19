@@ -1,0 +1,396 @@
+//! Blocks and statements.
+
+use super::Parser;
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::lexer::Tk;
+use crate::span::{Pos, Span};
+
+impl Parser<'_> {
+    pub(super) fn parse_block(&mut self) -> Block {
+        let start = self.peek().span.start;
+        if !self.eat(Tk::LBrace) {
+            self.error_here(
+                "expected `{` to start a block",
+                Some("Open the block with `{` and close it with `}`.".into()),
+            );
+            let span = self.peek().span;
+            return Block {
+                stmts: Vec::new(),
+                span,
+            };
+        }
+        self.skip_nl();
+        let mut stmts = Vec::new();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let before = self.pos;
+            stmts.push(self.parse_stmt());
+            if self.at(Tk::RBrace) {
+                break;
+            }
+            if self.at(Tk::Newline) {
+                self.skip_nl();
+                continue;
+            }
+            if self.at(Tk::Eof) {
+                break;
+            }
+            self.error_here(
+                "expected a newline between statements",
+                Some("Put each statement on its own line. Semicolons are not used.".into()),
+            );
+            self.sync_stmt();
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        if !self.eat(Tk::RBrace) {
+            self.error_here(
+                "expected `}` to close this block",
+                Some("Add `}` at the end of the block.".into()),
+            );
+        }
+        Block {
+            stmts,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn parse_stmt(&mut self) -> Stmt {
+        if self.at(Tk::If) {
+            return self.parse_if();
+        }
+        if self.at(Tk::Repeat) {
+            return self.parse_repeat();
+        }
+        if self.at(Tk::While) {
+            let start = self.peek().span.start;
+            self.bump();
+            let cond = self.parse_expr();
+            let body = self.parse_block();
+            return Stmt::While {
+                cond,
+                body,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        if self.at(Tk::Break) {
+            let span = self.bump().span;
+            return Stmt::Break { span };
+        }
+        if self.at(Tk::Continue) {
+            let span = self.bump().span;
+            return Stmt::Continue { span };
+        }
+        if self.at(Tk::For) {
+            return self.parse_for();
+        }
+        if self.at(Tk::Match) {
+            return self.parse_match();
+        }
+        if self.at(Tk::Return) {
+            return self.parse_return();
+        }
+        if self.at(Tk::LBrace) {
+            let body = self.parse_block();
+            let span = body.span;
+            return Stmt::Block { body, span };
+        }
+        if self.at(Tk::Echo) {
+            return self.parse_echo();
+        }
+        if self.at(Tk::Mut) || self.looks_like_let() {
+            return self.parse_let();
+        }
+        let start = self.peek().span.start;
+        let expr = self.parse_expr();
+        if self.eat(Tk::Eq) {
+            return self.finish_assign(expr, start);
+        }
+        let span = Span::new(start, expr.span().end);
+        Stmt::Expr { expr, span }
+    }
+
+    pub(super) fn looks_like_let(&mut self) -> bool {
+        if !self.at(Tk::Ident) {
+            return false;
+        }
+        let mark = self.mark();
+        self.bump();
+        let yes = self.at(Tk::ColonEq) || self.at(Tk::Colon);
+        self.reset(mark);
+        yes
+    }
+
+    pub(super) fn parse_let(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        let mutable = self.eat(Tk::Mut);
+        let (name, name_span) = self.expect_ident();
+        let ty = if self.eat(Tk::Colon) {
+            Some(self.parse_type())
+        } else {
+            None
+        };
+        if !self.eat(Tk::ColonEq) {
+            self.error_here(
+                "expected `:=` in a binding",
+                Some(
+                    "Bindings are written `name := value`. Use `=` only to update a `mut` binding."
+                        .into(),
+                ),
+            );
+        }
+        let init = self.parse_expr();
+        Stmt::Let {
+            mutable,
+            name,
+            name_span,
+            ty,
+            init,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn finish_assign(&mut self, target: Expr, start: Pos) -> Stmt {
+        let value = self.parse_expr();
+        let span = Span::new(start, self.prev_span.end);
+        match target {
+            Expr::Name {
+                name,
+                span: name_span,
+            } => Stmt::Assign {
+                name,
+                name_span,
+                value,
+                span,
+            },
+            target @ (Expr::Index { .. } | Expr::Field { .. }) => {
+                let target_span = target.span();
+                match place_parts(&target) {
+                    Some((name, name_span, steps)) => Stmt::PlaceAssign {
+                        name: name.to_string(),
+                        name_span,
+                        path: steps
+                            .into_iter()
+                            .map(|step| match step {
+                                PlaceStep::Index(index) => Step::Index(index.clone()),
+                                PlaceStep::Field(field, span) => Step::Field {
+                                    name: field.to_string(),
+                                    span,
+                                },
+                            })
+                            .collect(),
+                        value,
+                        span,
+                    },
+                    None => {
+                        self.error(
+                            target_span,
+                            "assignment target must be a name followed by indexes or fields, such as `grid[r][c]` or `p.x`",
+                            Some("Assign into a named value. To change part of a temporary, bind it to a `mut` name first.".into()),
+                        );
+                        Stmt::Expr { expr: value, span }
+                    }
+                }
+            }
+            other => {
+                self.error(
+                    other.span(),
+                    "invalid assignment target",
+                    Some("Assign to a name (`x = 1`), an index (`xs[0] = 1`), or a field (`p.x = 1`).".into()),
+                );
+                Stmt::Expr { expr: other, span }
+            }
+        }
+    }
+
+    pub(super) fn parse_echo(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        if !self.eat(Tk::LParen) {
+            self.error_here(
+                "expected `(` after `echo`",
+                Some("Call it as `echo(value)`.".into()),
+            );
+        }
+        let value = self.parse_expr();
+        self.expect(Tk::RParen, "`)`");
+        Stmt::Echo {
+            value,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn parse_return(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let value = self.parse_expr();
+        Stmt::Return {
+            value,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn parse_if(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let cond = self.parse_expr();
+        let then_branch = self.parse_block();
+        let else_branch = if self.consume_else() {
+            if self.at(Tk::If) {
+                Some(ElseBranch::If(Box::new(self.parse_if())))
+            } else {
+                Some(ElseBranch::Block(self.parse_block()))
+            }
+        } else {
+            None
+        };
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn parse_repeat(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let count = self.parse_expr();
+        let body = self.parse_block();
+        Stmt::Repeat {
+            count,
+            body,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    pub(super) fn parse_for(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        if !self.eat(Tk::In) {
+            self.error_here(
+                "expected `in` in a `for` loop",
+                Some("Write `for name in array { ... }`.".into()),
+            );
+        }
+        let iter = self.parse_expr();
+        let body = self.parse_block();
+        Stmt::For {
+            name,
+            name_span,
+            iter,
+            body,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// `match subject { Variant(bindings) { ... } ... else { ... } }`. Arms
+    /// are separated by newlines. `else`, if present, is checked to be last by
+    /// the type checker, so a misplaced one gets a precise diagnostic.
+    pub(super) fn parse_match(&mut self) -> Stmt {
+        let start = self.peek().span.start;
+        self.bump();
+        let subject = self.parse_expr();
+        let mut arms = Vec::new();
+        let mut else_arm: Option<Block> = None;
+        let mut misplaced_else: Option<Span> = None;
+        if !self.expect(Tk::LBrace, "`{`") {
+            return Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let before = self.pos;
+            if self.at(Tk::Else) {
+                let else_span = self.bump().span;
+                let block = self.parse_block();
+                if else_arm.is_some() {
+                    misplaced_else.get_or_insert(else_span);
+                }
+                else_arm = Some(block);
+            } else {
+                let arm_start = self.peek().span.start;
+                let (variant, variant_span) = self.expect_ident();
+                if !variant.is_empty() && else_arm.is_some() {
+                    misplaced_else.get_or_insert(variant_span);
+                }
+                let bindings = if self.eat(Tk::LParen) {
+                    self.parse_pattern_bindings()
+                } else {
+                    Vec::new()
+                };
+                let body = self.parse_block();
+                arms.push(MatchArm {
+                    variant,
+                    variant_span,
+                    bindings,
+                    body,
+                    span: Span::new(arm_start, self.prev_span.end),
+                });
+            }
+            self.skip_nl();
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        self.expect(Tk::RBrace, "`}`");
+        if let Some(span) = misplaced_else {
+            self.error_id(
+                span,
+                ErrorId::MatchPattern,
+                "`else` must be the last arm of a `match`, and there can be only one",
+                Some("Move the `else` arm to the end.".into()),
+            );
+        }
+        Stmt::Match {
+            subject,
+            arms,
+            else_arm,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// After `(` in a pattern: `field` or `field: name`, comma-separated.
+    pub(super) fn parse_pattern_bindings(&mut self) -> Vec<PatBinding> {
+        let mut bindings = Vec::new();
+        while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            let (field, field_span) = self.expect_ident();
+            if field.is_empty() {
+                break;
+            }
+            let (name, name_span) = if self.eat(Tk::Colon) {
+                self.expect_ident()
+            } else {
+                (field.clone(), field_span)
+            };
+            bindings.push(PatBinding {
+                field,
+                field_span,
+                name,
+                name_span,
+            });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        self.expect(Tk::RParen, "`)`");
+        bindings
+    }
+
+    pub(super) fn consume_else(&mut self) -> bool {
+        let mark = self.mark();
+        self.skip_nl();
+        if self.eat(Tk::Else) {
+            true
+        } else {
+            self.reset(mark);
+            false
+        }
+    }
+}

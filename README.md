@@ -679,13 +679,13 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
 │       │   ├── lib.rs         pipeline: lex → parse → types → moves → interpret
-│       │   ├── lexer.rs
-│       │   ├── parser.rs
+│       │   ├── lexer/         tokens (token.rs) and the lexer
+│       │   ├── parser/        expressions (mod.rs), items.rs, stmts.rs
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker (mod.rs; user_types.rs: structs, enums, match)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match)
 │       │   ├── check.rs       re-exports the type pass
-│       │   ├── ownership.rs   move and borrow checker
-│       │   ├── interpreter.rs prototype interpreter (heap call stack)
+│       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs

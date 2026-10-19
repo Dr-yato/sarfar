@@ -1,0 +1,281 @@
+//! Top-level items: `main`, functions, structs, and enums.
+
+use super::Parser;
+use crate::ast::*;
+use crate::lexer::Tk;
+use crate::span::Span;
+
+impl Parser<'_> {
+    pub(super) fn parse_item(&mut self) -> Option<Item> {
+        if self.at(Tk::Main) {
+            let span = self.peek().span;
+            self.bump();
+            let body = self.parse_block();
+            return Some(Item::Main(Main { span, body }));
+        }
+        if self.at(Tk::Struct) {
+            return Some(Item::Struct(self.parse_struct()));
+        }
+        if self.at(Tk::Enum) {
+            return Some(Item::Enum(self.parse_enum()));
+        }
+        if self.at(Tk::Ident) {
+            return Some(Item::Function(self.parse_function()));
+        }
+        self.error_here(
+            "expected `main`, a function, a struct, or an enum declaration",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, or `enum Name { Variant }`.".into()),
+        );
+        self.sync_toplevel();
+        None
+    }
+
+    /// `struct Name { field: type, ... }`. Fields are separated by commas;
+    /// newlines around them are allowed. There is at least one field and no
+    /// trailing comma.
+    pub(super) fn parse_struct(&mut self) -> StructDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let mut fields = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return StructDecl {
+                name,
+                name_span,
+                fields,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        if self.at(Tk::RBrace) {
+            self.error_here(
+                "a struct needs at least one field",
+                Some("Declare a field, for example `struct Point { x: int }`.".into()),
+            );
+        }
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let field_start = self.peek().span.start;
+            let (fname, fname_span) = self.expect_ident();
+            if fname.is_empty() {
+                break;
+            }
+            if !self.eat(Tk::Colon) {
+                self.error_here(
+                    "expected `:` and a type after the field name",
+                    Some("Write fields as `name: type`.".into()),
+                );
+                break;
+            }
+            let ty = self.parse_type();
+            fields.push(FieldDecl {
+                name: fname,
+                name_span: fname_span,
+                ty,
+                span: Span::new(field_start, self.prev_span.end),
+            });
+            self.skip_nl();
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            self.skip_nl();
+            if self.at(Tk::RBrace) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field.".into()),
+                );
+            }
+        }
+        self.skip_nl();
+        if !self.eat(Tk::RBrace) {
+            self.error_here(
+                "expected `,` or `}` in a struct declaration",
+                Some("Separate fields with commas and close the struct with `}`.".into()),
+            );
+            while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+            self.eat(Tk::RBrace);
+        }
+        StructDecl {
+            name,
+            name_span,
+            fields,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// `enum Name { Variant(field: type, ...), Bare, ... }`. Variants are
+    /// separated by commas; newlines around them are allowed. At least one
+    /// variant, no trailing comma.
+    pub(super) fn parse_enum(&mut self) -> EnumDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let mut variants = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return EnumDecl {
+                name,
+                name_span,
+                variants,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        if self.at(Tk::RBrace) {
+            self.error_here(
+                "an enum needs at least one variant",
+                Some("Declare a variant, for example `enum Answer { Yes, No }`.".into()),
+            );
+        }
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let variant_start = self.peek().span.start;
+            let (vname, vname_span) = self.expect_ident();
+            if vname.is_empty() {
+                break;
+            }
+            let fields = if self.eat(Tk::LParen) {
+                self.parse_variant_fields()
+            } else {
+                Vec::new()
+            };
+            variants.push(VariantDecl {
+                name: vname,
+                name_span: vname_span,
+                fields,
+                span: Span::new(variant_start, self.prev_span.end),
+            });
+            self.skip_nl();
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            self.skip_nl();
+            if self.at(Tk::RBrace) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last variant.".into()),
+                );
+            }
+        }
+        self.skip_nl();
+        if !self.eat(Tk::RBrace) {
+            self.error_here(
+                "expected `,` or `}` in an enum declaration",
+                Some("Separate variants with commas and close the enum with `}`.".into()),
+            );
+            while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+            self.eat(Tk::RBrace);
+        }
+        EnumDecl {
+            name,
+            name_span,
+            variants,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// After `(`: `field: type, ...)`. A variant written with `()` needs a field.
+    pub(super) fn parse_variant_fields(&mut self) -> Vec<FieldDecl> {
+        let mut fields = Vec::new();
+        if self.at(Tk::RParen) {
+            self.error_here(
+                "a variant with parentheses needs at least one field",
+                Some("Drop the `()` for a variant without fields.".into()),
+            );
+        }
+        while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            let field_start = self.peek().span.start;
+            let (fname, fname_span) = self.expect_ident();
+            if fname.is_empty() || !self.eat(Tk::Colon) {
+                if !fname.is_empty() {
+                    self.error_here(
+                        "expected `:` and a type after the field name",
+                        Some("Write fields as `name: type`.".into()),
+                    );
+                }
+                break;
+            }
+            let ty = self.parse_type();
+            fields.push(FieldDecl {
+                name: fname,
+                name_span: fname_span,
+                ty,
+                span: Span::new(field_start, self.prev_span.end),
+            });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            if self.at(Tk::RParen) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field.".into()),
+                );
+            }
+        }
+        if !self.expect(Tk::RParen, "`)`") {
+            while !self.at(Tk::RParen) && !self.at(Tk::Eof) && !self.at(Tk::Newline) {
+                self.bump();
+            }
+            self.eat(Tk::RParen);
+        }
+        fields
+    }
+
+    pub(super) fn parse_function(&mut self) -> Function {
+        let start = self.peek().span.start;
+        let (name, name_span) = self.expect_ident();
+        self.expect(Tk::LParen, "`(`");
+        let mut params = Vec::new();
+        if !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            loop {
+                let param_start = self.peek().span.start;
+                let (pname, pname_span) = self.expect_ident();
+                if !self.eat(Tk::Colon) {
+                    self.error_here(
+                        "expected `:` and a type after the parameter name",
+                        Some("Write parameters as `name: type`.".into()),
+                    );
+                }
+                let ty = self.parse_type();
+                let span = Span::new(param_start, self.prev_span.end);
+                params.push(Param {
+                    name: pname,
+                    name_span: pname_span,
+                    ty,
+                    span,
+                });
+                if !self.eat(Tk::Comma) {
+                    break;
+                }
+                if self.at(Tk::RParen) {
+                    self.error_here(
+                        "trailing commas are not allowed",
+                        Some("Remove the comma after the last parameter.".into()),
+                    );
+                    break;
+                }
+            }
+        }
+        self.expect(Tk::RParen, "`)`");
+        if !self.eat(Tk::Arrow) {
+            self.error_here(
+                "expected `->` and a return type",
+                Some("Every function declares its return type: `-> int`.".into()),
+            );
+        }
+        let ret = self.parse_type();
+        let body = self.parse_block();
+        let span = Span::new(start, self.prev_span.end);
+        Function {
+            name,
+            name_span,
+            params,
+            ret,
+            body,
+            span,
+        }
+    }
+}

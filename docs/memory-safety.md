@@ -2,7 +2,7 @@
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
-The pass is `crates/sarfarc/src/ownership.rs`. `sarfar check` and `sarfar run` run it after a clean typecheck and before the interpreter. A move or borrow error is a static diagnostic: the program does not start, and `run` leaves stdout empty. Human text and `--output json` are two views of the same diagnostic.
+The pass is `crates/sarfarc/src/ownership/` (`mod.rs`, with loan conflicts in `loans.rs` and last-use analysis in `last_use.rs`). `sarfar check` and `sarfar run` run it after a clean typecheck and before the interpreter. A move or borrow error is a static diagnostic: the program does not start, and `run` leaves stdout empty. Human text and `--output json` are two views of the same diagnostic.
 
 ## What is copied and what is moved
 
