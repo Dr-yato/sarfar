@@ -13,6 +13,7 @@ use crate::ast::*;
 mod builtins;
 mod calls;
 mod desugar;
+mod generics;
 mod methods;
 mod stmts;
 mod user_types;
@@ -49,6 +50,8 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         functions: HashMap::new(),
         structs: HashMap::new(),
         enums: HashMap::new(),
+        type_params: HashMap::new(),
+        type_scope: Vec::new(),
         self_methods: HashSet::new(),
         rewrites: HashMap::new(),
         pretyped: HashMap::new(),
@@ -98,6 +101,10 @@ struct Checker {
     structs: HashMap<String, user_types::Fields>,
     /// Declared enums: variants in declaration order, each with its fields (v0.13).
     enums: HashMap<String, Vec<(String, user_types::Fields)>>,
+    /// Type parameters of each generic struct and enum (v0.16).
+    type_params: HashMap<String, Vec<String>>,
+    /// Type parameters visible where a type is being resolved.
+    type_scope: Vec<String>,
     /// `Type.name` keys of `impl` functions that take `self` (v0.14).
     self_methods: HashSet<String>,
     /// Method calls, by call span, as the plain calls they stand for.
@@ -165,12 +172,16 @@ impl Checker {
                             None,
                         );
                     } else {
-                        let params = func
-                            .params
-                            .iter()
-                            .map(|p| self.resolve_type_quiet(&p.ty))
-                            .collect();
-                        let ret = self.resolve_type_quiet(&func.ret);
+                        let names: Vec<String> =
+                            func.type_params.iter().map(|(n, _)| n.clone()).collect();
+                        let (params, ret) = self.with_type_scope(&names, |cx| {
+                            let params = func
+                                .params
+                                .iter()
+                                .map(|p| cx.resolve_type_quiet(&p.ty))
+                                .collect();
+                            (params, cx.resolve_type_quiet(&func.ret))
+                        });
                         self.functions
                             .insert(func.name.clone(), FuncSig { params, ret });
                     }
@@ -204,6 +215,11 @@ impl Checker {
     }
 
     fn check_function(&mut self, func: &Function) {
+        let names = self.declare_type_params(&func.type_params);
+        self.with_type_scope(&names, |cx| cx.check_function_body(func));
+    }
+
+    fn check_function_body(&mut self, func: &Function) {
         self.scopes.push(HashMap::new());
         for param in &func.params {
             let nested = if param.ty.is_ref() {
@@ -368,11 +384,13 @@ impl Checker {
             } => self.synth_binary(*op, left, right),
             Expr::Call { callee, args, span } => {
                 let ret = match self.method_call(callee, args, *span) {
-                    None => self.synth_call(callee, args, *span),
+                    None => self.synth_call(callee, args, *span, expected),
                     Some(Err(ty)) => ty,
                     Some(Ok(plain)) => {
                         let ret = match &plain {
-                            Expr::Call { callee, args, .. } => self.synth_call(callee, args, *span),
+                            Expr::Call { callee, args, .. } => {
+                                self.synth_call(callee, args, *span, expected)
+                            }
                             _ => Type::Error,
                         };
                         self.rewrites.insert(*span, plain);
@@ -423,7 +441,7 @@ impl Checker {
                 ..
             } if self.enum_path(recv).is_some() => {
                 let enum_name = self.enum_path(recv).unwrap_or_default();
-                self.synth_unit_variant(&enum_name, field, *field_span)
+                self.synth_unit_variant(&enum_name, field, *field_span, expected)
             }
             Expr::Field {
                 recv,
@@ -453,7 +471,14 @@ impl Checker {
                 name_span,
                 fields,
                 span,
-            } => self.synth_struct_literal(enum_name.as_ref(), name, *name_span, fields, *span),
+            } => self.synth_struct_literal(
+                enum_name.as_ref(),
+                name,
+                *name_span,
+                fields,
+                *span,
+                expected,
+            ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
             Expr::Clone { expr, .. } => self.check_expr(expr, expected.map(Type::referent)),
             Expr::Borrow {

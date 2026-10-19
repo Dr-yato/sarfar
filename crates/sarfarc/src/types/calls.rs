@@ -1,5 +1,6 @@
 //! Calls, built-ins, and borrow expressions.
 
+use super::generics::{substitute, unify, vars_of, Subst};
 use super::{Checker, FuncSig};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -186,7 +187,13 @@ impl Checker {
         Type::RefMut(Box::new(base))
     }
 
-    pub(super) fn synth_call(&mut self, callee: &Expr, args: &[Expr], span: Span) -> Type {
+    pub(super) fn synth_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&Type>,
+    ) -> Type {
         if let Expr::Field { recv, field, .. } = callee {
             if let Some(enum_name) = self.enum_path(recv) {
                 return self.positional_variant(&enum_name, field, args, span);
@@ -288,15 +295,38 @@ impl Checker {
                 None,
             );
         }
+        // Type arguments (v0.16): learned from the expected result first, so
+        // `xs: [int] := empty()` works, then from the arguments in order.
+        let mut subst = Subst::new();
+        if let Some(expected) = expected {
+            let mut hint = Subst::new();
+            if unify(&sig.ret, expected, &mut hint)
+                || unify(sig.ret.referent(), expected, &mut hint)
+            {
+                // A borrow learned from the annotation would let a type
+                // parameter hold a loan; let the arguments decide instead.
+                hint.retain(|_, ty| !ty.contains_ref());
+                subst = hint;
+            }
+        }
         for (idx, arg) in args.iter().enumerate() {
             self.allow_borrow = true;
-            if let Some(expected) = sig.params.get(idx) {
-                let _ = self.check_expr(arg, Some(expected));
+            if let Some(param) = sig.params.get(idx) {
+                let _ = self.check_against(arg, param, &mut subst);
             } else {
                 let _ = self.check_expr(arg, None);
             }
             self.allow_borrow = false;
         }
-        sig.ret
+        let mut missing: Vec<String> = vars_of(&sig.ret)
+            .into_iter()
+            .filter(|v| !subst.contains_key(v))
+            .collect();
+        if !missing.is_empty() {
+            missing.sort();
+            self.cannot_infer(&format!("`{name}`"), &missing, span);
+            return Type::Error;
+        }
+        substitute(&sig.ret, &subst)
     }
 }

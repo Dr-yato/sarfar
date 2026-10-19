@@ -66,6 +66,7 @@ pub enum ErrorId {
     InvalidImpl,
     TooDeep,
     InvalidArgument,
+    GenericArgs,
 }
 
 impl ErrorId {
@@ -117,6 +118,7 @@ impl ErrorId {
         ErrorId::InvalidImpl,
         ErrorId::TooDeep,
         ErrorId::InvalidArgument,
+        ErrorId::GenericArgs,
     ];
 
     pub fn code(self) -> &'static str {
@@ -168,6 +170,7 @@ impl ErrorId {
             ErrorId::InvalidImpl => "SFR-E0045",
             ErrorId::TooDeep => "SFR-E0046",
             ErrorId::InvalidArgument => "SFR-E0047",
+            ErrorId::GenericArgs => "SFR-E0048",
         }
     }
 
@@ -220,6 +223,7 @@ impl ErrorId {
             ErrorId::InvalidImpl => "sfr-e0045",
             ErrorId::TooDeep => "sfr-e0046",
             ErrorId::InvalidArgument => "sfr-e0047",
+            ErrorId::GenericArgs => "sfr-e0048",
         }
     }
 
@@ -240,7 +244,8 @@ impl ErrorId {
             | ErrorId::RepeatNotInt
             | ErrorId::NoSuchField
             | ErrorId::StructLiteral
-            | ErrorId::MatchPattern => Category::Type,
+            | ErrorId::MatchPattern
+            | ErrorId::GenericArgs => Category::Type,
             ErrorId::UnknownType => Category::Name,
             ErrorId::RecursiveStruct | ErrorId::MatchNotExhaustive | ErrorId::InvalidImpl => {
                 Category::Structure
@@ -510,7 +515,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 47);
+        assert_eq!(seen.len(), 48);
     }
 
     #[test]

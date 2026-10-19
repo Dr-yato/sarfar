@@ -82,7 +82,13 @@ impl Printer {
                     .map(|param| format!("{}: {}", param.name, param.ty))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let header = format!("{}({}) -> {}", func.name, params, func.ret);
+                let header = format!(
+                    "{}{}({}) -> {}",
+                    func.name,
+                    type_params(&func.type_params),
+                    params,
+                    func.ret
+                );
                 self.hoist_between(func.span.start.line, func.body.span.start.line);
                 if func.span.start.line != func.body.span.start.line {
                     self.lift_trailing(func.span.start.line);
@@ -97,7 +103,11 @@ impl Printer {
     /// One variant per line, comma-separated, no trailing comma.
     fn print_enum(&mut self, decl: &EnumDecl) {
         self.write_indent();
-        self.out.push_str(&format!("enum {} {{", decl.name));
+        self.out.push_str(&format!(
+            "enum {}{} {{",
+            decl.name,
+            type_params(&decl.type_params)
+        ));
         self.append_trailing_line(decl.span.start.line);
         self.out.push('\n');
         self.indent += 1;
@@ -179,7 +189,11 @@ impl Printer {
     /// One field per line, comma-separated, no trailing comma.
     fn print_struct(&mut self, decl: &StructDecl) {
         self.write_indent();
-        self.out.push_str(&format!("struct {} {{", decl.name));
+        self.out.push_str(&format!(
+            "struct {}{} {{",
+            decl.name,
+            type_params(&decl.type_params)
+        ));
         self.append_trailing_line(decl.span.start.line);
         self.out.push('\n');
         self.indent += 1;
@@ -550,6 +564,15 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Impl(block) => (block.span.start.line, last_line(block.span)),
     }
+}
+
+/// `[A, B]`, or nothing for a non-generic item.
+fn type_params(params: &[(String, Span)]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
+    format!("[{}]", names.join(", "))
 }
 
 fn last_line(span: Span) -> u32 {

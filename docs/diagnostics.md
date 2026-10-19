@@ -305,3 +305,8 @@ Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1
 ### SFR-E0047 — invalid argument to a built-in
 
 Category `runtime`. A built-in received a value it cannot use: an empty separator for `split`, an empty search string for `replace`, or a negative exponent for `pow`. Output written before the error is kept. To split a string into characters, use `chars(s)`.
+
+<a id="sfr-e0048"></a>
+### SFR-E0048 — type arguments cannot be inferred or do not fit
+
+Category `type`. A use of a generic function, struct, or enum leaves a type parameter undetermined, for example `x := Option.None` or `xs := empty()` with `empty[T]() -> [T]`. Or a type is written with the wrong number of type arguments, for example `Box` or `Box[int, int]` for `struct Box[T]`. Add an annotation that fixes the type (`x: Option[int] := Option.None`), or write every type argument.

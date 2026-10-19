@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.15.
+//! Move and borrow checker for SARFAR v0.16.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep

@@ -310,7 +310,7 @@ impl Compiler<'_> {
         span: Span,
     ) {
         let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
-            Some(Type::Enum(name)) => name.clone(),
+            Some(Type::Enum(name, _)) => name.clone(),
             _ => String::new(),
         };
         self.expr(subject, Use::Read);

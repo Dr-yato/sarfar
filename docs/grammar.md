@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.15)
+# SARFAR grammar (v0.16)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -58,20 +58,21 @@ program      = { newline }, { item, { newline } } ;
 item         = function | main | struct | enum | impl ;
 impl         = "impl", ident, "{", { newline }, { function, { newline } }, "}" ;
 main         = "main", block ;
-struct       = "struct", ident, "{", { newline },
+struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
                { newline }, "}" ;
 field decl   = ident, ":", type ;
-enum         = "enum", ident, "{", { newline },
+enum         = "enum", ident, [ type params ], "{", { newline },
                variant, { { newline }, ",", { newline }, variant },
                { newline }, "}" ;
 variant      = ident, [ "(", field decl, { ",", field decl }, ")" ] ;
-function     = ident, "(", [ param list ], ")", "->", type, block ;
+function     = ident, [ type params ], "(", [ param list ], ")", "->", type, block ;
+type params  = "[", ident, { ",", ident }, "]" ;                (* v0.16 *)
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
-             | ident ;                        (* a declared struct or enum *)
+             | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -215,6 +216,39 @@ main {
 `value.m(args)` means `T.m(receiver, args)`, and that form may also be written directly: `Point.shift(&mut p, 3)`. The `self` type decides the receiver. `self: &T` lends the value (`&p`), `self: &mut T` lends it mutably (`&mut p`, so `p` must be `mut`), and `self: T` moves it. Every borrow rule applies to the receiver as to any argument, so `p.shift(p.x)` is `SFR-E0035`: write `dx := p.x` first. A borrowing method needs a named receiver or a returned borrow. `Point.origin().dist2()` is `SFR-E0032`; bind the value first. A method taking `self: T` accepts any value, including a temporary.
 
 `impl` is a reserved word since v0.14. `self` is an ordinary name.
+## Generics (v0.16)
+
+```sfr
+enum Option[T] {
+    Some(value: T),
+    None
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B
+}
+
+first[T](xs: &[T]) -> &T {
+    return &xs[0]
+}
+
+main {
+    p := Pair(first: 1, second: "one")       (* Pair[int, string] *)
+    nothing: Option[int] := Option.None
+    nums := [3, 4]
+    echo(first(&nums))                       (* 3: T is int *)
+}
+```
+
+A function, struct, or enum may declare type parameters in brackets after its name. A type is written with its type arguments, `Pair[int, string]` or `Option[[int]]`, and the count must match (`SFR-E0048`). Inside an `impl T` block, `T`'s parameters are in scope: `impl Option { unwrap_or(self: Option[T], fallback: T) -> T { ... } }`.
+
+Type arguments are never written at a use. They are inferred from the call's arguments, the literal's fields, or the expected type: `xs: [int] := empty()`, `x: Option[int] := Option.None`. A use that leaves one undetermined is `SFR-E0048`; add an annotation. Two uses that disagree, such as `same(1, "x")` for `same[T](a: T, b: T)`, are `SFR-E0008`.
+
+Inside a generic item, nothing is known about a type parameter. A value of type `T` can be moved, borrowed, compared with `==` and `!=`, printed, and passed to `to_string`. Arithmetic and `<` on `T` are `SFR-E0008`. A `T` value is always moved, never copied implicitly, even if the caller uses `int`; `clone` copies it.
+
+A type parameter never stands for a borrow (`SFR-E0031`). `wrap(&y)` for `wrap[T](a: T) -> [T]` is rejected, because generic code may store a `T` and borrows cannot be stored. Declare the parameter as `&T` to take a borrow.
+
 ## Nesting limit
 
 Expressions, blocks, `else if` chains, operator and postfix chains, and string interpolations may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
@@ -333,6 +367,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.15 leaves out
+## What v0.16 leaves out
 
-The grammar has no traits or interfaces, no methods on built-in types, no generics, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
