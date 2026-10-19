@@ -55,6 +55,8 @@ pub enum ErrorId {
     NoSuchField,
     StructLiteral,
     RecursiveStruct,
+    MatchPattern,
+    MatchNotExhaustive,
 }
 
 impl ErrorId {
@@ -101,6 +103,8 @@ impl ErrorId {
         ErrorId::NoSuchField,
         ErrorId::StructLiteral,
         ErrorId::RecursiveStruct,
+        ErrorId::MatchPattern,
+        ErrorId::MatchNotExhaustive,
     ];
 
     pub fn code(self) -> &'static str {
@@ -147,6 +151,8 @@ impl ErrorId {
             ErrorId::NoSuchField => "SFR-E0040",
             ErrorId::StructLiteral => "SFR-E0041",
             ErrorId::RecursiveStruct => "SFR-E0042",
+            ErrorId::MatchPattern => "SFR-E0043",
+            ErrorId::MatchNotExhaustive => "SFR-E0044",
         }
     }
 
@@ -194,6 +200,8 @@ impl ErrorId {
             ErrorId::NoSuchField => "sfr-e0040",
             ErrorId::StructLiteral => "sfr-e0041",
             ErrorId::RecursiveStruct => "sfr-e0042",
+            ErrorId::MatchPattern => "sfr-e0043",
+            ErrorId::MatchNotExhaustive => "sfr-e0044",
         }
     }
 
@@ -213,9 +221,10 @@ impl ErrorId {
             | ErrorId::ConditionNotBool
             | ErrorId::RepeatNotInt
             | ErrorId::NoSuchField
-            | ErrorId::StructLiteral => Category::Type,
+            | ErrorId::StructLiteral
+            | ErrorId::MatchPattern => Category::Type,
             ErrorId::UnknownType => Category::Name,
-            ErrorId::RecursiveStruct => Category::Structure,
+            ErrorId::RecursiveStruct | ErrorId::MatchNotExhaustive => Category::Structure,
             ErrorId::ImmutableAssign => Category::Assignment,
             ErrorId::RefOutsideParam => Category::Type,
             ErrorId::UseAfterMove
@@ -480,7 +489,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 42);
+        assert_eq!(seen.len(), 44);
     }
 
     #[test]

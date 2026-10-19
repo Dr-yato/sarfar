@@ -1,0 +1,238 @@
+//! Run-time values.
+//!
+//! Recursive enums (v0.13) make values as deep as the program likes, for
+//! example a list of 100000 `Cons` cells. Every walk over a whole value here
+//! (clone, drop, equality, printing) uses an explicit stack, so the depth of a
+//! value is limited by memory, not by the host thread's stack.
+
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+
+/// A struct's name and field names in declaration order. Shared by every
+/// value of that struct. An enum variant is a shape named `Enum.Variant`.
+#[derive(Debug, PartialEq)]
+pub(super) struct Shape {
+    pub(super) name: String,
+    pub(super) fields: Vec<String>,
+}
+
+pub(super) enum Value {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Array(Vec<Value>),
+    /// Field values in the shape's declaration order.
+    Struct {
+        shape: Rc<Shape>,
+        fields: Fields,
+    },
+    /// A loan of the binding `name` in `scopes[scope]`, or of the part at
+    /// `path` inside it (array elements and struct fields, by position). Only
+    /// ever stored in a parameter slot, a borrow local, or a `&mut` loop
+    /// variable. The borrow checker guarantees the owner's scope outlives the
+    /// loan and that no one else touches the owner while it exists, so the
+    /// path stays in bounds.
+    Ref {
+        scope: usize,
+        name: String,
+        path: Vec<usize>,
+    },
+}
+
+/// The fields of a struct or variant value. Dropping them tears the whole
+/// subtree down iteratively.
+pub(super) struct Fields(pub(super) Vec<Value>);
+
+impl Deref for Fields {
+    type Target = Vec<Value>;
+
+    fn deref(&self) -> &Vec<Value> {
+        &self.0
+    }
+}
+
+impl DerefMut for Fields {
+    fn deref_mut(&mut self) -> &mut Vec<Value> {
+        &mut self.0
+    }
+}
+
+impl Drop for Fields {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.0);
+        while let Some(value) = pending.pop() {
+            match value {
+                // Taking the children first leaves `fields` empty, so its own
+                // drop does not recurse.
+                Value::Struct { mut fields, .. } => pending.append(&mut fields.0),
+                Value::Array(items) => pending.extend(items),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// One step of an iterative deep copy.
+enum CloneTask<'a> {
+    Visit(&'a Value),
+    Struct(Rc<Shape>, usize),
+    Array(usize),
+}
+
+impl Clone for Value {
+    /// Deep copy. Children are copied in order onto `done`, then each parent
+    /// collects its last `n` results.
+    fn clone(&self) -> Value {
+        let mut tasks = vec![CloneTask::Visit(self)];
+        let mut done: Vec<Value> = Vec::new();
+        while let Some(task) = tasks.pop() {
+            match task {
+                CloneTask::Visit(value) => match value {
+                    Value::Int(n) => done.push(Value::Int(*n)),
+                    Value::Bool(b) => done.push(Value::Bool(*b)),
+                    Value::Str(text) => done.push(Value::Str(text.clone())),
+                    Value::Ref { scope, name, path } => done.push(Value::Ref {
+                        scope: *scope,
+                        name: name.clone(),
+                        path: path.clone(),
+                    }),
+                    Value::Array(items) => {
+                        tasks.push(CloneTask::Array(items.len()));
+                        tasks.extend(items.iter().rev().map(CloneTask::Visit));
+                    }
+                    Value::Struct { shape, fields } => {
+                        tasks.push(CloneTask::Struct(Rc::clone(shape), fields.len()));
+                        tasks.extend(fields.iter().rev().map(CloneTask::Visit));
+                    }
+                },
+                CloneTask::Array(n) => {
+                    let items = done.split_off(done.len() - n);
+                    done.push(Value::Array(items));
+                }
+                CloneTask::Struct(shape, n) => {
+                    let fields = Fields(done.split_off(done.len() - n));
+                    done.push(Value::Struct { shape, fields });
+                }
+            }
+        }
+        done.pop().unwrap_or(Value::Bool(false))
+    }
+}
+
+/// Structural equality. `None` when the two values have different kinds,
+/// which the type checker rules out. Two shapes with different names are two
+/// variants of one enum, so they are simply unequal.
+pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
+    let mut pairs = vec![(left, right)];
+    while let Some(pair) = pairs.pop() {
+        match pair {
+            (Value::Int(a), Value::Int(b)) if a != b => return Some(false),
+            (Value::Bool(a), Value::Bool(b)) if a != b => return Some(false),
+            (Value::Str(a), Value::Str(b)) if a != b => return Some(false),
+            (Value::Int(_), Value::Int(_))
+            | (Value::Bool(_), Value::Bool(_))
+            | (Value::Str(_), Value::Str(_)) => {}
+            (Value::Array(a), Value::Array(b)) => {
+                if a.len() != b.len() {
+                    return Some(false);
+                }
+                pairs.extend(a.iter().zip(b.iter()));
+            }
+            (
+                Value::Struct {
+                    shape: sa,
+                    fields: a,
+                },
+                Value::Struct {
+                    shape: sb,
+                    fields: b,
+                },
+            ) => {
+                if sa.name != sb.name {
+                    return Some(false);
+                }
+                pairs.extend(a.iter().zip(b.iter()));
+            }
+            _ => return None,
+        }
+    }
+    Some(true)
+}
+
+/// One step of iterative printing.
+enum Piece<'a> {
+    Text(String),
+    /// A value; `true` when it sits inside an array or a struct, where
+    /// strings are quoted.
+    Value(&'a Value, bool),
+}
+
+/// How `echo` and interpolation print a value.
+pub(super) fn display_value(value: &Value) -> String {
+    render(value, false)
+}
+
+fn render(root: &Value, nested: bool) -> String {
+    let mut out = String::new();
+    let mut pieces = vec![Piece::Value(root, nested)];
+    while let Some(piece) = pieces.pop() {
+        let (value, nested) = match piece {
+            Piece::Text(text) => {
+                out.push_str(&text);
+                continue;
+            }
+            Piece::Value(value, nested) => (value, nested),
+        };
+        match value {
+            Value::Int(n) => out.push_str(&n.to_string()),
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Value::Str(text) if nested => {
+                out.push('"');
+                out.push_str(&escape_display(text));
+                out.push('"');
+            }
+            Value::Str(text) => out.push_str(text),
+            Value::Array(items) => {
+                out.push('[');
+                pieces.push(Piece::Text("]".into()));
+                for (i, item) in items.iter().enumerate().rev() {
+                    pieces.push(Piece::Value(item, true));
+                    if i > 0 {
+                        pieces.push(Piece::Text(", ".into()));
+                    }
+                }
+            }
+            Value::Struct { shape, fields } if fields.is_empty() => out.push_str(&shape.name),
+            Value::Struct { shape, fields } => {
+                out.push_str(&shape.name);
+                out.push('(');
+                pieces.push(Piece::Text(")".into()));
+                for (i, (name, field)) in shape.fields.iter().zip(fields.iter()).enumerate().rev() {
+                    pieces.push(Piece::Value(field, true));
+                    pieces.push(Piece::Text(format!("{name}: ")));
+                    if i > 0 {
+                        pieces.push(Piece::Text(", ".into()));
+                    }
+                }
+            }
+            // Loads always follow a loan to its owner, so a loan is never printed.
+            Value::Ref { name, .. } => out.push_str(&format!("<loan of {name}>")),
+        }
+    }
+    out
+}
+
+fn escape_display(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch => out.push(ch),
+        }
+    }
+    out
+}

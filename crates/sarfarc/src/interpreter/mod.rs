@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.12.
+//! Interpreter for SARFAR v0.13.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -19,6 +19,10 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
+
+mod value;
+
+use value::{display_value, values_equal, Fields, Shape, Value};
 
 /// Default number of nested SARFAR calls the interpreter will run.
 /// `main` does not count. Depth 10000 is well under this.
@@ -66,7 +70,7 @@ pub fn execute(
                     code: compile_block(&main.body, types, &user_fns),
                 });
             }
-            Item::Struct(_) => {}
+            Item::Struct(_) | Item::Enum(_) => {}
         }
     }
     let shapes = struct_fields(program)
@@ -179,7 +183,14 @@ enum Op {
         name: String,
         span: Span,
     },
-    /// Pop one value per field, in the order written, and build a struct.
+    /// Pop a struct or variant, push whether it is the variant `key`
+    /// (`Enum.Variant`).
+    IsVariant {
+        key: String,
+        span: Span,
+    },
+    /// Pop one value per field, in the order written, and build a struct, or
+    /// the enum variant whose key is `name`.
     MakeStruct {
         name: String,
         fields: Vec<String>,
@@ -261,14 +272,6 @@ enum PathOp {
     Field(String),
 }
 
-/// A struct's name and field names in declaration order. Shared by every
-/// value of that struct.
-#[derive(Debug, PartialEq)]
-struct Shape {
-    name: String,
-    fields: Vec<String>,
-}
-
 struct Frame {
     func: usize,
     ip: usize,
@@ -293,29 +296,6 @@ enum Loop {
         items: Vec<Value>,
         index: usize,
         name: String,
-    },
-}
-
-#[derive(Clone)]
-enum Value {
-    Int(i64),
-    Bool(bool),
-    Str(String),
-    Array(Vec<Value>),
-    /// Field values in the shape's declaration order.
-    Struct {
-        shape: Rc<Shape>,
-        fields: Vec<Value>,
-    },
-    /// A loan of the binding `name` in `self.scopes[scope]`, or of the part at
-    /// `path` inside it (array elements and struct fields, by position). Only ever stored in a parameter slot or a `&mut`
-    /// loop variable. The borrow checker guarantees the owner's scope outlives
-    /// the loan and that no one else touches the owner while it exists, so the
-    /// path stays in bounds.
-    Ref {
-        scope: usize,
-        name: String,
-        path: Vec<usize>,
     },
 }
 
@@ -411,6 +391,10 @@ impl Vm<'_> {
                 }
                 _ => return Err(self.internal(span, "field of a non-struct")),
             },
+            Op::IsVariant { key, span } => match self.pop(span)? {
+                Value::Struct { shape, .. } => self.stack.push(Value::Bool(shape.name == key)),
+                _ => return Err(self.internal(span, "matched a value that is not an enum")),
+            },
             Op::MakeStruct { name, fields, span } => {
                 let Some(shape) = self.shapes.get(&name).cloned() else {
                     return Err(self.internal(span, &format!("unknown struct `{name}`")));
@@ -430,7 +414,7 @@ impl Vm<'_> {
                 };
                 self.stack.push(Value::Struct {
                     shape,
-                    fields: values,
+                    fields: Fields(values),
                 });
             }
             Op::Neg { span } => {
@@ -756,40 +740,8 @@ impl Vm<'_> {
     }
 
     fn values_equal(&self, left: &Value, right: &Value, span: Span) -> Rt<bool> {
-        match (left, right) {
-            (Value::Int(a), Value::Int(b)) => Ok(a == b),
-            (Value::Bool(a), Value::Bool(b)) => Ok(a == b),
-            (Value::Str(a), Value::Str(b)) => Ok(a == b),
-            (Value::Array(a), Value::Array(b)) => {
-                if a.len() != b.len() {
-                    return Ok(false);
-                }
-                for (x, y) in a.iter().zip(b.iter()) {
-                    if !self.values_equal(x, y, span)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            (
-                Value::Struct {
-                    shape: sa,
-                    fields: a,
-                },
-                Value::Struct {
-                    shape: sb,
-                    fields: b,
-                },
-            ) if sa.name == sb.name => {
-                for (x, y) in a.iter().zip(b.iter()) {
-                    if !self.values_equal(x, y, span)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            _ => Err(self.internal(span, "compared values of different types")),
-        }
+        values_equal(left, right)
+            .ok_or_else(|| self.internal(span, "compared values of different types"))
     }
 
     fn values_cmp(&self, left: &Value, right: &Value, span: Span) -> Rt<std::cmp::Ordering> {
@@ -924,9 +876,8 @@ impl Vm<'_> {
         let mut value = self.scopes.get(scope)?.get(owner)?.value.as_ref()?;
         for &i in path {
             match value {
-                Value::Array(items) | Value::Struct { fields: items, .. } => {
-                    value = items.get(i)?
-                }
+                Value::Array(items) => value = items.get(i)?,
+                Value::Struct { fields, .. } => value = fields.get(i)?,
                 _ => return None,
             }
         }
@@ -937,9 +888,8 @@ impl Vm<'_> {
         let mut value = self.scopes.get_mut(scope)?.get_mut(owner)?.value.as_mut()?;
         for &i in path {
             match value {
-                Value::Array(items) | Value::Struct { fields: items, .. } => {
-                    value = items.get_mut(i)?
-                }
+                Value::Array(items) => value = items.get_mut(i)?,
+                Value::Struct { fields, .. } => value = fields.get_mut(i)?,
                 _ => return None,
             }
         }
@@ -1241,6 +1191,9 @@ fn compile_block(
     compiler.code
 }
 
+/// Hidden local holding a `match` subject. `$` cannot start a SARFAR name.
+const MATCH_SLOT: &str = "$match";
+
 fn is_place(expr: &Expr) -> bool {
     place_parts(expr).is_some()
 }
@@ -1462,9 +1415,85 @@ impl Compiler<'_> {
                 self.close_loop(top, after);
                 self.patch_jump_if_false(exit_jump, after);
             }
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => self.match_stmt(subject, arms, else_arm, *span),
             Stmt::Break { .. } => self.loop_jump(true),
             Stmt::Continue { .. } => self.loop_jump(false),
         }
+    }
+
+    /// The subject goes into a hidden local for the whole `match`. Each arm
+    /// tests the variant, binds copies of the fields it names in its own
+    /// scope, and jumps to the end.
+    fn match_stmt(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        else_arm: &Option<Block>,
+        span: Span,
+    ) {
+        let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
+            Some(Type::Enum(name)) => name.clone(),
+            _ => String::new(),
+        };
+        self.expr(subject, Use::Read);
+        self.enter();
+        self.code.push(Op::Bind {
+            name: MATCH_SLOT.to_string(),
+            mutable: false,
+        });
+        let mut ends = Vec::new();
+        for arm in arms {
+            self.load_match_slot(span);
+            self.code.push(Op::IsVariant {
+                key: variant_key(&enum_name, &arm.variant),
+                span,
+            });
+            let skip = self.emit(Op::JumpIfFalse { target: 0, span });
+            self.enter();
+            for binding in &arm.bindings {
+                self.load_match_slot(span);
+                self.code.push(Op::Field {
+                    name: binding.field.clone(),
+                    span,
+                });
+                self.code.push(Op::Bind {
+                    name: binding.name.clone(),
+                    mutable: false,
+                });
+            }
+            for stmt in &arm.body.stmts {
+                self.stmt(stmt);
+            }
+            self.exit();
+            ends.push(self.emit(Op::Jump(0)));
+            let next = self.code.len();
+            self.patch_jump_if_false(skip, next);
+        }
+        match else_arm {
+            Some(block) => self.block(block),
+            None => self.code.push(Op::Fail {
+                span,
+                message: "no `match` arm matched",
+            }),
+        }
+        let end = self.code.len();
+        for jump in ends {
+            self.patch_jump(jump, end);
+        }
+        self.exit();
+    }
+
+    fn load_match_slot(&mut self, span: Span) {
+        self.code.push(Op::Load {
+            name: MATCH_SLOT.to_string(),
+            span,
+            take: false,
+        });
     }
 
     fn non_copy(&self, span: Span) -> bool {
@@ -1621,6 +1650,20 @@ impl Compiler<'_> {
                 self.expr(index, Use::Move);
                 self.code.push(Op::Index { span: *span });
             }
+            // `Enum.Variant`: the type checker gives a type name no type of its own.
+            Expr::Field {
+                recv, field, span, ..
+            } if matches!(recv.as_ref(), Expr::Name { .. })
+                && !self.types.contains_key(&recv.span()) =>
+            {
+                if let Expr::Name { name, .. } = recv.as_ref() {
+                    self.code.push(Op::MakeStruct {
+                        name: variant_key(name, field),
+                        fields: Vec::new(),
+                        span: *span,
+                    });
+                }
+            }
             Expr::Field {
                 recv, field, span, ..
             } => {
@@ -1638,13 +1681,21 @@ impl Compiler<'_> {
                 self.code.push(Op::MakeArray(elems.len()));
             }
             Expr::Struct {
-                name, fields, span, ..
+                enum_name,
+                name,
+                fields,
+                span,
+                ..
             } => {
                 for field in fields {
                     self.expr(&field.value, Use::Move);
                 }
+                let name = match enum_name {
+                    Some((enum_name, _)) => variant_key(enum_name, name),
+                    None => name.clone(),
+                };
                 self.code.push(Op::MakeStruct {
-                    name: name.clone(),
+                    name,
                     fields: fields.iter().map(|f| f.name.clone()).collect(),
                     span: *span,
                 });
@@ -1688,50 +1739,4 @@ fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {
             "This is a bug in sarfarc, not in your program. The checker should have rejected this before execution.".into(),
         ),
     )
-}
-
-fn display_value(value: &Value) -> String {
-    match value {
-        Value::Int(n) => n.to_string(),
-        Value::Bool(true) => "true".to_string(),
-        Value::Bool(false) => "false".to_string(),
-        Value::Str(text) => text.clone(),
-        Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(display_element).collect();
-            format!("[{}]", parts.join(", "))
-        }
-        Value::Struct { shape, fields } => {
-            let parts: Vec<String> = shape
-                .fields
-                .iter()
-                .zip(fields)
-                .map(|(name, value)| format!("{name}: {}", display_element(value)))
-                .collect();
-            format!("{}({})", shape.name, parts.join(", "))
-        }
-        // Loads always follow a loan to its owner, so a loan is never printed.
-        Value::Ref { name, .. } => format!("<loan of {name}>"),
-    }
-}
-
-fn display_element(value: &Value) -> String {
-    match value {
-        Value::Str(text) => format!("\"{}\"", escape_display(text)),
-        other => display_value(other),
-    }
-}
-
-fn escape_display(text: &str) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch => out.push(ch),
-        }
-    }
-    out
 }

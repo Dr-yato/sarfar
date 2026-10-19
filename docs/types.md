@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 and structs in v0.12)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, and enums in v0.13)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -14,7 +14,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
-| `Name` | A declared struct (v0.12). Two struct types are equal only when they have the same name |
+| `Name` | A declared struct (v0.12) or enum (v0.13). Two such types are equal only when they have the same name |
 | `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4), return type (v0.6), or local (v0.7). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
@@ -66,6 +66,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `[e, ...]` | `[T]` where every element has the same `T`. A later element that differs is `SFR-E0008` |
 | `e.f` | The type of field `f`. `e` must be a struct, or a borrow of one (`SFR-E0040`) |
 | `Name(f: e, ...)` | `Name`. Every declared field once, each `e` checked against its field's type (`SFR-E0041`, `SFR-E0008`) |
+| `E.V` | `E`, for a variant `V` of enum `E` without fields (`SFR-E0040`, `SFR-E0041`) |
+| `E.V(f: e, ...)` | `E`. The variant's fields, checked like a struct literal |
 | `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |
 
 ## Statements
@@ -79,6 +81,7 @@ Function parameters and the return type are written by the programmer. They are 
 | `name[i] = expr` | `name` must be a `mut` array. `i` is `int`. `expr` is the element type |
 | `name.f... = expr` | Any mix of `[i]` and `.f` after a `mut` name or a `&mut` borrow. Each step must fit the type at that level (`SFR-E0011`, `SFR-E0040`). `expr` has the innermost type |
 | `echo(expr)` | `expr` may be any type |
+| `match e { ... }` | `e` is an enum or a borrow of one. Arm bindings have the owned field type. Exhaustive unless `else` (`SFR-E0043`, `SFR-E0044`) |
 | Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck |
 
 ## What this pass does not do
@@ -87,4 +90,4 @@ Moves are a separate pass, after this one, described in `docs/memory-safety.md`.
 
 ## Type names (v0.12)
 
-Every type written in source, in a parameter, a return type, a local's annotation, or a struct field, is resolved against the declared structs. An unknown name is `SFR-E0039`, reported once, and the type becomes `Error` so it does not cascade. A struct field may name a struct declared later in the file. A borrow type inside a struct field is `SFR-E0031`: references cannot be stored in data structures. Those are later phases in `docs/roadmap.md`.
+Every type written in source, in a parameter, a return type, a local's annotation, or a struct or variant field, is resolved against the declared structs and enums. An unknown name is `SFR-E0039`, reported once, and the type becomes `Error` so it does not cascade. A struct field may name a struct declared later in the file. A borrow type inside a struct field is `SFR-E0031`: references cannot be stored in data structures. Those are later phases in `docs/roadmap.md`.

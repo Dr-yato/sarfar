@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
+
+mod user_types;
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
 
@@ -36,6 +38,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         types_by_span: HashMap::new(),
         functions: HashMap::new(),
         structs: HashMap::new(),
+        enums: HashMap::new(),
         scopes: Vec::new(),
         allow_borrow: false,
         param_scope: None,
@@ -77,7 +80,9 @@ struct Checker {
     types_by_span: HashMap<Span, Type>,
     functions: HashMap<String, FuncSig>,
     /// Declared structs: field names and types in declaration order (v0.12).
-    structs: HashMap<String, Vec<(String, Type)>>,
+    structs: HashMap<String, user_types::Fields>,
+    /// Declared enums: variants in declaration order, each with its fields (v0.13).
+    enums: HashMap<String, Vec<(String, user_types::Fields)>>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Set right before checking a call argument or a `for` source, the only
     /// places a borrow may appear. `synth` consumes it, so nested expressions
@@ -93,7 +98,7 @@ struct Checker {
 
 impl Checker {
     fn register(&mut self, program: &Program) {
-        self.register_structs(program);
+        self.register_user_types(program);
         let mut mains = 0u32;
         let mut first_main: Option<Span> = None;
         for item in &program.items {
@@ -114,7 +119,7 @@ impl Checker {
                         );
                     }
                 }
-                Item::Struct(_) => {}
+                Item::Struct(_) | Item::Enum(_) => {}
                 Item::Function(func) => {
                     if self.functions.contains_key(&func.name) {
                         self.emit(
@@ -125,23 +130,26 @@ impl Checker {
                             None,
                             None,
                         );
-                    } else if self.structs.contains_key(&func.name) {
+                    } else if self.structs.contains_key(&func.name)
+                        || self.enums.contains_key(&func.name)
+                    {
                         self.emit(
                             ErrorId::DuplicateDef,
                             func.name_span,
-                            format!("`{}` is already defined as a struct", func.name),
-                            Some("Functions and structs share one namespace. Rename the function or the struct.".into()),
+                            format!("`{}` is already defined as a type", func.name),
+                            Some("Functions, structs, and enums share one namespace. Rename the function or the type.".into()),
                             None,
                             None,
                         );
                     } else {
-                        self.functions.insert(
-                            func.name.clone(),
-                            FuncSig {
-                                params: func.params.iter().map(|p| p.ty.clone()).collect(),
-                                ret: func.ret.clone(),
-                            },
-                        );
+                        let params = func
+                            .params
+                            .iter()
+                            .map(|p| self.resolve_type_quiet(&p.ty))
+                            .collect();
+                        let ret = self.resolve_type_quiet(&func.ret);
+                        self.functions
+                            .insert(func.name.clone(), FuncSig { params, ret });
                     }
                 }
             }
@@ -158,155 +166,13 @@ impl Checker {
         }
     }
 
-    /// Record every struct, then check field types and reject a struct that
-    /// contains itself without an array in between.
-    fn register_structs(&mut self, program: &Program) {
-        let decls: Vec<&StructDecl> = program
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Struct(decl) => Some(decl),
-                _ => None,
-            })
-            .collect();
-        for decl in &decls {
-            if self.structs.contains_key(&decl.name) {
-                self.emit(
-                    ErrorId::DuplicateDef,
-                    decl.name_span,
-                    format!("struct `{}` is already defined", decl.name),
-                    Some("Rename one of the structs, or remove the duplicate.".into()),
-                    None,
-                    None,
-                );
-                continue;
-            }
-            let mut fields: Vec<(String, Type)> = Vec::new();
-            for field in &decl.fields {
-                if fields.iter().any(|(name, _)| *name == field.name) {
-                    self.emit(
-                        ErrorId::DuplicateDef,
-                        field.name_span,
-                        format!(
-                            "field `{}` is already declared in `{}`",
-                            field.name, decl.name
-                        ),
-                        Some("Rename one of the fields, or remove the duplicate.".into()),
-                        None,
-                        None,
-                    );
-                    continue;
-                }
-                fields.push((field.name.clone(), field.ty.clone()));
-            }
-            self.structs.insert(decl.name.clone(), fields);
-        }
-        // Field types can name structs declared later, so resolve them after
-        // every struct is known.
-        for decl in &decls {
-            for field in &decl.fields {
-                if field.ty.contains_ref() {
-                    self.ref_outside_param(field.span, &field.ty, "inside a struct field");
-                }
-                let resolved = self.resolve_type(&field.ty, field.span);
-                if resolved == Type::Error {
-                    if let Some(fields) = self.structs.get_mut(&decl.name) {
-                        for (name, ty) in fields.iter_mut() {
-                            if *name == field.name {
-                                *ty = Type::Error;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for decl in &decls {
-            if self.contains_itself(&decl.name) {
-                self.emit(
-                    ErrorId::RecursiveStruct,
-                    decl.name_span,
-                    format!("struct `{}` contains itself, so no value of it can be built", decl.name),
-                    Some("Put the inner value in an array, for example `kids: [Tree]`. An array can be empty, so the type is finite.".into()),
-                    None,
-                    None,
-                );
-            }
-        }
-    }
-
-    /// True when `name` reaches itself through fields held directly (not
-    /// through an array, which may be empty).
-    fn contains_itself(&self, name: &str) -> bool {
-        let mut stack: Vec<&str> = self.direct_struct_fields(name);
-        let mut seen: Vec<&str> = Vec::new();
-        while let Some(next) = stack.pop() {
-            if next == name {
-                return true;
-            }
-            if seen.contains(&next) {
-                continue;
-            }
-            seen.push(next);
-            stack.extend(self.direct_struct_fields(next));
-        }
-        false
-    }
-
-    fn direct_struct_fields(&self, name: &str) -> Vec<&str> {
-        self.structs
-            .get(name)
-            .map(|fields| {
-                fields
-                    .iter()
-                    .filter_map(|(_, ty)| match ty {
-                        Type::Struct(inner) => Some(inner.as_str()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// The type as written, with every struct name checked. An unknown name is
-    /// `SFR-E0039` and turns the whole type into the poison `Error`.
-    fn resolve_type(&mut self, ty: &Type, span: Span) -> Type {
-        match ty {
-            Type::Struct(name) if !self.structs.contains_key(name) => {
-                self.emit(
-                    ErrorId::UnknownType,
-                    span,
-                    format!("unknown type `{name}`"),
-                    Some(format!(
-                        "Declare it with `struct {name} {{ field: type }}`, or use `int`, `string`, `bool`, or `[T]`."
-                    )),
-                    None,
-                    None,
-                );
-                Type::Error
-            }
-            Type::Array(inner) => match self.resolve_type(inner, span) {
-                Type::Error => Type::Error,
-                inner => Type::Array(Box::new(inner)),
-            },
-            Type::Ref(inner) => match self.resolve_type(inner, span) {
-                Type::Error => Type::Error,
-                inner => Type::Ref(Box::new(inner)),
-            },
-            Type::RefMut(inner) => match self.resolve_type(inner, span) {
-                Type::Error => Type::Error,
-                inner => Type::RefMut(Box::new(inner)),
-            },
-            other => other.clone(),
-        }
-    }
-
     fn check_items(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Struct(_) => {}
+                Item::Struct(_) | Item::Enum(_) => {}
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
-                    let _ = self.check_block(&main.body, None, None);
+                    let _ = self.check_block(&main.body, None, Vec::new());
                 }
             }
         }
@@ -338,7 +204,7 @@ impl Checker {
         }
         self.param_scope = Some(self.scopes.len() - 1);
         let ret = self.resolve_type(&func.ret, func.name_span);
-        let returns = self.check_block(&func.body, Some(&ret), None);
+        let returns = self.check_block(&func.body, Some(&ret), Vec::new());
         if !returns {
             self.emit(
                 ErrorId::MissingReturn,
@@ -359,9 +225,9 @@ impl Checker {
         self.scopes.pop();
     }
 
-    fn check_block(&mut self, block: &Block, ret: Option<&Type>, seed: Option<Seed>) -> bool {
+    fn check_block(&mut self, block: &Block, ret: Option<&Type>, seeds: Vec<Seed>) -> bool {
         self.scopes.push(HashMap::new());
-        if let Some(seed) = seed {
+        for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
         }
         let mut always = false;
@@ -500,10 +366,10 @@ impl Checker {
                 ..
             } => {
                 self.demand(cond, &Type::Bool, ErrorId::ConditionNotBool, "if");
-                let then_returns = self.check_block(then_branch, ret, None);
+                let then_returns = self.check_block(then_branch, ret, Vec::new());
                 let else_returns = match else_branch {
                     None => false,
-                    Some(ElseBranch::Block(block)) => self.check_block(block, ret, None),
+                    Some(ElseBranch::Block(block)) => self.check_block(block, ret, Vec::new()),
                     Some(ElseBranch::If(inner)) => self.check_stmt(inner, ret),
                 };
                 then_returns && else_returns
@@ -511,7 +377,7 @@ impl Checker {
             Stmt::Repeat { count, body, .. } => {
                 self.demand(count, &Type::Int, ErrorId::RepeatNotInt, "repeat");
                 self.loops += 1;
-                let _ = self.check_block(body, ret, None);
+                let _ = self.check_block(body, ret, Vec::new());
                 self.loops -= 1;
                 false
             }
@@ -555,12 +421,12 @@ impl Checker {
                 let _ = self.check_block(
                     body,
                     ret,
-                    Some(Seed {
+                    vec![Seed {
                         name: name.clone(),
                         ty: elem,
                         mutable: false,
                         span: *name_span,
-                    }),
+                    }],
                 );
                 self.loops -= 1;
                 false
@@ -569,14 +435,20 @@ impl Checker {
                 let _ = self.check_expr(expr, None);
                 false
             }
-            Stmt::Block { body, .. } => self.check_block(body, ret, None),
+            Stmt::Block { body, .. } => self.check_block(body, ret, Vec::new()),
             Stmt::While { cond, body, .. } => {
                 self.demand(cond, &Type::Bool, ErrorId::ConditionNotBool, "while");
                 self.loops += 1;
-                let _ = self.check_block(body, ret, None);
+                let _ = self.check_block(body, ret, Vec::new());
                 self.loops -= 1;
                 false
             }
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.check_match(subject, arms, else_arm, ret),
             Stmt::Break { span } | Stmt::Continue { span } => {
                 if self.loops == 0 {
                     let word = if matches!(stmt, Stmt::Break { .. }) {
@@ -689,166 +561,6 @@ impl Checker {
         }
         let expected = (target != Type::Error).then_some(target);
         let _ = self.check_expr(value, expected.as_ref());
-    }
-
-    /// Type of `field` on a value of type `recv` (already a referent).
-    /// A missing field, or a value that is not a struct, is `SFR-E0040`.
-    fn field_type(&mut self, recv: &Type, field: &str, span: Span) -> Type {
-        let struct_name = match recv {
-            Type::Error => return Type::Error,
-            Type::Struct(name) => name,
-            other => {
-                self.emit(
-                    ErrorId::NoSuchField,
-                    span,
-                    format!("type `{other}` has no fields, so `.{field}` does not exist"),
-                    Some("Only struct values have fields. Index an array with `[i]`.".into()),
-                    Some("struct".into()),
-                    Some(other.to_string()),
-                );
-                return Type::Error;
-            }
-        };
-        let fields = self.structs.get(struct_name).cloned().unwrap_or_default();
-        match fields.iter().find(|(name, _)| name == field) {
-            Some((_, ty)) => ty.clone(),
-            None => {
-                let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
-                self.emit(
-                    ErrorId::NoSuchField,
-                    span,
-                    format!("struct `{struct_name}` has no field `{field}`"),
-                    Some(format!("Its fields are: {}.", names.join(", "))),
-                    None,
-                    Some(field.to_string()),
-                );
-                Type::Error
-            }
-        }
-    }
-
-    /// `Name(field: value, ...)`: every declared field named exactly once.
-    fn synth_struct_literal(
-        &mut self,
-        name: &str,
-        name_span: Span,
-        inits: &[FieldInit],
-        span: Span,
-    ) -> Type {
-        if let Some(binding) = self.lookup(name) {
-            self.emit(
-                ErrorId::StructLiteral,
-                name_span,
-                format!(
-                    "`{name}` is a local of type `{}` here, so it cannot build a struct",
-                    binding.ty
-                ),
-                Some(format!(
-                    "Rename the local. It hides the struct `{name}` for the rest of its block."
-                )),
-                None,
-                Some(binding.ty.to_string()),
-            );
-            for init in inits {
-                let _ = self.check_expr(&init.value, None);
-            }
-            return Type::Error;
-        }
-        let Some(fields) = self.structs.get(name).cloned() else {
-            let fix = if self.functions.contains_key(name) {
-                Some(format!(
-                    "`{name}` is a function. Pass its arguments by position: `{name}(a, b)`."
-                ))
-            } else {
-                None
-            };
-            match fix {
-                Some(fix) => self.emit(
-                    ErrorId::StructLiteral,
-                    span,
-                    format!("named fields are only for structs, and `{name}` is a function"),
-                    Some(fix),
-                    None,
-                    None,
-                ),
-                None => self.undefined(name, name_span),
-            }
-            for init in inits {
-                let _ = self.check_expr(&init.value, None);
-            }
-            return Type::Error;
-        };
-        let mut seen: Vec<&str> = Vec::new();
-        for init in inits {
-            let declared = fields.iter().find(|(field, _)| *field == init.name);
-            if seen.contains(&init.name.as_str()) {
-                self.emit(
-                    ErrorId::StructLiteral,
-                    init.name_span,
-                    format!("field `{}` is given twice", init.name),
-                    Some("Name each field once.".into()),
-                    None,
-                    None,
-                );
-            } else if declared.is_none() {
-                self.emit(
-                    ErrorId::StructLiteral,
-                    init.name_span,
-                    format!("struct `{name}` has no field `{}`", init.name),
-                    Some(format!(
-                        "Its fields are: {}.",
-                        fields
-                            .iter()
-                            .map(|(f, _)| f.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )),
-                    None,
-                    None,
-                );
-            }
-            seen.push(&init.name);
-            let expected = declared.map(|(_, ty)| ty.clone());
-            let _ = self.check_expr(&init.value, expected.as_ref());
-        }
-        let missing: Vec<&str> = fields
-            .iter()
-            .map(|(field, _)| field.as_str())
-            .filter(|field| !seen.contains(field))
-            .collect();
-        if !missing.is_empty() {
-            self.emit(
-                ErrorId::StructLiteral,
-                span,
-                format!("missing field(s) in `{name}`: {}", missing.join(", ")),
-                Some("Give every field a value. SARFAR has no default field values.".into()),
-                None,
-                None,
-            );
-        }
-        Type::Struct(name.to_string())
-    }
-
-    /// `Name(a, b)` where `Name` is a struct: fields must be named.
-    fn positional_struct(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
-        let fields = self.structs.get(name).cloned().unwrap_or_default();
-        let example = fields
-            .iter()
-            .map(|(field, _)| format!("{field}: ..."))
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.emit(
-            ErrorId::StructLiteral,
-            span,
-            format!("struct `{name}` is built with named fields"),
-            Some(format!("Write `{name}({example})`.")),
-            None,
-            None,
-        );
-        for arg in args {
-            let _ = self.check_expr(arg, None);
-        }
-        Type::Struct(name.to_string())
     }
 
     fn immutable(&mut self, name: &str, span: Span) {
@@ -1042,16 +754,28 @@ impl Checker {
                     );
                     return Type::Error;
                 }
-                if self.structs.contains_key(name) {
+                if self.structs.contains_key(name) || self.enums.contains_key(name) {
+                    let (kind, fix) = if self.structs.contains_key(name) {
+                        (
+                            "struct",
+                            format!(
+                                "Build one with named fields, for example `{name}(field: value)`."
+                            ),
+                        )
+                    } else {
+                        (
+                            "enum",
+                            format!("Name a variant, for example `{name}.Variant`."),
+                        )
+                    };
+                    let article = if kind == "enum" { "an" } else { "a" };
                     self.emit(
                         ErrorId::UndefinedName,
                         *span,
-                        format!("`{name}` is a struct, not a value"),
-                        Some(format!(
-                            "Build one with named fields, for example `{name}(field: value)`."
-                        )),
+                        format!("`{name}` is {article} {kind}, not a value"),
+                        Some(fix),
                         None,
-                        Some("struct".into()),
+                        Some(kind.into()),
                     );
                     return Type::Error;
                 }
@@ -1116,6 +840,17 @@ impl Checker {
                     }
                 }
             }
+            // `Enum.Variant`: the receiver is a type, not a value, so it is
+            // not checked and gets no recorded type.
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                ..
+            } if self.enum_path(recv).is_some() => {
+                let enum_name = self.enum_path(recv).unwrap_or_default();
+                self.synth_unit_variant(&enum_name, field, *field_span)
+            }
             Expr::Field {
                 recv,
                 field,
@@ -1123,14 +858,28 @@ impl Checker {
                 ..
             } => {
                 let recv_ty = self.check_expr(recv, None);
+                if let Expr::Name { name, .. } = recv.as_ref() {
+                    if self.enums.contains_key(name) && recv_ty != Type::Error {
+                        self.emit(
+                            ErrorId::NoSuchField,
+                            *field_span,
+                            format!("`{name}` here is a local of type `{recv_ty}`, which hides the enum `{name}`"),
+                            Some(format!("Rename the local to reach `{name}.{field}`.")),
+                            None,
+                            Some(recv_ty.to_string()),
+                        );
+                        return Type::Error;
+                    }
+                }
                 self.field_type(recv_ty.referent(), field, *field_span)
             }
             Expr::Struct {
+                enum_name,
                 name,
                 name_span,
                 fields,
                 span,
-            } => self.synth_struct_literal(name, *name_span, fields, *span),
+            } => self.synth_struct_literal(enum_name.as_ref(), name, *name_span, fields, *span),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
             Expr::Clone { expr, .. } => self.check_expr(expr, expected.map(Type::referent)),
             Expr::Borrow {
@@ -1166,6 +915,21 @@ impl Checker {
             let _ = self.check_expr(inner, None);
             return Type::Error;
         };
+        if self.lookup(name).is_none() && self.enums.contains_key(name) {
+            self.emit(
+                ErrorId::BorrowPosition,
+                span,
+                "only a named value, or part of one, can be borrowed",
+                Some(
+                    "Bind the variant first, for example `v := Enum.Variant`, then pass `&v`."
+                        .into(),
+                ),
+                Some("name".into()),
+                None,
+            );
+            let _ = self.check_expr(inner, None);
+            return Type::Error;
+        }
         let base = self.check_expr(inner, None);
         if base == Type::Error {
             return Type::Error;
@@ -1306,6 +1070,11 @@ impl Checker {
     }
 
     fn synth_call(&mut self, callee: &Expr, args: &[Expr], span: Span) -> Type {
+        if let Expr::Field { recv, field, .. } = callee {
+            if let Some(enum_name) = self.enum_path(recv) {
+                return self.positional_variant(&enum_name, field, args, span);
+            }
+        }
         let Expr::Name {
             name,
             span: name_span,
@@ -1331,6 +1100,7 @@ impl Checker {
             // matching `ast::builtin_target`, which the later passes use.
             if !self.functions.contains_key(name)
                 && !self.structs.contains_key(name)
+                && !self.enums.contains_key(name)
                 && self.lookup(name).is_none()
             {
                 return self.synth_builtin(which, args, span);
@@ -1354,6 +1124,23 @@ impl Checker {
 
         if self.structs.contains_key(name) && !self.functions.contains_key(name) {
             return self.positional_struct(name, args, span);
+        }
+
+        if self.enums.contains_key(name) && !self.functions.contains_key(name) {
+            self.emit(
+                ErrorId::NotAFunction,
+                *name_span,
+                format!("`{name}` is an enum, not a function"),
+                Some(format!(
+                    "Build a variant with `{name}.Variant` or `{name}.Variant(field: value)`."
+                )),
+                None,
+                Some("enum".into()),
+            );
+            for arg in args {
+                let _ = self.check_expr(arg, None);
+            }
+            return Type::Error;
         }
 
         let Some(sig) = self.functions.get(name).map(|s| FuncSig {

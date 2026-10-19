@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.12 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.13 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 212 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 226 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.12.0.
+All of the output shown in this README comes from actually running `sarfar` 0.13.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.12 |
+| Command | What it does in v0.13 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.12.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.13.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.12. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.13. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -345,6 +345,78 @@ true
 ```
 
 A struct literal names every field, `Point(x: 2, y: 3)`, so it never collides with a `{ ... }` block. Structs move like arrays, a field read copies, and `&tri.corners` or `&mut tri.corners[0]` lends the whole struct, so every borrow rule above applies to fields unchanged.
+
+### Enums and `match`
+
+[`examples/calc.sfr`](examples/calc.sfr):
+
+```sfr
+// Enums and match (v0.13): a tiny expression evaluator and a stack machine.
+
+enum Expr {
+    Num(n: int),
+    Add(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr),
+    Neg(inner: Expr)
+}
+
+eval(e: &Expr) -> int {
+    match e {
+        Num(n) {
+            return n
+        }
+        Add(left, right) {
+            return eval(&left) + eval(&right)
+        }
+        Mul(left: a, right: b) {
+            return eval(&a) * eval(&b)
+        }
+        Neg(inner) {
+            return -eval(&inner)
+        }
+    }
+}
+
+enum Op {
+    Push(n: int),
+    Add,
+    Print
+}
+
+main {
+    // (2 + 3) * -4
+    e := Expr.Mul(left: Expr.Add(left: Expr.Num(n: 2), right: Expr.Num(n: 3)), right: Expr.Neg(inner: Expr.Num(n: 4)))
+    echo(eval(&e))
+
+    program := [Op.Push(n: 40), Op.Push(n: 2), Op.Add, Op.Print]
+    mut stack: [int] := []
+    for op in &program {
+        match op {
+            Push(n) {
+                push(&mut stack, n)
+            }
+            Add {
+                b := pop(&mut stack)
+                a := pop(&mut stack)
+                push(&mut stack, a + b)
+            }
+            Print {
+                echo(stack)
+            }
+        }
+    }
+    echo(program[3])
+}
+```
+
+```console
+$ sarfar run examples/calc.sfr
+-20
+[42]
+Op.Print
+```
+
+A `match` must cover every variant or end with `else { ... }`. Arms bind fields by name (`Circle(r)`, or `Rect(h: height)` to rename). An enum may refer to itself when some variant does not, which is how `Expr` above builds trees.
 
 ### `repeat`
 
@@ -610,14 +682,14 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── lexer.rs
 │       │   ├── parser.rs
 │       │   ├── ast.rs
-│       │   ├── types.rs       static type checker
+│       │   ├── types/         static type checker (mod.rs; user_types.rs: structs, enums, match)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership.rs   move and borrow checker
 │       │   ├── interpreter.rs prototype interpreter (heap call stack)
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -635,7 +707,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Lexer, parser, AST, formal grammar | ✅ Implemented and tested |
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
-| Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested (no methods, enums, or generics yet) |
+| Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested |
+| Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (no methods, generics, or `match` expressions yet) |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
@@ -667,7 +740,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), and [v0.12](docs/v0.12-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), and [v0.13](docs/v0.13-verification.md).
 
 ## Documentation
 

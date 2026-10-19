@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.12.
+//! Move and borrow checker for SARFAR v0.13.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
@@ -113,7 +113,7 @@ pub fn check_moves(
                 cx.scopes.pop();
             }
             Item::Main(main) => cx.block(&main.body),
-            Item::Struct(_) => {}
+            Item::Struct(_) | Item::Enum(_) => {}
         }
     }
     cx.diagnostics
@@ -328,6 +328,43 @@ impl Checker<'_> {
             // Moves cannot cross a loop boundary (SFR-E0030) and loans end with
             // their block, so leaving a loop early needs no extra checking.
             Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.match_stmt(subject, arms, else_arm),
+        }
+    }
+
+    /// `match` reads its subject, like an `if` condition. Each arm is a branch
+    /// that starts from the same state; afterwards a binding is live only if
+    /// it is live at the end of every arm. Bindings are owned copies.
+    fn match_stmt(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
+        self.expr(subject, Mode::Read);
+        let before = self.snapshot();
+        let mut merged: Option<Vec<HashMap<String, bool>>> = None;
+        let branches = arms
+            .iter()
+            .map(|arm| (arm.bindings.as_slice(), &arm.body))
+            .chain(else_arm.iter().map(|block| (&[][..], block)));
+        for (bindings, body) in branches {
+            self.restore(&before);
+            self.scopes.push(HashMap::new());
+            for binding in bindings {
+                let ty = self.ty(binding.name_span);
+                self.define(&binding.name, ty);
+            }
+            self.stmts(&body.stmts);
+            self.pop_scope();
+            let state = self.snapshot();
+            merged = Some(match merged {
+                None => state,
+                Some(prev) => both_live(&prev, &state),
+            });
+        }
+        if let Some(state) = merged {
+            self.restore(&state);
         }
     }
 
@@ -414,7 +451,10 @@ impl Checker<'_> {
     /// An element (`recv[index]`) or a field (`recv.f`, no index) of `recv`.
     /// Moving a non-copy part out of a stored value is `SFR-E0029`.
     fn part(&mut self, whole: &Expr, recv: &Expr, index: Option<&Expr>, allow_non_copy: bool) {
-        if is_place(recv) {
+        // `Enum.Variant` has a type name, not a binding, as its receiver: it is
+        // a fresh value.
+        let bound = root_name(recv).is_some_and(|name| self.resolve(name).is_some());
+        if is_place(recv) && bound {
             self.expr(recv, Mode::Read);
             if let Some(index) = index {
                 self.expr(index, Mode::Move);
@@ -787,6 +827,26 @@ impl Checker<'_> {
     }
 }
 
+/// Liveness after two branches: live only where both are live.
+fn both_live(
+    a: &[HashMap<String, bool>],
+    b: &[HashMap<String, bool>],
+) -> Vec<HashMap<String, bool>> {
+    a.iter()
+        .zip(b)
+        .map(|(sa, sb)| {
+            sa.iter()
+                .map(|(name, live)| {
+                    (
+                        name.clone(),
+                        *live && sb.get(name).copied().unwrap_or(false),
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
+
 fn is_place(expr: &Expr) -> bool {
     place_parts(expr).is_some()
 }
@@ -868,6 +928,21 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             expr_uses(cond, names) | block_uses(&body.stmts, names, borrow_fns)
         }
         Stmt::Break { .. } | Stmt::Continue { .. } => false,
+        Stmt::Match {
+            subject,
+            arms,
+            else_arm,
+            ..
+        } => {
+            let mut used = expr_uses(subject, names);
+            for arm in arms {
+                used |= block_uses(&arm.body.stmts, names, borrow_fns);
+            }
+            if let Some(block) = else_arm {
+                used |= block_uses(&block.stmts, names, borrow_fns);
+            }
+            used
+        }
     }
 }
 

@@ -71,7 +71,90 @@ impl Printer {
                 self.print_header_block(&header, &func.body);
             }
             Item::Struct(decl) => self.print_struct(decl),
+            Item::Enum(decl) => self.print_enum(decl),
         }
+    }
+
+    /// One variant per line, comma-separated, no trailing comma.
+    fn print_enum(&mut self, decl: &EnumDecl) {
+        self.write_indent();
+        self.out.push_str(&format!("enum {} {{", decl.name));
+        self.append_trailing_line(decl.span.start.line);
+        self.out.push('\n');
+        self.indent += 1;
+        let mut prev = decl.span.start.line;
+        for (i, variant) in decl.variants.iter().enumerate() {
+            let line = variant.span.start.line;
+            self.emit_gap(prev, line);
+            self.write_indent();
+            self.out.push_str(&variant.name);
+            if !variant.fields.is_empty() {
+                let fields = variant
+                    .fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, f.ty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.out.push_str(&format!("({fields})"));
+            }
+            if i + 1 < decl.variants.len() {
+                self.out.push(',');
+            }
+            if line != decl.span.start.line {
+                self.append_trailing_line(line);
+            }
+            self.out.push('\n');
+            prev = last_line(variant.span);
+        }
+        let end = last_line(decl.span);
+        if end > prev {
+            self.emit_gap(prev, end);
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.out.push('}');
+        if end != prev {
+            self.append_trailing_line(end);
+        }
+        self.out.push('\n');
+    }
+
+    fn print_match(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
+        self.write_indent();
+        self.out
+            .push_str(&format!("match {} {{", fmt_expr(subject, 0)));
+        self.append_trailing_line(subject.span().start.line);
+        self.out.push('\n');
+        self.indent += 1;
+        let mut prev = subject.span().start.line;
+        for arm in arms {
+            self.emit_gap(prev, arm.span.start.line);
+            let mut header = arm.variant.clone();
+            if !arm.bindings.is_empty() {
+                let bindings = arm
+                    .bindings
+                    .iter()
+                    .map(|b| {
+                        if b.name == b.field {
+                            b.field.clone()
+                        } else {
+                            format!("{}: {}", b.field, b.name)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                header.push_str(&format!("({bindings})"));
+            }
+            self.print_header_block(&header, &arm.body);
+            prev = last_line(arm.body.span);
+        }
+        if let Some(block) = else_arm {
+            self.emit_gap(prev, block.span.start.line);
+            self.print_header_block("else", block);
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.out.push_str("}\n");
     }
 
     /// One field per line, comma-separated, no trailing comma.
@@ -216,6 +299,12 @@ impl Printer {
                 self.append_trailing_line(last_line(body.span));
                 self.out.push('\n');
             }
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.print_match(subject, arms, else_arm),
             Stmt::Break { span } => self.simple(*span, "break"),
             Stmt::Continue { span } => self.simple(*span, "continue"),
             Stmt::Repeat { count, body, .. } => {
@@ -439,6 +528,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
         Item::Function(func) => (func.span.start.line, last_line(func.span)),
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
+        Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
     }
 }
 
@@ -507,13 +597,21 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             format!("{}[{}]", fmt_expr(recv, POSTFIX_PREC), fmt_expr(index, 0))
         }
         Expr::Field { recv, field, .. } => format!("{}.{field}", fmt_expr(recv, POSTFIX_PREC)),
-        Expr::Struct { name, fields, .. } => {
+        Expr::Struct {
+            enum_name,
+            name,
+            fields,
+            ..
+        } => {
             let rendered = fields
                 .iter()
                 .map(|f| format!("{}: {}", f.name, fmt_expr(&f.value, 0)))
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("{name}({rendered})")
+            match enum_name {
+                Some((enum_name, _)) => format!("{enum_name}.{name}({rendered})"),
+                None => format!("{name}({rendered})"),
+            }
         }
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
         Expr::Borrow { mutable, expr, .. } => {

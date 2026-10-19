@@ -17,6 +17,25 @@ pub enum Item {
     Function(Function),
     /// `struct Name { field: type, ... }` (v0.12).
     Struct(StructDecl),
+    /// `enum Name { Variant(field: type, ...), Bare, ... }` (v0.13).
+    Enum(EnumDecl),
+}
+
+/// A tagged union. Each variant has its own named fields, possibly none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<FieldDecl>,
+    pub span: Span,
 }
 
 /// A named record type. Fields are kept in declaration order, which is also
@@ -75,9 +94,14 @@ pub enum Type {
     Array(Box<Type>),
     Ref(Box<Type>),
     RefMut(Box<Type>),
-    /// A declared struct, by name (v0.12). The type checker rejects a name
-    /// that no `struct` declares (`SFR-E0039`).
+    /// A type written by name in source. The parser cannot tell a struct from
+    /// an enum; the type checker resolves it to `Struct` or `Enum`, or reports
+    /// `SFR-E0039`.
+    Named(String),
+    /// A declared struct (v0.12).
     Struct(String),
+    /// A declared enum (v0.13).
+    Enum(String),
     Error,
 }
 
@@ -118,7 +142,7 @@ impl std::fmt::Display for Type {
             Type::Array(inner) => write!(f, "[{inner}]"),
             Type::Ref(inner) => write!(f, "&{inner}"),
             Type::RefMut(inner) => write!(f, "&mut {inner}"),
-            Type::Struct(name) => write!(f, "{name}"),
+            Type::Named(name) | Type::Struct(name) | Type::Enum(name) => write!(f, "{name}"),
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -205,6 +229,32 @@ pub enum Stmt {
     Continue {
         span: Span,
     },
+    /// `match subject { Variant(field) { ... } ... else { ... } }` (v0.13).
+    Match {
+        subject: Expr,
+        arms: Vec<MatchArm>,
+        else_arm: Option<Block>,
+        span: Span,
+    },
+}
+
+/// `Variant(field, field: name) { ... }` inside a `match`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    pub variant: String,
+    pub variant_span: Span,
+    pub bindings: Vec<PatBinding>,
+    pub body: Block,
+    pub span: Span,
+}
+
+/// `field` binds the field to a local of the same name; `field: name` renames it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatBinding {
+    pub field: String,
+    pub field_span: Span,
+    pub name: String,
+    pub name_span: Span,
 }
 
 impl Stmt {
@@ -222,7 +272,8 @@ impl Stmt {
             | Stmt::Block { span, .. }
             | Stmt::While { span, .. }
             | Stmt::Break { span }
-            | Stmt::Continue { span } => *span,
+            | Stmt::Continue { span }
+            | Stmt::Match { span, .. } => *span,
         }
     }
 }
@@ -293,9 +344,12 @@ pub enum Expr {
         field_span: Span,
         span: Span,
     },
-    /// `Name(field: value, ...)` (v0.12). Fields are evaluated in the order
-    /// written, which may differ from the declaration order.
+    /// `Name(field: value, ...)` (v0.12), or an enum variant
+    /// `Enum.Variant(field: value, ...)` (v0.13) when `enum_name` is set.
+    /// Fields are evaluated in the order written, which may differ from the
+    /// declaration order.
     Struct {
+        enum_name: Option<(String, Span)>,
         name: String,
         name_span: Span,
         fields: Vec<FieldInit>,
@@ -409,24 +463,36 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
         .filter_map(|item| match item {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
+            Item::Enum(e) => Some(e.name.clone()),
             Item::Main(_) => None,
         })
         .collect()
 }
 
-/// Field names of every struct, in declaration order.
+/// Field names of every struct and every enum variant, in declaration order.
+/// A variant is keyed by its qualified name, `Enum.Variant`.
 pub fn struct_fields(program: &Program) -> std::collections::HashMap<String, Vec<String>> {
-    program
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Struct(s) => Some((
-                s.name.clone(),
-                s.fields.iter().map(|f| f.name.clone()).collect(),
-            )),
-            _ => None,
-        })
-        .collect()
+    let names = |fields: &[FieldDecl]| fields.iter().map(|f| f.name.clone()).collect();
+    let mut out = std::collections::HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::Struct(s) => {
+                out.insert(s.name.clone(), names(&s.fields));
+            }
+            Item::Enum(e) => {
+                for v in &e.variants {
+                    out.insert(variant_key(&e.name, &v.name), names(&v.fields));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `Enum.Variant`: how a variant is named at run time and printed.
+pub fn variant_key(enum_name: &str, variant: &str) -> String {
+    format!("{enum_name}.{variant}")
 }
 
 /// The built-in a call targets, unless a user function with that name exists.

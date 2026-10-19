@@ -42,7 +42,9 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.2:** a dedicated pass in `crates/sarfarc/src/types.rs` types every expression before `check` or `run` will execute. Locals are inferred. Function signatures stay explicit. Rules are in `docs/types.md`. This is not a general inference engine, and a failed check does not run the program.
 
-**v0.12:** structs. `struct Point { x: int, y: int }`, named-field literals `Point(x: 1, y: 2)`, field reads `p.x`, and field writes through any place (`shape.corners[0].y = 1`). Structs move like arrays, and a field loan is a loan of the whole value, so the borrow rules carry over unchanged. New ids `SFR-E0039` to `SFR-E0042`. Methods, enums, and generics remain.
+**v0.12:** structs. `struct Point { x: int, y: int }`, named-field literals `Point(x: 1, y: 2)`, field reads `p.x`, and field writes through any place (`shape.corners[0].y = 1`). Structs move like arrays, and a field loan is a loan of the whole value, so the borrow rules carry over unchanged. New ids `SFR-E0039` to `SFR-E0042`. Methods and generics remain.
+
+**v0.13:** enums with named-field variants (`Shape.Circle(r: 2)`, `Shape.Empty`) and an exhaustive `match` statement that binds variant fields. Recursive enums are allowed when some variant can be built without recursion. New ids `SFR-E0043` (invalid arm) and `SFR-E0044` (non-exhaustive). Methods, generics, and `match` as an expression remain.
 
 ### 7. Memory safety
 
