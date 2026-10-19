@@ -1,0 +1,54 @@
+// Strings and numbers (v0.15): parse CSV-like lines into structs, then
+// report on them with the string built-ins.
+
+struct Row {
+    name: string,
+    city: string,
+    score: int
+}
+
+// Digits only; a later release adds `parse_int` with error handling.
+digits(s: string) -> int {
+    mut n := 0
+    for c in chars(s) {
+        n = n * 10 + index_of(c)
+    }
+    return n
+}
+
+index_of(c: string) -> int {
+    all := chars("0123456789")
+    mut i := 0
+    while i < len(all) {
+        if all[i] == c {
+            return i
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+title(s: string) -> string {
+    letters := chars(lower(s))
+    return upper(letters[0]) + join(slice(letters, 1, len(letters)), "")
+}
+
+main {
+    lines := ["ada, LONDON, 91", "linus,helsinki ,78", " grace,new york,88"]
+    mut rows: [Row] := []
+    for line in &lines {
+        parts := split(line, ",")
+        push(&mut rows, Row(name: title(trim(parts[0])), city: title(trim(parts[1])), score: digits(trim(parts[2]))))
+    }
+    mut names: [string] := []
+    mut best := 0
+    for r in &rows {
+        push(&mut names, clone(r.name))
+        best = max(best, r.score)
+    }
+    sort(&mut names)
+    echo(join(names, ", "))
+    echo("best score: " + to_string(best))
+    echo(rows[2])
+    echo(replace("a-b-c", "-", " / "))
+}

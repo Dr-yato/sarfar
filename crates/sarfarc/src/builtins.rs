@@ -1,0 +1,111 @@
+//! The built-in functions: names, arities, and which ones change their first
+//! argument. Typing is in `types/builtins.rs`, running in
+//! `interpreter/builtins.rs`. A function or type declared with one of these
+//! names takes precedence over the built-in.
+
+/// A built-in function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    /// `len(x)`: elements of an array or Unicode scalars of a string (v0.8).
+    Len,
+    /// `push(&mut xs, v)`: append `v`, return the new length (v0.10).
+    Push,
+    /// `pop(&mut xs)`: remove and return the last element (v0.10).
+    Pop,
+    /// `contains(xs, v)` for an element, `contains(s, part)` for a substring
+    /// (v0.10, strings since v0.15).
+    Contains,
+    /// `slice(x, start, end)`: copy of elements or scalars `start..end` (v0.10).
+    Slice,
+    /// `to_string(x)`: any value, printed as `echo` prints it (v0.15).
+    ToString,
+    /// `split(s, sep) -> [string]`; `sep` must not be empty (v0.15).
+    Split,
+    /// `join(parts: [string], sep) -> string` (v0.15).
+    Join,
+    /// `trim(s)`: without leading and trailing whitespace (v0.15).
+    Trim,
+    /// `chars(s) -> [string]`: one string per Unicode scalar (v0.15).
+    Chars,
+    /// `upper(s)` / `lower(s)`: Unicode case mapping (v0.15).
+    Upper,
+    Lower,
+    /// `starts_with(s, prefix)` / `ends_with(s, suffix) -> bool` (v0.15).
+    StartsWith,
+    EndsWith,
+    /// `replace(s, from, to)`: every occurrence; `from` must not be empty (v0.15).
+    Replace,
+    /// `abs(n)`, `min(a, b)`, `max(a, b)`, `pow(base, exp)` on `int` (v0.15).
+    Abs,
+    Min,
+    Max,
+    Pow,
+    /// `sort(&mut xs)` / `reverse(&mut xs)`: in place; return the length (v0.15).
+    Sort,
+    Reverse,
+}
+
+/// Name, arity, and whether the built-in only reads its arguments.
+const TABLE: &[(Builtin, &str, usize, bool)] = &[
+    (Builtin::Len, "len", 1, true),
+    (Builtin::Push, "push", 2, false),
+    (Builtin::Pop, "pop", 1, false),
+    (Builtin::Contains, "contains", 2, true),
+    (Builtin::Slice, "slice", 3, true),
+    (Builtin::ToString, "to_string", 1, true),
+    (Builtin::Split, "split", 2, true),
+    (Builtin::Join, "join", 2, true),
+    (Builtin::Trim, "trim", 1, true),
+    (Builtin::Chars, "chars", 1, true),
+    (Builtin::Upper, "upper", 1, true),
+    (Builtin::Lower, "lower", 1, true),
+    (Builtin::StartsWith, "starts_with", 2, true),
+    (Builtin::EndsWith, "ends_with", 2, true),
+    (Builtin::Replace, "replace", 3, true),
+    (Builtin::Abs, "abs", 1, true),
+    (Builtin::Min, "min", 2, true),
+    (Builtin::Max, "max", 2, true),
+    (Builtin::Pow, "pow", 2, true),
+    (Builtin::Sort, "sort", 1, false),
+    (Builtin::Reverse, "reverse", 1, false),
+];
+
+impl Builtin {
+    pub fn from_name(name: &str) -> Option<Builtin> {
+        TABLE.iter().find(|row| row.1 == name).map(|row| row.0)
+    }
+
+    fn row(self) -> &'static (Builtin, &'static str, usize, bool) {
+        TABLE
+            .iter()
+            .find(|row| row.0 == self)
+            .expect("every built-in has a table row")
+    }
+
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    pub fn arity(self) -> usize {
+        self.row().2
+    }
+
+    /// Built-ins that only read their arguments. The others take `&mut` first,
+    /// so the borrow rules apply to them like to any call.
+    pub fn reads_only(self) -> bool {
+        self.row().3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip_and_are_unique() {
+        for row in TABLE {
+            assert_eq!(Builtin::from_name(row.1), Some(row.0));
+            assert_eq!(TABLE.iter().filter(|other| other.1 == row.1).count(), 1);
+        }
+    }
+}

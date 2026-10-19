@@ -15,7 +15,7 @@ cargo fmt --all -- --check
 
 ## Scope
 
-v0.14 is a lexer, parser, dedicated type checker, move and borrow checker, interpreter, diagnostics, formatter, and CLI. Do not add regions, stored references, native code generation, a package manager, a standard library, or a benchmark harness in a drive-by change. Those have homes on `docs/roadmap.md`.
+v0.15 is a lexer, parser, dedicated type checker, move and borrow checker, interpreter, diagnostics, formatter, and CLI. Do not add regions, stored references, native code generation, a package manager, a standard library, or a benchmark harness in a drive-by change. Those have homes on `docs/roadmap.md`.
 
 If a change would drop the Rust implementation or alter a core form in `docs/grammar.md` (`main`, `:=`, `mut` with `=`, function syntax, `echo`, interpolation), stop and write the decision down. Do not take it silently.
 
