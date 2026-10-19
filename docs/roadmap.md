@@ -42,6 +42,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.2:** a dedicated pass in `crates/sarfarc/src/types.rs` types every expression before `check` or `run` will execute. Locals are inferred. Function signatures stay explicit. Rules are in `docs/types.md`. This is not a general inference engine, and a failed check does not run the program.
 
+**v0.12:** structs. `struct Point { x: int, y: int }`, named-field literals `Point(x: 1, y: 2)`, field reads `p.x`, and field writes through any place (`shape.corners[0].y = 1`). Structs move like arrays, and a field loan is a loan of the whole value, so the borrow rules carry over unchanged. New ids `SFR-E0039` to `SFR-E0042`. Methods, enums, and generics remain.
+
 ### 7. Memory safety
 
 Ownership, borrowing, and regions, without a mandatory garbage collector.
@@ -55,6 +57,8 @@ Ownership, borrowing, and regions, without a mandatory garbage collector.
 **v0.6:** returned borrows. A function may return `&T` / `&mut T` rooted in a borrowed parameter (`SFR-E0036` otherwise). The caller reads the result or passes it straight on; it cannot be stored, so no lifetime syntax is needed. Storing references in locals and data structures, and regions, remain.
 
 **v0.7:** borrow locals. `r := &xs`, `r := &mut xs[i]`, and `r := f(&xs)` keep a loan until the end of the declaring block (lexical lifetimes); bare `{ ... }` blocks end loans early. The owner is frozen while the loan lives. References inside data structures, non-lexical lifetimes, and regions remain.
+
+**v0.12:** places include struct fields, so `&p.x`, `&mut shape.corners[0]`, and `push(&mut p.items, v)` are loans of the whole struct. References still cannot be stored in a struct field (`SFR-E0031`).
 
 **v0.11:** `while`, `break`, and `continue`. `break`/`continue` close every block they leave, so loans and scopes end exactly as on normal exit. New id `SFR-E0038` for either one outside a loop.
 

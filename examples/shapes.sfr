@@ -1,0 +1,36 @@
+// Structs (v0.12): declare, build with named fields, read and write fields,
+// and lend a struct or one of its fields.
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Shape {
+    name: string,
+    corners: [Point]
+}
+
+perimeter_x(s: &Shape) -> int {
+    mut total := 0
+    for c in &s.corners {
+        total = total + c.x
+    }
+    return total
+}
+
+nudge(p: &mut Point) -> int {
+    p.x = p.x + 1
+    return p.x
+}
+
+main {
+    mut tri := Shape(name: "tri", corners: [Point(x: 0, y: 0), Point(x: 4, y: 0)])
+    push(&mut tri.corners, Point(x: 2, y: 3))
+    tri.corners[1].y = 1
+    nudge(&mut tri.corners[0])
+    echo(tri)
+    echo("{tri.name} has {len(tri.corners)} corners")
+    echo(perimeter_x(&tri)) // 1 + 4 + 2
+    echo(tri.corners[2] == Point(x: 2, y: 3))
+}

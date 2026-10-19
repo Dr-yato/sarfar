@@ -1,4 +1,4 @@
-//! Recursive-descent parser for the SARFAR v0.1 grammar.
+//! Recursive-descent parser for the SARFAR grammar.
 //!
 //! On a syntax error the parser records a diagnostic and keeps going so one
 //! file can report more than one mistake. Later phases do not run when any
@@ -76,15 +76,93 @@ impl Parser<'_> {
             let body = self.parse_block();
             return Some(Item::Main(Main { span, body }));
         }
+        if self.at(Tk::Struct) {
+            return Some(Item::Struct(self.parse_struct()));
+        }
         if self.at(Tk::Ident) {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main` or a function declaration",
-            Some("Top-level items are `main { ... }` or `name(params) -> type { ... }`.".into()),
+            "expected `main`, a function, or a struct declaration",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, or `struct Name { field: type }`.".into()),
         );
         self.sync_toplevel();
         None
+    }
+
+    /// `struct Name { field: type, ... }`. Fields are separated by commas;
+    /// newlines around them are allowed. There is at least one field and no
+    /// trailing comma.
+    fn parse_struct(&mut self) -> StructDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let mut fields = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return StructDecl {
+                name,
+                name_span,
+                fields,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        if self.at(Tk::RBrace) {
+            self.error_here(
+                "a struct needs at least one field",
+                Some("Declare a field, for example `struct Point { x: int }`.".into()),
+            );
+        }
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let field_start = self.peek().span.start;
+            let (fname, fname_span) = self.expect_ident();
+            if fname.is_empty() {
+                break;
+            }
+            if !self.eat(Tk::Colon) {
+                self.error_here(
+                    "expected `:` and a type after the field name",
+                    Some("Write fields as `name: type`.".into()),
+                );
+                break;
+            }
+            let ty = self.parse_type();
+            fields.push(FieldDecl {
+                name: fname,
+                name_span: fname_span,
+                ty,
+                span: Span::new(field_start, self.prev_span.end),
+            });
+            self.skip_nl();
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            self.skip_nl();
+            if self.at(Tk::RBrace) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field.".into()),
+                );
+            }
+        }
+        self.skip_nl();
+        if !self.eat(Tk::RBrace) {
+            self.error_here(
+                "expected `,` or `}` in a struct declaration",
+                Some("Separate fields with commas and close the struct with `}`.".into()),
+            );
+            while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+            self.eat(Tk::RBrace);
+        }
+        StructDecl {
+            name,
+            name_span,
+            fields,
+            span: Span::new(start, self.prev_span.end),
+        }
     }
 
     fn parse_function(&mut self) -> Function {
@@ -296,21 +374,30 @@ impl Parser<'_> {
                 value,
                 span,
             },
-            target @ Expr::Index { .. } => {
-                let index_span = target.span();
+            target @ (Expr::Index { .. } | Expr::Field { .. }) => {
+                let target_span = target.span();
                 match place_parts(&target) {
-                    Some((name, name_span, indexes)) => Stmt::IndexAssign {
+                    Some((name, name_span, steps)) => Stmt::PlaceAssign {
                         name: name.to_string(),
                         name_span,
-                        indexes: indexes.into_iter().cloned().collect(),
+                        path: steps
+                            .into_iter()
+                            .map(|step| match step {
+                                PlaceStep::Index(index) => Step::Index(index.clone()),
+                                PlaceStep::Field(field, span) => Step::Field {
+                                    name: field.to_string(),
+                                    span,
+                                },
+                            })
+                            .collect(),
                         value,
                         span,
                     },
                     None => {
                         self.error(
-                            index_span,
-                            "assignment target must be a name followed by indexes, such as `grid[r][c]`",
-                            Some("Assign into a named array. To change an element of a temporary, bind it to a `mut` name first.".into()),
+                            target_span,
+                            "assignment target must be a name followed by indexes or fields, such as `grid[r][c]` or `p.x`",
+                            Some("Assign into a named value. To change part of a temporary, bind it to a `mut` name first.".into()),
                         );
                         Stmt::Expr { expr: value, span }
                     }
@@ -320,7 +407,7 @@ impl Parser<'_> {
                 self.error(
                     other.span(),
                     "invalid assignment target",
-                    Some("Assign to a name (`x = 1`) or to one index (`xs[0] = 1`).".into()),
+                    Some("Assign to a name (`x = 1`), an index (`xs[0] = 1`), or a field (`p.x = 1`).".into()),
                 );
                 Stmt::Expr { expr: other, span }
             }
@@ -535,7 +622,9 @@ impl Parser<'_> {
     fn parse_postfix(&mut self) -> Expr {
         let mut expr = self.parse_primary();
         loop {
-            if self.eat(Tk::LParen) {
+            if self.at(Tk::LParen) && self.named_args_follow() {
+                expr = self.parse_struct_literal(expr);
+            } else if self.eat(Tk::LParen) {
                 let args = if self.at(Tk::RParen) {
                     Vec::new()
                 } else {
@@ -557,11 +646,95 @@ impl Parser<'_> {
                     index: Box::new(index),
                     span,
                 };
+            } else if self.eat(Tk::Dot) {
+                let (field, field_span) = self.expect_ident();
+                let span = Span::new(expr.span().start, self.prev_span.end);
+                expr = Expr::Field {
+                    recv: Box::new(expr),
+                    field,
+                    field_span,
+                    span,
+                };
             } else {
                 break;
             }
         }
         expr
+    }
+
+    /// At `(`: true when the first argument is written `name: value`.
+    fn named_args_follow(&mut self) -> bool {
+        let mark = self.mark();
+        self.bump();
+        let yes = self.at(Tk::Ident) && {
+            self.bump();
+            self.at(Tk::Colon)
+        };
+        self.reset(mark);
+        yes
+    }
+
+    /// `Name(field: value, ...)`. The type checker decides whether `Name` is a
+    /// struct (`SFR-E0041` when it is a function).
+    fn parse_struct_literal(&mut self, callee: Expr) -> Expr {
+        self.bump();
+        let (name, name_span) = match &callee {
+            Expr::Name { name, span } => (name.clone(), *span),
+            other => {
+                self.error(
+                    other.span(),
+                    "only a struct name can take named fields",
+                    Some("Write `Name(field: value)` with the struct's name.".into()),
+                );
+                (String::new(), other.span())
+            }
+        };
+        let mut fields = Vec::new();
+        loop {
+            if !self.at(Tk::Ident) {
+                self.error_here(
+                    "every field in a struct literal is named: `field: value`",
+                    Some("Name each field, for example `Point(x: 1, y: 2)`.".into()),
+                );
+                break;
+            }
+            let (fname, fname_span) = self.expect_ident();
+            if !self.eat(Tk::Colon) {
+                self.error_here(
+                    "every field in a struct literal is named: `field: value`",
+                    Some("Name each field, for example `Point(x: 1, y: 2)`.".into()),
+                );
+                break;
+            }
+            let value = self.parse_expr();
+            fields.push(FieldInit {
+                name: fname,
+                name_span: fname_span,
+                value,
+            });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+            if self.at(Tk::RParen) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field.".into()),
+                );
+                break;
+            }
+        }
+        if !self.expect(Tk::RParen, "`)`") {
+            while !self.at(Tk::RParen) && !self.at(Tk::Eof) && !self.at(Tk::Newline) {
+                self.bump();
+            }
+            self.eat(Tk::RParen);
+        }
+        Expr::Struct {
+            name,
+            name_span,
+            fields,
+            span: Span::new(callee.span().start, self.prev_span.end),
+        }
     }
 
     fn parse_primary(&mut self) -> Expr {
@@ -721,8 +894,14 @@ impl Parser<'_> {
             self.expect(Tk::RBracket, "`]`");
             return Type::Array(Box::new(inner));
         }
+        if let TokenKind::Ident(name) = &self.peek().kind {
+            // Whether a struct by that name exists is a type-checker rule (SFR-E0039).
+            let name = name.clone();
+            self.bump();
+            return Type::Struct(name);
+        }
         self.error_here(
-            "expected a type (`int`, `string`, `bool`, `[...]`, or `&...`)",
+            "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, or a struct name)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error

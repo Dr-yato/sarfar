@@ -261,3 +261,23 @@ Category `runtime`. `pop(&mut xs)` ran when `xs` had no elements. Output written
 ### SFR-E0038 — `break` or `continue` outside a loop
 
 Category `structure`. `break` or `continue` appeared where no `while`, `for`, or `repeat` encloses it, including directly in a function body. To leave a function early, use `return`.
+
+<a id="sfr-e0039"></a>
+### SFR-E0039 — unknown type
+
+Category `name`. A type position (a parameter, a return type, a local's annotation, or a struct field) names something that is neither a built-in type nor a declared `struct`. The type is treated as unknown from then on, so it does not cascade into type mismatches. Declare the struct, or fix the spelling.
+
+<a id="sfr-e0040"></a>
+### SFR-E0040 — no such field
+
+Category `type`. `value.field` read or assigned a field the struct does not declare, or used `.` on a value that is not a struct (`int`, `string`, `bool`, or an array). The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+
+<a id="sfr-e0041"></a>
+### SFR-E0041 — invalid struct literal
+
+Category `type`. A struct literal must name every declared field exactly once: `Point(x: 1, y: 2)`. This code covers a missing field, a field given twice, a field the struct does not have, positional arguments to a struct (`Point(1, 2)`, `Point()`), and named arguments to a function (`add(a: 1, b: 2)`). A field value of the wrong type is `SFR-E0008`.
+
+<a id="sfr-e0042"></a>
+### SFR-E0042 — struct contains itself
+
+Category `structure`. A struct holds itself through its fields, directly (`struct A { a: A }`) or through other structs (`A { b: B }`, `B { a: A }`), so no value of it could ever be built. Holding it inside an array is fine, because an array may be empty: `struct Tree { value: int, kids: [Tree] }`.

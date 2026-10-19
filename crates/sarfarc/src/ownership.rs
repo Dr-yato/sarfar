@@ -1,7 +1,7 @@
-//! Move and borrow checker for SARFAR v0.11.
+//! Move and borrow checker for SARFAR v0.12.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
-//! are copied. `string` and `[T]` are moved. `clone(expr)` is an explicit deep
+//! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
 //! copy. See `docs/memory-safety.md`.
 //!
 //! Borrows are second-class. The type checker only lets `&x` / `&mut x` appear
@@ -113,6 +113,7 @@ pub fn check_moves(
                 cx.scopes.pop();
             }
             Item::Main(main) => cx.block(&main.body),
+            Item::Struct(_) => {}
         }
     }
     cx.diagnostics
@@ -214,18 +215,20 @@ impl Checker<'_> {
                 self.forbid_loop_borrowed(name, *name_span, "assign to");
                 self.reinit(name);
             }
-            Stmt::IndexAssign {
+            Stmt::PlaceAssign {
                 name,
                 name_span,
-                indexes,
+                path,
                 value,
                 ..
             } => {
-                // Same order as the interpreter: indexes, value, then the array.
+                // Same order as the interpreter: indexes, value, then the place.
                 // A move of `name` inside an index or the value is then a use
                 // after move here, not a moved slot at run time.
-                for index in indexes {
-                    self.expr(index, Mode::Move);
+                for step in path {
+                    if let Step::Index(index) = step {
+                        self.expr(index, Mode::Move);
+                    }
                 }
                 self.expr(value, Mode::Move);
                 self.use_name(name, *name_span, Mode::Read);
@@ -264,8 +267,8 @@ impl Checker<'_> {
                 // `for v in &xs` lends `xs` to the loop; `for v in xs` moves it.
                 let lent = match iter {
                     Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
-                        Some((name, span, indexes)) => {
-                            for index in indexes {
+                        Some((name, span, steps)) => {
+                            for index in place_indexes(&steps) {
                                 self.expr(index, Mode::Move);
                             }
                             self.use_name(name, span, Mode::Borrow { mutable: *mutable });
@@ -339,13 +342,11 @@ impl Checker<'_> {
                 }
             }
             Expr::Name { name, span } => self.use_name(name, *span, mode),
-            Expr::Clone { expr, .. } => {
-                if let Expr::Index { recv, index, span } = expr.as_ref() {
-                    self.index(recv, index, *span, true);
-                } else {
-                    self.expr(expr, Mode::Read);
-                }
-            }
+            Expr::Clone { expr, .. } => match expr.as_ref() {
+                Expr::Index { recv, index, .. } => self.part(expr, recv, Some(index), true),
+                Expr::Field { recv, .. } => self.part(expr, recv, None, true),
+                _ => self.expr(expr, Mode::Read),
+            },
             Expr::Unary { expr, .. } => self.expr(expr, Mode::Read),
             Expr::Binary { left, right, .. } => {
                 // Both sides, including `&&` and `||`. Execution may skip the
@@ -382,37 +383,52 @@ impl Checker<'_> {
             // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
             Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
                 // Indexes run before the loan is taken, so check them first.
-                Some((name, span, indexes)) => {
-                    for index in indexes {
+                Some((name, span, steps)) => {
+                    for index in place_indexes(&steps) {
                         self.expr(index, Mode::Move);
                     }
                     self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                 }
                 None => self.expr(expr, Mode::Read),
             },
-            // A read of a stored element copies it and leaves the array whole.
-            Expr::Index { recv, index, span } => self.index(recv, index, *span, mode == Mode::Read),
+            // A read of a stored element or field copies it and leaves the
+            // owner whole.
+            Expr::Index { recv, index, .. } => {
+                self.part(expr, recv, Some(index), mode == Mode::Read)
+            }
+            Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read),
             Expr::Array { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Mode::Move);
                 }
             }
+            // Fields move in, in the order they are written.
+            Expr::Struct { fields, .. } => {
+                for field in fields {
+                    self.expr(&field.value, Mode::Move);
+                }
+            }
         }
     }
 
-    fn index(&mut self, recv: &Expr, index: &Expr, span: Span, allow_non_copy: bool) {
+    /// An element (`recv[index]`) or a field (`recv.f`, no index) of `recv`.
+    /// Moving a non-copy part out of a stored value is `SFR-E0029`.
+    fn part(&mut self, whole: &Expr, recv: &Expr, index: Option<&Expr>, allow_non_copy: bool) {
         if is_place(recv) {
             self.expr(recv, Mode::Read);
-            self.expr(index, Mode::Move);
-            let elem = self.ty(span);
+            if let Some(index) = index {
+                self.expr(index, Mode::Move);
+            }
+            let elem = self.ty(whole.span());
             if !allow_non_copy && !elem.is_copy() && elem != Type::Error {
-                let root = root_name(recv).unwrap_or("the array");
+                let root = root_name(recv).unwrap_or("the value");
+                let text = crate::pretty::expr_text(whole);
                 self.emit(
                     ErrorId::MoveOutOfIndex,
-                    span,
+                    whole.span(),
                     format!("cannot move a value of type `{elem}` out of `{root}`"),
                     Some(format!(
-                        "Copy the element with `clone({root}[...])`. Indexing a stored array moves out only `int` and `bool`."
+                        "Copy it with `clone({text})`. Only `int` and `bool` parts of a stored array or struct are copied out implicitly."
                     )),
                     Some("int or bool".into()),
                     Some(elem.to_string()),
@@ -427,7 +443,9 @@ impl Checker<'_> {
                 Mode::Move
             };
             self.expr(recv, recv_mode);
-            self.expr(index, Mode::Move);
+            if let Some(index) = index {
+                self.expr(index, Mode::Move);
+            }
         }
     }
 
@@ -770,19 +788,11 @@ impl Checker<'_> {
 }
 
 fn is_place(expr: &Expr) -> bool {
-    match expr {
-        Expr::Name { .. } => true,
-        Expr::Index { recv, .. } => is_place(recv),
-        _ => false,
-    }
+    place_parts(expr).is_some()
 }
 
 fn root_name(expr: &Expr) -> Option<&str> {
-    match expr {
-        Expr::Name { name, .. } => Some(name),
-        Expr::Index { recv, .. } => root_name(recv),
-        _ => None,
-    }
+    place_parts(expr).map(|(name, _, _)| name)
 }
 
 /// Index of the last statement in `stmts`, from `start` on, that mentions
@@ -816,15 +826,14 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             used
         }
         Stmt::Assign { name, value, .. } => names.contains(name) | expr_uses(value, names),
-        Stmt::IndexAssign {
-            name,
-            indexes,
-            value,
-            ..
+        Stmt::PlaceAssign {
+            name, path, value, ..
         } => {
             let mut used = names.contains(name);
-            for index in indexes {
-                used |= expr_uses(index, names);
+            for step in path {
+                if let Step::Index(index) = step {
+                    used |= expr_uses(index, names);
+                }
             }
             used | expr_uses(value, names)
         }
@@ -886,7 +895,9 @@ fn expr_uses(expr: &Expr, names: &HashSet<String>) -> bool {
             expr_uses(callee, names) || args.iter().any(|arg| expr_uses(arg, names))
         }
         Expr::Index { recv, index, .. } => expr_uses(recv, names) || expr_uses(index, names),
+        Expr::Field { recv, .. } => expr_uses(recv, names),
         Expr::Array { elems, .. } => elems.iter().any(|elem| expr_uses(elem, names)),
+        Expr::Struct { fields, .. } => fields.iter().any(|f| expr_uses(&f.value, names)),
     }
 }
 

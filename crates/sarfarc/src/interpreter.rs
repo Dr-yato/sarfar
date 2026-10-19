@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.11.
+//! Interpreter for SARFAR v0.12.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -6,14 +6,15 @@
 //! `SARFAR_RECURSION_LIMIT` environment variable (a positive integer). Values
 //! that do not parse are ignored and the default is used.
 //!
-//! This is still not the compiler backend. `int` and `bool` are copied. `string`
-//! and arrays are moved: a moved slot is empty, and a later read is an internal
+//! This is still not the compiler backend. `int` and `bool` are copied. `string`,
+//! arrays, and structs are moved: a moved slot is empty, and a later read is an internal
 //! error because the move checker should have rejected it. `clone` deep-copies.
 //! Integer arithmetic uses checked `i64` operations. Overflow, division by zero,
 //! and remainder by zero are runtime diagnostics, not wrapping and not Rust panics.
 
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
@@ -65,8 +66,19 @@ pub fn execute(
                     code: compile_block(&main.body, types, &user_fns),
                 });
             }
+            Item::Struct(_) => {}
         }
     }
+    let shapes = struct_fields(program)
+        .into_iter()
+        .map(|(name, fields)| {
+            let shape = Rc::new(Shape {
+                name: name.clone(),
+                fields,
+            });
+            (name, shape)
+        })
+        .collect();
     let Some(main_index) = main_index else {
         return ExecOutput {
             stdout: String::new(),
@@ -89,6 +101,7 @@ pub fn execute(
         source,
         funcs: functions,
         names,
+        shapes,
         frames: vec![Frame {
             func: main_index,
             ip: 0,
@@ -143,21 +156,33 @@ enum Op {
     Deref {
         span: Span,
     },
-    /// Push a loan of a binding, or of an element of it, for a call argument or
-    /// a `&mut` loop. Pops `depth` index values pushed before it.
+    /// Push a loan of a binding, or of a part of it, for a call argument or a
+    /// `&mut` loop. Pops one value per `PathOp::Index`, pushed before it.
     Borrow {
         name: String,
-        depth: usize,
+        path: Vec<PathOp>,
         span: Span,
     },
     Assign {
         name: String,
         span: Span,
     },
-    /// Pops the value, then `depth` indexes, and writes `name[i]...[k]`.
-    IndexAssign {
+    /// Pops the value, then one index per `PathOp::Index`, and writes the
+    /// place `name` followed by `path`.
+    PlaceAssign {
         name: String,
-        depth: usize,
+        path: Vec<PathOp>,
+        span: Span,
+    },
+    /// Pop a struct, push a copy of one field.
+    Field {
+        name: String,
+        span: Span,
+    },
+    /// Pop one value per field, in the order written, and build a struct.
+    MakeStruct {
+        name: String,
+        fields: Vec<String>,
         span: Span,
     },
     Neg {
@@ -228,6 +253,22 @@ enum Op {
     },
 }
 
+/// One step of a place after its root name. Indexes come from the stack;
+/// fields are resolved by name against the struct found at run time.
+#[derive(Clone)]
+enum PathOp {
+    Index,
+    Field(String),
+}
+
+/// A struct's name and field names in declaration order. Shared by every
+/// value of that struct.
+#[derive(Debug, PartialEq)]
+struct Shape {
+    name: String,
+    fields: Vec<String>,
+}
+
 struct Frame {
     func: usize,
     ip: usize,
@@ -261,8 +302,13 @@ enum Value {
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
-    /// A loan of the binding `name` in `self.scopes[scope]`, or of the element
-    /// at `path` inside it. Only ever stored in a parameter slot or a `&mut`
+    /// Field values in the shape's declaration order.
+    Struct {
+        shape: Rc<Shape>,
+        fields: Vec<Value>,
+    },
+    /// A loan of the binding `name` in `self.scopes[scope]`, or of the part at
+    /// `path` inside it (array elements and struct fields, by position). Only ever stored in a parameter slot or a `&mut`
     /// loop variable. The borrow checker guarantees the owner's scope outlives
     /// the loan and that no one else touches the owner while it exists, so the
     /// path stays in bounds.
@@ -285,6 +331,7 @@ struct Vm<'a> {
     source: &'a str,
     funcs: Vec<CompiledFn>,
     names: HashMap<String, usize>,
+    shapes: HashMap<String, Rc<Shape>>,
     frames: Vec<Frame>,
     scopes: Vec<HashMap<String, Slot>>,
     stack: Vec<Value>,
@@ -334,44 +381,57 @@ impl Vm<'_> {
                 }
                 other => self.stack.push(other),
             },
-            Op::Borrow { name, depth, span } => {
-                let mut indexes = Vec::with_capacity(depth);
-                for _ in 0..depth {
-                    let i = self.pop_int(span)?;
-                    indexes.push(i);
-                }
-                indexes.reverse();
+            Op::Borrow { name, path, span } => {
+                let indexes = self.pop_indexes(&path, span)?;
                 let Some(scope) = self.find_slot(&name) else {
                     return Err(self.internal(span, &format!("borrow of unknown name `{name}`")));
                 };
                 // Lending a loan passes on the original owner.
-                let (scope, owner, mut path) = self.owner(scope, &name);
-                for i in indexes {
-                    let len = match self.value_at(scope, &owner, &path) {
-                        Some(Value::Array(items)) => items.len(),
-                        _ => return Err(self.internal(span, "borrowed an element of a non-array")),
-                    };
-                    path.push(self.as_index(i, len, span)?);
-                }
+                let (scope, owner, mut resolved) = self.owner(scope, &name);
+                self.resolve_path(scope, &owner, &mut resolved, &path, &indexes, span)?;
                 self.stack.push(Value::Ref {
                     scope,
                     name: owner,
-                    path,
+                    path: resolved,
                 });
             }
             Op::Assign { name, span } => {
                 let value = self.pop(span)?;
                 self.assign(&name, value, span)?;
             }
-            Op::IndexAssign { name, depth, span } => {
+            Op::PlaceAssign { name, path, span } => {
                 let value = self.pop(span)?;
-                let mut indexes = Vec::with_capacity(depth);
-                for _ in 0..depth {
-                    let i = self.pop_int(span)?;
-                    indexes.push(i);
+                let indexes = self.pop_indexes(&path, span)?;
+                self.place_assign(&name, &path, &indexes, value, span)?;
+            }
+            Op::Field { name, span } => match self.pop(span)? {
+                Value::Struct { shape, mut fields } => {
+                    let i = self.field_slot(&shape, &name, span)?;
+                    self.stack.push(fields.swap_remove(i));
                 }
-                indexes.reverse();
-                self.index_assign(&name, &indexes, value, span)?;
+                _ => return Err(self.internal(span, "field of a non-struct")),
+            },
+            Op::MakeStruct { name, fields, span } => {
+                let Some(shape) = self.shapes.get(&name).cloned() else {
+                    return Err(self.internal(span, &format!("unknown struct `{name}`")));
+                };
+                let mut written = Vec::with_capacity(fields.len());
+                for field in fields.iter().rev() {
+                    written.push((field, self.pop(span)?));
+                }
+                let mut slots: Vec<Option<Value>> = vec![None; shape.fields.len()];
+                for (field, value) in written {
+                    let i = self.field_slot(&shape, field, span)?;
+                    slots[i] = Some(value);
+                }
+                let values: Option<Vec<Value>> = slots.into_iter().collect();
+                let Some(values) = values else {
+                    return Err(self.internal(span, "struct literal left a field unset"));
+                };
+                self.stack.push(Value::Struct {
+                    shape,
+                    fields: values,
+                });
             }
             Op::Neg { span } => {
                 let n = self.pop_int(span)?;
@@ -711,6 +771,23 @@ impl Vm<'_> {
                 }
                 Ok(true)
             }
+            (
+                Value::Struct {
+                    shape: sa,
+                    fields: a,
+                },
+                Value::Struct {
+                    shape: sb,
+                    fields: b,
+                },
+            ) if sa.name == sb.name => {
+                for (x, y) in a.iter().zip(b.iter()) {
+                    if !self.values_equal(x, y, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             _ => Err(self.internal(span, "compared values of different types")),
         }
     }
@@ -847,7 +924,9 @@ impl Vm<'_> {
         let mut value = self.scopes.get(scope)?.get(owner)?.value.as_ref()?;
         for &i in path {
             match value {
-                Value::Array(items) => value = items.get(i)?,
+                Value::Array(items) | Value::Struct { fields: items, .. } => {
+                    value = items.get(i)?
+                }
                 _ => return None,
             }
         }
@@ -858,7 +937,9 @@ impl Vm<'_> {
         let mut value = self.scopes.get_mut(scope)?.get_mut(owner)?.value.as_mut()?;
         for &i in path {
             match value {
-                Value::Array(items) => value = items.get_mut(i)?,
+                Value::Array(items) | Value::Struct { fields: items, .. } => {
+                    value = items.get_mut(i)?
+                }
                 _ => return None,
             }
         }
@@ -930,25 +1011,82 @@ impl Vm<'_> {
         Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
     }
 
-    /// Write `name[i]...[k] = value`. Every index is bounds-checked against the
-    /// array it selects from, outermost first.
-    fn index_assign(&mut self, name: &str, indexes: &[i64], value: Value, span: Span) -> Rt<()> {
-        let (scope, owner, mut path) = self.writable(name, span)?;
-        for &idx in indexes {
-            let len = match self.value_at(scope, &owner, &path) {
-                Some(Value::Array(items)) => items.len(),
-                Some(_) => return Err(self.internal(span, "index assignment on a non-array")),
-                None => return Err(self.internal(span, &format!("use of moved value `{name}`"))),
-            };
-            path.push(self.as_index(idx, len, span)?);
-        }
-        match self.value_at_mut(scope, &owner, &path) {
+    /// Write the place `name` followed by `path`. Every index is bounds-checked
+    /// against the array it selects from, outermost first.
+    fn place_assign(
+        &mut self,
+        name: &str,
+        path: &[PathOp],
+        indexes: &[i64],
+        value: Value,
+        span: Span,
+    ) -> Rt<()> {
+        let (scope, owner, mut resolved) = self.writable(name, span)?;
+        self.resolve_path(scope, &owner, &mut resolved, path, indexes, span)?;
+        match self.value_at_mut(scope, &owner, &resolved) {
             Some(target) => {
                 *target = value;
                 Ok(())
             }
             None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
         }
+    }
+
+    /// Pop the index values a path needs, in left-to-right order.
+    fn pop_indexes(&mut self, path: &[PathOp], span: Span) -> Rt<Vec<i64>> {
+        let count = path.iter().filter(|op| matches!(op, PathOp::Index)).count();
+        let mut indexes = Vec::with_capacity(count);
+        for _ in 0..count {
+            indexes.push(self.pop_int(span)?);
+        }
+        indexes.reverse();
+        Ok(indexes)
+    }
+
+    /// Extend `resolved` (positions inside `owner`) by `path`: an index is
+    /// bounds-checked against its array, a field is looked up in its struct.
+    fn resolve_path(
+        &self,
+        scope: usize,
+        owner: &str,
+        resolved: &mut Vec<usize>,
+        path: &[PathOp],
+        indexes: &[i64],
+        span: Span,
+    ) -> Rt<()> {
+        let mut next_index = indexes.iter();
+        for op in path {
+            let position = match (op, self.value_at(scope, owner, resolved)) {
+                (PathOp::Index, Some(Value::Array(items))) => {
+                    let Some(&i) = next_index.next() else {
+                        return Err(self.internal(span, "place is missing an index"));
+                    };
+                    self.as_index(i, items.len(), span)?
+                }
+                (PathOp::Field(field), Some(Value::Struct { shape, .. })) => {
+                    self.field_slot(shape, field, span)?
+                }
+                (_, None) => {
+                    return Err(self.internal(span, &format!("use of moved value `{owner}`")))
+                }
+                _ => return Err(self.internal(span, "place step does not match its value")),
+            };
+            resolved.push(position);
+        }
+        Ok(())
+    }
+
+    fn field_slot(&self, shape: &Shape, field: &str, span: Span) -> Rt<usize> {
+        shape
+            .fields
+            .iter()
+            .position(|name| name == field)
+            .ok_or_else(|| {
+                self.internal(
+                    span,
+                    &format!("struct `{}` has no field `{field}`", shape.name),
+                )
+            })
     }
 
     fn bind(&mut self, name: &str, value: Value, mutable: bool) {
@@ -1104,11 +1242,7 @@ fn compile_block(
 }
 
 fn is_place(expr: &Expr) -> bool {
-    match expr {
-        Expr::Name { .. } => true,
-        Expr::Index { recv, .. } => is_place(recv),
-        _ => false,
-    }
+    place_parts(expr).is_some()
 }
 
 impl Compiler<'_> {
@@ -1197,20 +1331,27 @@ impl Compiler<'_> {
                     span: *span,
                 });
             }
-            Stmt::IndexAssign {
+            Stmt::PlaceAssign {
                 name,
-                indexes,
+                path,
                 value,
                 span,
                 ..
             } => {
-                for index in indexes {
-                    self.expr(index, Use::Move);
+                let mut ops = Vec::with_capacity(path.len());
+                for step in path {
+                    match step {
+                        Step::Index(index) => {
+                            self.expr(index, Use::Move);
+                            ops.push(PathOp::Index);
+                        }
+                        Step::Field { name, .. } => ops.push(PathOp::Field(name.clone())),
+                    }
                 }
                 self.expr(value, Use::Move);
-                self.code.push(Op::IndexAssign {
+                self.code.push(Op::PlaceAssign {
                     name: name.clone(),
-                    depth: indexes.len(),
+                    path: ops,
                     span: *span,
                 });
             }
@@ -1364,13 +1505,22 @@ impl Compiler<'_> {
             }
             Expr::Clone { expr, .. } => self.expr(expr, Use::Read),
             Expr::Borrow { expr, span, .. } => match place_parts(expr) {
-                Some((name, _, indexes)) => {
-                    for index in &indexes {
-                        self.expr(index, Use::Move);
+                Some((name, _, steps)) => {
+                    let mut ops = Vec::with_capacity(steps.len());
+                    for step in &steps {
+                        match step {
+                            PlaceStep::Index(index) => {
+                                self.expr(index, Use::Move);
+                                ops.push(PathOp::Index);
+                            }
+                            PlaceStep::Field(field, _) => {
+                                ops.push(PathOp::Field(field.to_string()))
+                            }
+                        }
                     }
                     self.code.push(Op::Borrow {
                         name: name.to_string(),
-                        depth: indexes.len(),
+                        path: ops,
                         span: *span,
                     });
                 }
@@ -1471,11 +1621,33 @@ impl Compiler<'_> {
                 self.expr(index, Use::Move);
                 self.code.push(Op::Index { span: *span });
             }
+            Expr::Field {
+                recv, field, span, ..
+            } => {
+                let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };
+                self.expr(recv, recv_mode);
+                self.code.push(Op::Field {
+                    name: field.clone(),
+                    span: *span,
+                });
+            }
             Expr::Array { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Use::Move);
                 }
                 self.code.push(Op::MakeArray(elems.len()));
+            }
+            Expr::Struct {
+                name, fields, span, ..
+            } => {
+                for field in fields {
+                    self.expr(&field.value, Use::Move);
+                }
+                self.code.push(Op::MakeStruct {
+                    name: name.clone(),
+                    fields: fields.iter().map(|f| f.name.clone()).collect(),
+                    span: *span,
+                });
             }
         }
     }
@@ -1527,6 +1699,15 @@ fn display_value(value: &Value) -> String {
         Value::Array(items) => {
             let parts: Vec<String> = items.iter().map(display_element).collect();
             format!("[{}]", parts.join(", "))
+        }
+        Value::Struct { shape, fields } => {
+            let parts: Vec<String> = shape
+                .fields
+                .iter()
+                .zip(fields)
+                .map(|(name, value)| format!("{name}: {}", display_element(value)))
+                .collect();
+            format!("{}({})", shape.name, parts.join(", "))
         }
         // Loads always follow a loan to its owner, so a loan is never printed.
         Value::Ref { name, .. } => format!("<loan of {name}>"),

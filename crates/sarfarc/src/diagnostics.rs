@@ -51,6 +51,10 @@ pub enum ErrorId {
     ReturnedBorrowOrigin,
     EmptyPop,
     LoopControlOutside,
+    UnknownType,
+    NoSuchField,
+    StructLiteral,
+    RecursiveStruct,
 }
 
 impl ErrorId {
@@ -93,6 +97,10 @@ impl ErrorId {
         ErrorId::ReturnedBorrowOrigin,
         ErrorId::EmptyPop,
         ErrorId::LoopControlOutside,
+        ErrorId::UnknownType,
+        ErrorId::NoSuchField,
+        ErrorId::StructLiteral,
+        ErrorId::RecursiveStruct,
     ];
 
     pub fn code(self) -> &'static str {
@@ -135,6 +143,10 @@ impl ErrorId {
             ErrorId::ReturnedBorrowOrigin => "SFR-E0036",
             ErrorId::EmptyPop => "SFR-E0037",
             ErrorId::LoopControlOutside => "SFR-E0038",
+            ErrorId::UnknownType => "SFR-E0039",
+            ErrorId::NoSuchField => "SFR-E0040",
+            ErrorId::StructLiteral => "SFR-E0041",
+            ErrorId::RecursiveStruct => "SFR-E0042",
         }
     }
 
@@ -178,6 +190,10 @@ impl ErrorId {
             ErrorId::ReturnedBorrowOrigin => "sfr-e0036",
             ErrorId::EmptyPop => "sfr-e0037",
             ErrorId::LoopControlOutside => "sfr-e0038",
+            ErrorId::UnknownType => "sfr-e0039",
+            ErrorId::NoSuchField => "sfr-e0040",
+            ErrorId::StructLiteral => "sfr-e0041",
+            ErrorId::RecursiveStruct => "sfr-e0042",
         }
     }
 
@@ -195,7 +211,11 @@ impl ErrorId {
             | ErrorId::NotIndexable
             | ErrorId::EmptyArray
             | ErrorId::ConditionNotBool
-            | ErrorId::RepeatNotInt => Category::Type,
+            | ErrorId::RepeatNotInt
+            | ErrorId::NoSuchField
+            | ErrorId::StructLiteral => Category::Type,
+            ErrorId::UnknownType => Category::Name,
+            ErrorId::RecursiveStruct => Category::Structure,
             ErrorId::ImmutableAssign => Category::Assignment,
             ErrorId::RefOutsideParam => Category::Type,
             ErrorId::UseAfterMove
@@ -460,7 +480,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 38);
+        assert_eq!(seen.len(), 42);
     }
 
     #[test]

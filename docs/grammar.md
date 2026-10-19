@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.11)
+# SARFAR grammar (v0.12)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue"
+             | "while" | "break" | "continue" | "struct"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -34,7 +34,7 @@ interpolation = "{", expr, "}" ;
 
 operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">"
              | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&" ;
-delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," ;
+delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," | "." ;
 ```
 
 Outside a string, source characters are ASCII. A string may contain any Unicode scalar except a raw newline. Write a newline as `\n`.
@@ -55,13 +55,18 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main ;
+item         = function | main | struct ;
 main         = "main", block ;
+struct       = "struct", ident, "{", { newline },
+               field decl, { { newline }, ",", { newline }, field decl },
+               { newline }, "}" ;
+field decl   = ident, ":", type ;
 function     = ident, "(", [ param list ], ")", "->", type, block ;
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "string" | "bool" | "[", type, "]"
-             | "&", [ "mut" ], type ;          (* parameter types only; see below *)
+             | "&", [ "mut" ], type           (* parameter types only; see below *)
+             | ident ;                        (* a declared struct *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -70,7 +75,8 @@ stmt         = let | assign | echo | return | if | repeat | for | while
              | break | continue | block | expr ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
-             | ident, "[", expr, "]", { "[", expr, "]" }, "=", expr ;
+             | ident, step, { step }, "=", expr ;
+step         = "[", expr, "]" | ".", ident ;
 echo         = "echo", "(", expr, ")" ;
 return       = "return", expr ;
 if           = "if", expr, block, [ "else", ( if | block ) ] ;
@@ -89,9 +95,11 @@ addition     = multiplication, { ( "+" | "-" ), multiplication } ;
 multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
 unary        = ( "-" | "!" ), unary | borrow | postfix ;
 borrow       = "&", [ "mut" ], unary ;         (* call arguments and for sources only *)
-postfix      = primary, { call | index } ;
-call         = "(", [ arg list ], ")" ;
+postfix      = primary, { call | index | field } ;
+call         = "(", [ arg list | field list ], ")" ;
 index        = "[", expr, "]" ;
+field        = ".", ident ;
+field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal *)
 arg list     = expr, { ",", expr } ;
 primary      = int | string | "true" | "false" | ident
              | "(", expr, ")" | array
@@ -102,6 +110,33 @@ array        = "[", [ arg list ], "]" ;
 There are no trailing commas. There is no unary `+`. There is no semicolon.
 
 `else if` is `else` followed by another `if`. Newlines between `}` and `else` are allowed.
+
+## Structs (v0.12)
+
+```sfr
+struct Point {
+    x: int,
+    y: int
+}
+
+main {
+    mut p := Point(x: 1, y: 2)
+    p.x = p.y + 10
+    echo(p)          (* Point(x: 12, y: 2) *)
+}
+```
+
+A struct is declared at the top level, before or after the code that uses it. It has at least one field. Fields are separated by commas, newlines may surround them, and there is no trailing comma. Two fields with one name, or a struct with the name of another struct or of a function, is `SFR-E0007`.
+
+A struct is built by calling its name with **named** fields, `Point(x: 1, y: 2)`. Every field is named exactly once, in any order (`SFR-E0041` otherwise, including for `Point(1, 2)`, `Point()`, and named arguments to a function). The field values run left to right in the order written. Named fields are why the literal uses parentheses rather than braces: `if p == Point(x: 0, y: 0) { ... }` is never ambiguous with the `if` block.
+
+`value.field` reads a field (`SFR-E0040` if the struct has no such field or the value is not a struct). A place is a name followed by any mix of indexes and fields, so `p.x = 1`, `line.a.x = 1`, `shape.corners[0].y = 1`, and `ps[2].x = 1` are assignments, and `&p.x`, `&mut shape.corners[0]` are borrows. A struct type is written by its name: `p: Point`, `-> [Point]`, `xs: &mut Shape`. A name that no struct declares is `SFR-E0039`.
+
+A struct may contain arrays of itself (`kids: [Tree]`) but not itself directly or through other structs (`SFR-E0042`), because no value of such a type could ever be built.
+
+`echo` prints a struct as its literal: `Point(x: 1, y: 2)`, with string fields quoted. `==` and `!=` compare two values of the same struct field by field. Ordered comparisons do not accept structs. There are no methods, no default field values, no generics, and no field visibility in v0.12.
+
+`struct` is a reserved word since v0.12.
 
 ## Names and bindings
 
@@ -126,7 +161,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are functions and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -137,7 +172,7 @@ Type rules for this grammar are in `docs/types.md`. The checker is a separate pa
 The grammar accepts `&T` in any type position and `&expr` in any unary position, so that a misplaced borrow gets a precise diagnostic instead of a parse error. The type checker then enforces where they may appear:
 
 - `&T` and `&mut T` are only the whole type of a function parameter, return type, or local (`SFR-E0031`).
-- `&place` and `&mut place` are only a direct call argument, the source of a `for` loop, the initializer of a local, or the value of `return` in a function that returns a borrow, where a place is a name followed by zero or more indexes, such as `xs`, `xs[i]`, or `grid[r][c]` (`SFR-E0032`).
+- `&place` and `&mut place` are only a direct call argument, the source of a `for` loop, the initializer of a local, or the value of `return` in a function that returns a borrow, where a place is a name followed by zero or more indexes and fields, such as `xs`, `xs[i]`, `grid[r][c]`, `p.x`, or `shape.corners[0]` (`SFR-E0032`).
 
 ```sfr
 total(xs: &[int]) -> int { ... }
@@ -155,6 +190,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
+| `Name` | A declared struct (v0.12) |
 
 Precedence, tightest first:
 
@@ -176,7 +212,7 @@ Integer division truncates toward zero. The sign of `%` follows the dividend, so
 
 ## Statements that run
 
-`echo(expr)` writes the value and then a newline. A string is written as its contents. An array is written as `[elem, elem]`, and string elements inside an array are quoted. A call used as a statement runs the call and discards the returned value.
+`echo(expr)` writes the value and then a newline. A string is written as its contents. An array is written as `[elem, elem]`, and a struct as `Name(field: value, ...)`. String elements and string fields inside them are quoted. A call used as a statement runs the call and discards the returned value.
 
 `repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
 
@@ -190,7 +226,7 @@ A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by the
 
 ## Built-in functions
 
-A function you declare yourself with one of these names takes precedence over the built-in.
+A function or struct you declare yourself with one of these names takes precedence over the built-in.
 
 | Call | Result | Notes |
 | --- | --- | --- |
@@ -202,6 +238,6 @@ A function you declare yourself with one of these names takes precedence over th
 
 `push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.11 leaves out
+## What v0.12 leaves out
 
-The grammar has no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no methods, no enums, no generics, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
