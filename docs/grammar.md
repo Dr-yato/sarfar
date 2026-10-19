@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.13)
+# SARFAR grammar (v0.14)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct" | "enum" | "match"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -55,7 +55,8 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum ;
+item         = function | main | struct | enum | impl ;
+impl         = "impl", ident, "{", { newline }, { function, { newline } }, "}" ;
 main         = "main", block ;
 struct       = "struct", ident, "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
@@ -184,6 +185,37 @@ An enum may contain itself, for example `enum List { Cons(head: int, tail: List)
 
 `enum` and `match` are reserved words since v0.13.
 
+## Methods (v0.14)
+
+```sfr
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    dist2(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+
+    shift(self: &mut Point, dx: int) -> int {
+        self.x = self.x + dx
+        return self.x
+    }
+}
+
+main {
+    mut p := Point.origin()
+    p.shift(3)
+    echo(p.dist2())   (* 9 *)
+}
+```
+
+`impl T { ... }` attaches functions to a struct or enum `T` declared anywhere in the file. A type may have several `impl` blocks. A function whose first parameter is named `self` is a **method**. `self` has type `T`, `&T`, or `&mut T` (`SFR-E0045` otherwise), and the method is called on a value: `p.dist2()`. Any other function in the block is an **associated function**, called on the type: `Point.origin()`. Variants, methods, and associated functions of one type share a namespace (`SFR-E0007`). An unknown method is `SFR-E0040`. An `impl` for an unknown type is `SFR-E0039`.
+
+`value.m(args)` means `T.m(receiver, args)`, and that form may also be written directly: `Point.shift(&mut p, 3)`. The `self` type decides the receiver. `self: &T` lends the value (`&p`), `self: &mut T` lends it mutably (`&mut p`, so `p` must be `mut`), and `self: T` moves it. Every borrow rule applies to the receiver as to any argument, so `p.shift(p.x)` is `SFR-E0035`: write `dx := p.x` first. A borrowing method needs a named receiver or a returned borrow. `Point.origin().dist2()` is `SFR-E0032`; bind the value first. A method taking `self: T` accepts any value, including a temporary.
+
+`impl` is a reserved word since v0.14. `self` is an ordinary name.
+
 ## Names and bindings
 
 A binding is immutable unless it starts with `mut`.
@@ -207,7 +239,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, `impl` blocks, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -284,6 +316,6 @@ A function or struct you declare yourself with one of these names takes preceden
 
 `push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.13 leaves out
+## What v0.14 leaves out
 
-The grammar has no methods, no generics, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no traits or interfaces, no methods on built-in types, no generics, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

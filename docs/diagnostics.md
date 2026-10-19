@@ -270,7 +270,7 @@ Category `name`. A type position (a parameter, a return type, a local's annotati
 <a id="sfr-e0040"></a>
 ### SFR-E0040 — no such field
 
-Category `type`. `value.field` read or assigned a field the struct does not declare, or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
 
 <a id="sfr-e0041"></a>
 ### SFR-E0041 — invalid struct literal
@@ -291,3 +291,8 @@ Category `type`. This covers a `match` on a value that is not an enum, an arm na
 ### SFR-E0044 — `match` does not cover every variant
 
 Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`.
+
+<a id="sfr-e0045"></a>
+### SFR-E0045 — invalid `self` parameter
+
+Category `structure`. In an `impl T` block, a parameter named `self` must be the first one and have type `T`, `&T`, or `&mut T`. `self: &T` lends the receiver for reading, `self: &mut T` lends it for writing, and `self: T` moves it into the method. A function without `self` is an associated function, called `T.name(...)`.

@@ -1,0 +1,62 @@
+// Methods (v0.14): an account with a ledger. `self: &T` reads, `self: &mut T`
+// changes, and the call site borrows the receiver the way `self` says.
+
+enum Entry {
+    Deposit(amount: int),
+    Withdraw(amount: int)
+}
+
+impl Entry {
+    signed(self: &Entry) -> int {
+        match self {
+            Deposit(amount) {
+                return amount
+            }
+            Withdraw(amount) {
+                return -amount
+            }
+        }
+    }
+}
+
+struct Account {
+    owner: string,
+    ledger: [Entry]
+}
+
+impl Account {
+    open(owner: string) -> Account {
+        return Account(owner: owner, ledger: [])
+    }
+
+    balance(self: &Account) -> int {
+        mut total := 0
+        for e in &self.ledger {
+            total = total + e.signed()
+        }
+        return total
+    }
+
+    deposit(self: &mut Account, amount: int) -> int {
+        push(&mut self.ledger, Entry.Deposit(amount: amount))
+        return self.balance()
+    }
+
+    withdraw(self: &mut Account, amount: int) -> bool {
+        if amount > self.balance() {
+            return false
+        }
+        push(&mut self.ledger, Entry.Withdraw(amount: amount))
+        return true
+    }
+}
+
+main {
+    mut acct := Account.open("ada")
+    acct.deposit(100)
+    acct.deposit(50)
+    echo(acct.withdraw(30)) // true
+    echo(acct.withdraw(500)) // false: not enough
+    echo("{acct.owner} has {acct.balance()}")
+    echo(acct.ledger)
+}

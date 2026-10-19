@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.13.
+//! SARFAR compiler library (`sarfarc`) v0.14.
 //!
 //! Pipeline implemented here:
 //!
@@ -127,9 +127,10 @@ fn compile(
     if !typed.diagnostics.is_empty() {
         return Err(typed.diagnostics);
     }
-    let moves = check_moves(path, source, &parsed.program, &typed.types_by_span);
+    // Later passes run the program with method calls rewritten (v0.14).
+    let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
     if !moves.is_empty() {
         return Err(moves);
     }
-    Ok((parsed.program, typed.types_by_span))
+    Ok((typed.program, typed.types_by_span))
 }

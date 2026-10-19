@@ -16,6 +16,9 @@ impl Parser<'_> {
         if self.at(Tk::Struct) {
             return Some(Item::Struct(self.parse_struct()));
         }
+        if self.at(Tk::Impl) {
+            return Some(Item::Impl(self.parse_impl()));
+        }
         if self.at(Tk::Enum) {
             return Some(Item::Enum(self.parse_enum()));
         }
@@ -23,8 +26,8 @@ impl Parser<'_> {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, a struct, or an enum declaration",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, or `enum Name { Variant }`.".into()),
+            "expected `main`, a function, a struct, an enum, or an `impl` block",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, or `impl Name { ... }`.".into()),
         );
         self.sync_toplevel();
         None
@@ -222,6 +225,45 @@ impl Parser<'_> {
             self.eat(Tk::RParen);
         }
         fields
+    }
+
+    /// `impl Type { function ... }`: functions separated by newlines.
+    fn parse_impl(&mut self) -> ImplBlock {
+        let start = self.peek().span.start;
+        self.bump();
+        let (type_name, type_span) = self.expect_ident();
+        let mut methods = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return ImplBlock {
+                type_name,
+                type_span,
+                methods,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            if !self.at(Tk::Ident) {
+                self.error_here(
+                    "expected a function inside `impl`",
+                    Some("Write functions as `name(params) -> type { ... }`. A method's first parameter is `self: Type`, `self: &Type`, or `self: &mut Type`.".into()),
+                );
+                while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                    self.bump();
+                }
+                break;
+            }
+            methods.push(self.parse_function());
+            self.skip_nl();
+        }
+        self.expect(Tk::RBrace, "`}`");
+        ImplBlock {
+            type_name,
+            type_span,
+            methods,
+            span: Span::new(start, self.prev_span.end),
+        }
     }
 
     pub(super) fn parse_function(&mut self) -> Function {
