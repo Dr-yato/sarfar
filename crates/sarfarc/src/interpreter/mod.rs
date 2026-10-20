@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.16.
+//! Interpreter for SARFAR v0.17.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -73,7 +73,7 @@ pub fn execute(
                 functions.push(CompiledFn {
                     name: "<main>".to_string(),
                     params: Vec::new(),
-                    code: compile_block(&main.body, types, &user_fns),
+                    code: compile_block(&main.body, types, &user_fns, true),
                 });
             }
             // `impl` blocks were rewritten into functions by the type checker.
@@ -117,6 +117,7 @@ pub fn execute(
             func: main_index,
             ip: 0,
             scope_base: 0,
+            stack_base: 0,
             loops: Vec::new(),
         }],
         scopes: Vec::new(),
@@ -146,6 +147,10 @@ struct Frame {
     func: usize,
     ip: usize,
     scope_base: usize,
+    /// Operand-stack height when the frame began. `return` cuts the stack back
+    /// to it, because `?` (v0.17) can return from the middle of an expression
+    /// with partial operands still on the stack.
+    stack_base: usize,
     loops: Vec<Loop>,
 }
 
@@ -343,6 +348,7 @@ impl Vm<'_> {
             }
             Op::Call { name, argc, span } => self.call(&name, argc, span)?,
             Op::Return { span } => self.ret(span)?,
+            Op::Try { in_main, span } => self.try_op(in_main, span)?,
             Op::Enter => self.scopes.push(HashMap::new()),
             Op::Exit => {
                 self.scopes.pop();
@@ -514,6 +520,7 @@ impl Vm<'_> {
             func: func_index,
             ip: 0,
             scope_base: self.scopes.len(),
+            stack_base: self.stack.len(),
             loops: Vec::new(),
         });
         self.scopes.push(HashMap::new());
@@ -535,8 +542,43 @@ impl Vm<'_> {
         let value = self.pop(span)?;
         let frame = self.frames.pop().expect("frame");
         self.scopes.truncate(frame.scope_base);
+        self.stack.truncate(frame.stack_base);
         self.stack.push(value);
         Ok(())
+    }
+
+    /// `x?`: push the payload of `Some` / `Ok`; otherwise return the failure
+    /// from this function, or stop the program in `main`.
+    fn try_op(&mut self, in_main: bool, span: Span) -> Rt<()> {
+        let Value::Struct { shape, mut fields } = self.pop(span)? else {
+            return Err(self.internal(span, "`?` on a value that is not an enum"));
+        };
+        match shape.name.as_str() {
+            "Option.Some" | "Result.Ok" => {
+                let payload = fields
+                    .pop()
+                    .ok_or_else(|| self.internal(span, "`?` payload missing"))?;
+                self.stack.push(payload);
+                Ok(())
+            }
+            "Option.None" | "Result.Err" if in_main => {
+                let message = match fields.first() {
+                    Some(error) => format!("unhandled error: {}", display_value(error)),
+                    None => "unhandled `None`".to_string(),
+                };
+                Err(self.diag(
+                    ErrorId::Unhandled,
+                    span,
+                    message,
+                    Some("Handle the failure with `match` or `unwrap_or` before using the value, or move this code into a function that returns `Option` or `Result`.".into()),
+                ))
+            }
+            "Option.None" | "Result.Err" => {
+                self.stack.push(Value::Struct { shape, fields });
+                self.ret(span)
+            }
+            _ => Err(self.internal(span, "`?` on an enum that is not Option or Result")),
+        }
     }
 
     fn set_ip(&mut self, ip: usize) {

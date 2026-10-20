@@ -310,3 +310,13 @@ Category `runtime`. A built-in received a value it cannot use: an empty separato
 ### SFR-E0048 — type arguments cannot be inferred or do not fit
 
 Category `type`. A use of a generic function, struct, or enum leaves a type parameter undetermined, for example `x := Option.None` or `xs := empty()` with `empty[T]() -> [T]`. Or a type is written with the wrong number of type arguments, for example `Box` or `Box[int, int]` for `struct Box[T]`. Add an annotation that fixes the type (`x: Option[int] := Option.None`), or write every type argument.
+
+<a id="sfr-e0049"></a>
+### SFR-E0049 — `?` cannot pass its failure on
+
+Category `type`. `x?` was used on something that is not an `Option` or a `Result`. Or it was used inside a function whose return type cannot carry the failure: `?` on an `Option` needs the function to return an `Option`, and `?` on a `Result[T, E]` needs it to return a `Result[..., E]` with the same error type. In `main`, `?` is always allowed; see `SFR-E0050`.
+
+<a id="sfr-e0050"></a>
+### SFR-E0050 — unhandled `None` or error
+
+Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopped. The message includes the error value. Output written before it is kept. Handle the failure with `match` or `unwrap_or`, or move the code into a function that returns `Option` or `Result`.

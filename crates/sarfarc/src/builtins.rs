@@ -43,6 +43,10 @@ pub enum Builtin {
     /// `sort(&mut xs)` / `reverse(&mut xs)`: in place; return the length (v0.15).
     Sort,
     Reverse,
+    /// `parse_int(s) -> Result[int, string]` (v0.17).
+    ParseInt,
+    /// `find(s, part) -> Option[int]`: scalar index of the first match (v0.17).
+    Find,
 }
 
 /// Name, arity, and whether the built-in only reads its arguments.
@@ -68,6 +72,8 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Pow, "pow", 2, true),
     (Builtin::Sort, "sort", 1, false),
     (Builtin::Reverse, "reverse", 1, false),
+    (Builtin::ParseInt, "parse_int", 1, true),
+    (Builtin::Find, "find", 2, true),
 ];
 
 impl Builtin {

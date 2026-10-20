@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.16.0"
+        "sarfar 0.17.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.16"),
+            stderr.contains("not implemented yet in v0.17"),
             "{command}: {stderr}"
         );
     }

@@ -49,6 +49,8 @@ pub enum TokenKind {
     Star,
     Slash,
     Percent,
+    /// `?` after an `Option` or `Result` (v0.17).
+    Question,
     Eq,
     ColonEq,
     EqEq,
@@ -111,6 +113,8 @@ pub enum Tk {
     Star,
     Slash,
     Percent,
+    /// `?` after an `Option` or `Result` (v0.17).
+    Question,
     Eq,
     ColonEq,
     EqEq,
@@ -174,6 +178,7 @@ impl TokenKind {
             TokenKind::Star => Tk::Star,
             TokenKind::Slash => Tk::Slash,
             TokenKind::Percent => Tk::Percent,
+            TokenKind::Question => Tk::Question,
             TokenKind::Eq => Tk::Eq,
             TokenKind::ColonEq => Tk::ColonEq,
             TokenKind::EqEq => Tk::EqEq,
@@ -235,6 +240,7 @@ impl TokenKind {
             TokenKind::Star => "`*`".to_string(),
             TokenKind::Slash => "`/`".to_string(),
             TokenKind::Percent => "`%`".to_string(),
+            TokenKind::Question => "`?`".to_string(),
             TokenKind::Eq => "`=`".to_string(),
             TokenKind::ColonEq => "`:=`".to_string(),
             TokenKind::EqEq => "`==`".to_string(),

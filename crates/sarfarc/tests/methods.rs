@@ -170,9 +170,15 @@ fn the_borrow_rules_apply_to_receivers() {
 }
 
 #[test]
-fn a_borrowing_method_needs_a_named_receiver() {
+fn a_mutating_method_needs_a_named_receiver() {
+    // v0.17 lets a reading (`&self`) method borrow a temporary for one call;
+    // a `&mut self` method still needs a named, `mut` receiver.
+    assert_run(
+        &with_point("main {\n    echo(Point.at(3, 4).dist2())\n}\n"),
+        "25\n",
+    );
     assert_static(
-        &with_point("main {\n    echo(Point.origin().dist2())\n}\n"),
+        &with_point("main {\n    echo(Point.origin().shift(1))\n}\n"),
         "SFR-E0032",
     );
     assert_run(

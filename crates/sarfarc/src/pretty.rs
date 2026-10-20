@@ -656,6 +656,9 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
                 None => format!("{name}({rendered})"),
             }
         }
+        Expr::Try { expr, .. } => format!("{}?", fmt_expr(expr, POSTFIX_PREC)),
+        // Never in source; shown like the borrow it stands for.
+        Expr::TempRef { expr, .. } => format!("&{}", fmt_expr(expr, UNARY_PREC + 1)),
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
         Expr::Borrow { mutable, expr, .. } => {
             let symbol = if *mutable { "&mut " } else { "&" };
@@ -682,7 +685,9 @@ fn expr_prec(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => op.precedence(),
         Expr::Unary { .. } | Expr::Borrow { .. } => UNARY_PREC,
-        Expr::Call { .. } | Expr::Index { .. } | Expr::Field { .. } => POSTFIX_PREC,
+        Expr::Call { .. } | Expr::Index { .. } | Expr::Field { .. } | Expr::Try { .. } => {
+            POSTFIX_PREC
+        }
         _ => 9,
     }
 }

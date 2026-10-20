@@ -103,6 +103,12 @@ pub(super) enum Op {
     Return {
         span: Span,
     },
+    /// `x?` (v0.17): unwrap `Some` / `Ok`, or return the failure, or in
+    /// `main` stop the program.
+    Try {
+        in_main: bool,
+        span: Span,
+    },
     Enter,
     Exit,
     /// Drop the innermost `repeat` / `for` bookkeeping of this frame. Emitted

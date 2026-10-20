@@ -254,6 +254,14 @@ impl Rewriter<'_> {
                 elems: elems.iter().map(|e| self.expr(e)).collect(),
                 span: *span,
             },
+            Expr::Try { expr, span } => Expr::Try {
+                expr: boxed(expr),
+                span: *span,
+            },
+            Expr::TempRef { expr, span } => Expr::TempRef {
+                expr: boxed(expr),
+                span: *span,
+            },
             Expr::Clone { expr, span } => Expr::Clone {
                 expr: boxed(expr),
                 span: *span,
