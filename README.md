@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.20 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.21 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 298 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 308 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.20.0.
+All of the output shown in this README comes from actually running `sarfar` 0.21.0.
 
 ## Install and build from source
 
@@ -98,13 +98,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.20 |
+| Command | What it does in v0.21 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.20.0`) or usage |
+| `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.21.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +113,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.20. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.21. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -1096,7 +1097,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 ├── crates
 │   ├── sarfar                 CLI binary `sarfar`
 │   │   ├── src/main.rs
-│   │   └── tests/cli.rs
+│   │   ├── src/lsp.rs         `sarfar lsp`, the language server
+│   │   └── tests/cli.rs, tests/lsp.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
 │       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret
@@ -1156,7 +1158,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
 | Package manager, lockfiles | 🗓️ Planned |
 | Decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
-| Agent protocol, LSP/MCP integration (beyond JSON diagnostics and `fmt`) | 🗓️ Planned |
+| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21) | ✅ Implemented and tested (no go-to-definition or completion yet) |
+| Agent protocol, MCP integration (beyond JSON diagnostics, `fmt`, and the LSP) | 🗓️ Planned |
 | Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
 
 ## Roadmap
@@ -1169,7 +1172,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), and [v0.20](docs/v0.20-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), and [v0.21](docs/v0.21-verification.md).
 
 ## Documentation
 

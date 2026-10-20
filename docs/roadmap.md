@@ -146,7 +146,7 @@ Specified in `ai-native.md`. v0.1 ships the pieces an agent can already use: a f
 | Piece | v0.1 |
 | --- | --- |
 | SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Not started, except JSON diagnostics and `fmt` |
-| LSP and MCP integration | Not started. Under investigation only as a design note |
+| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover (see `editors.md`). MCP not started |
 | Fast agent loop, incremental compilation, artifact cache, selective tests, deterministic native builds | Not started |
 | Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Not started, beyond the interpreter's recursion cap |
 | SARFAR AI framework (models, tools, MCP, workflows, memory, RAG, human-in-the-loop), kept out of the compiler | Not started |

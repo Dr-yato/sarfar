@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+mod lsp;
+
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -44,6 +46,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "check" => cmd_check(&args[1..]),
         "fmt" => cmd_fmt(&args[1..]),
         "new" => cmd_new(&args[1..]),
+        "lsp" => Ok(lsp::serve()),
         "build" => Ok(stub("build")),
         "test" => Ok(stub("test")),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
@@ -66,8 +69,9 @@ COMMANDS:
     check <file> [--output human|json]   Parse, typecheck, and check moves; do not run
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
-    build                                Not implemented in v0.20
-    test                                 Not implemented in v0.20
+    lsp                                  Language server over stdin/stdout for editors
+    build                                Not implemented in v0.21
+    test                                 Not implemented in v0.21
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -76,7 +80,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.20
+    2    usage error, or a command that is not implemented in v0.21
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -85,9 +89,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.20");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.21");
     eprintln!(
-        "note: v0.20 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.21 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
