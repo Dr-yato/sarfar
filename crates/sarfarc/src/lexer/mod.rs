@@ -3,7 +3,7 @@
 //! Newlines are tokens only outside `()`, `[]`, and string interpolations.
 //! Inside those groups a newline is whitespace, so an expression may wrap.
 
-use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_NESTING};
 use crate::span::{Pos, Span};
 
 mod token;
@@ -63,6 +63,9 @@ struct Lexer<'a> {
     group: u32,
     /// Depth of `{...}` string interpolations currently being lexed.
     interp: u32,
+    /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
+    /// noise from the cut-off input.
+    aborted: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -77,6 +80,7 @@ impl<'a> Lexer<'a> {
             comments: Vec::new(),
             group: 0,
             interp: 0,
+            aborted: false,
         }
     }
 
@@ -328,6 +332,18 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_interpolation(&mut self) -> Result<Vec<Token>, ()> {
+        if self.interp >= MAX_NESTING {
+            let span = Span::point(self.line, self.col);
+            self.error(
+                ErrorId::TooDeep,
+                span,
+                format!("string interpolations are nested more than {MAX_NESTING} deep"),
+                Some("Build the inner string in a local first, then interpolate the local.".into()),
+            );
+            self.aborted = true;
+            self.pos = self.source.len();
+            return Err(());
+        }
         self.interp += 1;
         let mut tokens = Vec::new();
         let result = loop {
@@ -426,6 +442,9 @@ impl<'a> Lexer<'a> {
         message: impl Into<String>,
         suggestion: Option<String>,
     ) {
+        if self.aborted {
+            return;
+        }
         if self.diagnostics.len() >= MAX_DIAGNOSTICS {
             return;
         }

@@ -296,3 +296,7 @@ Category `structure`. A `match` without an `else` arm must have an arm for every
 ### SFR-E0045 — invalid `self` parameter
 
 Category `structure`. In an `impl T` block, a parameter named `self` must be the first one and have type `T`, `&T`, or `&mut T`. `self: &T` lends the receiver for reading, `self: &mut T` lends it for writing, and `self: T` moves it into the method. A function without `self` is an associated function, called `T.name(...)`.
+<a id="sfr-e0046"></a>
+### SFR-E0046 — nested too deeply
+
+Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1 + ...`), postfix chains (`a.b().c[0]...`), or string interpolations are nested more than 1000 levels deep. The lexer or parser stops at the limit and reports this once, so no later pass sees a tree that deep and the compiler never runs out of stack. Split the code, for example by binding parts of an expression to locals. The limit is `sarfarc::MAX_NESTING`.

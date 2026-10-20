@@ -215,6 +215,9 @@ main {
 `value.m(args)` means `T.m(receiver, args)`, and that form may also be written directly: `Point.shift(&mut p, 3)`. The `self` type decides the receiver. `self: &T` lends the value (`&p`), `self: &mut T` lends it mutably (`&mut p`, so `p` must be `mut`), and `self: T` moves it. Every borrow rule applies to the receiver as to any argument, so `p.shift(p.x)` is `SFR-E0035`: write `dx := p.x` first. A borrowing method needs a named receiver or a returned borrow. `Point.origin().dist2()` is `SFR-E0032`; bind the value first. A method taking `self: T` accepts any value, including a temporary.
 
 `impl` is a reserved word since v0.14. `self` is an ordinary name.
+## Nesting limit
+
+Expressions, blocks, `else if` chains, operator and postfix chains, and string interpolations may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
 
 ## Names and bindings
 

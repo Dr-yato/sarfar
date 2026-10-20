@@ -8,6 +8,19 @@ use crate::span::{Pos, Span};
 
 impl Parser<'_> {
     pub(super) fn parse_block(&mut self) -> Block {
+        if !self.enter() {
+            self.leave();
+            return Block {
+                stmts: Vec::new(),
+                span: self.peek().span,
+            };
+        }
+        let block = self.parse_block_body();
+        self.leave();
+        block
+    }
+
+    fn parse_block_body(&mut self) -> Block {
         let start = self.peek().span.start;
         if !self.eat(Tk::LBrace) {
             self.error_here(
@@ -231,7 +244,24 @@ impl Parser<'_> {
         }
     }
 
+    /// `else if` nests the next `if` inside this one, so each link counts
+    /// toward the nesting limit.
     pub(super) fn parse_if(&mut self) -> Stmt {
+        if !self.enter() {
+            self.leave();
+            return Stmt::Expr {
+                expr: Expr::Error {
+                    span: self.peek().span,
+                },
+                span: self.peek().span,
+            };
+        }
+        let stmt = self.parse_if_body();
+        self.leave();
+        stmt
+    }
+
+    fn parse_if_body(&mut self) -> Stmt {
         let start = self.peek().span.start;
         self.bump();
         let cond = self.parse_expr();

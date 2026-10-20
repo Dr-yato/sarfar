@@ -10,6 +10,12 @@ use crate::span::Span;
 /// Cap per compiler phase so a broken file cannot emit an unbounded report.
 pub const MAX_DIAGNOSTICS: usize = 100;
 
+/// How deeply expressions, blocks, and string interpolations may nest. Deeper
+/// input is `SFR-E0046`, not a crash. Every pass recurses over the tree, so the
+/// limit bounds their stack use; the pipeline runs on a thread whose stack is
+/// sized for it (see `lib.rs`).
+pub const MAX_NESTING: u32 = 1000;
+
 /// Stable SARFAR error identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorId {
@@ -58,6 +64,7 @@ pub enum ErrorId {
     MatchPattern,
     MatchNotExhaustive,
     InvalidImpl,
+    TooDeep,
 }
 
 impl ErrorId {
@@ -107,6 +114,7 @@ impl ErrorId {
         ErrorId::MatchPattern,
         ErrorId::MatchNotExhaustive,
         ErrorId::InvalidImpl,
+        ErrorId::TooDeep,
     ];
 
     pub fn code(self) -> &'static str {
@@ -156,6 +164,7 @@ impl ErrorId {
             ErrorId::MatchPattern => "SFR-E0043",
             ErrorId::MatchNotExhaustive => "SFR-E0044",
             ErrorId::InvalidImpl => "SFR-E0045",
+            ErrorId::TooDeep => "SFR-E0046",
         }
     }
 
@@ -206,6 +215,7 @@ impl ErrorId {
             ErrorId::MatchPattern => "sfr-e0043",
             ErrorId::MatchNotExhaustive => "sfr-e0044",
             ErrorId::InvalidImpl => "sfr-e0045",
+            ErrorId::TooDeep => "sfr-e0046",
         }
     }
 
@@ -215,7 +225,7 @@ impl ErrorId {
             | ErrorId::UnterminatedString
             | ErrorId::InvalidEscape
             | ErrorId::IntOutOfRange => Category::Lex,
-            ErrorId::Parse => Category::Parse,
+            ErrorId::Parse | ErrorId::TooDeep => Category::Parse,
             ErrorId::UndefinedName | ErrorId::DuplicateDef => Category::Name,
             ErrorId::TypeMismatch
             | ErrorId::Arity
@@ -495,7 +505,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 45);
+        assert_eq!(seen.len(), 46);
     }
 
     #[test]

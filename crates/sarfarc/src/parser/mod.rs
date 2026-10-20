@@ -5,7 +5,7 @@
 //! parse diagnostic was produced.
 
 use crate::ast::*;
-use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_NESTING};
 use crate::lexer::{Tk, Token, TokenKind, I64_MIN_MAGNITUDE};
 use crate::span::{Pos, Span};
 
@@ -33,6 +33,8 @@ pub fn parse(file: &str, source: &str, mut tokens: Vec<Token>) -> ParseOutput {
         pos: 0,
         prev_span: Span::point(1, 1),
         diagnostics: Vec::new(),
+        depth: 0,
+        aborted: false,
     };
     let program = parser.parse_program();
     ParseOutput {
@@ -53,9 +55,43 @@ struct Parser<'a> {
     pos: usize,
     prev_span: Span,
     diagnostics: Vec<Diagnostic>,
+    /// Nesting of the tree being built: expressions, operator and postfix
+    /// chains, blocks, and `else if`. Capped at [`MAX_NESTING`] (`SFR-E0046`).
+    depth: u32,
+    /// Set after `SFR-E0046`: parsing jumped to the end of the input.
+    aborted: bool,
 }
 
 impl Parser<'_> {
+    /// Go one level deeper. Past the limit, report `SFR-E0046` once and skip
+    /// to the end of the input, so no pass ever sees a tree that deep.
+    fn enter(&mut self) -> bool {
+        self.depth += 1;
+        if self.depth > MAX_NESTING && !self.aborted {
+            let span = self.peek().span;
+            self.error_id(
+                span,
+                ErrorId::TooDeep,
+                format!("code is nested more than {MAX_NESTING} levels deep"),
+                Some(
+                    "Split the expression or block, for example by binding parts of it to locals."
+                        .into(),
+                ),
+            );
+            self.abort();
+        }
+        !self.aborted
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    fn abort(&mut self) {
+        self.aborted = true;
+        self.pos = self.tokens.len() - 1;
+    }
+
     fn parse_program(&mut self) -> Program {
         let mut items = Vec::new();
         self.skip_nl();
@@ -73,7 +109,28 @@ impl Parser<'_> {
     }
 
     fn parse_expr(&mut self) -> Expr {
-        self.parse_or()
+        if !self.enter() {
+            self.leave();
+            return Expr::Error {
+                span: self.peek().span,
+            };
+        }
+        let expr = self.parse_or();
+        self.leave();
+        expr
+    }
+
+    /// `parse_unary` for the operand of a prefix operator, one level deeper.
+    fn parse_operand(&mut self) -> Expr {
+        if !self.enter() {
+            self.leave();
+            return Expr::Error {
+                span: self.peek().span,
+            };
+        }
+        let expr = self.parse_unary();
+        self.leave();
+        expr
     }
 
     fn parse_or(&mut self) -> Expr {
@@ -102,7 +159,13 @@ impl Parser<'_> {
 
     fn parse_binary(&mut self, ops: &[Tk], mut next: impl FnMut(&mut Self) -> Expr) -> Expr {
         let mut left = next(self);
+        // Each operator in a chain nests the tree one level, though the
+        // parser itself only loops.
+        let base = self.depth;
         while let Some(op) = self.eat_binop(ops) {
+            if !self.enter() {
+                break;
+            }
             let right = next(self);
             let span = left.span().merge(right.span());
             left = Expr::Binary {
@@ -112,6 +175,7 @@ impl Parser<'_> {
                 span,
             };
         }
+        self.depth = base;
         left
     }
 
@@ -153,7 +217,7 @@ impl Parser<'_> {
                     };
                 }
             }
-            let expr = self.parse_unary();
+            let expr = self.parse_operand();
             return Expr::Unary {
                 op: UnaryOp::Neg,
                 span: Span::new(start, expr.span().end),
@@ -163,7 +227,7 @@ impl Parser<'_> {
         if self.at(Tk::Bang) {
             let start = self.peek().span.start;
             self.bump();
-            let expr = self.parse_unary();
+            let expr = self.parse_operand();
             return Expr::Unary {
                 op: UnaryOp::Not,
                 span: Span::new(start, expr.span().end),
@@ -174,7 +238,7 @@ impl Parser<'_> {
             let start = self.peek().span.start;
             self.bump();
             let mutable = self.eat(Tk::Mut);
-            let expr = self.parse_unary();
+            let expr = self.parse_operand();
             return Expr::Borrow {
                 mutable,
                 span: Span::new(start, expr.span().end),
@@ -186,7 +250,13 @@ impl Parser<'_> {
 
     fn parse_postfix(&mut self) -> Expr {
         let mut expr = self.parse_primary();
+        // Like an operator chain, each call, index, or field nests one level.
+        let base = self.depth;
         loop {
+            let postfix = self.at(Tk::LParen) || self.at(Tk::LBracket) || self.at(Tk::Dot);
+            if postfix && !self.enter() {
+                break;
+            }
             if self.at(Tk::LParen) && self.named_args_follow() {
                 expr = self.parse_struct_literal(expr);
             } else if self.eat(Tk::LParen) {
@@ -224,6 +294,7 @@ impl Parser<'_> {
                 break;
             }
         }
+        self.depth = base;
         expr
     }
 
@@ -430,6 +501,8 @@ impl Parser<'_> {
                         pos: 0,
                         prev_span: span,
                         diagnostics: Vec::new(),
+                        depth: self.depth,
+                        aborted: false,
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {
@@ -440,6 +513,10 @@ impl Parser<'_> {
                     }
                     self.diagnostics.append(&mut sub.diagnostics);
                     parts.push(StrPart::Expr(expr));
+                    if sub.aborted {
+                        self.abort();
+                        break;
+                    }
                 }
             }
         }
@@ -607,7 +684,9 @@ impl Parser<'_> {
         message: impl Into<String>,
         suggestion: Option<String>,
     ) {
-        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+        // After SFR-E0046 the rest of the input was skipped; errors about the
+        // cut-off would only be noise.
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS || (self.aborted && id != ErrorId::TooDeep) {
             return;
         }
         self.diagnostics.push(Diagnostic::new(

@@ -105,3 +105,82 @@ main {
         "[\"a\"]\n",
     );
 }
+
+/// Deep nesting must give a diagnostic, never a crash. The limit is
+/// `sarfarc::MAX_NESTING`; anything at or under it must still work.
+mod nesting {
+    use sarfarc::{check_source, render_human, run_source, MAX_NESTING};
+
+    fn too_deep(src: &str) {
+        let report = check_source("deep.sfr", src);
+        assert!(
+            report.diagnostics.iter().any(|d| d.id == "SFR-E0046"),
+            "expected SFR-E0046, got {}",
+            render_human(&report.diagnostics)
+        );
+        assert!(!run_source("deep.sfr", src).ok);
+    }
+
+    fn main_with(expr: &str) -> String {
+        format!("main {{\n    echo({expr})\n}}\n")
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_runs() {
+        let n = MAX_NESTING as usize - 10;
+        let parens = format!("{}1{}", "(".repeat(n), ")".repeat(n));
+        let report = run_source("ok.sfr", &main_with(&parens));
+        assert!(report.ok, "{}", render_human(&report.diagnostics));
+        assert_eq!(report.stdout, "1\n");
+        let sum = vec!["1"; n].join(" + ");
+        let report = run_source("ok.sfr", &main_with(&sum));
+        assert!(report.ok, "{}", render_human(&report.diagnostics));
+        assert_eq!(report.stdout, format!("{n}\n"));
+    }
+
+    #[test]
+    fn deep_expressions_are_rejected_not_crashed() {
+        let n = 100_000;
+        too_deep(&main_with(&format!("{}1{}", "(".repeat(n), ")".repeat(n))));
+        too_deep(&main_with(&vec!["1"; n].join(" + ")));
+        too_deep(&main_with(&format!("{}1", "-".repeat(n))));
+        too_deep(&main_with(&format!(
+            "[{}1{}]",
+            "[".repeat(n),
+            "]".repeat(n)
+        )));
+        too_deep(&format!(
+            "main {{\n    xs := [1]\n    echo(xs{})\n}}\n",
+            "[0]".repeat(n)
+        ));
+    }
+
+    #[test]
+    fn deep_blocks_are_rejected_not_crashed() {
+        let n = 100_000;
+        too_deep(&format!(
+            "main {{\n{}echo(1)\n{}}}\n",
+            "{\n".repeat(n),
+            "}\n".repeat(n)
+        ));
+        let mut chain = String::from("main {\n    n := 1\n    if n == 0 {\n    }");
+        for _ in 0..n {
+            chain.push_str(" else if n == 0 {\n    }");
+        }
+        chain.push_str("\n}\n");
+        too_deep(&chain);
+    }
+
+    #[test]
+    fn deep_interpolation_is_rejected_not_crashed() {
+        let n = 100_000;
+        let src = main_with(&format!("{}1{}", "\"{".repeat(n), "}\"".repeat(n)));
+        let report = check_source("deep.sfr", &src);
+        assert!(!report.ok);
+        assert!(
+            report.diagnostics.iter().any(|d| d.id == "SFR-E0046"),
+            "{}",
+            render_human(&report.diagnostics)
+        );
+    }
+}
