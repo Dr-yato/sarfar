@@ -130,6 +130,9 @@ fn expr_uses(expr: &Expr, names: &HashSet<String>) -> bool {
         Expr::Field { recv, .. } => expr_uses(recv, names),
         Expr::Array { elems, .. } => elems.iter().any(|elem| expr_uses(elem, names)),
         Expr::Struct { fields, .. } => fields.iter().any(|f| expr_uses(&f.value, names)),
+        Expr::MapLit { entries, .. } => entries
+            .iter()
+            .any(|(k, v)| expr_uses(k, names) || expr_uses(v, names)),
     }
 }
 

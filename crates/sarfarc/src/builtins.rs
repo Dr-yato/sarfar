@@ -60,6 +60,15 @@ pub enum Builtin {
     /// `write_file(path, text) -> Result[int, string]`: bytes written (v0.18).
     /// Needs write access.
     WriteFile,
+    /// Map methods (v0.19), named `Map.name`, which no program can write, so
+    /// they are only reached through `m.name(...)`.
+    MapInsert,
+    MapRemove,
+    MapGet,
+    MapHas,
+    MapLen,
+    MapKeys,
+    MapValues,
 }
 
 /// Name, arity, and whether the built-in only reads its arguments.
@@ -92,6 +101,13 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Print, "print", 1, true),
     (Builtin::ReadFile, "read_file", 1, true),
     (Builtin::WriteFile, "write_file", 2, true),
+    (Builtin::MapInsert, "Map.insert", 3, false),
+    (Builtin::MapRemove, "Map.remove", 2, false),
+    (Builtin::MapGet, "Map.get", 2, true),
+    (Builtin::MapHas, "Map.has", 2, true),
+    (Builtin::MapLen, "Map.len", 1, true),
+    (Builtin::MapKeys, "Map.keys", 1, true),
+    (Builtin::MapValues, "Map.values", 1, true),
 ];
 
 impl Builtin {
@@ -118,6 +134,11 @@ impl Builtin {
     /// so the borrow rules apply to them like to any call.
     pub fn reads_only(self) -> bool {
         self.row().3
+    }
+
+    /// The map methods (v0.19).
+    pub fn is_map(self) -> bool {
+        self.row().1.starts_with("Map.")
     }
 }
 

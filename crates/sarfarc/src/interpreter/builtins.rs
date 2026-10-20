@@ -97,6 +97,10 @@ impl Vm<'_> {
                 self.stack.push(result);
             }
             Builtin::Sort | Builtin::Reverse => self.reorder(which, span)?,
+            map if map.is_map() => {
+                let value = self.map_builtin(map, span)?;
+                self.stack.push(value);
+            }
             Builtin::Args
             | Builtin::ReadLine
             | Builtin::Print

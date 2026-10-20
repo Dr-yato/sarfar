@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.18)
+# SARFAR grammar (v0.19)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -113,7 +113,10 @@ field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal
 arg list     = expr, { ",", expr } ;
 primary      = int | string | "true" | "false" | ident
              | "(", expr, ")" | array
-             | "clone", "(", expr, ")" ;
+             | "clone", "(", expr, ")"
+             | map ;
+map          = "{", { newline }, [ expr, ":", expr,
+               { { newline }, ",", { newline }, expr, ":", expr } ], { newline }, "}" ;  (* v0.19 *)
 array        = "[", [ arg list ], "]" ;
 ```
 
@@ -276,6 +279,29 @@ total(fields: [string]) -> Result[int, string] {
 
 A method that takes `self: &T` may be called on a temporary since v0.17: `parse_int(s).is_ok()`. The temporary lives until the call ends. A `&mut self` method, or one that returns a borrow, still needs a named receiver (`SFR-E0032`).
 
+## Maps (v0.19)
+
+```sfr
+mut ages := {"ada": 36, "lin": 3}
+ages.insert("bob", 9)
+echo(ages.get("ada").unwrap_or(0))   (* 36 *)
+echo(ages)                           (* {"ada": 36, "bob": 9, "lin": 3} *)
+counts: Map[string, int] := {}
+```
+
+`Map[K, V]` maps keys of type `int` or `string` to values of any type `V` (`SFR-E0008` for other keys). A literal is `{key: value, ...}`, in expression position: at the start of a statement, `{` opens a block. All keys share one type, as do all values. A repeated key keeps its last value. `{}` needs an expected type, such as an annotation (`SFR-E0048`).
+
+| Method | Result | Notes |
+| --- | --- | --- |
+| `m.insert(k, v)` | `Option[V]` | Adds or replaces; returns the old value. Needs `mut m` (`self: &mut`). |
+| `m.remove(k)` | `Option[V]` | Removes and returns the value. Needs `mut m`. |
+| `m.get(k)` | `Option[V]` | A copy of the value. |
+| `m.has(k)` | `bool` | |
+| `m.len()` | `int` | |
+| `m.keys()`, `m.values()` | `[K]`, `[V]` | In key order. |
+
+Entries are kept in key order: numbers ascending, strings by Unicode scalar. `echo`, `keys`, and `values` therefore give the same result on every run. A map moves like an array, `==` compares maps entry by entry, and `clone` copies one deeply. There is no `m[k]` indexing; use `get`, which cannot fail. `Map` is a built-in name (`SFR-E0007`).
+
 ## Nesting limit
 
 Expressions, blocks, `else if` chains, operator and postfix chains, and string interpolations may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
@@ -401,6 +427,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.18 leaves out
+## What v0.19 leaves out
 
 The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

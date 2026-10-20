@@ -258,6 +258,13 @@ impl Rewriter<'_> {
                 expr: boxed(expr),
                 span: *span,
             },
+            Expr::MapLit { entries, span } => Expr::MapLit {
+                entries: entries
+                    .iter()
+                    .map(|(k, v)| (self.expr(k), self.expr(v)))
+                    .collect(),
+                span: *span,
+            },
             Expr::TempRef { expr, span } => Expr::TempRef {
                 expr: boxed(expr),
                 span: *span,

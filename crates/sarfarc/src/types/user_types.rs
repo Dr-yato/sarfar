@@ -29,6 +29,17 @@ impl Checker {
                 Item::Enum(decl) => (&decl.name, decl.name_span),
                 _ => continue,
             };
+            if name == "Map" {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    span,
+                    "`Map` is a built-in type and cannot be declared again",
+                    Some("Give your type another name.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
             if let Some(first) = taken.get(name) {
                 let (message, fix) = if crate::prelude::in_prelude(first.start.line) {
                     (

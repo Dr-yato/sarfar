@@ -127,6 +127,8 @@ pub enum Type {
     Struct(String, Vec<Type>),
     /// A declared enum (v0.13) and its type arguments (v0.16).
     Enum(String, Vec<Type>),
+    /// `Map[K, V]` (v0.19): keys are `int` or `string`, kept in sorted order.
+    Map(Box<Type>, Box<Type>),
     /// A type parameter inside the generic item that declares it (v0.16).
     /// Nothing is known about it, so values of it are moved, never copied.
     Param(String),
@@ -159,6 +161,7 @@ impl Type {
             Type::Named(_, args) | Type::Struct(_, args) | Type::Enum(_, args) => {
                 args.iter().any(Type::contains_ref)
             }
+            Type::Map(key, value) => key.contains_ref() || value.contains_ref(),
             _ => false,
         }
     }
@@ -182,6 +185,7 @@ impl std::fmt::Display for Type {
                 Ok(())
             }
             Type::Param(name) => write!(f, "{name}"),
+            Type::Map(key, value) => write!(f, "Map[{key}, {value}]"),
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -400,6 +404,12 @@ pub enum Expr {
         expr: Box<Expr>,
         span: Span,
     },
+    /// `{key: value, ...}` (v0.19). Entries run in the order written; a
+    /// repeated key keeps its last value.
+    MapLit {
+        entries: Vec<(Expr, Expr)>,
+        span: Span,
+    },
     /// A temporary lent as `&T` for exactly one call: the receiver of a
     /// `self: &T` method called on a value with no name (v0.17). Only the
     /// method rewrite creates it, and never for a method that returns a
@@ -440,6 +450,7 @@ impl Expr {
             | Expr::Field { span, .. }
             | Expr::Try { span, .. }
             | Expr::TempRef { span, .. }
+            | Expr::MapLit { span, .. }
             | Expr::Struct { span, .. }
             | Expr::Array { span, .. }
             | Expr::Clone { span, .. }

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.18.
+//! Interpreter for SARFAR v0.19.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -24,13 +24,14 @@ use crate::span::Span;
 mod builtins;
 mod compile;
 mod io;
+mod maps;
 mod memory;
 mod ops;
 mod value;
 
 use compile::{compile_block, compile_function};
 use ops::{Loop, Op};
-use value::{display_value, values_equal, Fields, Shape, Value};
+use value::{display_value, values_equal, Fields, MapKey, Shape, Value};
 
 /// Default number of nested SARFAR calls the interpreter will run.
 /// `main` does not count. Depth 10000 is well under this.
@@ -313,6 +314,24 @@ impl Vm<'_> {
             }
             Op::Pop => {
                 self.pop(Span::point(1, 1))?;
+            }
+            Op::MakeMap(count) => {
+                let mut pairs = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let value = self.pop(Span::point(1, 1))?;
+                    let key = self.pop(Span::point(1, 1))?;
+                    pairs.push((key, value));
+                }
+                let mut map = std::collections::BTreeMap::new();
+                // Entries were popped last first; insert in written order so a
+                // repeated key keeps its last value.
+                for (key, value) in pairs.into_iter().rev() {
+                    let key = MapKey::from_value(key).ok_or_else(|| {
+                        self.internal(Span::point(1, 1), "map key is not int or string")
+                    })?;
+                    map.insert(key, value);
+                }
+                self.stack.push(Value::Map(map));
             }
             Op::MakeArray(count) => {
                 let mut items = Vec::with_capacity(count);

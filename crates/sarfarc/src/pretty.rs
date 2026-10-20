@@ -657,6 +657,14 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             }
         }
         Expr::Try { expr, .. } => format!("{}?", fmt_expr(expr, POSTFIX_PREC)),
+        Expr::MapLit { entries, .. } => {
+            let rendered = entries
+                .iter()
+                .map(|(k, v)| format!("{}: {}", fmt_expr(k, 0), fmt_expr(v, 0)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{{rendered}}}")
+        }
         // Never in source; shown like the borrow it stands for.
         Expr::TempRef { expr, .. } => format!("&{}", fmt_expr(expr, UNARY_PREC + 1)),
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
