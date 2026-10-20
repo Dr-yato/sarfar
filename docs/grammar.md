@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.19)
+# SARFAR grammar (v0.20)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "import"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -55,7 +55,8 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | impl ;
+item         = function | main | struct | enum | impl | import ;
+import       = "import", string ;                       (* a plain string, v0.20 *)
 impl         = "impl", ident, "{", { newline }, { function, { newline } }, "}" ;
 main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
@@ -302,6 +303,17 @@ counts: Map[string, int] := {}
 
 Entries are kept in key order: numbers ascending, strings by Unicode scalar. `echo`, `keys`, and `values` therefore give the same result on every run. A map moves like an array, `==` compares maps entry by entry, and `clone` copies one deeply. There is no `m[k]` indexing; use `get`, which cannot fail. `Map` is a built-in name (`SFR-E0007`).
 
+## Imports (v0.20)
+
+```sfr
+import "books.sfr"
+import "lib/catalog.sfr"
+```
+
+`import "path"` makes the structs, enums, `impl` blocks, and functions of another file part of the program. The path is a plain string, relative to the directory of the file that contains the `import`. Imports may appear in any file, and each file is loaded once however many files import it, so chains, diamonds, and cycles are fine. Every item shares one namespace: the same name in two files is `SFR-E0007`. Only the file you run may have `main`. A missing file, or a `main` in an imported file, is `SFR-E0051`. Errors in an imported file name that file and its own line numbers.
+
+An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise). So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20. Namespaced imports (`geo.area(...)`) and visibility (`pub`) are not in v0.20.
+
 ## Nesting limit
 
 Expressions, blocks, `else if` chains, operator and postfix chains, and string interpolations may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
@@ -427,6 +439,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.19 leaves out
+## What v0.20 leaves out
 
 The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

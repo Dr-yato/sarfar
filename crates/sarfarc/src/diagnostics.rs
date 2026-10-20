@@ -69,6 +69,7 @@ pub enum ErrorId {
     GenericArgs,
     TryMisuse,
     Unhandled,
+    ImportError,
 }
 
 impl ErrorId {
@@ -123,6 +124,7 @@ impl ErrorId {
         ErrorId::GenericArgs,
         ErrorId::TryMisuse,
         ErrorId::Unhandled,
+        ErrorId::ImportError,
     ];
 
     pub fn code(self) -> &'static str {
@@ -177,6 +179,7 @@ impl ErrorId {
             ErrorId::GenericArgs => "SFR-E0048",
             ErrorId::TryMisuse => "SFR-E0049",
             ErrorId::Unhandled => "SFR-E0050",
+            ErrorId::ImportError => "SFR-E0051",
         }
     }
 
@@ -232,6 +235,7 @@ impl ErrorId {
             ErrorId::GenericArgs => "sfr-e0048",
             ErrorId::TryMisuse => "sfr-e0049",
             ErrorId::Unhandled => "sfr-e0050",
+            ErrorId::ImportError => "sfr-e0051",
         }
     }
 
@@ -274,7 +278,8 @@ impl ErrorId {
             | ErrorId::MissingReturn
             | ErrorId::ReturnOutside
             | ErrorId::Unreachable
-            | ErrorId::LoopControlOutside => Category::Structure,
+            | ErrorId::LoopControlOutside
+            | ErrorId::ImportError => Category::Structure,
             ErrorId::DivByZero
             | ErrorId::Overflow
             | ErrorId::IndexOob
@@ -525,7 +530,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 50);
+        assert_eq!(seen.len(), 51);
     }
 
     #[test]

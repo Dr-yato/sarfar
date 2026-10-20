@@ -22,6 +22,16 @@ pub enum Item {
     /// `impl Type { functions }` (v0.14). The type checker rewrites these into
     /// plain functions named `Type.name`, so later passes never see them.
     Impl(ImplBlock),
+    /// `import "file.sfr"` (v0.20). Loading replaces it with that file's
+    /// items, so later passes never see it.
+    Import(ImportDecl),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportDecl {
+    /// As written, relative to the importing file's directory.
+    pub path: String,
+    pub span: Span,
 }
 
 /// Functions attached to a struct or enum. One whose first parameter is
@@ -480,7 +490,7 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
             Item::Enum(e) => Some(e.name.clone()),
-            Item::Main(_) | Item::Impl(_) => None,
+            Item::Main(_) | Item::Impl(_) | Item::Import(_) => None,
         })
         .collect()
 }

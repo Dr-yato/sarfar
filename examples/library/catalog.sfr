@@ -1,0 +1,28 @@
+// Part of examples/library: lookups over a list of books.
+
+import "books.sfr"
+
+by_author(books: &[Book]) -> Map[string, [string]] {
+    mut index: Map[string, [string]] := {}
+    for b in &books {
+        mut titles := index.get(clone(b.author)).unwrap_or([])
+        push(&mut titles, b.label())
+        index.insert(clone(b.author), titles)
+    }
+    return index
+}
+
+oldest(books: &[Book]) -> Option[string] {
+    if len(books) == 0 {
+        return Option.None
+    }
+    mut best := 0
+    mut i := 1
+    while i < len(books) {
+        if books[i].year < books[best].year {
+            best = i
+        }
+        i = i + 1
+    }
+    return Option.Some(value: books[best].label())
+}

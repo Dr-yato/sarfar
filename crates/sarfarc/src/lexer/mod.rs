@@ -241,6 +241,7 @@ impl<'a> Lexer<'a> {
             "enum" => TokenKind::Enum,
             "match" => TokenKind::Match,
             "impl" => TokenKind::Impl,
+            "import" => TokenKind::Import,
             "for" => TokenKind::For,
             "in" => TokenKind::In,
             "return" => TokenKind::Return,

@@ -17,6 +17,8 @@ $ sarfar run --allow-read --allow-write=out t.sfr  # read anywhere; write under 
 - **Failures are values.** A missing file, a denied path, or an OS error is a `Result.Err` with a message. It does not crash the program.
 - **The person running it decides.** Permissions are flags on `sarfar run`, not declarations inside the program, so a program cannot grant itself access. Declaring the access a program expects in its source, with `@allow(...)`, which the checker would compare against the grant, is still planned.
 
+Imports (v0.20) are read by the compiler, not by the program, so they need no grant. They are confined to the directory of the file being run, after resolving `..` and symbolic links. An untrusted program therefore cannot use `import "/etc/hosts"` to make the checker read, and echo in its error output, a file outside the project.
+
 There is still no network, process, or environment access, so a program cannot reach those even with a grant.
 
 ## What v0.1 actually enforces

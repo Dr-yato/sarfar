@@ -1,0 +1,18 @@
+// Imports (v0.20): a program in three files.
+//
+//     sarfar run examples/library/main.sfr
+
+import "books.sfr"
+import "catalog.sfr"
+
+main {
+    mut books: [Book] := []
+    push(&mut books, Book(title: "Dune", author: "Herbert", year: 1965))
+    push(&mut books, Book(title: "Emma", author: "Austen", year: 1815))
+    push(&mut books, Book(title: "Persuasion", author: "Austen", year: 1817))
+    index := by_author(&books)
+    for author in index.keys() {
+        echo(author + ": " + join(index.get(clone(author)).unwrap_or([]), ", "))
+    }
+    echo("oldest: " + oldest(&books).unwrap_or("none"))
+}
