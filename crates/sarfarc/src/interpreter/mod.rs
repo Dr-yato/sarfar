@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.14.
+//! Interpreter for SARFAR v0.15.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -20,6 +20,7 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
 
+mod builtins;
 mod compile;
 mod memory;
 mod ops;
@@ -544,6 +545,13 @@ impl Vm<'_> {
 
     fn binary(&self, op: BinOp, left: Value, right: Value, span: Span) -> Rt<Value> {
         match op {
+            BinOp::Add if matches!(left, Value::Str(_)) => match (left, right) {
+                (Value::Str(mut text), Value::Str(more)) => {
+                    text.push_str(&more);
+                    Ok(Value::Str(text))
+                }
+                _ => Err(self.internal(span, "concatenated a string with a non-string")),
+            },
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.expect_int(left, span)?;
                 let r = self.expect_int(right, span)?;

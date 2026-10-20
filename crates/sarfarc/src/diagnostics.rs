@@ -65,6 +65,7 @@ pub enum ErrorId {
     MatchNotExhaustive,
     InvalidImpl,
     TooDeep,
+    InvalidArgument,
 }
 
 impl ErrorId {
@@ -115,6 +116,7 @@ impl ErrorId {
         ErrorId::MatchNotExhaustive,
         ErrorId::InvalidImpl,
         ErrorId::TooDeep,
+        ErrorId::InvalidArgument,
     ];
 
     pub fn code(self) -> &'static str {
@@ -165,6 +167,7 @@ impl ErrorId {
             ErrorId::MatchNotExhaustive => "SFR-E0044",
             ErrorId::InvalidImpl => "SFR-E0045",
             ErrorId::TooDeep => "SFR-E0046",
+            ErrorId::InvalidArgument => "SFR-E0047",
         }
     }
 
@@ -216,6 +219,7 @@ impl ErrorId {
             ErrorId::MatchNotExhaustive => "sfr-e0044",
             ErrorId::InvalidImpl => "sfr-e0045",
             ErrorId::TooDeep => "sfr-e0046",
+            ErrorId::InvalidArgument => "sfr-e0047",
         }
     }
 
@@ -263,6 +267,7 @@ impl ErrorId {
             | ErrorId::NegativeRepeat
             | ErrorId::RecursionLimit
             | ErrorId::EmptyPop
+            | ErrorId::InvalidArgument
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -505,7 +510,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 46);
+        assert_eq!(seen.len(), 47);
     }
 
     #[test]

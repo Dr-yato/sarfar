@@ -90,6 +90,8 @@ Core operations that are not syntax: collections beyond arrays, strings, I/O beh
 
 **v0.1:** not started. `echo` is a statement, not a library function.
 
+**v0.15:** a string and number library: `split`, `join`, `trim`, `chars`, `upper`, `lower`, `starts_with`, `ends_with`, `replace`, `to_string`, substring `contains`, `abs`, `min`, `max`, checked `pow`, and in-place `sort` and `reverse`. `+` joins strings. New runtime id `SFR-E0047`. Functions that can fail without a crash (`parse_int`, `find`) wait for `Option` and `Result`, which need generics.
+
 ### 11. Concurrency and capability security
 
 Structured concurrency, and permissions such as `@allow(filesystem.read)` enforced by the language and, later, by an OS sandbox.

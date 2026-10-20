@@ -56,7 +56,7 @@ Function parameters and the return type are written by the programmer. They are 
 | Name | The binding's type. A function used as a value is `SFR-E0010` |
 | `- expr` | `int`. The operand must be `int` |
 | `! expr` | `bool`. The operand must be `bool` (`SFR-E0008`) |
-| `+ - * / %` | `int`. Both operands must be `int` (`SFR-E0008`) |
+| `+ - * / %` | `int`. Both operands must be `int` (`SFR-E0008`). `+` on two `string`s is `string` (v0.15); the left operand decides which |
 | `&&` `\|\|` | `bool`. Both operands must be `bool` (`SFR-E0008`). Both sides are typechecked; only execution short-circuits |
 | `==` `!=` | `bool` when both sides have the same type, including arrays. Otherwise `SFR-E0008` |
 | `< <= > >=` | `bool` for two `int`s or two `string`s. Anything else is `SFR-E0008`. Comparisons do not chain |

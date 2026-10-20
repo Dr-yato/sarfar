@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.14 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.15 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 241 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 251 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.14.0.
+All of the output shown in this README comes from actually running `sarfar` 0.15.0.
 
 ## Install and build from source
 
@@ -98,13 +98,13 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.14 |
+| Command | What it does in v0.15 |
 | --- | --- |
 | `sarfar run <file> [--output human\|json]` | Type-check, move-check, then interpret the program |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.14.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.15.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 | `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
@@ -112,7 +112,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## Language tour
 
-Every snippet below was run against v0.14. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.15. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -497,6 +497,77 @@ ada has 120
 
 `acct.deposit(100)` is `Account.deposit(&mut acct, 100)`: the `self` type in the signature says how the receiver is lent, and the usual borrow rules apply to it.
 
+### Strings and numbers
+
+[`examples/text.sfr`](examples/text.sfr):
+
+```sfr
+// Strings and numbers (v0.15): parse CSV-like lines into structs, then
+// report on them with the string built-ins.
+
+struct Row {
+    name: string,
+    city: string,
+    score: int
+}
+
+// Digits only; a later release adds `parse_int` with error handling.
+digits(s: string) -> int {
+    mut n := 0
+    for c in chars(s) {
+        n = n * 10 + index_of(c)
+    }
+    return n
+}
+
+index_of(c: string) -> int {
+    all := chars("0123456789")
+    mut i := 0
+    while i < len(all) {
+        if all[i] == c {
+            return i
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+title(s: string) -> string {
+    letters := chars(lower(s))
+    return upper(letters[0]) + join(slice(letters, 1, len(letters)), "")
+}
+
+main {
+    lines := ["ada, LONDON, 91", "linus,helsinki ,78", " grace,new york,88"]
+    mut rows: [Row] := []
+    for line in &lines {
+        parts := split(line, ",")
+        push(&mut rows, Row(name: title(trim(parts[0])), city: title(trim(parts[1])), score: digits(trim(parts[2]))))
+    }
+    mut names: [string] := []
+    mut best := 0
+    for r in &rows {
+        push(&mut names, clone(r.name))
+        best = max(best, r.score)
+    }
+    sort(&mut names)
+    echo(join(names, ", "))
+    echo("best score: " + to_string(best))
+    echo(rows[2])
+    echo(replace("a-b-c", "-", " / "))
+}
+```
+
+```console
+$ sarfar run examples/text.sfr
+Ada, Grace, Linus
+best score: 91
+Row(name: "Grace", city: "New york", score: 88)
+a / b / c
+```
+
+The full list of built-ins is in [docs/grammar.md](docs/grammar.md#built-in-functions). `+` joins two strings.
+
 ### `repeat`
 
 ```sfr
@@ -768,7 +839,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty.rs      canonical formatter
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -798,6 +869,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Returned borrows (`-> &T`, `-> &mut T`) rooted in parameters | ✅ Implemented and tested |
 | Borrow locals, `{ ... }` blocks, loans that end at their last use (v0.9) | ✅ Implemented and tested |
 | Nested index assignment, built-ins `len`, `push`, `pop`, `contains`, `slice` | ✅ Implemented and tested |
+| String and number library (`split`, `join`, `trim`, `chars`, `upper`/`lower`, `replace`, `to_string`, `abs`/`min`/`max`/`pow`, `sort`, `reverse`), `+` on strings (v0.15) | ✅ Implemented and tested |
 | JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
 | Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
 | `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
@@ -820,7 +892,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), and [v0.14](docs/v0.14-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), and [v0.15](docs/v0.15-verification.md).
 
 ## Documentation
 

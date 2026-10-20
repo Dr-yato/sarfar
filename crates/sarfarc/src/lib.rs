@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.14.
+//! SARFAR compiler library (`sarfarc`) v0.15.
 //!
 //! Pipeline implemented here:
 //!
@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod builtins;
 pub mod check;
 pub mod diagnostics;
 pub mod interpreter;

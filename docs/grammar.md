@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.14)
+# SARFAR grammar (v0.15)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -307,18 +307,32 @@ A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by the
 
 ## Built-in functions
 
-A function or struct you declare yourself with one of these names takes precedence over the built-in.
+A function, struct, or enum you declare yourself with one of these names takes precedence over the built-in.
 
 | Call | Result | Notes |
 | --- | --- | --- |
 | `len(x)` | `int` | Elements of an array, or Unicode scalars of a string. Reads `x`. |
-| `contains(xs, v)` | `bool` | Whether some element equals `v`. Reads both. |
+| `contains(xs, v)` | `bool` | Whether some element equals `v`. For two strings (v0.15), whether `v` occurs in `xs`. Reads both. |
 | `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
 | `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
 | `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
+| `sort(&mut xs)` | `int` | Sorts an `[int]` or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
+| `reverse(&mut xs)` | `int` | Reverses an array in place and returns the length (v0.15). |
+| `to_string(x)` | `string` | Any value, written as `echo` writes it (v0.15). |
+| `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. |
+| `join(parts, sep)` | `string` | The strings of `parts: [string]` with `sep` between them. |
+| `trim(s)` | `string` | `s` without leading and trailing Unicode whitespace. |
+| `chars(s)` | `[string]` | One one-scalar string per Unicode scalar of `s`. |
+| `upper(s)`, `lower(s)` | `string` | Unicode case mapping. `upper("ß")` is `"SS"`. |
+| `starts_with(s, p)`, `ends_with(s, p)` | `bool` | Whether `s` begins or ends with `p`. |
+| `replace(s, from, to)` | `string` | Every occurrence of `from` replaced. An empty `from` is `SFR-E0047`. |
+| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` | `abs` of the smallest `int` is `SFR-E0020`. |
+| `pow(base, exp)` | `int` | Checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. |
 
-`push` and `pop` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
+`string + string` joins two strings (v0.15). The left operand decides: `+` adds two `int`s or joins two `string`s, and mixing them is `SFR-E0008`. Use `to_string(n)` to put a number in a string, or interpolation: `"total {n}"`.
 
-## What v0.14 leaves out
+`push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
+
+## What v0.15 leaves out
 
 The grammar has no traits or interfaces, no methods on built-in types, no generics, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

@@ -1,0 +1,264 @@
+//! Running the built-in functions (see `crate::builtins`).
+
+use super::value::{display_value, Value};
+use super::{Rt, Vm};
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::span::Span;
+
+impl Vm<'_> {
+    pub(super) fn builtin(&mut self, which: Builtin, span: Span) -> Rt<()> {
+        match which {
+            Builtin::Len => {
+                let len = match self.pop(span)? {
+                    Value::Array(items) => items.len(),
+                    Value::Str(text) => text.chars().count(),
+                    _ => {
+                        return Err(
+                            self.internal(span, "len of a value that is not an array or string")
+                        )
+                    }
+                };
+                let len = i64::try_from(len).map_err(|_| self.overflow(span, "len"))?;
+                self.stack.push(Value::Int(len));
+            }
+            Builtin::Push => {
+                let value = self.pop(span)?;
+                let items = self.loaned_array(span)?;
+                items.push(value);
+                let len = items.len();
+                let len = i64::try_from(len).map_err(|_| self.overflow(span, "push"))?;
+                self.stack.push(Value::Int(len));
+            }
+            Builtin::Pop => {
+                let popped = self.loaned_array(span)?.pop();
+                match popped {
+                    Some(value) => self.stack.push(value),
+                    None => {
+                        return Err(self.diag(
+                            ErrorId::EmptyPop,
+                            span,
+                            "cannot pop from an empty array",
+                            Some("Check `len(xs) > 0` before calling `pop`.".into()),
+                        ))
+                    }
+                }
+            }
+            Builtin::Contains => {
+                let needle = self.pop(span)?;
+                let items = match (self.pop(span)?, &needle) {
+                    (Value::Array(items), _) => items,
+                    (Value::Str(text), Value::Str(part)) => {
+                        self.stack.push(Value::Bool(text.contains(part.as_str())));
+                        return Ok(());
+                    }
+                    _ => return Err(self.internal(span, "contains on a non-array")),
+                };
+                let mut found = false;
+                for item in &items {
+                    if self.values_equal(item, &needle, span)? {
+                        found = true;
+                        break;
+                    }
+                }
+                self.stack.push(Value::Bool(found));
+            }
+            Builtin::Slice => {
+                let end = self.pop_int(span)?;
+                let start = self.pop_int(span)?;
+                let value = self.pop(span)?;
+                let len = match &value {
+                    Value::Array(items) => items.len(),
+                    Value::Str(text) => text.chars().count(),
+                    _ => {
+                        return Err(
+                            self.internal(span, "slice of a value that is not an array or string")
+                        )
+                    }
+                };
+                let range = match (usize::try_from(start), usize::try_from(end)) {
+                    (Ok(s), Ok(e)) if s <= e && e <= len => s..e,
+                    _ => {
+                        return Err(self.diag(
+                            ErrorId::IndexOob,
+                            span,
+                            format!("slice {start}..{end} is out of bounds for length {len}"),
+                            Some("Use 0 <= start <= end <= len(x).".into()),
+                        ))
+                    }
+                };
+                let result = match value {
+                    Value::Array(items) => Value::Array(items[range].to_vec()),
+                    Value::Str(text) => {
+                        Value::Str(text.chars().skip(range.start).take(range.len()).collect())
+                    }
+                    _ => unreachable!("checked above"),
+                };
+                self.stack.push(result);
+            }
+            Builtin::Sort | Builtin::Reverse => self.reorder(which, span)?,
+            other => {
+                let value = self.text_or_number(other, span)?;
+                self.stack.push(value);
+            }
+        }
+        Ok(())
+    }
+
+    /// The array a `&mut` loan on top of the stack points at.
+    pub(super) fn loaned_array(&mut self, span: Span) -> Rt<&mut Vec<Value>> {
+        let Value::Ref { scope, name, path } = self.pop(span)? else {
+            return Err(self.internal(span, "mutating built-in without a loan"));
+        };
+        if !matches!(self.value_at(scope, &name, &path), Some(Value::Array(_))) {
+            return Err(self.internal(span, &format!("loan of `{name}` is not a live array")));
+        }
+        match self.value_at_mut(scope, &name, &path) {
+            Some(Value::Array(items)) => Ok(items),
+            _ => unreachable!("checked just above"),
+        }
+    }
+
+    /// `sort` and `reverse`: change the loaned array in place, push its length.
+    fn reorder(&mut self, which: Builtin, span: Span) -> Rt<()> {
+        let items = self.loaned_array(span)?;
+        if which == Builtin::Reverse {
+            items.reverse();
+        } else if items.iter().all(|v| matches!(v, Value::Int(_))) {
+            items.sort_by_key(|v| match v {
+                Value::Int(n) => *n,
+                _ => 0,
+            });
+        } else if items.iter().all(|v| matches!(v, Value::Str(_))) {
+            // Unicode scalar order, the same as `<` on strings.
+            items.sort_by(|a, b| match (a, b) {
+                (Value::Str(a), Value::Str(b)) => a.cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else {
+            return Err(self.internal(span, "sort of an array that is not [int] or [string]"));
+        }
+        let len = items.len();
+        let len = i64::try_from(len).map_err(|_| self.overflow(span, which.name()))?;
+        self.stack.push(Value::Int(len));
+        Ok(())
+    }
+
+    /// Built-ins that read `string` and `int` arguments and return a value.
+    fn text_or_number(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+        let value = match which {
+            Builtin::ToString => Value::Str(display_value(&self.pop(span)?)),
+            Builtin::Split => {
+                let sep = self.pop_str(span)?;
+                let text = self.pop_str(span)?;
+                self.nonempty(&sep, "split", span)?;
+                strings(text.split(sep.as_str()))
+            }
+            Builtin::Join => {
+                let sep = self.pop_str(span)?;
+                let Value::Array(items) = self.pop(span)? else {
+                    return Err(self.internal(span, "join of a non-array"));
+                };
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::Str(text) => parts.push(text),
+                        _ => return Err(self.internal(span, "join of a non-string element")),
+                    }
+                }
+                Value::Str(parts.join(&sep))
+            }
+            Builtin::Trim => Value::Str(self.pop_str(span)?.trim().to_string()),
+            Builtin::Chars => {
+                let text = self.pop_str(span)?;
+                Value::Array(text.chars().map(|c| Value::Str(c.to_string())).collect())
+            }
+            Builtin::Upper => Value::Str(self.pop_str(span)?.to_uppercase()),
+            Builtin::Lower => Value::Str(self.pop_str(span)?.to_lowercase()),
+            Builtin::StartsWith | Builtin::EndsWith => {
+                let part = self.pop_str(span)?;
+                let text = self.pop_str(span)?;
+                Value::Bool(if which == Builtin::StartsWith {
+                    text.starts_with(part.as_str())
+                } else {
+                    text.ends_with(part.as_str())
+                })
+            }
+            Builtin::Replace => {
+                let to = self.pop_str(span)?;
+                let from = self.pop_str(span)?;
+                let text = self.pop_str(span)?;
+                self.nonempty(&from, "replace", span)?;
+                Value::Str(text.replace(from.as_str(), &to))
+            }
+            Builtin::Abs => {
+                let n = self.pop_int(span)?;
+                Value::Int(n.checked_abs().ok_or_else(|| self.overflow(span, "abs"))?)
+            }
+            Builtin::Min | Builtin::Max => {
+                let b = self.pop_int(span)?;
+                let a = self.pop_int(span)?;
+                Value::Int(if which == Builtin::Min {
+                    a.min(b)
+                } else {
+                    a.max(b)
+                })
+            }
+            Builtin::Pow => {
+                let exp = self.pop_int(span)?;
+                let base = self.pop_int(span)?;
+                Value::Int(self.power(base, exp, span)?)
+            }
+            _ => return Err(self.internal(span, "built-in has no runner")),
+        };
+        Ok(value)
+    }
+
+    /// Checked `base ^ exp`. A negative exponent is `SFR-E0047`, and a result
+    /// outside `int` is the usual overflow.
+    fn power(&self, base: i64, exp: i64, span: Span) -> Rt<i64> {
+        if exp < 0 {
+            return Err(self.diag(
+                ErrorId::InvalidArgument,
+                span,
+                format!("`pow` needs an exponent of zero or more, found {exp}"),
+                Some(
+                    "Integers have no fractions, so a negative exponent has no `int` result."
+                        .into(),
+                ),
+            ));
+        }
+        let small = u32::try_from(exp).ok();
+        match (small, base) {
+            (Some(e), _) => base
+                .checked_pow(e)
+                .ok_or_else(|| self.overflow(span, "pow")),
+            (None, 0 | 1) => Ok(base),
+            (None, -1) => Ok(if exp % 2 == 0 { 1 } else { -1 }),
+            (None, _) => Err(self.overflow(span, "pow")),
+        }
+    }
+
+    fn nonempty(&self, text: &str, name: &str, span: Span) -> Rt<()> {
+        if text.is_empty() {
+            return Err(self.diag(
+                ErrorId::InvalidArgument,
+                span,
+                format!("`{name}` needs a non-empty string to look for"),
+                Some("To split a string into single characters, use `chars(s)`.".into()),
+            ));
+        }
+        Ok(())
+    }
+
+    fn pop_str(&mut self, span: Span) -> Rt<String> {
+        match self.pop(span)? {
+            Value::Str(text) => Ok(text),
+            _ => Err(self.internal(span, "expected a string value")),
+        }
+    }
+}
+
+fn strings<'a>(parts: impl Iterator<Item = &'a str>) -> Value {
+    Value::Array(parts.map(|part| Value::Str(part.to_string())).collect())
+}

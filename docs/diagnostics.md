@@ -300,3 +300,8 @@ Category `structure`. In an `impl T` block, a parameter named `self` must be the
 ### SFR-E0046 — nested too deeply
 
 Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1 + ...`), postfix chains (`a.b().c[0]...`), or string interpolations are nested more than 1000 levels deep. The lexer or parser stops at the limit and reports this once, so no later pass sees a tree that deep and the compiler never runs out of stack. Split the code, for example by binding parts of an expression to locals. The limit is `sarfarc::MAX_NESTING`.
+
+<a id="sfr-e0047"></a>
+### SFR-E0047 — invalid argument to a built-in
+
+Category `runtime`. A built-in received a value it cannot use: an empty separator for `split`, an empty search string for `replace`, or a negative exponent for `pow`. Output written before the error is kept. To split a string into characters, use `chars(s)`.

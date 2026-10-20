@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 
+mod builtins;
 mod calls;
 mod desugar;
 mod methods;
@@ -506,7 +507,36 @@ impl Checker {
 
     fn synth_binary(&mut self, op: BinOp, left: &Expr, right: &Expr) -> Type {
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            // `string + string` concatenates (v0.15); the left operand decides.
+            BinOp::Add => {
+                let l = self.check_expr(left, None);
+                let want = match l {
+                    Type::String => Type::String,
+                    Type::Int | Type::Error => Type::Int,
+                    other => {
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            left.span(),
+                            format!("`+` adds two `int`s or joins two `string`s, found `{other}`"),
+                            Some(
+                                "Convert the value first, for example with `to_string(...)`."
+                                    .into(),
+                            ),
+                            Some("int or string".into()),
+                            Some(other.to_string()),
+                        );
+                        let _ = self.check_expr(right, None);
+                        return Type::Error;
+                    }
+                };
+                let r = self.check_expr(right, Some(&want));
+                if l == Type::Error || r == Type::Error {
+                    Type::Error
+                } else {
+                    want
+                }
+            }
+            BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.check_expr(left, Some(&Type::Int));
                 let r = self.check_expr(right, Some(&Type::Int));
                 if l == Type::Error || r == Type::Error {
