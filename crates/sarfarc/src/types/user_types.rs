@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::generics::{substitute, Subst};
 use super::{Checker, Seed};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -38,10 +39,14 @@ impl Checker {
             }
             match item {
                 Item::Struct(decl) => {
+                    let params = self.declare_type_params(&decl.type_params);
+                    self.type_params.insert(decl.name.clone(), params);
                     let fields = self.unique_fields(&decl.fields, &decl.name);
                     self.structs.insert(decl.name.clone(), fields);
                 }
                 Item::Enum(decl) => {
+                    let params = self.declare_type_params(&decl.type_params);
+                    self.type_params.insert(decl.name.clone(), params);
                     let variants = self.unique_variants(decl);
                     self.enums.insert(decl.name.clone(), variants);
                 }
@@ -53,13 +58,17 @@ impl Checker {
         for item in &program.items {
             match item {
                 Item::Struct(decl) if self.structs.contains_key(&decl.name) => {
-                    let resolved = self.resolve_fields(&decl.fields);
+                    let params = self.type_params[&decl.name].clone();
+                    let resolved =
+                        self.with_type_scope(&params, |cx| cx.resolve_fields(&decl.fields));
                     self.structs.insert(decl.name.clone(), resolved);
                 }
                 Item::Enum(decl) if self.enums.contains_key(&decl.name) => {
+                    let params = self.type_params[&decl.name].clone();
                     let mut variants = Vec::new();
                     for variant in &decl.variants {
-                        let fields = self.resolve_fields(&variant.fields);
+                        let fields =
+                            self.with_type_scope(&params, |cx| cx.resolve_fields(&variant.fields));
                         variants.push((variant.name.clone(), fields));
                     }
                     let known: Vec<String> = self.enums[&decl.name]
@@ -179,56 +188,13 @@ impl Checker {
         }
     }
 
-    /// The type as written, with every type name resolved to a struct or an
-    /// enum. An unknown name is `SFR-E0039` and turns the whole type into the
-    /// poison `Error`.
-    pub(super) fn resolve_type(&mut self, ty: &Type, span: Span) -> Type {
-        self.resolve_type_with(ty, span, true)
-    }
-
-    /// Like [`Self::resolve_type`] but silent. Used for function signatures at
-    /// registration; `check_function` reports their errors once.
-    pub(super) fn resolve_type_quiet(&mut self, ty: &Type) -> Type {
-        self.resolve_type_with(ty, Span::point(1, 1), false)
-    }
-
-    fn resolve_type_with(&mut self, ty: &Type, span: Span, report: bool) -> Type {
-        let wrap = |inner: Type, make: fn(Box<Type>) -> Type| match inner {
-            Type::Error => Type::Error,
-            inner => make(Box::new(inner)),
-        };
-        match ty {
-            Type::Named(name) if self.structs.contains_key(name) => Type::Struct(name.clone()),
-            Type::Named(name) if self.enums.contains_key(name) => Type::Enum(name.clone()),
-            Type::Named(name) => {
-                if report {
-                    self.emit(
-                        ErrorId::UnknownType,
-                        span,
-                        format!("unknown type `{name}`"),
-                        Some(format!(
-                            "Declare it with `struct {name} {{ field: type }}` or `enum {name} {{ Variant }}`, or use `int`, `string`, `bool`, or `[T]`."
-                        )),
-                        None,
-                        None,
-                    );
-                }
-                Type::Error
-            }
-            Type::Array(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Array),
-            Type::Ref(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Ref),
-            Type::RefMut(inner) => wrap(self.resolve_type_with(inner, span, report), Type::RefMut),
-            other => other.clone(),
-        }
-    }
-
     /// Type of `field` on a value of type `recv` (already a referent).
     /// A missing field, or a value that is not a struct, is `SFR-E0040`.
     pub(super) fn field_type(&mut self, recv: &Type, field: &str, span: Span) -> Type {
-        let struct_name = match recv {
+        let (struct_name, args) = match recv {
             Type::Error => return Type::Error,
-            Type::Struct(name) => name,
-            Type::Enum(name) => {
+            Type::Struct(name, args) => (name, args),
+            Type::Enum(name, _) => {
                 self.emit(
                     ErrorId::NoSuchField,
                     span,
@@ -253,7 +219,9 @@ impl Checker {
         };
         let fields = self.structs.get(struct_name).cloned().unwrap_or_default();
         match fields.iter().find(|(name, _)| name == field) {
-            Some((_, ty)) => ty.clone(),
+            // A generic struct's field reads as its type with the value's
+            // type arguments (v0.16).
+            Some((_, ty)) => substitute(ty, &self.args_subst(struct_name, args)),
             None => {
                 let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
                 self.emit(
@@ -309,6 +277,7 @@ impl Checker {
         enum_name: &str,
         variant: &str,
         span: Span,
+        expected: Option<&Type>,
     ) -> Type {
         let Some(fields) = self.variant_fields(enum_name, variant, span) else {
             return Type::Error;
@@ -324,7 +293,38 @@ impl Checker {
                 None,
             );
         }
-        Type::Enum(enum_name.to_string())
+        // No fields to learn type arguments from: they come from the
+        // expected type, as in `x: Option[int] := Option.None` (v0.16).
+        self.enum_type(
+            enum_name,
+            &format!("`{enum_name}.{variant}`"),
+            expected,
+            span,
+        )
+    }
+
+    /// The type of a value of `enum_name` whose type arguments only the
+    /// expected type can give.
+    fn enum_type(
+        &mut self,
+        enum_name: &str,
+        what: &str,
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Type {
+        let params = self.type_params.get(enum_name).cloned().unwrap_or_default();
+        if params.is_empty() {
+            return Type::Enum(enum_name.to_string(), Vec::new());
+        }
+        match expected.map(Type::referent) {
+            Some(Type::Enum(name, args)) if name == enum_name => {
+                Type::Enum(name.clone(), args.clone())
+            }
+            _ => {
+                self.cannot_infer(what, &params, span);
+                Type::Error
+            }
+        }
     }
 
     /// `Enum.Variant(...)` written like a call: positional arguments, or `()`
@@ -357,7 +357,7 @@ impl Checker {
         for arg in args {
             let _ = self.check_expr(arg, None);
         }
-        Type::Enum(enum_name.to_string())
+        Type::Error
     }
 
     /// `Name(field: value, ...)` for a struct, or `Enum.Variant(field: value,
@@ -369,6 +369,7 @@ impl Checker {
         name_span: Span,
         inits: &[FieldInit],
         span: Span,
+        expected: Option<&Type>,
     ) -> Type {
         let target = match enum_name {
             Some((enum_name, enum_span)) => {
@@ -382,8 +383,40 @@ impl Checker {
             }
             return Type::Error;
         };
-        self.check_field_inits(&label, &fields, inits, span);
-        ty
+        // Type arguments (v0.16): start from the expected type, then learn
+        // the rest from the fields in the order written.
+        let (type_name, is_enum) = match &ty {
+            Type::Enum(name, _) => (name.clone(), true),
+            Type::Struct(name, _) => (name.clone(), false),
+            _ => return Type::Error,
+        };
+        let mut subst = match expected.map(Type::referent) {
+            Some(Type::Struct(name, args) | Type::Enum(name, args)) if *name == type_name => {
+                self.args_subst(&type_name, args)
+            }
+            _ => Subst::new(),
+        };
+        self.check_field_inits(&label, &fields, inits, span, &mut subst);
+        let params = self
+            .type_params
+            .get(&type_name)
+            .cloned()
+            .unwrap_or_default();
+        let missing: Vec<String> = params
+            .iter()
+            .filter(|p| !subst.contains_key(*p))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.cannot_infer(&format!("`{label}`"), &missing, span);
+            return Type::Error;
+        }
+        let args = params.iter().map(|p| subst[p].clone()).collect();
+        if is_enum {
+            Type::Enum(type_name, args)
+        } else {
+            Type::Struct(type_name, args)
+        }
     }
 
     fn struct_target(
@@ -409,7 +442,11 @@ impl Checker {
             return None;
         }
         if let Some(fields) = self.structs.get(name).cloned() {
-            return Some((name.to_string(), fields, Type::Struct(name.to_string())));
+            return Some((
+                name.to_string(),
+                fields,
+                Type::Struct(name.to_string(), Vec::new()),
+            ));
         }
         if self.functions.contains_key(name) {
             self.emit(
@@ -454,11 +491,18 @@ impl Checker {
         Some((
             variant_key(enum_name, variant),
             fields,
-            Type::Enum(enum_name.to_string()),
+            Type::Enum(enum_name.to_string(), Vec::new()),
         ))
     }
 
-    fn check_field_inits(&mut self, label: &str, fields: &Fields, inits: &[FieldInit], span: Span) {
+    fn check_field_inits(
+        &mut self,
+        label: &str,
+        fields: &Fields,
+        inits: &[FieldInit],
+        span: Span,
+        subst: &mut Subst,
+    ) {
         let mut seen: Vec<&str> = Vec::new();
         for init in inits {
             let declared = fields.iter().find(|(field, _)| *field == init.name);
@@ -488,8 +532,15 @@ impl Checker {
                 );
             }
             seen.push(&init.name);
-            let expected = declared.map(|(_, ty)| ty.clone());
-            let _ = self.check_expr(&init.value, expected.as_ref());
+            match declared {
+                Some((_, ty)) => {
+                    let ty = ty.clone();
+                    let _ = self.check_against(&init.value, &ty, subst);
+                }
+                None => {
+                    let _ = self.check_expr(&init.value, None);
+                }
+            }
         }
         let missing: Vec<&str> = fields
             .iter()
@@ -522,7 +573,7 @@ impl Checker {
         for arg in args {
             let _ = self.check_expr(arg, None);
         }
-        Type::Struct(name.to_string())
+        Type::Error
     }
 
     /// Check a `match`. Returns true when every arm returns and the arms
@@ -535,9 +586,9 @@ impl Checker {
         ret: Option<&Type>,
     ) -> bool {
         let subject_ty = self.check_expr(subject, None);
-        let enum_name = match subject_ty.referent() {
-            Type::Enum(name) => Some(name.clone()),
-            Type::Error => None,
+        let (enum_name, args) = match subject_ty.referent() {
+            Type::Enum(name, args) => (Some(name.clone()), args.clone()),
+            Type::Error => (None, Vec::new()),
             other => {
                 self.emit(
                     ErrorId::MatchPattern,
@@ -547,14 +598,26 @@ impl Checker {
                     Some("enum".into()),
                     Some(other.to_string()),
                 );
-                None
+                (None, Vec::new())
             }
         };
+        // Bindings get the field types with the subject's type arguments.
+        let subst = enum_name
+            .as_ref()
+            .map(|name| self.args_subst(name, &args))
+            .unwrap_or_default();
         let variants: HashMap<String, Fields> = enum_name
             .as_ref()
             .and_then(|name| self.enums.get(name).cloned())
             .unwrap_or_default()
             .into_iter()
+            .map(|(variant, fields)| {
+                let fields = fields
+                    .into_iter()
+                    .map(|(field, ty)| (field, substitute(&ty, &subst)))
+                    .collect();
+                (variant, fields)
+            })
             .collect();
         let mut covered: Vec<&str> = Vec::new();
         let mut all_return = true;
@@ -687,7 +750,7 @@ fn seed(name: &str, ty: Type, span: Span) -> Seed {
 
 fn buildable(ty: &Type, built: &HashSet<String>) -> bool {
     match ty {
-        Type::Struct(name) | Type::Enum(name) => built.contains(name),
+        Type::Struct(name, _) | Type::Enum(name, _) => built.contains(name),
         _ => true,
     }
 }

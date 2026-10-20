@@ -69,12 +69,30 @@ impl Checker {
             );
             return;
         }
-        let params: Vec<Type> = method
-            .params
-            .iter()
-            .map(|p| self.resolve_type_quiet(&p.ty))
-            .collect();
-        let ret = self.resolve_type_quiet(&method.ret);
+        // The type's own parameters are in scope in every `impl` function.
+        let mut names = self.type_params.get(type_name).cloned().unwrap_or_default();
+        for (name, span) in &method.type_params {
+            if names.contains(name) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    *span,
+                    format!("type parameter `{name}` is already a parameter of `{type_name}`"),
+                    Some(format!("`{name}` is in scope in every `impl {type_name}` function. Use it as it is, or pick another name.")),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            names.push(name.clone());
+        }
+        let (params, ret): (Vec<Type>, Type) = self.with_type_scope(&names, |cx| {
+            let params = method
+                .params
+                .iter()
+                .map(|p| cx.resolve_type_quiet(&p.ty))
+                .collect();
+            (params, cx.resolve_type_quiet(&method.ret))
+        });
         self.check_self_param(type_name, method, params.first());
         if method.params.first().is_some_and(|p| p.name == "self") {
             self.self_methods.insert(key.clone());
@@ -90,7 +108,7 @@ impl Checker {
             }
             let ok_type = i == 0
                 && first.is_some_and(|ty| match ty.referent() {
-                    Type::Struct(n) | Type::Enum(n) => n == type_name,
+                    Type::Struct(n, _) | Type::Enum(n, _) => n == type_name,
                     Type::Error => true,
                     _ => false,
                 });
@@ -114,10 +132,15 @@ impl Checker {
         {
             return;
         }
+        let names = self
+            .type_params
+            .get(&block.type_name)
+            .cloned()
+            .unwrap_or_default();
         for method in &block.methods {
             let mut func = method.clone();
             func.name = method_key(&block.type_name, &method.name);
-            self.check_function(&func);
+            self.with_type_scope(&names, |cx| cx.check_function(&func));
         }
     }
 
@@ -162,7 +185,7 @@ impl Checker {
                 self.check_args_untyped(args);
                 return Some(Err(Type::Error));
             }
-            Type::Struct(name) | Type::Enum(name) => name.clone(),
+            Type::Struct(name, _) | Type::Enum(name, _) => name.clone(),
             other => {
                 let other = other.to_string();
                 self.no_method(&other, field, *field_span, args);

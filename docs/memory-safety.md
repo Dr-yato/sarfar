@@ -1,4 +1,4 @@
-# Memory safety (v0.14)
+# Memory safety (v0.16)
 
 Roadmap phase 7 is ownership, borrowing, and regions. v0.3 delivered moves and an explicit `clone`. v0.4 added **second-class borrows**: `&x` and `&mut x`, which a function can take as a parameter and a `for` loop can iterate. v0.5 extends them to **elements** (`&xs[i]`, `&mut grid[r][c]`) and to **`for v in &mut xs`**, which writes each element in place. v0.6 lets a function **return** `&T` or `&mut T` that points into one of its borrowed parameters. v0.7 lets a **local** hold a borrow until the end of its block. There is still no garbage collector, no lifetime annotation, and no `unsafe`.
 
@@ -68,6 +68,10 @@ Struct fields (v0.12) work the same way. `echo(u.name)` and `u.age + 1` read. `n
 ## Method receivers (v0.14)
 
 A method call is checked and run as the plain call it stands for: `p.shift(1)` is `Point.shift(&mut p, 1)`, so the receiver follows the rules for a call argument. `self: &T` lends the receiver, `self: &mut T` lends it exclusively (no other argument may mention it), and `self: T` moves it. Arguments run left to right after the receiver is lent. A method may return a borrow of `self`, which is a borrowed parameter, and the caller may keep it in a borrow local. There are no two-phase borrows: `xs.add(xs.total())` is a conflict, as it would be written `T.add(&mut xs, T.total(&xs))`.
+
+## Generics (v0.16)
+
+Inside a generic item a value of type `T` is treated as non-copy: it moves, and a use after the move is `SFR-E0028`, whatever type the caller supplies. A type argument is never a borrow (`SFR-E0031`), so generic code that stores a `T` in an array or a struct cannot store a loan. The interpreter runs generic code once for every instantiation; generics change nothing at run time.
 
 ## Control flow
 

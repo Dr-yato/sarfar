@@ -1,0 +1,291 @@
+//! Generics (v0.16): resolving written types against the type parameters in
+//! scope, and inferring type arguments by unification.
+//!
+//! Type arguments are never written at a use: `first(&xs)`,
+//! `Pair(first: 1, second: "x")`, and `Option.None` (given an annotation) get
+//! theirs from the arguments, the fields, or the expected type. Inside a
+//! generic item a parameter is `Type::Param`, which supports only what every
+//! type supports: moving, borrowing, `==`, `echo`, and `to_string`.
+
+use std::collections::{HashMap, HashSet};
+
+use super::Checker;
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::span::Span;
+
+/// Inferred type arguments, by parameter name.
+pub(super) type Subst = HashMap<String, Type>;
+
+impl Checker {
+    /// The type as written, with names resolved to the type parameters in
+    /// scope, structs, or enums. An unknown name is `SFR-E0039` and a wrong
+    /// number of type arguments `SFR-E0048`; either turns the type into the
+    /// poison `Error`.
+    pub(super) fn resolve_type(&mut self, ty: &Type, span: Span) -> Type {
+        self.resolve_type_with(ty, span, true)
+    }
+
+    /// Like [`Self::resolve_type`] but silent. Used for signatures at
+    /// registration; the item's own check reports their errors once.
+    pub(super) fn resolve_type_quiet(&mut self, ty: &Type) -> Type {
+        self.resolve_type_with(ty, Span::point(1, 1), false)
+    }
+
+    fn resolve_type_with(&mut self, ty: &Type, span: Span, report: bool) -> Type {
+        let wrap = |inner: Type, make: fn(Box<Type>) -> Type| match inner {
+            Type::Error => Type::Error,
+            inner => make(Box::new(inner)),
+        };
+        match ty {
+            Type::Named(name, args) if args.is_empty() && self.type_scope.contains(name) => {
+                Type::Param(name.clone())
+            }
+            Type::Named(name, args) => self.resolve_named(name, args, span, report),
+            Type::Array(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Array),
+            Type::Ref(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Ref),
+            Type::RefMut(inner) => wrap(self.resolve_type_with(inner, span, report), Type::RefMut),
+            other => other.clone(),
+        }
+    }
+
+    fn resolve_named(&mut self, name: &str, args: &[Type], span: Span, report: bool) -> Type {
+        let is_struct = self.structs.contains_key(name);
+        if !is_struct && !self.enums.contains_key(name) {
+            if report {
+                self.emit(
+                    ErrorId::UnknownType,
+                    span,
+                    format!("unknown type `{name}`"),
+                    Some(format!(
+                        "Declare it with `struct {name} {{ field: type }}` or `enum {name} {{ Variant }}`, or use `int`, `string`, `bool`, or `[T]`."
+                    )),
+                    None,
+                    None,
+                );
+            }
+            return Type::Error;
+        }
+        let params = self.type_params.get(name).cloned().unwrap_or_default();
+        if params.len() != args.len() {
+            if report {
+                self.emit(
+                    ErrorId::GenericArgs,
+                    span,
+                    format!(
+                        "`{name}` takes {} type argument(s), found {}",
+                        params.len(),
+                        args.len()
+                    ),
+                    Some(if params.is_empty() {
+                        format!("Write `{name}` without `[...]`.")
+                    } else {
+                        format!(
+                            "Write `{name}[{}]` with a type for each.",
+                            params.join(", ")
+                        )
+                    }),
+                    None,
+                    None,
+                );
+            }
+            return Type::Error;
+        }
+        let mut resolved = Vec::with_capacity(args.len());
+        for arg in args {
+            match self.resolve_type_with(arg, span, report) {
+                Type::Error => return Type::Error,
+                ty => resolved.push(ty),
+            }
+        }
+        if is_struct {
+            Type::Struct(name.to_string(), resolved)
+        } else {
+            Type::Enum(name.to_string(), resolved)
+        }
+    }
+
+    /// Run `work` with `names` added to the type parameters in scope.
+    pub(super) fn with_type_scope<T>(
+        &mut self,
+        names: &[String],
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.type_scope.len();
+        self.type_scope.extend(names.iter().cloned());
+        let out = work(self);
+        self.type_scope.truncate(saved);
+        out
+    }
+
+    /// Report a repeated type parameter (`SFR-E0007`) and return the names.
+    pub(super) fn declare_type_params(&mut self, params: &[(String, Span)]) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (name, span) in params {
+            if names.contains(name) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    *span,
+                    format!("type parameter `{name}` is declared twice"),
+                    Some("Give each type parameter its own name.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            names.push(name.clone());
+        }
+        names
+    }
+
+    /// The type arguments of a struct or enum value, as a substitution for
+    /// its declaration's parameters.
+    pub(super) fn args_subst(&self, name: &str, args: &[Type]) -> Subst {
+        let params = self.type_params.get(name).cloned().unwrap_or_default();
+        params.into_iter().zip(args.iter().cloned()).collect()
+    }
+
+    /// `SFR-E0048` for type parameters a use leaves undetermined.
+    pub(super) fn cannot_infer(&mut self, what: &str, missing: &[String], span: Span) {
+        self.emit(
+            ErrorId::GenericArgs,
+            span,
+            format!(
+                "cannot infer type parameter(s) {} of {what}",
+                missing.join(", ")
+            ),
+            Some("Add a type annotation, for example `x: Option[int] := ...`.".into()),
+            None,
+            None,
+        );
+    }
+
+    /// Check `value` against `pattern`, a type that may still mention the
+    /// parameters being inferred. Known parts are checked as usual; unknown
+    /// parts are learned from the value. Returns false after a mismatch,
+    /// which has been reported.
+    pub(super) fn check_against(
+        &mut self,
+        value: &Expr,
+        pattern: &Type,
+        subst: &mut Subst,
+    ) -> bool {
+        let wanted = substitute(pattern, subst);
+        // Every parameter known: an ordinary check, with its usual hints.
+        if vars_of(pattern).iter().all(|v| subst.contains_key(v)) {
+            let actual = self.check_expr(value, Some(&wanted));
+            return actual != Type::Error || wanted == Type::Error;
+        }
+        let actual = self.check_expr(value, None);
+        let before: HashSet<String> = subst.keys().cloned().collect();
+        if unify(pattern, &actual, subst) {
+            return self.no_borrow_arguments(value, subst, &before);
+        }
+        let shown = substitute(pattern, subst);
+        self.emit(
+            ErrorId::TypeMismatch,
+            value.span(),
+            format!("type mismatch: expected `{shown}`, found `{actual}`"),
+            Some(format!("Change the value so it has type `{shown}`.")),
+            Some(shown.to_string()),
+            Some(actual.to_string()),
+        );
+        false
+    }
+}
+
+impl Checker {
+    /// A type argument must not be or contain a borrow (`SFR-E0031`):
+    /// generic code may store a `T` in an array or a struct, and a stored
+    /// borrow is exactly what second-class references rule out. Taking `&T`
+    /// is fine, since then `T` is the owned type.
+    fn no_borrow_arguments(
+        &mut self,
+        value: &Expr,
+        subst: &mut Subst,
+        before: &HashSet<String>,
+    ) -> bool {
+        let learned: Vec<String> = subst
+            .iter()
+            .filter(|(name, ty)| !before.contains(*name) && ty.contains_ref())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &learned {
+            let ty = subst
+                .insert(name.clone(), Type::Error)
+                .unwrap_or(Type::Error);
+            self.emit(
+                ErrorId::RefOutsideParam,
+                value.span(),
+                format!("type parameter `{name}` cannot stand for the borrow `{ty}`"),
+                Some(format!("Generic code may store a `{name}`, and a borrow cannot be stored. Pass an owned value (`clone(...)`), or declare the parameter as `&{name}`.")),
+                Some("owned type".into()),
+                Some(ty.to_string()),
+            );
+        }
+        learned.is_empty()
+    }
+}
+
+/// Replace every parameter that `subst` knows. Others stay `Param`.
+pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
+    match ty {
+        Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Type::Array(inner) => Type::Array(Box::new(substitute(inner, subst))),
+        Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, subst))),
+        Type::RefMut(inner) => Type::RefMut(Box::new(substitute(inner, subst))),
+        Type::Struct(name, args) => Type::Struct(
+            name.clone(),
+            args.iter().map(|a| substitute(a, subst)).collect(),
+        ),
+        Type::Enum(name, args) => Type::Enum(
+            name.clone(),
+            args.iter().map(|a| substitute(a, subst)).collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Learn `subst` so that `pattern` becomes `actual`. Every `Param` in the
+/// pattern is a parameter being inferred. `Error` matches anything.
+pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
+    match (pattern, actual) {
+        (_, Type::Error) | (Type::Error, _) => true,
+        (Type::Param(name), _) => match subst.get(name) {
+            Some(known) => known == actual || *known == Type::Error,
+            None => {
+                subst.insert(name.clone(), actual.clone());
+                true
+            }
+        },
+        (Type::Array(p), Type::Array(a))
+        | (Type::Ref(p), Type::Ref(a))
+        | (Type::RefMut(p), Type::RefMut(a)) => unify(p, a, subst),
+        (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
+            pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
+        }
+        _ => pattern == actual,
+    }
+}
+
+/// Names of the parameters a type mentions.
+pub(super) fn vars_of(ty: &Type) -> HashSet<String> {
+    let mut out = HashSet::new();
+    collect_vars(ty, &mut out);
+    out
+}
+
+fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
+    match ty {
+        Type::Param(name) => {
+            out.insert(name.clone());
+        }
+        Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) => collect_vars(inner, out),
+        Type::Struct(_, args) | Type::Enum(_, args) => {
+            for arg in args {
+                collect_vars(arg, out);
+            }
+        }
+        _ => {}
+    }
+}

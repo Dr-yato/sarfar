@@ -45,6 +45,8 @@ pub fn method_key(type_name: &str, method: &str) -> String {
 pub struct EnumDecl {
     pub name: String,
     pub name_span: Span,
+    /// `enum Option[T]` (v0.16): names of the type parameters.
+    pub type_params: Vec<(String, Span)>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -63,6 +65,8 @@ pub struct VariantDecl {
 pub struct StructDecl {
     pub name: String,
     pub name_span: Span,
+    /// `struct Pair[A, B]` (v0.16): names of the type parameters.
+    pub type_params: Vec<(String, Span)>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -86,6 +90,8 @@ pub struct Main {
 pub struct Function {
     pub name: String,
     pub name_span: Span,
+    /// `first[T](...)` (v0.16): names of the type parameters.
+    pub type_params: Vec<(String, Span)>,
     pub params: Vec<Param>,
     pub ret: Type,
     pub body: Block,
@@ -113,14 +119,17 @@ pub enum Type {
     Array(Box<Type>),
     Ref(Box<Type>),
     RefMut(Box<Type>),
-    /// A type written by name in source. The parser cannot tell a struct from
-    /// an enum; the type checker resolves it to `Struct` or `Enum`, or reports
-    /// `SFR-E0039`.
-    Named(String),
-    /// A declared struct (v0.12).
-    Struct(String),
-    /// A declared enum (v0.13).
-    Enum(String),
+    /// A type written by name in source, with any type arguments
+    /// (`Pair[int, string]`). The parser cannot tell a struct from an enum or a
+    /// type parameter; the type checker resolves it, or reports `SFR-E0039`.
+    Named(String, Vec<Type>),
+    /// A declared struct (v0.12) and its type arguments (v0.16).
+    Struct(String, Vec<Type>),
+    /// A declared enum (v0.13) and its type arguments (v0.16).
+    Enum(String, Vec<Type>),
+    /// A type parameter inside the generic item that declares it (v0.16).
+    /// Nothing is known about it, so values of it are moved, never copied.
+    Param(String),
     Error,
 }
 
@@ -147,6 +156,9 @@ impl Type {
         match self {
             Type::Ref(_) | Type::RefMut(_) => true,
             Type::Array(inner) => inner.contains_ref(),
+            Type::Named(_, args) | Type::Struct(_, args) | Type::Enum(_, args) => {
+                args.iter().any(Type::contains_ref)
+            }
             _ => false,
         }
     }
@@ -161,7 +173,15 @@ impl std::fmt::Display for Type {
             Type::Array(inner) => write!(f, "[{inner}]"),
             Type::Ref(inner) => write!(f, "&{inner}"),
             Type::RefMut(inner) => write!(f, "&mut {inner}"),
-            Type::Named(name) | Type::Struct(name) | Type::Enum(name) => write!(f, "{name}"),
+            Type::Named(name, args) | Type::Struct(name, args) | Type::Enum(name, args) => {
+                write!(f, "{name}")?;
+                if !args.is_empty() {
+                    let shown: Vec<String> = args.iter().map(Type::to_string).collect();
+                    write!(f, "[{}]", shown.join(", "))?;
+                }
+                Ok(())
+            }
+            Type::Param(name) => write!(f, "{name}"),
             Type::Error => write!(f, "<error>"),
         }
     }

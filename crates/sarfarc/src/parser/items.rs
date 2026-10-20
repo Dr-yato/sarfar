@@ -40,12 +40,14 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         self.bump();
         let (name, name_span) = self.expect_ident();
+        let type_params = self.parse_type_params();
         let mut fields = Vec::new();
         if !self.expect(Tk::LBrace, "`{`") {
             self.sync_toplevel();
             return StructDecl {
                 name,
                 name_span,
+                type_params,
                 fields,
                 span: Span::new(start, self.prev_span.end),
             };
@@ -103,6 +105,7 @@ impl Parser<'_> {
         StructDecl {
             name,
             name_span,
+            type_params,
             fields,
             span: Span::new(start, self.prev_span.end),
         }
@@ -115,12 +118,14 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         self.bump();
         let (name, name_span) = self.expect_ident();
+        let type_params = self.parse_type_params();
         let mut variants = Vec::new();
         if !self.expect(Tk::LBrace, "`{`") {
             self.sync_toplevel();
             return EnumDecl {
                 name,
                 name_span,
+                type_params,
                 variants,
                 span: Span::new(start, self.prev_span.end),
             };
@@ -175,6 +180,7 @@ impl Parser<'_> {
         EnumDecl {
             name,
             name_span,
+            type_params,
             variants,
             span: Span::new(start, self.prev_span.end),
         }
@@ -269,6 +275,7 @@ impl Parser<'_> {
     pub(super) fn parse_function(&mut self) -> Function {
         let start = self.peek().span.start;
         let (name, name_span) = self.expect_ident();
+        let type_params = self.parse_type_params();
         self.expect(Tk::LParen, "`(`");
         let mut params = Vec::new();
         if !self.at(Tk::RParen) && !self.at(Tk::Eof) {
@@ -314,10 +321,31 @@ impl Parser<'_> {
         Function {
             name,
             name_span,
+            type_params,
             params,
             ret,
             body,
             span,
         }
+    }
+
+    /// `[A, B]` after a function, struct, or enum name (v0.16), or nothing.
+    fn parse_type_params(&mut self) -> Vec<(String, Span)> {
+        let mut params = Vec::new();
+        if !self.eat(Tk::LBracket) {
+            return params;
+        }
+        loop {
+            let (name, span) = self.expect_ident();
+            if name.is_empty() {
+                break;
+            }
+            params.push((name, span));
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        self.expect(Tk::RBracket, "`]`");
+        params
     }
 }

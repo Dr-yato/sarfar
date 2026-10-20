@@ -554,7 +554,18 @@ impl Parser<'_> {
             // rule (SFR-E0039).
             let name = name.clone();
             self.bump();
-            return Type::Named(name);
+            // `Pair[int, string]` (v0.16).
+            let mut args = Vec::new();
+            if self.eat(Tk::LBracket) {
+                loop {
+                    args.push(self.parse_type());
+                    if !self.eat(Tk::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tk::RBracket, "`]`");
+            }
+            return Type::Named(name, args);
         }
         self.error_here(
             "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, or a struct or enum name)",

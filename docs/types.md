@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, and methods in v0.14)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -14,7 +14,8 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
-| `Name` | A declared struct (v0.12) or enum (v0.13). Two such types are equal only when they have the same name |
+| `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
+| `T` | A type parameter, inside the generic item that declares it (v0.16). Opaque: moved, borrowed, compared with `==`, printed. Never a borrow |
 | `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4), return type (v0.6), or local (v0.7). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
@@ -88,7 +89,7 @@ Function parameters and the return type are written by the programmer. They are 
 
 ## What this pass does not do
 
-Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. No generic functions or generic structs. No methods.
+Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. Generics arrived in v0.16 without bounds: a type parameter supports only what every type supports. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
 
 ## Type names (v0.12)
 

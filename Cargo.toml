@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/sarfarc", "crates/sarfar"]
 
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "SARFAR v0.15 — structs, enums and match, methods, a string library, moves, explicit clone, second-class borrows of values, elements, and fields, and a heap-stack interpreter"
+description = "SARFAR v0.16 — generics, structs, enums and match, methods, a string library, moves, explicit clone, second-class borrows of values, elements, and fields, and a heap-stack interpreter"
