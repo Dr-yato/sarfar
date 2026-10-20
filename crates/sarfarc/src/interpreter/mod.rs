@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.17.
+//! Interpreter for SARFAR v0.18.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -18,10 +18,12 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::run_options::RunOptions;
 use crate::span::Span;
 
 mod builtins;
 mod compile;
+mod io;
 mod memory;
 mod ops;
 mod value;
@@ -59,6 +61,7 @@ pub fn execute(
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
+    options: &RunOptions,
 ) -> ExecOutput {
     let mut functions = Vec::new();
     let mut main_index = None;
@@ -124,6 +127,7 @@ pub fn execute(
         stack: Vec::new(),
         stdout: String::new(),
         limit: recursion_limit(),
+        io: io::Io::new(options),
     };
     match vm.run() {
         Ok(()) => ExecOutput {
@@ -172,6 +176,8 @@ struct Vm<'a> {
     stack: Vec<Value>,
     stdout: String,
     limit: u32,
+    /// Arguments, standard input, streaming, and file permissions (v0.18).
+    io: io::Io<'a>,
 }
 
 impl Vm<'_> {
@@ -328,8 +334,9 @@ impl Vm<'_> {
             }
             Op::Echo => {
                 let value = self.pop(Span::point(1, 1))?;
-                self.stdout.push_str(&display_value(&value));
-                self.stdout.push('\n');
+                let mut line = display_value(&value);
+                line.push('\n');
+                self.write_out(&line);
             }
             Op::Concat { span } => {
                 let right = self.pop(span)?;

@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.17.0"
+        "sarfar 0.18.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.17"),
+            stderr.contains("not implemented yet in v0.18"),
             "{command}: {stderr}"
         );
     }
@@ -371,4 +371,46 @@ fn run_search_example_uses_while_break_and_continue() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n-1\n25\n");
+}
+
+#[test]
+fn run_passes_arguments_reads_stdin_and_needs_permission_for_files() {
+    use std::io::Write;
+    let dir = temp_dir("io");
+    let data = dir.join("data.txt");
+    fs::write(&data, "from file").unwrap();
+    let prog = dir.join("io.sfr");
+    fs::write(
+        &prog,
+        format!(
+            "main {{\n    echo(args())\n    echo(read_line())\n    echo(read_file(\"{}\").is_ok())\n}}\n",
+            data.display()
+        ),
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let mut child = sarfar()
+            .arg("run")
+            .args(extra)
+            .arg(&prog)
+            .args(["--", "a", "b c"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"typed\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(
+        run(&[]),
+        "[\"a\", \"b c\"]\nOption.Some(value: \"typed\")\nfalse\n"
+    );
+    let allow = format!("--allow-read={}", dir.display());
+    assert_eq!(
+        run(&[&allow]),
+        "[\"a\", \"b c\"]\nOption.Some(value: \"typed\")\ntrue\n"
+    );
+    assert!(run(&["--allow-read"]).ends_with("true\n"));
 }

@@ -70,6 +70,10 @@ impl Checker {
                 let _ = self.check_expr(&args[0], None);
                 Type::String
             }
+            Builtin::Print => {
+                let _ = self.check_expr(&args[0], None);
+                Type::Int
+            }
             Builtin::Push | Builtin::Pop | Builtin::Sort | Builtin::Reverse => {
                 self.allow_borrow = true;
                 let ty = self.check_expr(&args[0], None);
@@ -193,6 +197,17 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         Builtin::Find => (
             vec![string(), string()],
             Type::Enum("Option".into(), vec![Type::Int]),
+        ),
+        // Input and output (v0.18).
+        Builtin::Args => (Vec::new(), strings()),
+        Builtin::ReadLine => (Vec::new(), Type::Enum("Option".into(), vec![string()])),
+        Builtin::ReadFile => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![string(), string()]),
+        ),
+        Builtin::WriteFile => (
+            vec![string(), string()],
+            Type::Enum("Result".into(), vec![Type::Int, string()]),
         ),
         _ => (Vec::new(), Type::Error),
     }

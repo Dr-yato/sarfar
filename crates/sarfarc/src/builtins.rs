@@ -47,6 +47,19 @@ pub enum Builtin {
     ParseInt,
     /// `find(s, part) -> Option[int]`: scalar index of the first match (v0.17).
     Find,
+    /// `args() -> [string]`: the program's arguments (v0.18).
+    Args,
+    /// `read_line() -> Option[string]`: the next line of standard input,
+    /// without its line ending; `None` at the end (v0.18).
+    ReadLine,
+    /// `print(x)`: like `echo` without the newline; returns the scalars
+    /// written (v0.18).
+    Print,
+    /// `read_file(path) -> Result[string, string]` (v0.18). Needs read access.
+    ReadFile,
+    /// `write_file(path, text) -> Result[int, string]`: bytes written (v0.18).
+    /// Needs write access.
+    WriteFile,
 }
 
 /// Name, arity, and whether the built-in only reads its arguments.
@@ -74,6 +87,11 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Reverse, "reverse", 1, false),
     (Builtin::ParseInt, "parse_int", 1, true),
     (Builtin::Find, "find", 2, true),
+    (Builtin::Args, "args", 0, true),
+    (Builtin::ReadLine, "read_line", 0, true),
+    (Builtin::Print, "print", 1, true),
+    (Builtin::ReadFile, "read_file", 1, true),
+    (Builtin::WriteFile, "write_file", 2, true),
 ];
 
 impl Builtin {

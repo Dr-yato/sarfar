@@ -1,0 +1,41 @@
+// Input and output (v0.18): a tiny `grep`. Reads a file named on the command
+// line, or standard input, and prints the lines that contain a word.
+//
+//     sarfar run --allow-read examples/grep.sfr -- WORD [FILE]
+
+lines_of(argv: &[string]) -> Result[[string], string] {
+    if len(argv) >= 2 {
+        text := read_file(argv[1])?
+        return Result.Ok(value: split(text, "\n"))
+    }
+    mut lines: [string] := []
+    while true {
+        match read_line() {
+            Some(value) {
+                push(&mut lines, value)
+            }
+            None {
+                break
+            }
+        }
+    }
+    return Result.Ok(value: lines)
+}
+
+main {
+    argv := args()
+    if len(argv) == 0 {
+        echo("usage: grep.sfr -- WORD [FILE]")
+    } else {
+        word := clone(argv[0])
+        mut hits := 0
+        for line in lines_of(&argv)? {
+            if contains(line, word) {
+                hits = hits + 1
+                echo("{hits}: {line}")
+            }
+        }
+        print("matches: ")
+        echo(hits)
+    }
+}

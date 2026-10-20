@@ -11,8 +11,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use sarfarc::{
-    check_source, format_source, io_diagnostic, render_human, report_exit_code, run_source, Report,
-    VERSION,
+    check_source, format_source, io_diagnostic, render_human, report_exit_code, run_source_with,
+    Access, Input, Report, RunOptions, VERSION,
 };
 
 fn main() -> ExitCode {
@@ -59,12 +59,15 @@ USAGE:
     sarfar <command> [options]
 
 COMMANDS:
-    run <file> [--output human|json]     Execute a .sfr program
+    run <file> [options] [-- args...]    Execute a .sfr program
+        --allow-read[=DIR]               Let read_file open files (anywhere, or under DIR; repeatable)
+        --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
+        --output human|json              Diagnostics format (human output streams as it runs)
     check <file> [--output human|json]   Parse, typecheck, and check moves; do not run
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
-    build                                Not implemented in v0.17
-    test                                 Not implemented in v0.17
+    build                                Not implemented in v0.18
+    test                                 Not implemented in v0.18
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -73,7 +76,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.17
+    2    usage error, or a command that is not implemented in v0.18
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -82,9 +85,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.17");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.18");
     eprintln!(
-        "note: v0.17 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.18 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -96,12 +99,54 @@ enum Output {
 }
 
 fn cmd_run(args: &[String]) -> Result<i32, String> {
-    let (file, output) = parse_file_output(args)?;
+    // Everything after `--` belongs to the program (`args()`).
+    let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let program_args = args.get(split + 1..).unwrap_or_default().to_vec();
+    let mut own = Vec::new();
+    let mut read = Access::Denied;
+    let mut write = Access::Denied;
+    for arg in &args[..split] {
+        if let Some(rest) = arg.strip_prefix("--allow-read") {
+            grant(&mut read, rest, "--allow-read")?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-write") {
+            grant(&mut write, rest, "--allow-write")?;
+        } else {
+            own.push(arg.clone());
+        }
+    }
+    let (file, output) = parse_file_output(&own)?;
     let source = match read_source(&file) {
         Ok(source) => source,
         Err(report) => return Ok(emit(&report, output)),
     };
-    Ok(emit(&run_source(&file, &source), output))
+    let options = RunOptions {
+        args: program_args,
+        stdin: Input::Inherit,
+        // JSON output carries stdout inside the report, so only human output
+        // streams.
+        stream: output == Output::Human,
+        read,
+        write,
+    };
+    Ok(emit(&run_source_with(&file, &source, &options), output))
+}
+
+/// `--allow-read` grants every path; `--allow-read=DIR` adds one directory.
+fn grant(access: &mut Access, rest: &str, flag: &str) -> Result<(), String> {
+    if rest.is_empty() {
+        *access = Access::Everywhere;
+        return Ok(());
+    }
+    let dir = rest
+        .strip_prefix('=')
+        .filter(|dir| !dir.is_empty())
+        .ok_or_else(|| format!("unknown option `{flag}{rest}` (use `{flag}` or `{flag}=DIR`)"))?;
+    match access {
+        Access::Everywhere => {}
+        Access::Under(dirs) => dirs.push(dir.into()),
+        Access::Denied => *access = Access::Under(vec![dir.into()]),
+    }
+    Ok(())
 }
 
 fn cmd_check(args: &[String]) -> Result<i32, String> {
