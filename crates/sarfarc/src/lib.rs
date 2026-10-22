@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.20.
+//! SARFAR compiler library (`sarfarc`) v0.21.
 //!
 //! Pipeline implemented here:
 //!
@@ -147,6 +147,34 @@ fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnos
     Ok(Analysis {
         diagnostics: map.fix_all(typed.diagnostics),
         expr_types: typed.expr_types,
+    })
+}
+
+/// The type of the innermost expression at `line` and `column` (1-based,
+/// columns in Unicode scalars) in the file at `path`, with that expression's
+/// span. For editors (v0.21). `None` when there is no typed expression there
+/// or the file does not parse.
+pub fn type_at(path: &str, source: &str, line: u32, column: u32) -> Option<(Span, String)> {
+    on_compiler_stack(|| {
+        let (loaded, _) = sources::load(path, source);
+        let program = prelude::with_prelude(loaded.ok()?);
+        let typed = typecheck(path, source, &program);
+        let at = (line, column);
+        typed
+            .types_by_span
+            .iter()
+            .filter(|(span, ty)| {
+                **ty != Type::Error
+                    && (span.start.line, span.start.column) <= at
+                    && at < (span.end.line, span.end.column)
+            })
+            .min_by_key(|(span, _)| {
+                (
+                    span.end.line - span.start.line,
+                    span.end.column.abs_diff(span.start.column),
+                )
+            })
+            .map(|(span, ty)| (*span, ty.to_string()))
     })
 }
 
