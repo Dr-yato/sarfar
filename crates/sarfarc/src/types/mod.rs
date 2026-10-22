@@ -154,7 +154,7 @@ impl Checker {
                         );
                     }
                 }
-                Item::Struct(_) | Item::Enum(_) | Item::Impl(_) => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Impl(_) | Item::Import(_) => {}
                 Item::Function(func) => {
                     if self.functions.contains_key(&func.name) {
                         self.emit(
@@ -209,7 +209,7 @@ impl Checker {
     fn check_items(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Struct(_) | Item::Enum(_) => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Import(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
@@ -651,7 +651,7 @@ impl Checker {
                 span,
                 format!(
                     "`{name}` is already defined in this scope (earlier definition at line {})",
-                    prev.start.line
+                    crate::sources::local_line(prev.start.line)
                 ),
                 Some("Rename one of the bindings, or remove the duplicate.".into()),
                 None,

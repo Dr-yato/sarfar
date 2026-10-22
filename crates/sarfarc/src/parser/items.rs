@@ -2,7 +2,7 @@
 
 use super::Parser;
 use crate::ast::*;
-use crate::lexer::Tk;
+use crate::lexer::{Tk, TokenKind};
 use crate::span::Span;
 
 impl Parser<'_> {
@@ -18,6 +18,9 @@ impl Parser<'_> {
         }
         if self.at(Tk::Impl) {
             return Some(Item::Impl(self.parse_impl()));
+        }
+        if self.at(Tk::Import) {
+            return self.parse_import().map(Item::Import);
         }
         if self.at(Tk::Enum) {
             return Some(Item::Enum(self.parse_enum()));
@@ -231,6 +234,32 @@ impl Parser<'_> {
             self.eat(Tk::RParen);
         }
         fields
+    }
+
+    /// `import "path"` (v0.20). The path is a plain string: no interpolation.
+    fn parse_import(&mut self) -> Option<ImportDecl> {
+        let start = self.peek().span.start;
+        self.bump();
+        let tok = self.bump();
+        let path = match &tok.kind {
+            TokenKind::String(pieces) => match pieces.as_slice() {
+                [crate::lexer::StringPiece::Text(text)] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(path) = path.filter(|p| !p.is_empty()) else {
+            self.error(
+                tok.span,
+                "`import` needs a file path in quotes, such as `import \"geometry.sfr\"`",
+                Some("Write the path as a plain string, relative to this file.".into()),
+            );
+            return None;
+        };
+        Some(ImportDecl {
+            path,
+            span: Span::new(start, self.prev_span.end),
+        })
     }
 
     /// `impl Type { function ... }`: functions separated by newlines.

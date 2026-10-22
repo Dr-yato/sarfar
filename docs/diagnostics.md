@@ -320,3 +320,8 @@ Category `type`. `x?` was used on something that is not an `Option` or a `Result
 ### SFR-E0050 — unhandled `None` or error
 
 Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopped. The message includes the error value. Output written before it is kept. Handle the failure with `match` or `unwrap_or`, or move the code into a function that returns `Option` or `Result`.
+
+<a id="sfr-e0051"></a>
+### SFR-E0051 — import problem
+
+Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items.

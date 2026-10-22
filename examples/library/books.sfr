@@ -1,0 +1,13 @@
+// Part of examples/library: the data model.
+
+struct Book {
+    title: string,
+    author: string,
+    year: int
+}
+
+impl Book {
+    label(self: &Book) -> string {
+        return self.title + " (" + to_string(self.year) + ")"
+    }
+}

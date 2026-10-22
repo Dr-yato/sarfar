@@ -56,6 +56,13 @@ impl Printer {
     fn print_item(&mut self, item: &Item) {
         match item {
             Item::Main(main) => self.print_header_block("main", &main.body),
+            Item::Import(import) => {
+                self.write_indent();
+                self.out
+                    .push_str(&format!("import \"{}\"", escape_source(&import.path)));
+                self.append_trailing_line(import.span.start.line);
+                self.out.push('\n');
+            }
             Item::Impl(block) => {
                 self.write_indent();
                 self.out.push_str(&format!("impl {} {{", block.type_name));
@@ -563,6 +570,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Impl(block) => (block.span.start.line, last_line(block.span)),
+        Item::Import(import) => (import.span.start.line, last_line(import.span)),
     }
 }
 

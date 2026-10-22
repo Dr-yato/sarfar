@@ -66,8 +66,8 @@ COMMANDS:
     check <file> [--output human|json]   Parse, typecheck, and check moves; do not run
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
-    build                                Not implemented in v0.19
-    test                                 Not implemented in v0.19
+    build                                Not implemented in v0.20
+    test                                 Not implemented in v0.20
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -76,7 +76,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.19
+    2    usage error, or a command that is not implemented in v0.20
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -85,9 +85,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.19");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.20");
     eprintln!(
-        "note: v0.19 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.20 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }

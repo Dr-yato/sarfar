@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.19.
+//! Move and borrow checker for SARFAR v0.20.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
@@ -119,7 +119,7 @@ pub fn check_moves(
             }
             Item::Main(main) => cx.block(&main.body),
             // `impl` blocks were rewritten into functions by the type checker.
-            Item::Struct(_) | Item::Enum(_) | Item::Impl(_) => {}
+            Item::Struct(_) | Item::Enum(_) | Item::Impl(_) | Item::Import(_) => {}
         }
     }
     cx.diagnostics

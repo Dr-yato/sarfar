@@ -116,6 +116,8 @@ A reproducible suite against optimized Rust. Publish a result only after the sui
 
 ### 13. Package manager
 
+**v0.20:** the first step: `import "file.sfr"` builds one program from several files, each loaded once, with errors reported against the file they are in. Namespaces, visibility, packages, and lockfiles remain.
+
 Packages, lockfiles, and checksums. `sarfar test` is reserved for running a package's tests, which is separate from `cargo test` on this compiler.
 
 **v0.1:** not started. `sarfar test` exits 2 and says so.

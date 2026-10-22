@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.19.
+//! SARFAR compiler library (`sarfarc`) v0.20.
 //!
 //! Pipeline implemented here:
 //!
@@ -24,6 +24,7 @@ pub mod parser;
 pub mod prelude;
 pub mod pretty;
 pub mod run_options;
+pub mod sources;
 pub mod span;
 pub mod types;
 
@@ -75,7 +76,7 @@ pub fn check_source(path: &str, source: &str) -> Report {
 }
 
 fn check_source_here(path: &str, source: &str) -> Report {
-    match compile(path, source) {
+    match compile(path, source).0 {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
     }
@@ -97,7 +98,8 @@ pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report
 }
 
 fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
-    let (program, types) = match compile(path, source) {
+    let (compiled, map) = compile(path, source);
+    let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics),
     };
@@ -105,7 +107,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     if exec.diagnostics.is_empty() {
         Report::success(exec.stdout)
     } else {
-        Report::failure(exec.stdout, exec.diagnostics)
+        Report::failure(exec.stdout, map.fix_all(exec.diagnostics))
     }
 }
 
@@ -139,18 +141,11 @@ pub fn analyze_source(path: &str, source: &str) -> Result<Analysis, Vec<Diagnost
 }
 
 fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnostic>> {
-    let lexed = lex(path, source);
-    if !lexed.diagnostics.is_empty() {
-        return Err(lexed.diagnostics);
-    }
-    let parsed = parse(path, source, lexed.tokens);
-    if !parsed.diagnostics.is_empty() {
-        return Err(parsed.diagnostics);
-    }
-    let program = prelude::with_prelude(parsed.program);
+    let (loaded, map) = sources::load(path, source);
+    let program = prelude::with_prelude(loaded?);
     let typed = typecheck(path, source, &program);
     Ok(Analysis {
-        diagnostics: typed.diagnostics,
+        diagnostics: map.fix_all(typed.diagnostics),
         expr_types: typed.expr_types,
     })
 }
@@ -161,27 +156,25 @@ pub struct Analysis {
     pub expr_types: Vec<Type>,
 }
 
-fn compile(
-    path: &str,
-    source: &str,
-) -> Result<(Program, std::collections::HashMap<Span, Type>), Vec<diagnostics::Diagnostic>> {
-    let lexed = lex(path, source);
-    if !lexed.diagnostics.is_empty() {
-        return Err(lexed.diagnostics);
-    }
-    let parsed = parse(path, source, lexed.tokens);
-    if !parsed.diagnostics.is_empty() {
-        return Err(parsed.diagnostics);
-    }
-    let program = prelude::with_prelude(parsed.program);
+type Compiled = Result<(Program, std::collections::HashMap<Span, Type>), Vec<Diagnostic>>;
+
+/// Load the program and its imports (v0.20), then type- and move-check it.
+/// Diagnostics point at the file they belong to; the map does the same for
+/// run-time diagnostics later.
+fn compile(path: &str, source: &str) -> (Compiled, sources::SourceMap) {
+    let (loaded, map) = sources::load(path, source);
+    let program = match loaded {
+        Ok(program) => prelude::with_prelude(program),
+        Err(diagnostics) => return (Err(diagnostics), map),
+    };
     let typed = types::typecheck(path, source, &program);
     if !typed.diagnostics.is_empty() {
-        return Err(typed.diagnostics);
+        return (Err(map.fix_all(typed.diagnostics)), map);
     }
     // Later passes run the program with method calls rewritten (v0.14).
     let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
     if !moves.is_empty() {
-        return Err(moves);
+        return (Err(map.fix_all(moves)), map);
     }
-    Ok((typed.program, typed.types_by_span))
+    (Ok((typed.program, typed.types_by_span)), map)
 }
