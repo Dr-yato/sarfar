@@ -102,6 +102,10 @@ echo(nums)   (* still here *)
 
 `&&` and `||` still short-circuit at run time. The move checker looks at both sides anyway. `false && take(s)` is treated as a move of `s` even though the call does not run. That can reject a program; it cannot hide a use after move.
 
+### `if` and `match` as values (v0.22)
+
+An `if` or `match` used as a value is checked exactly like the statement form, with one addition: the last expression of each branch is a use of its place, as the surrounding expression would use it. In `x := if c { s } else { t }` both `s` and `t` are moved, so afterwards both are gone (the checker cannot know which branch ran, so it takes the union, the same rule as for `if` statements). In `echo(if c { s } else { t })` the value is only read, so `s` and `t` stay. A branch is its own block: its bindings, and any borrow local it declares, end where the branch ends, and moving a value declared outside a loop from inside the loop is still `SFR-E0030`. Inside a call, an `if` argument that reads or moves a name used by another argument is checked against that argument like any other mention (`SFR-E0035`). A returned borrow cannot be moved out through a branch (`SFR-E0034`).
+
 ## Borrows
 
 A borrow lends a value, or one element of an array, without moving it. There are two kinds, written where the value is lent:

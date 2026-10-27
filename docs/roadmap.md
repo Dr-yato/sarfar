@@ -44,7 +44,9 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.12:** structs. `struct Point { x: int, y: int }`, named-field literals `Point(x: 1, y: 2)`, field reads `p.x`, and field writes through any place (`shape.corners[0].y = 1`). Structs move like arrays, and a field loan is a loan of the whole value, so the borrow rules carry over unchanged. New ids `SFR-E0039` to `SFR-E0042`. Methods and generics remain.
 
-**v0.13:** enums with named-field variants (`Shape.Circle(r: 2)`, `Shape.Empty`) and an exhaustive `match` statement that binds variant fields. Recursive enums are allowed when some variant can be built without recursion. New ids `SFR-E0043` (invalid arm) and `SFR-E0044` (non-exhaustive). Methods, generics, and `match` as an expression remain.
+**v0.13:** enums with named-field variants (`Shape.Circle(r: 2)`, `Shape.Empty`) and an exhaustive `match` statement that binds variant fields. Recursive enums are allowed when some variant can be built without recursion. New ids `SFR-E0043` (invalid arm) and `SFR-E0044` (non-exhaustive). Methods and generics remain. `match` became an expression in v0.22.
+
+**v0.22:** `if` / `else` and `match` as expressions. `x := if c { a } else { b }` and `return match s { Circle(r) { 3 * r * r } ... }` give a value. Branches are blocks whose last expression is the value, with statements allowed before it, all of one type. Exhaustiveness and arm rules are the statement's (`SFR-E0043`, `SFR-E0044`). A branch may `return` or use `?`; `break` and `continue` may not leave the expression (`SFR-E0038`). Ownership treats each branch as a block, so a value moved out of a branch is moved afterwards. New id `SFR-E0052` for a missing `else` or a branch without a value. Pattern guards, nested patterns, and matching on `int`, `string`, or `bool` remain.
 
 **v0.17:** a prelude with `Option[T]` and `Result[T, E]`, the `?` operator (propagate, or stop `main` with `SFR-E0050`), `parse_int`, and `find`. `&self` methods accept temporaries. New ids `SFR-E0049` and `SFR-E0050`.
 

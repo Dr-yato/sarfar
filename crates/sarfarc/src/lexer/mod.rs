@@ -2,6 +2,9 @@
 //!
 //! Newlines are tokens only outside `()`, `[]`, and string interpolations.
 //! Inside those groups a newline is whitespace, so an expression may wrap.
+//! A block opened with `{` inside a group (an `if` or `match` used as a
+//! value, v0.22) is the exception: its statements are separated by newlines
+//! again until its `}`.
 
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_NESTING};
 use crate::span::{Pos, Span};
@@ -68,6 +71,12 @@ struct Lexer<'a> {
     comments: Vec<Comment>,
     /// Depth of `()` and `[]`. Newlines are whitespace while this is non-zero.
     group: u32,
+    /// `group` as it was at each open `{`, restored at the matching `}`. A
+    /// block resets `group` to zero inside itself; a map literal keeps it.
+    brace_groups: Vec<u32>,
+    /// The previous token ends an expression or opens a block's header, so a
+    /// following `{` starts a block and not a map literal.
+    block_may_follow: bool,
     /// Depth of `{...}` string interpolations currently being lexed.
     interp: u32,
     /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
@@ -86,12 +95,35 @@ impl<'a> Lexer<'a> {
             diagnostics: Vec::new(),
             comments: Vec::new(),
             group: 0,
+            brace_groups: Vec::new(),
+            block_may_follow: false,
             interp: 0,
             aborted: false,
         }
     }
 
     fn next_token(&mut self) -> Token {
+        let token = self.next_token_raw();
+        self.block_may_follow = matches!(
+            token.kind,
+            TokenKind::Ident(_)
+                | TokenKind::Int(_)
+                | TokenKind::String(_)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::Question
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::TyInt
+                | TokenKind::TyString
+                | TokenKind::TyBool
+                | TokenKind::Else
+                | TokenKind::Main
+        );
+        token
+    }
+
+    fn next_token_raw(&mut self) -> Token {
         if let Some(nl) = self.skip_ignorable() {
             return nl;
         }
@@ -196,6 +228,17 @@ impl<'a> Lexer<'a> {
             TokenKind::LParen | TokenKind::LBracket => self.group += 1,
             TokenKind::RParen | TokenKind::RBracket => {
                 self.group = self.group.saturating_sub(1);
+            }
+            TokenKind::LBrace => {
+                self.brace_groups.push(self.group);
+                if self.block_may_follow {
+                    self.group = 0;
+                }
+            }
+            TokenKind::RBrace => {
+                if let Some(outer) = self.brace_groups.pop() {
+                    self.group = outer;
+                }
             }
             _ => {}
         }
@@ -568,6 +611,50 @@ main {
                 Tk::Echo,
                 Tk::LParen,
                 Tk::Int,
+                Tk::RParen,
+                Tk::Newline,
+                Tk::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_inside_parentheses_has_newlines_again() {
+        // `if x {` opens a block, so its newlines separate statements; the
+        // newlines after `}` are whitespace again.
+        let got = classes("f(if x {\n 1\n}\n)\n");
+        assert_eq!(
+            got,
+            vec![
+                Tk::Ident,
+                Tk::LParen,
+                Tk::If,
+                Tk::Ident,
+                Tk::LBrace,
+                Tk::Newline,
+                Tk::Int,
+                Tk::Newline,
+                Tk::RBrace,
+                Tk::RParen,
+                Tk::Newline,
+                Tk::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn a_map_literal_inside_parentheses_keeps_newlines_as_whitespace() {
+        let got = classes("f({\n 1: 2\n})\n");
+        assert_eq!(
+            got,
+            vec![
+                Tk::Ident,
+                Tk::LParen,
+                Tk::LBrace,
+                Tk::Int,
+                Tk::Colon,
+                Tk::Int,
+                Tk::RBrace,
                 Tk::RParen,
                 Tk::Newline,
                 Tk::Eof

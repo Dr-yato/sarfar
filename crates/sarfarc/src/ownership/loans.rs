@@ -16,6 +16,9 @@ impl Checker<'_> {
             return;
         };
         for cx in &mut self.calls {
+            if scope >= cx.floor {
+                continue;
+            }
             cx.mentions.push(Mention {
                 scope,
                 name: name.to_string(),

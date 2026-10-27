@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::generics::{substitute, Subst};
+use super::values::ValueCx;
 use super::{Checker, Seed};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -604,6 +605,7 @@ impl Checker {
         arms: &[MatchArm],
         else_arm: &Option<Block>,
         ret: Option<&Type>,
+        mut value: Option<&mut ValueCx>,
     ) -> bool {
         let subject_ty = self.check_expr(subject, None);
         let (enum_name, args) = match subject_ty.referent() {
@@ -644,10 +646,10 @@ impl Checker {
         for arm in arms {
             let seeds = self.arm_seeds(enum_name.as_deref(), &variants, arm, &covered);
             covered.push(&arm.variant);
-            all_return &= self.check_block(&arm.body, ret, seeds);
+            all_return &= self.check_branch(&arm.body, ret, seeds, value.as_deref_mut());
         }
         if let Some(block) = else_arm {
-            all_return &= self.check_block(block, ret, Vec::new());
+            all_return &= self.check_branch(block, ret, Vec::new(), value);
         }
         let Some(enum_name) = enum_name else {
             return false;

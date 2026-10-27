@@ -188,6 +188,50 @@ fn hover_shows_the_type_under_the_cursor() {
 }
 
 #[test]
+fn hover_and_formatting_understand_if_and_match_expressions() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/expr.sfr";
+    open(
+        &mut client,
+        uri,
+        "main {\n    x := if true { 1 }   else { 2 }\n    y := match Option.Some(value: \"s\") {\n        Some(value: v) { v }\n        None { \"n\" }\n    }\n    echo(x)\n    echo(y)\n}\n",
+    );
+    // No diagnostics: both expressions are well formed.
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Over `if` (line 1, column 9) and `match` (line 2, column 9).
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 9}}),
+    );
+    let text = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("int"), "{reply}");
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 9}}),
+    );
+    let text = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("string"), "{reply}");
+    // Formatting prints the expression canonically.
+    let reply = client.request(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    let edits = reply["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "{reply}");
+    let new_text = edits[0]["newText"].as_str().unwrap();
+    assert!(
+        new_text.contains("x := if true { 1 } else { 2 }\n"),
+        "{new_text}"
+    );
+    client.finish();
+}
+
+#[test]
 fn formatting_returns_the_canonical_text() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/fmt.sfr";

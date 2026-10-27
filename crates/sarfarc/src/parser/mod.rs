@@ -12,6 +12,7 @@ use crate::span::Span;
 mod items;
 mod literals;
 mod stmts;
+mod values;
 
 #[derive(Debug)]
 pub struct ParseOutput {

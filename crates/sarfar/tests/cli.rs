@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.21.0"
+        "sarfar 0.22.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.21"),
+            stderr.contains("not implemented yet in v0.22"),
             "{command}: {stderr}"
         );
     }
@@ -266,6 +266,39 @@ fn borrow_error_examples_report_their_ids_as_json() {
             format!("docs/diagnostics.md#{}", id.to_lowercase())
         );
     }
+}
+
+#[test]
+fn run_expressions_example_uses_if_and_match_as_values() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/expressions.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "95 -> A\n83 -> B\n71 -> C\n40 -> F\ntotal area: 24\nsum of evens: 30\n42\ncannot use `forty-two`: `forty-two` is not an integer\n-1\ngot 7\nnothing\n"
+    );
+}
+
+#[test]
+fn an_if_without_else_example_reports_sfr_e0052() {
+    let output = sarfar()
+        .arg("check")
+        .arg(workspace().join("examples/errors/if-without-else.sfr"))
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0052");
+    assert_eq!(report.diagnostics[0].docs, "docs/diagnostics.md#sfr-e0052");
 }
 
 #[test]

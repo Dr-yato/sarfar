@@ -70,6 +70,7 @@ pub enum ErrorId {
     TryMisuse,
     Unhandled,
     ImportError,
+    NoArmValue,
 }
 
 impl ErrorId {
@@ -125,6 +126,7 @@ impl ErrorId {
         ErrorId::TryMisuse,
         ErrorId::Unhandled,
         ErrorId::ImportError,
+        ErrorId::NoArmValue,
     ];
 
     pub fn code(self) -> &'static str {
@@ -180,6 +182,7 @@ impl ErrorId {
             ErrorId::TryMisuse => "SFR-E0049",
             ErrorId::Unhandled => "SFR-E0050",
             ErrorId::ImportError => "SFR-E0051",
+            ErrorId::NoArmValue => "SFR-E0052",
         }
     }
 
@@ -236,6 +239,7 @@ impl ErrorId {
             ErrorId::TryMisuse => "sfr-e0049",
             ErrorId::Unhandled => "sfr-e0050",
             ErrorId::ImportError => "sfr-e0051",
+            ErrorId::NoArmValue => "sfr-e0052",
         }
     }
 
@@ -258,7 +262,8 @@ impl ErrorId {
             | ErrorId::StructLiteral
             | ErrorId::MatchPattern
             | ErrorId::GenericArgs
-            | ErrorId::TryMisuse => Category::Type,
+            | ErrorId::TryMisuse
+            | ErrorId::NoArmValue => Category::Type,
             ErrorId::UnknownType => Category::Name,
             ErrorId::RecursiveStruct | ErrorId::MatchNotExhaustive | ErrorId::InvalidImpl => {
                 Category::Structure
@@ -530,7 +535,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 51);
+        assert_eq!(seen.len(), 52);
     }
 
     #[test]

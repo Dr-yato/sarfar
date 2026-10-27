@@ -19,6 +19,7 @@ mod methods;
 mod results;
 mod stmts;
 mod user_types;
+mod values;
 
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
@@ -62,6 +63,9 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         allow_borrow: false,
         param_scope: None,
         loops: 0,
+        value_depth: 0,
+        tail_ok: false,
+        diverged_tail: false,
     };
     cx.register(program);
     cx.check_items(program);
@@ -129,6 +133,15 @@ struct Checker {
     /// Number of loops around the current statement; `break` / `continue`
     /// need at least one (`SFR-E0038`).
     loops: u32,
+    /// Number of `if` / `match` branches used as values around the current
+    /// statement (v0.22). `break` / `continue` cannot leave one.
+    value_depth: u32,
+    /// Set right before checking the last expression of a value branch when
+    /// it is itself an `if` / `match`, so that one may have no value of its
+    /// own (every branch leaves). `synth` consumes it.
+    tail_ok: bool,
+    /// Set by a tail `if` / `match` whose every branch leaves the function.
+    diverged_tail: bool,
 }
 
 impl Checker {
@@ -314,6 +327,7 @@ impl Checker {
 
     fn synth(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
         let allow_borrow = std::mem::take(&mut self.allow_borrow);
+        let tail_ok = std::mem::take(&mut self.tail_ok);
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
@@ -489,6 +503,18 @@ impl Checker {
                 expected,
             ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => self.synth_if_expr(cond, then_branch, else_branch, *span, expected, tail_ok),
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => self.synth_match_expr(subject, arms, else_arm, *span, expected, tail_ok),
             Expr::Try { expr, span } => self.synth_try(expr, *span),
             Expr::MapLit { entries, span } => self.synth_map_literal(entries, *span, expected),
             Expr::TempRef { expr, .. } => match self.check_expr(expr, None) {

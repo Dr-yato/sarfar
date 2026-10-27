@@ -258,6 +258,34 @@ impl Rewriter<'_> {
                 expr: boxed(expr),
                 span: *span,
             },
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => Expr::If {
+                cond: boxed(cond),
+                then_branch: self.block(then_branch),
+                else_branch: else_branch.as_ref().map(|block| self.block(block)),
+                span: *span,
+            },
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => Expr::Match {
+                subject: boxed(subject),
+                arms: arms
+                    .iter()
+                    .map(|arm| MatchArm {
+                        body: self.block(&arm.body),
+                        ..arm.clone()
+                    })
+                    .collect(),
+                else_arm: else_arm.as_ref().map(|block| self.block(block)),
+                span: *span,
+            },
             Expr::MapLit { entries, span } => Expr::MapLit {
                 entries: entries
                     .iter()

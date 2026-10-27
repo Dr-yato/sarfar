@@ -31,7 +31,7 @@ pub(super) fn last_use(
 fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<String>) -> bool {
     match stmt {
         Stmt::Let { name, init, .. } => {
-            let used = expr_uses(init, names);
+            let used = expr_uses(init, names, borrow_fns);
             if borrow_roots(init, borrow_fns)
                 .iter()
                 .any(|root| names.contains(root))
@@ -40,20 +40,22 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             }
             used
         }
-        Stmt::Assign { name, value, .. } => names.contains(name) | expr_uses(value, names),
+        Stmt::Assign { name, value, .. } => {
+            names.contains(name) | expr_uses(value, names, borrow_fns)
+        }
         Stmt::PlaceAssign {
             name, path, value, ..
         } => {
             let mut used = names.contains(name);
             for step in path {
                 if let Step::Index(index) = step {
-                    used |= expr_uses(index, names);
+                    used |= expr_uses(index, names, borrow_fns);
                 }
             }
-            used | expr_uses(value, names)
+            used | expr_uses(value, names, borrow_fns)
         }
         Stmt::Echo { value, .. } | Stmt::Return { value, .. } | Stmt::Expr { expr: value, .. } => {
-            expr_uses(value, names)
+            expr_uses(value, names, borrow_fns)
         }
         Stmt::If {
             cond,
@@ -61,7 +63,7 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             else_branch,
             ..
         } => {
-            let mut used = expr_uses(cond, names);
+            let mut used = expr_uses(cond, names, borrow_fns);
             used |= block_uses(&then_branch.stmts, names, borrow_fns);
             match else_branch {
                 Some(ElseBranch::Block(block)) => {
@@ -73,14 +75,14 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             used
         }
         Stmt::Repeat { count, body, .. } => {
-            expr_uses(count, names) | block_uses(&body.stmts, names, borrow_fns)
+            expr_uses(count, names, borrow_fns) | block_uses(&body.stmts, names, borrow_fns)
         }
         Stmt::For { iter, body, .. } => {
-            expr_uses(iter, names) | block_uses(&body.stmts, names, borrow_fns)
+            expr_uses(iter, names, borrow_fns) | block_uses(&body.stmts, names, borrow_fns)
         }
         Stmt::Block { body, .. } => block_uses(&body.stmts, names, borrow_fns),
         Stmt::While { cond, body, .. } => {
-            expr_uses(cond, names) | block_uses(&body.stmts, names, borrow_fns)
+            expr_uses(cond, names, borrow_fns) | block_uses(&body.stmts, names, borrow_fns)
         }
         Stmt::Break { .. } | Stmt::Continue { .. } => false,
         Stmt::Match {
@@ -89,7 +91,7 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             else_arm,
             ..
         } => {
-            let mut used = expr_uses(subject, names);
+            let mut used = expr_uses(subject, names, borrow_fns);
             for arm in arms {
                 used |= block_uses(&arm.body.stmts, names, borrow_fns);
             }
@@ -109,30 +111,89 @@ fn block_uses(stmts: &[Stmt], names: &mut HashSet<String>, borrow_fns: &HashSet<
     used
 }
 
-fn expr_uses(expr: &Expr, names: &HashSet<String>) -> bool {
+fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<String>) -> bool {
     match expr {
         Expr::Name { name, .. } => names.contains(name),
         Expr::Int { .. } | Expr::Bool { .. } | Expr::Error { .. } => false,
-        Expr::Str { parts, .. } => parts.iter().any(|part| match part {
-            StrPart::Expr(inner) => expr_uses(inner, names),
-            StrPart::Text(_) => false,
-        }),
+        Expr::Str { parts, .. } => {
+            let mut used = false;
+            for part in parts {
+                if let StrPart::Expr(inner) = part {
+                    used |= expr_uses(inner, names, borrow_fns);
+                }
+            }
+            used
+        }
         Expr::Unary { expr, .. }
         | Expr::Clone { expr, .. }
         | Expr::Borrow { expr, .. }
         | Expr::Try { expr, .. }
-        | Expr::TempRef { expr, .. } => expr_uses(expr, names),
-        Expr::Binary { left, right, .. } => expr_uses(left, names) || expr_uses(right, names),
-        Expr::Call { callee, args, .. } => {
-            expr_uses(callee, names) || args.iter().any(|arg| expr_uses(arg, names))
+        | Expr::TempRef { expr, .. } => expr_uses(expr, names, borrow_fns),
+        Expr::Binary { left, right, .. } => {
+            expr_uses(left, names, borrow_fns) | expr_uses(right, names, borrow_fns)
         }
-        Expr::Index { recv, index, .. } => expr_uses(recv, names) || expr_uses(index, names),
-        Expr::Field { recv, .. } => expr_uses(recv, names),
-        Expr::Array { elems, .. } => elems.iter().any(|elem| expr_uses(elem, names)),
-        Expr::Struct { fields, .. } => fields.iter().any(|f| expr_uses(&f.value, names)),
-        Expr::MapLit { entries, .. } => entries
-            .iter()
-            .any(|(k, v)| expr_uses(k, names) || expr_uses(v, names)),
+        Expr::Call { callee, args, .. } => {
+            let mut used = expr_uses(callee, names, borrow_fns);
+            for arg in args {
+                used |= expr_uses(arg, names, borrow_fns);
+            }
+            used
+        }
+        Expr::Index { recv, index, .. } => {
+            expr_uses(recv, names, borrow_fns) | expr_uses(index, names, borrow_fns)
+        }
+        Expr::Field { recv, .. } => expr_uses(recv, names, borrow_fns),
+        Expr::Array { elems, .. } => {
+            let mut used = false;
+            for elem in elems {
+                used |= expr_uses(elem, names, borrow_fns);
+            }
+            used
+        }
+        Expr::Struct { fields, .. } => {
+            let mut used = false;
+            for field in fields {
+                used |= expr_uses(&field.value, names, borrow_fns);
+            }
+            used
+        }
+        Expr::MapLit { entries, .. } => {
+            let mut used = false;
+            for (key, value) in entries {
+                used |= expr_uses(key, names, borrow_fns);
+                used |= expr_uses(value, names, borrow_fns);
+            }
+            used
+        }
+        // A branch is a block: a use anywhere inside it counts.
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let mut used = expr_uses(cond, names, borrow_fns);
+            used |= block_uses(&then_branch.stmts, names, borrow_fns);
+            if let Some(block) = else_branch {
+                used |= block_uses(&block.stmts, names, borrow_fns);
+            }
+            used
+        }
+        Expr::Match {
+            subject,
+            arms,
+            else_arm,
+            ..
+        } => {
+            let mut used = expr_uses(subject, names, borrow_fns);
+            for arm in arms {
+                used |= block_uses(&arm.body.stmts, names, borrow_fns);
+            }
+            if let Some(block) = else_arm {
+                used |= block_uses(&block.stmts, names, borrow_fns);
+            }
+            used
+        }
     }
 }
 
