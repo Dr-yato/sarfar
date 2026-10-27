@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.22.0"
+        "sarfar 0.23.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -146,7 +146,7 @@ fn build_and_test_are_honest_stubs() {
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("not implemented yet in v0.22"),
+            stderr.contains("not implemented yet in v0.23"),
             "{command}: {stderr}"
         );
     }
@@ -299,6 +299,48 @@ fn an_if_without_else_example_reports_sfr_e0052() {
     assert!(!report.ok);
     assert_eq!(report.diagnostics[0].id, "SFR-E0052");
     assert_eq!(report.diagnostics[0].docs, "docs/diagnostics.md#sfr-e0052");
+}
+
+#[test]
+fn run_traits_example_dispatches_through_bounds() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/traits.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "square with area 9\nrect with area 10\ntile with area 4\n10\nsquare with area 9\n14\n"
+    );
+}
+
+#[test]
+fn trait_error_examples_report_their_ids_as_json() {
+    for (file, id) in [
+        ("examples/errors/missing-trait-method.sfr", "SFR-E0054"),
+        ("examples/errors/unsatisfied-bound.sfr", "SFR-E0057"),
+    ] {
+        let output = sarfar()
+            .arg("check")
+            .arg(workspace().join(file))
+            .args(["--output", "json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{file}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok, "{file}");
+        assert_eq!(report.diagnostics.len(), 1, "{file}");
+        assert_eq!(report.diagnostics[0].id, id, "{file}");
+        assert_eq!(
+            report.diagnostics[0].docs,
+            format!("docs/diagnostics.md#{}", id.to_lowercase())
+        );
+    }
 }
 
 #[test]

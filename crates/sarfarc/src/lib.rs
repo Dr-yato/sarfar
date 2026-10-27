@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.22.
+//! SARFAR compiler library (`sarfarc`) v0.23.
 //!
 //! Pipeline implemented here:
 //!
@@ -199,10 +199,12 @@ fn compile(path: &str, source: &str) -> (Compiled, sources::SourceMap) {
     if !typed.diagnostics.is_empty() {
         return (Err(map.fix_all(typed.diagnostics)), map);
     }
-    // Later passes run the program with method calls rewritten (v0.14).
+    // The move checker reads the program with method calls rewritten (v0.14)
+    // and trait methods as functions without bodies; the interpreter runs the
+    // lowered one, where calls through a bound name the implementing type (v0.23).
     let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
     if !moves.is_empty() {
         return (Err(map.fix_all(moves)), map);
     }
-    (Ok((typed.program, typed.types_by_span)), map)
+    (Ok((typed.lowered, typed.types_by_span)), map)
 }

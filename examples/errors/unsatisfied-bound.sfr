@@ -1,0 +1,26 @@
+trait Shape {
+    area(self: &Self) -> int
+}
+
+struct Square {
+    side: int
+}
+
+struct Circle {
+    r: int
+}
+
+impl Shape for Square {
+    area(self: &Square) -> int {
+        return self.side * self.side
+    }
+}
+
+show[T: Shape](x: &T) -> int {
+    return x.area()
+}
+
+main {
+    c := Circle(r: 2)
+    echo(show(&c))
+}

@@ -46,13 +46,15 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.13:** enums with named-field variants (`Shape.Circle(r: 2)`, `Shape.Empty`) and an exhaustive `match` statement that binds variant fields. Recursive enums are allowed when some variant can be built without recursion. New ids `SFR-E0043` (invalid arm) and `SFR-E0044` (non-exhaustive). Methods and generics remain. `match` became an expression in v0.22.
 
+**v0.23:** traits. `trait Name { method(self: &Self) -> T }` declares signatures, `impl Trait for Type` implements them for a struct or enum (generic ones and the prelude's `Option` and `Result` included), and a function bounds a type parameter, `show[T: Name](x: &T)`, or several, `[T: A + B]`. The impl is checked for missing, extra, and mismatched methods, and a call checks that its type arguments implement the bounds. Dispatch is static: a call on a known type is the plain `Type.method` call of v0.14, and each function with bounds is copied per list of type arguments before the program runs, so no lookup happens at run time. Ownership and borrowing need no new rules, and references stay second-class. New ids `SFR-E0053` to `SFR-E0058`. Trait objects, default methods, associated functions and generic methods in traits, bounds on structs and enums, and traits for built-in types remain.
+
 **v0.22:** `if` / `else` and `match` as expressions. `x := if c { a } else { b }` and `return match s { Circle(r) { 3 * r * r } ... }` give a value. Branches are blocks whose last expression is the value, with statements allowed before it, all of one type. Exhaustiveness and arm rules are the statement's (`SFR-E0043`, `SFR-E0044`). A branch may `return` or use `?`; `break` and `continue` may not leave the expression (`SFR-E0038`). Ownership treats each branch as a block, so a value moved out of a branch is moved afterwards. New id `SFR-E0052` for a missing `else` or a branch without a value. Pattern guards, nested patterns, and matching on `int`, `string`, or `bool` remain.
 
 **v0.17:** a prelude with `Option[T]` and `Result[T, E]`, the `?` operator (propagate, or stop `main` with `SFR-E0050`), `parse_int`, and `find`. `&self` methods accept temporaries. New ids `SFR-E0049` and `SFR-E0050`.
 
-**v0.16:** generic functions, structs, and enums (`first[T]`, `Pair[A, B]`, `Option[T]`) with inferred type arguments, methods on generic types, and no bounds yet. A type argument may not be a borrow, which keeps references second-class. New id `SFR-E0048`.
+**v0.16:** generic functions, structs, and enums (`first[T]`, `Pair[A, B]`, `Option[T]`) with inferred type arguments, methods on generic types, and no bounds yet (bounds arrived in v0.23). A type argument may not be a borrow, which keeps references second-class. New id `SFR-E0048`.
 
-**v0.14:** `impl` blocks with methods (`self: T`, `&T`, `&mut T`) and associated functions. A method call is rewritten into a plain call after type checking, so ownership and borrowing need no new rules. New id `SFR-E0045`. Traits, generics, and methods on built-in types remain.
+**v0.14:** `impl` blocks with methods (`self: T`, `&T`, `&mut T`) and associated functions. A method call is rewritten into a plain call after type checking, so ownership and borrowing need no new rules. New id `SFR-E0045`. Methods on built-in types remain; generics arrived in v0.16 and traits in v0.23.
 
 ### 7. Memory safety
 

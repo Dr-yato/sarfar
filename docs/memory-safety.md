@@ -106,6 +106,10 @@ echo(nums)   (* still here *)
 
 An `if` or `match` used as a value is checked exactly like the statement form, with one addition: the last expression of each branch is a use of its place, as the surrounding expression would use it. In `x := if c { s } else { t }` both `s` and `t` are moved, so afterwards both are gone (the checker cannot know which branch ran, so it takes the union, the same rule as for `if` statements). In `echo(if c { s } else { t })` the value is only read, so `s` and `t` stay. A branch is its own block: its bindings, and any borrow local it declares, end where the branch ends, and moving a value declared outside a loop from inside the loop is still `SFR-E0030`. Inside a call, an `if` argument that reads or moves a name used by another argument is checked against that argument like any other mention (`SFR-E0035`). A returned borrow cannot be moved out through a branch (`SFR-E0034`).
 
+### Traits (v0.23)
+
+Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.bump(x.value())` is `SFR-E0035`. The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
+
 ## Borrows
 
 A borrow lends a value, or one element of an array, without moving it. There are two kinds, written where the value is lent:

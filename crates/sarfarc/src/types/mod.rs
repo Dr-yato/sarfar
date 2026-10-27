@@ -14,10 +14,12 @@ mod builtins;
 mod calls;
 mod desugar;
 mod generics;
+mod lower;
 mod maps;
 mod methods;
 mod results;
 mod stmts;
+mod traits;
 mod user_types;
 mod values;
 
@@ -34,9 +36,15 @@ pub struct TypeCheck {
     pub expr_types: Vec<Type>,
     /// Type of each expression node, keyed by that node's span.
     pub types_by_span: HashMap<Span, Type>,
-    /// The program later passes run (v0.14): method calls rewritten to plain
-    /// calls and `impl` functions moved to the top level as `Type.name`.
+    /// The program the move checker reads (v0.14): method calls rewritten to
+    /// plain calls and `impl` functions moved to the top level as `Type.name`.
+    /// A trait's methods appear as body-less functions `Trait.method`, which
+    /// is what a call through a bound calls.
     pub program: Program,
+    /// The program the interpreter runs (v0.23): `program` with every call
+    /// through a bound resolved to the implementing type's function, by
+    /// specialising each bounded generic function per type it is used with.
+    pub lowered: Program,
 }
 
 pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnostic> {
@@ -55,6 +63,11 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         enums: HashMap::new(),
         type_params: HashMap::new(),
         type_scope: Vec::new(),
+        traits: HashMap::new(),
+        trait_impls: HashSet::new(),
+        bounds_scope: Vec::new(),
+        self_ty: None,
+        call_info: HashMap::new(),
         current_ret: None,
         self_methods: HashSet::new(),
         rewrites: HashMap::new(),
@@ -70,17 +83,22 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
     cx.register(program);
     cx.check_items(program);
     let rewritten = desugar::rewrite_program(program, &cx.rewrites);
+    let lowered = cx.lower(&rewritten);
     TypeCheck {
         diagnostics: cx.diagnostics,
         expr_types: cx.expr_types,
         types_by_span: cx.types_by_span,
         program: rewritten,
+        lowered,
     }
 }
 
+#[derive(Clone)]
 struct FuncSig {
     params: Vec<Type>,
     ret: Type,
+    /// `(type parameter, trait)` bounds of a generic function (v0.23).
+    bounds: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -112,6 +130,16 @@ struct Checker {
     type_params: HashMap<String, Vec<String>>,
     /// Type parameters visible where a type is being resolved.
     type_scope: Vec<String>,
+    /// Declared traits and their method signatures, written with `Self` (v0.23).
+    traits: HashMap<String, traits::TraitInfo>,
+    /// `(trait, type name)` for every `impl Trait for Type` (v0.23).
+    trait_impls: HashSet<(String, String)>,
+    /// `(type parameter, trait)` bounds of the function being checked.
+    bounds_scope: Vec<(String, String)>,
+    /// What `Self` means: the implementing type inside an `impl` (v0.23).
+    self_ty: Option<Type>,
+    /// Calls that go through a bound or to a bounded function, by call span.
+    call_info: HashMap<Span, lower::CallInfo>,
     /// Return type of the function being checked; `None` in `main` (v0.17).
     current_ret: Option<Type>,
     /// `Type.name` keys of `impl` functions that take `self` (v0.14).
@@ -147,6 +175,7 @@ struct Checker {
 impl Checker {
     fn register(&mut self, program: &Program) {
         self.register_user_types(program);
+        self.register_traits(program);
         let mut mains = 0u32;
         let mut first_main: Option<Span> = None;
         for item in &program.items {
@@ -167,7 +196,11 @@ impl Checker {
                         );
                     }
                 }
-                Item::Struct(_) | Item::Enum(_) | Item::Impl(_) | Item::Import(_) => {}
+                Item::Struct(_)
+                | Item::Enum(_)
+                | Item::Impl(_)
+                | Item::Trait(_)
+                | Item::Import(_) => {}
                 Item::Function(func) => {
                     if self.functions.contains_key(&func.name) {
                         self.emit(
@@ -180,12 +213,13 @@ impl Checker {
                         );
                     } else if self.structs.contains_key(&func.name)
                         || self.enums.contains_key(&func.name)
+                        || self.traits.contains_key(&func.name)
                     {
                         self.emit(
                             ErrorId::DuplicateDef,
                             func.name_span,
-                            format!("`{}` is already defined as a type", func.name),
-                            Some("Functions, structs, and enums share one namespace. Rename the function or the type.".into()),
+                            format!("`{}` is already defined as a type or trait", func.name),
+                            Some("Functions, structs, enums, and traits share one namespace. Rename the function or the type.".into()),
                             None,
                             None,
                         );
@@ -200,8 +234,19 @@ impl Checker {
                                 .collect();
                             (params, cx.resolve_type_quiet(&func.ret))
                         });
-                        self.functions
-                            .insert(func.name.clone(), FuncSig { params, ret });
+                        let bounds = func
+                            .bounds
+                            .iter()
+                            .map(|b| (b.param.clone(), b.trait_name.clone()))
+                            .collect();
+                        self.functions.insert(
+                            func.name.clone(),
+                            FuncSig {
+                                params,
+                                ret,
+                                bounds,
+                            },
+                        );
                     }
                 }
             }
@@ -222,7 +267,7 @@ impl Checker {
     fn check_items(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Struct(_) | Item::Enum(_) | Item::Import(_) => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Import(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
@@ -234,7 +279,10 @@ impl Checker {
 
     fn check_function(&mut self, func: &Function) {
         let names = self.declare_type_params(&func.type_params);
+        let saved_bounds = self.bounds_scope.len();
+        self.enter_bounds(func);
         self.with_type_scope(&names, |cx| cx.check_function_body(func));
+        self.bounds_scope.truncate(saved_bounds);
     }
 
     fn check_function_body(&mut self, func: &Function) {

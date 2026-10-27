@@ -1,0 +1,19 @@
+trait Shape {
+    name(self: &Self) -> string
+    area(self: &Self) -> int
+}
+
+struct Square {
+    side: int
+}
+
+impl Shape for Square {
+    name(self: &Square) -> string {
+        return "square"
+    }
+}
+
+main {
+    s := Square(side: 3)
+    echo(s.name())
+}

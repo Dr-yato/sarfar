@@ -69,7 +69,12 @@ impl Printer {
             }
             Item::Impl(block) => {
                 self.write_indent();
-                self.out.push_str(&format!("impl {} {{", block.type_name));
+                match &block.trait_name {
+                    Some((trait_name, _)) => self
+                        .out
+                        .push_str(&format!("impl {trait_name} for {} {{", block.type_name)),
+                    None => self.out.push_str(&format!("impl {} {{", block.type_name)),
+                }
                 self.append_trailing_line(block.span.start.line);
                 self.out.push('\n');
                 self.indent += 1;
@@ -86,18 +91,13 @@ impl Printer {
                 self.append_trailing_line(last_line(block.span));
                 self.out.push('\n');
             }
+            Item::Trait(decl) => self.print_trait(decl),
             Item::Function(func) => {
-                let params = func
-                    .params
-                    .iter()
-                    .map(|param| format!("{}: {}", param.name, param.ty))
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 let header = format!(
                     "{}{}({}) -> {}",
                     func.name,
-                    type_params(&func.type_params),
-                    params,
+                    bounded_type_params(&func.type_params, &func.bounds),
+                    param_list(&func.params),
                     func.ret
                 );
                 self.hoist_between(func.span.start.line, func.body.span.start.line);
@@ -109,6 +109,35 @@ impl Printer {
             Item::Struct(decl) => self.print_struct(decl),
             Item::Enum(decl) => self.print_enum(decl),
         }
+    }
+
+    /// One signature per line.
+    fn print_trait(&mut self, decl: &TraitDecl) {
+        self.write_indent();
+        self.out.push_str(&format!("trait {} {{", decl.name));
+        self.append_trailing_line(decl.span.start.line);
+        self.out.push('\n');
+        self.indent += 1;
+        let mut prev = decl.span.start.line;
+        for method in &decl.methods {
+            self.emit_gap(prev, method.span.start.line);
+            self.write_indent();
+            self.out.push_str(&format!(
+                "{}({}) -> {}",
+                method.name,
+                param_list(&method.params),
+                method.ret
+            ));
+            self.append_trailing_line(last_line(method.span));
+            self.out.push('\n');
+            prev = last_line(method.span);
+        }
+        self.emit_gap(prev, last_line(decl.span));
+        self.indent -= 1;
+        self.write_indent();
+        self.out.push('}');
+        self.append_trailing_line(last_line(decl.span));
+        self.out.push('\n');
     }
 
     /// One variant per line, comma-separated, no trailing comma.
@@ -595,6 +624,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Impl(block) => (block.span.start.line, last_line(block.span)),
+        Item::Trait(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Import(import) => (import.span.start.line, last_line(import.span)),
     }
 }
@@ -606,6 +636,37 @@ fn type_params(params: &[(String, Span)]) -> String {
     }
     let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
     format!("[{}]", names.join(", "))
+}
+
+/// `[A: Trait + Other, B]`, or nothing for a function without type parameters.
+fn bounded_type_params(params: &[(String, Span)], bounds: &[Bound]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<String> = params
+        .iter()
+        .map(|(name, _)| {
+            let traits: Vec<&str> = bounds
+                .iter()
+                .filter(|b| b.param == *name)
+                .map(|b| b.trait_name.as_str())
+                .collect();
+            if traits.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}: {}", traits.join(" + "))
+            }
+        })
+        .collect();
+    format!("[{}]", shown.join(", "))
+}
+
+fn param_list(params: &[Param]) -> String {
+    params
+        .iter()
+        .map(|param| format!("{}: {}", param.name, param.ty))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn last_line(span: Span) -> u32 {

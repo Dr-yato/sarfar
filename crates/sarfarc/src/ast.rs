@@ -22,6 +22,9 @@ pub enum Item {
     /// `impl Type { functions }` (v0.14). The type checker rewrites these into
     /// plain functions named `Type.name`, so later passes never see them.
     Impl(ImplBlock),
+    /// `trait Name { method(self: &Self) -> T ... }` (v0.23). The type
+    /// checker drops it after checking; later passes never see it.
+    Trait(TraitDecl),
     /// `import "file.sfr"` (v0.20). Loading replaces it with that file's
     /// items, so later passes never see it.
     Import(ImportDecl),
@@ -34,11 +37,42 @@ pub struct ImportDecl {
     pub span: Span,
 }
 
+/// A set of method signatures a type can implement (v0.23). Every method
+/// takes `self` first, typed `Self`, `&Self`, or `&mut Self`, and has no body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub methods: Vec<TraitMethod>,
+    pub span: Span,
+}
+
+/// One method signature in a trait.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitMethod {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret: Type,
+    pub span: Span,
+}
+
+/// `T: Trait` in a function's type parameters (v0.23). `T: A + B` is two bounds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub param: String,
+    pub trait_name: String,
+    pub span: Span,
+}
+
 /// Functions attached to a struct or enum. One whose first parameter is
 /// `self: T`, `self: &T`, or `self: &mut T` is a method, called `value.name()`;
-/// any other is an associated function, called `T.name()`.
+/// any other is an associated function, called `T.name()`. With
+/// `trait_name` set (`impl Trait for T`, v0.23) the block implements that
+/// trait for `T`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplBlock {
+    pub trait_name: Option<(String, Span)>,
     pub type_name: String,
     pub type_span: Span,
     pub methods: Vec<Function>,
@@ -102,6 +136,8 @@ pub struct Function {
     pub name_span: Span,
     /// `first[T](...)` (v0.16): names of the type parameters.
     pub type_params: Vec<(String, Span)>,
+    /// `first[T: Trait](...)` (v0.23): the traits a type parameter must implement.
+    pub bounds: Vec<Bound>,
     pub params: Vec<Param>,
     pub ret: Type,
     pub body: Block,
@@ -511,7 +547,7 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
             Item::Enum(e) => Some(e.name.clone()),
-            Item::Main(_) | Item::Impl(_) | Item::Import(_) => None,
+            Item::Main(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) => None,
         })
         .collect()
 }

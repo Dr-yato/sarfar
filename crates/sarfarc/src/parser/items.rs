@@ -19,6 +19,9 @@ impl Parser<'_> {
         if self.at(Tk::Impl) {
             return Some(Item::Impl(self.parse_impl()));
         }
+        if self.at(Tk::Trait) {
+            return Some(Item::Trait(self.parse_trait()));
+        }
         if self.at(Tk::Import) {
             return self.parse_import().map(Item::Import);
         }
@@ -29,8 +32,8 @@ impl Parser<'_> {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, a struct, an enum, or an `impl` block",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, or `impl Name { ... }`.".into()),
+            "expected `main`, a function, a struct, an enum, a `trait`, or an `impl` block",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, or `impl Name { ... }`.".into()),
         );
         self.sync_toplevel();
         None
@@ -262,15 +265,22 @@ impl Parser<'_> {
         })
     }
 
-    /// `impl Type { function ... }`: functions separated by newlines.
+    /// `impl Type { function ... }` or `impl Trait for Type { function ... }`:
+    /// functions separated by newlines.
     fn parse_impl(&mut self) -> ImplBlock {
         let start = self.peek().span.start;
         self.bump();
-        let (type_name, type_span) = self.expect_ident();
+        let (mut type_name, mut type_span) = self.expect_ident();
+        let mut trait_name = None;
+        if self.eat(Tk::For) {
+            trait_name = Some((type_name, type_span));
+            (type_name, type_span) = self.expect_ident();
+        }
         let mut methods = Vec::new();
         if !self.expect(Tk::LBrace, "`{`") {
             self.sync_toplevel();
             return ImplBlock {
+                trait_name,
                 type_name,
                 type_span,
                 methods,
@@ -294,6 +304,7 @@ impl Parser<'_> {
         }
         self.expect(Tk::RBrace, "`}`");
         ImplBlock {
+            trait_name,
             type_name,
             type_span,
             methods,
@@ -304,7 +315,98 @@ impl Parser<'_> {
     pub(super) fn parse_function(&mut self) -> Function {
         let start = self.peek().span.start;
         let (name, name_span) = self.expect_ident();
-        let type_params = self.parse_type_params();
+        let (type_params, bounds) = self.parse_bounded_type_params();
+        let params = self.parse_params();
+        let ret = self.parse_return_type();
+        let body = self.parse_block();
+        let span = Span::new(start, self.prev_span.end);
+        Function {
+            name,
+            name_span,
+            type_params,
+            bounds,
+            params,
+            ret,
+            body,
+            span,
+        }
+    }
+
+    /// `trait Name { method(self: &Self, ...) -> type ... }`: signatures
+    /// separated by newlines, with no bodies.
+    fn parse_trait(&mut self) -> TraitDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let mut methods = Vec::new();
+        if !self.expect(Tk::LBrace, "`{`") {
+            self.sync_toplevel();
+            return TraitDecl {
+                name,
+                name_span,
+                methods,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
+        self.skip_nl();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            if !self.at(Tk::Ident) {
+                self.error_here(
+                    "expected a method signature inside `trait`",
+                    Some("Write signatures as `name(self: &Self, ...) -> type`, one per line, with no body.".into()),
+                );
+                while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                    self.bump();
+                }
+                break;
+            }
+            methods.push(self.parse_trait_method());
+            self.skip_nl();
+        }
+        self.expect(Tk::RBrace, "`}`");
+        TraitDecl {
+            name,
+            name_span,
+            methods,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    fn parse_trait_method(&mut self) -> TraitMethod {
+        let start = self.peek().span.start;
+        let (name, name_span) = self.expect_ident();
+        if self.at(Tk::LBracket) {
+            self.error_here(
+                "a trait method cannot have type parameters",
+                Some("Declare the type parameters on the function that uses the trait, for example `show[T: Trait](x: &T)`.".into()),
+            );
+            while !self.at(Tk::LParen) && !self.at(Tk::Newline) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+        }
+        let params = self.parse_params();
+        let ret = self.parse_return_type();
+        if self.at(Tk::LBrace) {
+            self.error_here(
+                "a trait method has no body",
+                Some(
+                    "Write only the signature in the trait, and the body in `impl Trait for Type`."
+                        .into(),
+                ),
+            );
+            let _ = self.parse_block();
+        }
+        TraitMethod {
+            name,
+            name_span,
+            params,
+            ret,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// `(name: type, ...)`.
+    fn parse_params(&mut self) -> Vec<Param> {
         self.expect(Tk::LParen, "`(`");
         let mut params = Vec::new();
         if !self.at(Tk::RParen) && !self.at(Tk::Eof) {
@@ -338,36 +440,56 @@ impl Parser<'_> {
             }
         }
         self.expect(Tk::RParen, "`)`");
+        params
+    }
+
+    /// `-> type`.
+    fn parse_return_type(&mut self) -> Type {
         if !self.eat(Tk::Arrow) {
             self.error_here(
                 "expected `->` and a return type",
                 Some("Every function declares its return type: `-> int`.".into()),
             );
         }
-        let ret = self.parse_type();
-        let body = self.parse_block();
-        let span = Span::new(start, self.prev_span.end);
-        Function {
-            name,
-            name_span,
-            type_params,
-            params,
-            ret,
-            body,
-            span,
-        }
+        self.parse_type()
     }
 
-    /// `[A, B]` after a function, struct, or enum name (v0.16), or nothing.
+    /// `[A, B]` after a struct or enum name (v0.16), or nothing.
     fn parse_type_params(&mut self) -> Vec<(String, Span)> {
+        self.parse_type_param_list(false).0
+    }
+
+    /// `[A: Trait + Other, B]` after a function name (v0.23), or nothing.
+    fn parse_bounded_type_params(&mut self) -> (Vec<(String, Span)>, Vec<Bound>) {
+        self.parse_type_param_list(true)
+    }
+
+    fn parse_type_param_list(&mut self, bounds_allowed: bool) -> (Vec<(String, Span)>, Vec<Bound>) {
         let mut params = Vec::new();
+        let mut bounds = Vec::new();
         if !self.eat(Tk::LBracket) {
-            return params;
+            return (params, bounds);
         }
         loop {
             let (name, span) = self.expect_ident();
             if name.is_empty() {
                 break;
+            }
+            if bounds_allowed && self.eat(Tk::Colon) {
+                loop {
+                    let (trait_name, trait_span) = self.expect_ident();
+                    if trait_name.is_empty() {
+                        break;
+                    }
+                    bounds.push(Bound {
+                        param: name.clone(),
+                        trait_name,
+                        span: trait_span,
+                    });
+                    if !self.eat(Tk::Plus) {
+                        break;
+                    }
+                }
             }
             params.push((name, span));
             if !self.eat(Tk::Comma) {
@@ -375,6 +497,6 @@ impl Parser<'_> {
             }
         }
         self.expect(Tk::RBracket, "`]`");
-        params
+        (params, bounds)
     }
 }
