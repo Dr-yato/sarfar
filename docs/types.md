@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, and maps in v0.19)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, and `if` / `match` expressions in v0.22)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -74,6 +74,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `T.f(a, ...)` | Return type of the associated function `f` of `T` |
 | `e?` | `T` for `e: Option[T]` or `e: Result[T, E]`. The enclosing function must return `Option[...]`, or `Result[..., E]` (`SFR-E0049`); `main` accepts any (v0.17) |
 | `{k: v, ...}` | `Map[K, V]` from the entries or the expected type. Keys `int` or `string`; `{}` needs an expected type (`SFR-E0048`) |
+| `if c { a } else { b }` | The common type of the branches. `c` must be `bool` (`SFR-E0026`), a missing `else` or a branch without a value is `SFR-E0052`, and a branch of a different type is `SFR-E0008` (v0.22) |
+| `match e { ... }` | The common type of the arms, with the same arm and exhaustiveness rules as the statement (`SFR-E0043`, `SFR-E0044`). Arms that end in `return` yield no value and fit any type (v0.22) |
 | `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |
 
 ## Statements
@@ -89,6 +91,10 @@ Function parameters and the return type are written by the programmer. They are 
 | `echo(expr)` | `expr` may be any type |
 | `match e { ... }` | `e` is an enum or a borrow of one. Arm bindings have the owned field type. Exhaustive unless `else` (`SFR-E0043`, `SFR-E0044`) |
 | Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck |
+
+### Branch types (v0.22)
+
+The branches of an `if` or `match` used as a value are checked one after another against one type. If the expression has an expected type (a binding annotation, a parameter, a returned value), that is the type. Otherwise the first branch that yields a value sets it, so later branches must match it, and an empty `[]` in a later branch takes its type from the first. A branch that always returns has no type and is skipped. A borrow is never the value: a branch reads as the owned type, and `&x` inside one is `SFR-E0032`.
 
 ## What this pass does not do
 

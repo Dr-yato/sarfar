@@ -440,6 +440,25 @@ pub enum Expr {
         expr: Box<Expr>,
         span: Span,
     },
+    /// `if cond { ... } else { ... }` used as a value (v0.22). Each branch
+    /// is a block whose last statement is an expression: the value. `else if`
+    /// is an `else` block holding the nested `if` as its only statement, with
+    /// the same span as that `if`. A missing `else` is parsed, then rejected
+    /// by the type checker (`SFR-E0052`).
+    If {
+        cond: Box<Expr>,
+        then_branch: Block,
+        else_branch: Option<Block>,
+        span: Span,
+    },
+    /// `match subject { Variant(field) { ... } ... else { ... } }` used as a
+    /// value (v0.22). Arms are blocks whose last statement is the value.
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<MatchArm>,
+        else_arm: Option<Block>,
+        span: Span,
+    },
     /// Placeholder produced when parsing fails. Never executed.
     Error {
         span: Span,
@@ -465,6 +484,8 @@ impl Expr {
             | Expr::Array { span, .. }
             | Expr::Clone { span, .. }
             | Expr::Borrow { span, .. }
+            | Expr::If { span, .. }
+            | Expr::Match { span, .. }
             | Expr::Error { span } => *span,
         }
     }

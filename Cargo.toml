@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/sarfarc", "crates/sarfar"]
 
 [workspace.package]
-version = "0.21.0"
+version = "0.22.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "SARFAR v0.21 — editor support (LSP), imports, maps, input and output with permissions, Option, Result and ?, generics, structs, enums and match, methods, a string library, moves, explicit clone, second-class borrows of values, elements, and fields, and a heap-stack interpreter"
+description = "SARFAR v0.22 — `if` and `match` as expressions, editor support (LSP), imports, maps, input and output with permissions, Option, Result and ?, generics, structs, enums and match, methods, a string library, moves, explicit clone, second-class borrows of values, elements, and fields, and a heap-stack interpreter"

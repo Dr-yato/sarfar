@@ -15,6 +15,20 @@ impl Checker {
         ret: Option<&Type>,
         seeds: Vec<Seed>,
     ) -> bool {
+        self.check_block_impl(block, ret, seeds, None).0
+    }
+
+    /// Check a block. With `value` set, the block is a branch of an `if` or
+    /// `match` used as a value (v0.22): its last statement must be an
+    /// expression, checked against the type in `value`, and that type is
+    /// returned. Otherwise the second field is `None`.
+    pub(super) fn check_block_impl(
+        &mut self,
+        block: &Block,
+        ret: Option<&Type>,
+        seeds: Vec<Seed>,
+        value: Option<Option<&Type>>,
+    ) -> (bool, Option<Type>) {
         self.scopes.push(HashMap::new());
         for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
@@ -22,7 +36,9 @@ impl Checker {
         let mut always = false;
         // After `return`, `break`, or `continue` the rest of the block never runs.
         let mut stopped = false;
-        for stmt in &block.stmts {
+        let mut tail: Option<Type> = None;
+        let mut has_tail = false;
+        for (i, stmt) in block.stmts.iter().enumerate() {
             if always || stopped {
                 self.emit(
                     ErrorId::Unreachable,
@@ -33,6 +49,15 @@ impl Checker {
                     None,
                 );
             }
+            if let (Some(expected), true, Stmt::Expr { expr, .. }) =
+                (value, i + 1 == block.stmts.len(), stmt)
+            {
+                has_tail = true;
+                let (ty, diverged) = self.check_tail(expr, expected);
+                always |= diverged;
+                tail = (!diverged).then_some(ty);
+                continue;
+            }
             if self.check_stmt(stmt, ret) {
                 always = true;
             }
@@ -40,8 +65,33 @@ impl Checker {
                 stopped = true;
             }
         }
+        if value.is_some() && !has_tail && !always && !stopped {
+            self.no_branch_value(block);
+        }
         self.scopes.pop();
-        always
+        (always, tail)
+    }
+
+    fn no_branch_value(&mut self, block: &Block) {
+        let span = block.stmts.last().map_or(block.span, Stmt::span);
+        self.emit(
+            ErrorId::NoArmValue,
+            span,
+            "this branch of an `if` or `match` used as a value ends without a value",
+            Some("End the branch with the expression it should produce, for example `{ n * 2 }`. If you meant a statement, start the line with `if` or `match`.".into()),
+            None,
+            None,
+        );
+    }
+
+    /// The last expression of a value branch. Returns its type, and whether
+    /// it is itself an `if` / `match` whose every branch leaves the function.
+    fn check_tail(&mut self, expr: &Expr, expected: Option<&Type>) -> (Type, bool) {
+        self.tail_ok = matches!(expr, Expr::If { .. } | Expr::Match { .. });
+        self.diverged_tail = false;
+        let ty = self.check_expr(expr, expected);
+        self.tail_ok = false;
+        (ty, std::mem::take(&mut self.diverged_tail))
     }
 
     pub(super) fn check_stmt(&mut self, stmt: &Stmt, ret: Option<&Type>) -> bool {
@@ -237,7 +287,7 @@ impl Checker {
                 arms,
                 else_arm,
                 ..
-            } => self.check_match(subject, arms, else_arm, ret),
+            } => self.check_match(subject, arms, else_arm, ret, None),
             Stmt::Break { span } | Stmt::Continue { span } => {
                 if self.loops == 0 {
                     let word = if matches!(stmt, Stmt::Break { .. }) {
@@ -245,11 +295,22 @@ impl Checker {
                     } else {
                         "continue"
                     };
+                    let (message, fix) = if self.value_depth > 0 {
+                        (
+                            format!("`{word}` cannot leave an `if` or `match` that is used as a value"),
+                            "Use `if` or `match` as a statement to branch around a loop, or do the `break` / `continue` after the value is bound.".to_string(),
+                        )
+                    } else {
+                        (
+                            format!("`{word}` is only valid inside a loop"),
+                            "Use it inside `while`, `for`, or `repeat`. To leave a function early, use `return`.".to_string(),
+                        )
+                    };
                     self.emit(
                         ErrorId::LoopControlOutside,
                         *span,
-                        format!("`{word}` is only valid inside a loop"),
-                        Some("Use it inside `while`, `for`, or `repeat`. To leave a function early, use `return`.".into()),
+                        message,
+                        Some(fix),
                         None,
                         None,
                     );

@@ -84,6 +84,25 @@ impl Compiler<'_> {
         self.exit();
     }
 
+    /// A block, or with `tail` set a branch of an `if` / `match` used as a
+    /// value: its last expression is left on the stack, not popped.
+    fn branch(&mut self, block: &Block, tail: Option<Use>) {
+        self.enter();
+        self.stmts_with_tail(&block.stmts, tail);
+        self.exit();
+    }
+
+    fn stmts_with_tail(&mut self, stmts: &[Stmt], tail: Option<Use>) {
+        for (i, stmt) in stmts.iter().enumerate() {
+            match (tail, stmt) {
+                (Some(mode), Stmt::Expr { expr, .. }) if i + 1 == stmts.len() => {
+                    self.expr(expr, mode)
+                }
+                _ => self.stmt(stmt),
+            }
+        }
+    }
+
     fn enter(&mut self) {
         self.code.push(Op::Enter);
         self.depth += 1;
@@ -297,7 +316,7 @@ impl Compiler<'_> {
                 arms,
                 else_arm,
                 span,
-            } => self.match_stmt(subject, arms, else_arm, *span),
+            } => self.match_branches(subject, arms, else_arm, *span, None),
             Stmt::Break { .. } => self.loop_jump(true),
             Stmt::Continue { .. } => self.loop_jump(false),
         }
@@ -306,12 +325,16 @@ impl Compiler<'_> {
     /// The subject goes into a hidden local for the whole `match`. Each arm
     /// tests the variant, binds copies of the fields it names in its own
     /// scope, and jumps to the end.
-    fn match_stmt(
+    ///
+    /// With `tail` set, the `match` is a value (v0.22): the last expression of
+    /// each arm is compiled as that use and left on the stack.
+    fn match_branches(
         &mut self,
         subject: &Expr,
         arms: &[MatchArm],
         else_arm: &Option<Block>,
         span: Span,
+        tail: Option<Use>,
     ) {
         let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
             Some(Type::Enum(name, _)) => name.clone(),
@@ -343,16 +366,14 @@ impl Compiler<'_> {
                     mutable: false,
                 });
             }
-            for stmt in &arm.body.stmts {
-                self.stmt(stmt);
-            }
+            self.stmts_with_tail(&arm.body.stmts, tail);
             self.exit();
             ends.push(self.emit(Op::Jump(0)));
             let next = self.code.len();
             self.patch_jump_if_false(skip, next);
         }
         match else_arm {
-            Some(block) => self.block(block),
+            Some(block) => self.branch(block, tail),
             None => self.code.push(Op::Fail {
                 span,
                 message: "no `match` arm matched",
@@ -420,6 +441,37 @@ impl Compiler<'_> {
                 }
                 self.code.push(Op::MakeMap(entries.len()));
             }
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => {
+                self.expr(cond, Use::Read);
+                let jump_else = self.emit(Op::JumpIfFalse {
+                    target: 0,
+                    span: *span,
+                });
+                self.branch(then_branch, Some(mode));
+                let jump_end = self.emit(Op::Jump(0));
+                let else_ip = self.code.len();
+                match else_branch {
+                    Some(block) => self.branch(block, Some(mode)),
+                    None => self.code.push(Op::Fail {
+                        span: *span,
+                        message: "`if` used as a value had no `else`",
+                    }),
+                }
+                let end = self.code.len();
+                self.patch_jump_if_false(jump_else, else_ip);
+                self.patch_jump(jump_end, end);
+            }
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                span,
+            } => self.match_branches(subject, arms, else_arm, *span, Some(mode)),
             Expr::Try { expr, span } => {
                 self.expr(expr, mode);
                 self.code.push(Op::Try {

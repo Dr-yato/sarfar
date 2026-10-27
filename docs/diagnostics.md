@@ -260,7 +260,7 @@ Category `runtime`. `pop(&mut xs)` ran when `xs` had no elements. Output written
 <a id="sfr-e0038"></a>
 ### SFR-E0038 — `break` or `continue` outside a loop
 
-Category `structure`. `break` or `continue` appeared where no `while`, `for`, or `repeat` encloses it, including directly in a function body. To leave a function early, use `return`.
+Category `structure`. `break` or `continue` appeared where no `while`, `for`, or `repeat` encloses it, including directly in a function body. To leave a function early, use `return`. It is also reported when a `break` or `continue` sits in a branch of an `if` or `match` used as a value (v0.22), even inside a loop, because the branch cannot leave the half-built value behind; a loop written inside the branch may use them.
 
 <a id="sfr-e0039"></a>
 ### SFR-E0039 — unknown type
@@ -325,3 +325,8 @@ Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopp
 ### SFR-E0051 — import problem
 
 Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items.
+
+<a id="sfr-e0052"></a>
+### SFR-E0052 — no value from an `if` or `match` branch
+
+Category `type`. An `if` or `match` used as a value (`x := if c { 1 } else { 2 }`) has a branch that produces no value. Each branch is a block whose last statement must be an expression, and that expression is the branch's value. This is reported for an `if` without an `else`, for a branch that is empty or ends in a statement such as `echo(...)` or an assignment, and when every branch leaves with `return`, so nothing is left to give the expression a type. A branch that ends in `return` is fine as long as another branch yields a value. Add the missing `else`, or end the branch with the value it should produce. If you meant a statement, start the line with `if` or `match` instead of binding or passing it. `break` and `continue` cannot leave an `if` or `match` used as a value (`SFR-E0038`).

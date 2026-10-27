@@ -1,0 +1,67 @@
+// Expressions (v0.22): `if` and `match` produce values, so a branch can be
+// bound, passed to a function, or returned directly. Every branch has the
+// same type, and a `match` must cover every variant.
+
+enum Shape {
+    Circle(r: int),
+    Rect(w: int, h: int),
+    Empty
+}
+
+grade(score: int) -> string {
+    return if score >= 90 { "A" } else if score >= 80 { "B" } else if score >= 70 { "C" } else { "F" }
+}
+
+area(s: &Shape) -> int {
+    return match s {
+        Circle(r) { 3 * r * r }
+        Rect(w, h) { w * h }
+        Empty { 0 }
+    }
+}
+
+// An arm can run statements before it produces its value, and can leave the
+// function with `return`.
+parse_or(text: string, fallback: int) -> int {
+    return match parse_int(text) {
+        Ok(value: n) { n }
+        Err(error: why) {
+            echo("cannot use `{text}`: {why}")
+            fallback
+        }
+    }
+}
+
+describe(o: Option[int]) -> string {
+    n := match o {
+        Some(value: n) { n }
+        None {
+            return "nothing"
+        }
+    }
+    return "got {n}"
+}
+
+main {
+    for score in [95, 83, 71, 40] {
+        echo("{score} -> {grade(score)}")
+    }
+
+    shapes := [Shape.Circle(r: 2), Shape.Rect(w: 3, h: 4), Shape.Empty]
+    mut total := 0
+    for s in shapes {
+        total = total + area(&s)
+    }
+    echo("total area: {total}")
+
+    mut evens := 0
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
+        evens = evens + (if n % 2 == 0 { n } else { 0 })
+    }
+    echo("sum of evens: {evens}")
+
+    echo(parse_or("42", 0))
+    echo(parse_or("forty-two", -1))
+    echo(describe(Option.Some(value: 7)))
+    echo(describe(Option.None))
+}

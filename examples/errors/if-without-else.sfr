@@ -1,0 +1,5 @@
+main {
+    score := 72
+    label := if score >= 50 { "pass" }
+    echo(label)
+}

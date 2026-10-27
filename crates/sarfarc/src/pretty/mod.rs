@@ -15,6 +15,10 @@ use crate::ast::*;
 use crate::lexer::Comment;
 use crate::span::Span;
 
+mod values;
+
+use values::{fmt_if_value, fmt_match_value};
+
 const UNARY_PREC: u8 = 7;
 const POSTFIX_PREC: u8 = 8;
 
@@ -158,7 +162,7 @@ impl Printer {
     fn print_match(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
         self.write_indent();
         self.out
-            .push_str(&format!("match {} {{", fmt_expr(subject, 0)));
+            .push_str(&format!("match {} {{", self.fmt(subject)));
         self.append_trailing_line(subject.span().start.line);
         self.out.push('\n');
         self.indent += 1;
@@ -278,13 +282,13 @@ impl Printer {
                     line.push_str(&ty.to_string());
                 }
                 line.push_str(" := ");
-                line.push_str(&fmt_expr(init, 0));
+                line.push_str(&self.fmt(init));
                 self.simple(*span, &line);
             }
             Stmt::Assign {
                 name, value, span, ..
             } => {
-                self.simple(*span, &format!("{name} = {}", fmt_expr(value, 0)));
+                self.simple(*span, &format!("{name} = {}", self.fmt(value)));
             }
             Stmt::PlaceAssign {
                 name,
@@ -296,17 +300,17 @@ impl Printer {
                 let path: String = path
                     .iter()
                     .map(|step| match step {
-                        Step::Index(index) => format!("[{}]", fmt_expr(index, 0)),
+                        Step::Index(index) => format!("[{}]", self.fmt(index)),
                         Step::Field { name, .. } => format!(".{name}"),
                     })
                     .collect();
-                self.simple(*span, &format!("{name}{path} = {}", fmt_expr(value, 0)));
+                self.simple(*span, &format!("{name}{path} = {}", self.fmt(value)));
             }
             Stmt::Echo { value, span } => {
-                self.simple(*span, &format!("echo({})", fmt_expr(value, 0)));
+                self.simple(*span, &format!("echo({})", self.fmt(value)));
             }
             Stmt::Return { value, span } => {
-                self.simple(*span, &format!("return {}", fmt_expr(value, 0)));
+                self.simple(*span, &format!("return {}", self.fmt(value)));
             }
             Stmt::If {
                 cond,
@@ -329,7 +333,7 @@ impl Printer {
                 self.hoist_between(cond.span().start.line, body.span.start.line);
                 self.write_indent();
                 self.out.push_str("while ");
-                self.out.push_str(&fmt_expr(cond, 0));
+                self.out.push_str(&self.fmt(cond));
                 self.out.push_str(" {");
                 self.append_trailing_line(body.span.start.line);
                 self.out.push('\n');
@@ -354,7 +358,7 @@ impl Printer {
                 }
                 self.write_indent();
                 self.out.push_str("repeat ");
-                self.out.push_str(&fmt_expr(count, 0));
+                self.out.push_str(&self.fmt(count));
                 self.out.push_str(" {");
                 self.append_trailing_line(body.span.start.line);
                 self.out.push('\n');
@@ -373,7 +377,7 @@ impl Printer {
                 }
                 self.write_indent();
                 self.out
-                    .push_str(&format!("for {name} in {}", fmt_expr(iter, 0)));
+                    .push_str(&format!("for {name} in {}", self.fmt(iter)));
                 self.out.push_str(" {");
                 self.append_trailing_line(body.span.start.line);
                 self.out.push('\n');
@@ -383,7 +387,7 @@ impl Printer {
                 self.append_trailing_line(last_line(body.span));
                 self.out.push('\n');
             }
-            Stmt::Expr { expr, span } => self.simple(*span, &fmt_expr(expr, 0)),
+            Stmt::Expr { expr, span } => self.simple(*span, &self.fmt(expr)),
         }
     }
 
@@ -402,7 +406,7 @@ impl Printer {
             self.write_indent();
         }
         self.out.push_str("if ");
-        self.out.push_str(&fmt_expr(cond, 0));
+        self.out.push_str(&self.fmt(cond));
         self.out.push_str(" {");
         self.append_trailing_line(then_branch.span.start.line);
         self.out.push('\n');
@@ -449,8 +453,20 @@ impl Printer {
             self.hoist_between(start, end + 1);
         }
         self.write_indent();
-        self.out.push_str(text);
-        self.append_trailing_line(start);
+        // A comment on the first source line stays on the first printed line,
+        // even when the text (a multi-line `if` or `match`) has more.
+        match text.split_once('\n') {
+            Some((first, rest)) => {
+                self.out.push_str(first);
+                self.append_trailing_line(start);
+                self.out.push('\n');
+                self.out.push_str(rest);
+            }
+            None => {
+                self.out.push_str(text);
+                self.append_trailing_line(start);
+            }
+        }
         self.out.push('\n');
     }
 
@@ -469,7 +485,9 @@ impl Printer {
     }
 
     fn emit_gap(&mut self, after_line: u32, before_line: u32) {
-        if before_line <= after_line.saturating_add(1) {
+        // A printer for the inside of an expression has no source to read
+        // blank lines from.
+        if self.lines.is_empty() || before_line <= after_line.saturating_add(1) {
             return;
         }
         let mut blank_run = false;
@@ -554,6 +572,13 @@ impl Printer {
             .get((line - 1) as usize)
             .map(String::as_str)
             .unwrap_or("")
+    }
+
+    /// An expression as text. A multi-line one (an `if` or `match` with
+    /// statements in its branches) continues at the current indent.
+    fn fmt(&self, expr: &Expr) -> String {
+        let pad = "    ".repeat(self.indent);
+        fmt_expr(expr, 0).replace('\n', &format!("\n{pad}"))
     }
 
     fn write_indent(&mut self) {
@@ -688,6 +713,18 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
                 .join(", ");
             format!("[{rendered}]")
         }
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => fmt_if_value(cond, then_branch, else_branch),
+        Expr::Match {
+            subject,
+            arms,
+            else_arm,
+            ..
+        } => fmt_match_value(subject, arms, else_arm),
         Expr::Error { .. } => "<error>".to_string(),
     };
     if prec < min {
@@ -704,6 +741,9 @@ fn expr_prec(expr: &Expr) -> u8 {
         Expr::Call { .. } | Expr::Index { .. } | Expr::Field { .. } | Expr::Try { .. } => {
             POSTFIX_PREC
         }
+        // Parenthesized as an operand, so a line never starts with an `if`
+        // that is really the left side of an operator.
+        Expr::If { .. } | Expr::Match { .. } => 0,
         _ => 9,
     }
 }

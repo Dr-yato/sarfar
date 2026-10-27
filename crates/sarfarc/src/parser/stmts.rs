@@ -320,6 +320,17 @@ impl Parser<'_> {
     /// are separated by newlines. `else`, if present, is checked to be last by
     /// the type checker, so a misplaced one gets a precise diagnostic.
     pub(super) fn parse_match(&mut self) -> Stmt {
+        let (subject, arms, else_arm, span) = self.parse_match_parts();
+        Stmt::Match {
+            subject,
+            arms,
+            else_arm,
+            span,
+        }
+    }
+
+    /// The pieces of a `match`, shared by the statement and the expression.
+    pub(super) fn parse_match_parts(&mut self) -> (Expr, Vec<MatchArm>, Option<Block>, Span) {
         let start = self.peek().span.start;
         self.bump();
         let subject = self.parse_expr();
@@ -327,12 +338,8 @@ impl Parser<'_> {
         let mut else_arm: Option<Block> = None;
         let mut misplaced_else: Option<Span> = None;
         if !self.expect(Tk::LBrace, "`{`") {
-            return Stmt::Match {
-                subject,
-                arms,
-                else_arm,
-                span: Span::new(start, self.prev_span.end),
-            };
+            let span = Span::new(start, self.prev_span.end);
+            return (subject, arms, else_arm, span);
         }
         self.skip_nl();
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
@@ -378,12 +385,8 @@ impl Parser<'_> {
                 Some("Move the `else` arm to the end.".into()),
             );
         }
-        Stmt::Match {
-            subject,
-            arms,
-            else_arm,
-            span: Span::new(start, self.prev_span.end),
-        }
+        let span = Span::new(start, self.prev_span.end);
+        (subject, arms, else_arm, span)
     }
 
     /// After `(` in a pattern: `field` or `field: name`, comma-separated.

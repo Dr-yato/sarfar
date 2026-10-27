@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.20)
+# SARFAR grammar (v0.22)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -46,6 +46,8 @@ echo(
     1 + 2
 )
 ```
+
+A block opened inside such a group, which only an `if` or `match` used as a value can do (v0.22), is the exception: from its `{` to its `}` newlines separate statements as usual, and after the `}` they are whitespace again. A `{` opens a block when it follows something that ends an expression (a name, a literal, `)`, `]`, `?`, a type, `else`, or `main`); anywhere else it opens a map literal, whose newlines stay whitespace.
 
 A break between a binary operator and its operand is not a continuation. Put the operator's operands on the same line, or wrap the expression in parentheses.
 
@@ -115,7 +117,11 @@ arg list     = expr, { ",", expr } ;
 primary      = int | string | "true" | "false" | ident
              | "(", expr, ")" | array
              | "clone", "(", expr, ")"
-             | map ;
+             | map
+             | if expr | match expr ;                      (* v0.22 *)
+if expr      = "if", expr, block, "else", ( if expr | block ) ;
+match expr   = "match", expr, "{", { newline },
+               { arm, { newline } }, [ "else", block, { newline } ], "}" ;
 map          = "{", { newline }, [ expr, ":", expr,
                { { newline }, ",", { newline }, expr, ":", expr } ], { newline }, "}" ;  (* v0.19 *)
 array        = "[", [ arg list ], "]" ;
@@ -124,6 +130,8 @@ array        = "[", [ arg list ], "]" ;
 There are no trailing commas. There is no unary `+`. There is no semicolon.
 
 `else if` is `else` followed by another `if`. Newlines between `}` and `else` are allowed.
+
+A line that starts with `if` or `match` is the statement. The same words anywhere an expression is expected (after `:=` or `=`, after `return`, as a call argument, as an operand) are the expression form, described under "`if` and `match` as expressions (v0.22)" below.
 
 ## Structs (v0.12)
 
@@ -189,6 +197,43 @@ A `match` returns on every path when it covers every variant and every arm retur
 An enum may contain itself, for example `enum List { Cons(head: int, tail: List), Nil }`, as long as some variant can be built without it. `enum Loop { More(next: Loop) }` cannot be built and is `SFR-E0042`.
 
 `enum` and `match` are reserved words since v0.13.
+
+## `if` and `match` as expressions (v0.22)
+
+```sfr
+grade(score: int) -> string {
+    return if score >= 90 { "A" } else if score >= 70 { "C" } else { "F" }
+}
+
+area(s: &Shape) -> int {
+    return match s {
+        Circle(r) { 3 * r * r }
+        Rect(w, h) { w * h }
+        Empty { 0 }
+    }
+}
+
+describe(o: Option[int]) -> string {
+    n := match o {
+        Some(value: n) { n }
+        None { return "nothing" }
+    }
+    return "got {n}"
+}
+```
+
+An `if` or a `match` in expression position has a value. Its branches are the same blocks as in the statement forms, and the last statement of a branch must be an expression: that expression is the branch's value. Statements may come before it (`doubled := n * 2` then `doubled`), and a branch may end in another `if` or `match`, which is then an expression too.
+
+- An `if` used as a value needs an `else` (`SFR-E0052`). `else if` chains are fine.
+- Every branch has the same type: the annotation or parameter type if there is one, otherwise the type of the first branch that yields a value. A branch of another type is `SFR-E0008`.
+- A branch with no value is `SFR-E0052`: an empty block, or one that ends in `echo(...)`, an assignment, or a loop. A branch that ends in `return` is fine, as long as some other branch yields a value. If every branch leaves with `return`, the expression has no value and no type (`SFR-E0052`).
+- A `match` used as a value follows the same arm rules as the statement: the subject is an enum or a borrow of one (`SFR-E0043`), and without `else` every variant needs an arm (`SFR-E0044`).
+- `break` and `continue` cannot leave an `if` or `match` used as a value (`SFR-E0038`). A loop written inside a branch may use them freely.
+- `return` and `?` leave the function from inside a branch, as they do anywhere else.
+- Moves: the chosen branch's value moves out as the surrounding expression would use it, and bindings made inside a branch end with it. See `memory-safety.md`.
+- `&` and `&mut` are not allowed in a branch's value (`SFR-E0032`).
+- Operands: the formatter writes a value `if` or `match` in parentheses when it is an operand of an operator or the receiver of a call or index (`x + (if c { 1 } else { 2 })`).
+- Interpolation: a string interpolation ends at the first `}`, so an `if` or `match` cannot be written inside `"{...}"`. Bind it to a local first.
 
 ## Methods (v0.14)
 
@@ -439,6 +484,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.20 leaves out
+## What v0.22 leaves out
 
-The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no `match` expression, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

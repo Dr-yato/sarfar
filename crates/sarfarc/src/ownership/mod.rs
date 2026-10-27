@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.21.
+//! Move and borrow checker for SARFAR v0.22.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
@@ -71,6 +71,9 @@ struct Loan {
 
 /// Mentions collected while checking one call's arguments.
 struct CallCx {
+    /// Number of scopes open when the call began. A binding declared later,
+    /// inside an `if` / `match` argument, is not shared between arguments.
+    floor: usize,
     arg: usize,
     mentions: Vec<Mention>,
 }
@@ -153,10 +156,22 @@ impl Checker<'_> {
     /// its loan until the last statement of this block that uses it (or a
     /// borrow made from it), then the loan is released.
     fn stmts(&mut self, stmts: &[Stmt]) {
+        self.stmts_mode(stmts, None);
+    }
+
+    /// `stmts`, where `tail` is how the value of the last statement is used
+    /// when this block is a branch of an `if` / `match` used as a value
+    /// (v0.22): a move out of its place, or a read of it.
+    fn stmts_mode(&mut self, stmts: &[Stmt], tail: Option<Mode>) {
         let depth = self.scopes.len() - 1;
         for (i, stmt) in stmts.iter().enumerate() {
             let before = self.loop_borrows.len();
-            self.stmt(stmt);
+            match (tail, stmt) {
+                (Some(mode), Stmt::Expr { expr, .. }) if i + 1 == stmts.len() => {
+                    self.expr(expr, mode)
+                }
+                _ => self.stmt(stmt),
+            }
             if let Stmt::Let { name, .. } = stmt {
                 let until = last_use(stmts, i, name, &self.borrow_fns);
                 for loan in &mut self.loop_borrows[before..] {
@@ -339,14 +354,53 @@ impl Checker<'_> {
                 arms,
                 else_arm,
                 ..
-            } => self.match_stmt(subject, arms, else_arm),
+            } => self.match_branches(subject, arms, else_arm, None),
         }
+    }
+
+    /// A branch of an `if` used as a value: its own scope, and its last
+    /// expression is used as `mode`.
+    fn value_branch(&mut self, block: &Block, mode: Mode) {
+        self.scopes.push(HashMap::new());
+        self.stmts_mode(&block.stmts, Some(mode));
+        self.pop_scope();
+    }
+
+    /// `if` as a value: the condition is read, then each branch starts from
+    /// the same state and a binding is live afterwards only if it is live at
+    /// the end of both, exactly as for the statement.
+    fn if_value(
+        &mut self,
+        cond: &Expr,
+        then_branch: &Block,
+        else_branch: &Option<Block>,
+        mode: Mode,
+    ) {
+        self.expr(cond, Mode::Read);
+        let before = self.snapshot();
+        self.value_branch(then_branch, mode);
+        let then_state = self.snapshot();
+        self.restore(&before);
+        if let Some(block) = else_branch {
+            self.value_branch(block, mode);
+        }
+        let else_state = self.snapshot();
+        self.merge(&then_state, &else_state);
     }
 
     /// `match` reads its subject, like an `if` condition. Each arm is a branch
     /// that starts from the same state; afterwards a binding is live only if
     /// it is live at the end of every arm. Bindings are owned copies.
-    fn match_stmt(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
+    ///
+    /// With `tail` set (a `match` used as a value, v0.22) the last expression
+    /// of each arm is used as that mode.
+    fn match_branches(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        else_arm: &Option<Block>,
+        tail: Option<Mode>,
+    ) {
         self.expr(subject, Mode::Read);
         let before = self.snapshot();
         let mut merged: Option<Vec<HashMap<String, bool>>> = None;
@@ -361,7 +415,7 @@ impl Checker<'_> {
                 let ty = self.ty(binding.name_span);
                 self.define(&binding.name, ty);
             }
-            self.stmts(&body.stmts);
+            self.stmts_mode(&body.stmts, tail);
             self.pop_scope();
             let state = self.snapshot();
             merged = Some(match merged {
@@ -395,6 +449,19 @@ impl Checker<'_> {
             // move moves. Its early return releases nothing a statement-level
             // `return` would not.
             Expr::Try { expr, .. } => self.expr(expr, mode),
+            // The chosen branch's value is used as the whole expression is.
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => self.if_value(cond, then_branch, else_branch, mode),
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.match_branches(subject, arms, else_arm, Some(mode)),
             // Keys and values move into the new map, in the order written.
             Expr::MapLit { entries, .. } => {
                 for (key, value) in entries {
@@ -421,6 +488,7 @@ impl Checker<'_> {
             }
             Expr::Call { callee, args, span } => {
                 self.calls.push(CallCx {
+                    floor: self.scopes.len(),
                     arg: 0,
                     mentions: Vec::new(),
                 });

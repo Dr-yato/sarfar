@@ -106,6 +106,12 @@ impl Parser<'_> {
             );
             return Expr::Error { span };
         }
+        if self.at(Tk::If) {
+            return self.parse_if_expr();
+        }
+        if self.at(Tk::Match) {
+            return self.parse_match_expr();
+        }
         let tok = self.bump();
         match tok.kind {
             TokenKind::Int(n) => match i64::try_from(n) {
