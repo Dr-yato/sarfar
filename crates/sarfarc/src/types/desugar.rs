@@ -8,11 +8,37 @@ use std::collections::HashMap;
 use crate::ast::*;
 use crate::span::Span;
 
+/// Picks a new name for the callee of the call at a span, if it has one.
+pub(super) type Rename<'a> = &'a dyn Fn(Span, &str) -> Option<String>;
+
 pub(super) fn rewrite_program(program: &Program, calls: &HashMap<Span, Expr>) -> Program {
-    let rw = Rewriter { calls };
+    let rw = Rewriter {
+        calls,
+        rename: None,
+    };
     let mut items = Vec::with_capacity(program.items.len());
     for item in &program.items {
         match item {
+            // A trait's methods become body-less functions named `Trait.method`.
+            // Calls through a bound call them; the move checker reads their
+            // signatures, and lowering replaces the calls before anything runs.
+            Item::Trait(decl) => {
+                for method in &decl.methods {
+                    items.push(Item::Function(Function {
+                        name: method_key(&decl.name, &method.name),
+                        name_span: method.name_span,
+                        type_params: Vec::new(),
+                        bounds: Vec::new(),
+                        params: method.params.clone(),
+                        ret: method.ret.clone(),
+                        body: Block {
+                            stmts: Vec::new(),
+                            span: method.span,
+                        },
+                        span: method.span,
+                    }));
+                }
+            }
             Item::Impl(block) => {
                 for method in &block.methods {
                     let mut func = rw.function(method);
@@ -31,19 +57,29 @@ pub(super) fn rewrite_program(program: &Program, calls: &HashMap<Span, Expr>) ->
     Program { items }
 }
 
-struct Rewriter<'a> {
+pub(super) struct Rewriter<'a> {
     calls: &'a HashMap<Span, Expr>,
+    /// Renames the callee of a call, used by lowering (v0.23).
+    rename: Option<Rename<'a>>,
 }
 
-impl Rewriter<'_> {
-    fn function(&self, func: &Function) -> Function {
+impl<'a> Rewriter<'a> {
+    /// A rewriter that only renames callees: the calls are already plain.
+    pub(super) fn renaming(calls: &'a HashMap<Span, Expr>, rename: Rename<'a>) -> Self {
+        Rewriter {
+            calls,
+            rename: Some(rename),
+        }
+    }
+
+    pub(super) fn function(&self, func: &Function) -> Function {
         Function {
             body: self.block(&func.body),
             ..func.clone()
         }
     }
 
-    fn block(&self, block: &Block) -> Block {
+    pub(super) fn block(&self, block: &Block) -> Block {
         Block {
             stmts: block.stmts.iter().map(|s| self.stmt(s)).collect(),
             span: block.span,
@@ -211,7 +247,22 @@ impl Rewriter<'_> {
                 span: *span,
             },
             Expr::Call { callee, args, span } => Expr::Call {
-                callee: boxed(callee),
+                callee: match (self.rename, callee.as_ref()) {
+                    (
+                        Some(rename),
+                        Expr::Name {
+                            name,
+                            span: name_span,
+                        },
+                    ) => match rename(*span, name) {
+                        Some(name) => Box::new(Expr::Name {
+                            name,
+                            span: *name_span,
+                        }),
+                        None => boxed(callee),
+                    },
+                    _ => boxed(callee),
+                },
                 args: args.iter().map(|a| self.expr(a)).collect(),
                 span: *span,
             },

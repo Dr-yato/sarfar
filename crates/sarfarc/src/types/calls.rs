@@ -1,7 +1,7 @@
 //! Calls, built-ins, and borrow expressions.
 
 use super::generics::{substitute, unify, vars_of, Subst};
-use super::{Checker, FuncSig};
+use super::Checker;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -267,10 +267,7 @@ impl Checker {
             return Type::Error;
         }
 
-        let Some(sig) = self.functions.get(name).map(|s| FuncSig {
-            params: s.params.clone(),
-            ret: s.ret.clone(),
-        }) else {
+        let Some(sig) = self.functions.get(name).cloned() else {
             self.undefined(name, *name_span);
             for arg in args {
                 let _ = self.check_expr(arg, None);
@@ -326,6 +323,11 @@ impl Checker {
             missing.sort();
             self.cannot_infer(&format!("`{name}`"), &missing, span);
             return Type::Error;
+        }
+        // Bounds (v0.23): every type argument must implement what its
+        // parameter asks for.
+        if !sig.bounds.is_empty() {
+            self.enforce_bounds(name, &sig.bounds, &subst, span);
         }
         substitute(&sig.ret, &subst)
     }

@@ -23,9 +23,15 @@ impl Checker {
             if !self.impl_target_known(block) {
                 continue;
             }
-            for method in &block.methods {
-                self.register_method(&block.type_name, method);
+            let impl_ty = self.impl_self_type(&block.type_name);
+            let outer_self = self.self_ty.replace(impl_ty.clone());
+            if self.claim_trait_impl(block) {
+                for method in &block.methods {
+                    self.register_method(&block.type_name, method);
+                }
+                self.check_conformance(block, &impl_ty);
             }
+            self.self_ty = outer_self;
         }
     }
 
@@ -69,7 +75,34 @@ impl Checker {
             );
             return;
         }
-        // The type's own parameters are in scope in every `impl` function.
+        let (params, ret) = self.method_signature(type_name, method);
+        self.check_self_param(type_name, method, params.first());
+        if method.params.first().is_some_and(|p| p.name == "self") {
+            self.self_methods.insert(key.clone());
+        }
+        let bounds = method
+            .bounds
+            .iter()
+            .map(|b| (b.param.clone(), b.trait_name.clone()))
+            .collect();
+        self.functions.insert(
+            key,
+            FuncSig {
+                params,
+                ret,
+                bounds,
+            },
+        );
+    }
+
+    /// Parameter and return types of an `impl` function, resolved quietly:
+    /// the item's own check reports their errors once. The type's own
+    /// parameters are in scope, and `Self` is the implementing type.
+    pub(super) fn method_signature(
+        &mut self,
+        type_name: &str,
+        method: &Function,
+    ) -> (Vec<Type>, Type) {
         let mut names = self.type_params.get(type_name).cloned().unwrap_or_default();
         for (name, span) in &method.type_params {
             if names.contains(name) {
@@ -85,19 +118,14 @@ impl Checker {
             }
             names.push(name.clone());
         }
-        let (params, ret): (Vec<Type>, Type) = self.with_type_scope(&names, |cx| {
+        self.with_type_scope(&names, |cx| {
             let params = method
                 .params
                 .iter()
                 .map(|p| cx.resolve_type_quiet(&p.ty))
                 .collect();
             (params, cx.resolve_type_quiet(&method.ret))
-        });
-        self.check_self_param(type_name, method, params.first());
-        if method.params.first().is_some_and(|p| p.name == "self") {
-            self.self_methods.insert(key.clone());
-        }
-        self.functions.insert(key, FuncSig { params, ret });
+        })
     }
 
     /// `self` must come first, with type `T`, `&T`, or `&mut T` (`SFR-E0045`).
@@ -137,11 +165,14 @@ impl Checker {
             .get(&block.type_name)
             .cloned()
             .unwrap_or_default();
+        let impl_ty = self.impl_self_type(&block.type_name);
+        let outer_self = self.self_ty.replace(impl_ty);
         for method in &block.methods {
             let mut func = method.clone();
             func.name = method_key(&block.type_name, &method.name);
             self.with_type_scope(&names, |cx| cx.check_function(&func));
         }
+        self.self_ty = outer_self;
     }
 
     /// For a call whose callee is `recv.name`: the plain call it stands for,
@@ -186,6 +217,19 @@ impl Checker {
                 return Some(Err(Type::Error));
             }
             Type::Struct(name, _) | Type::Enum(name, _) => name.clone(),
+            // A type parameter has the methods of its bounds (v0.23).
+            Type::Param(param) => {
+                let param = param.clone();
+                return Some(self.bound_method(
+                    recv,
+                    recv_ty,
+                    &param,
+                    field,
+                    *field_span,
+                    args,
+                    span,
+                ));
+            }
             // Maps have built-in methods (v0.19).
             Type::Map(..) => {
                 return Some(self.map_method(
@@ -204,10 +248,10 @@ impl Checker {
             }
         };
         let key = method_key(&type_name, field);
-        let Some(sig) = self.functions.get(&key) else {
+        if !self.functions.contains_key(&key) {
             self.no_method(&type_name, field, *field_span, args);
             return Some(Err(Type::Error));
-        };
+        }
         if !self.self_methods.contains(&key) {
             self.emit(
                 ErrorId::NoSuchField,
@@ -220,37 +264,68 @@ impl Checker {
             self.check_args_untyped(args);
             return Some(Err(Type::Error));
         }
-        let (self_ty, ret) = (sig.params[0].clone(), sig.ret.clone());
-        if args.len() + 1 != sig.params.len() {
+        Some(self.finish_method_call(
+            recv,
+            recv_ty,
+            &format!("{type_name}.{field}"),
+            &key,
+            *field_span,
+            args,
+            span,
+        ))
+    }
+
+    /// The arity check and the plain call for `recv.name(args)`, where `key`
+    /// is the registered function that takes the receiver first.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_method_call(
+        &mut self,
+        recv: &Expr,
+        recv_ty: Type,
+        shown: &str,
+        key: &str,
+        field_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Expr, Type> {
+        let Some(sig) = self.functions.get(key) else {
+            self.check_args_untyped(args);
+            return Err(Type::Error);
+        };
+        let Some(self_ty) = sig.params.first().cloned() else {
+            self.check_args_untyped(args);
+            return Err(Type::Error);
+        };
+        let (ret, count) = (sig.ret.clone(), sig.params.len());
+        if args.len() + 1 != count {
             self.emit(
                 ErrorId::Arity,
                 span,
                 format!(
-                    "method `{type_name}.{field}` expects {} argument(s) after the receiver, found {}",
-                    sig.params.len() - 1,
+                    "method `{shown}` expects {} argument(s) after the receiver, found {}",
+                    count - 1,
                     args.len()
                 ),
                 Some(format!(
                     "Call it with {} argument(s); `self` is the value before the dot.",
-                    sig.params.len() - 1
+                    count - 1
                 )),
                 None,
                 None,
             );
             self.check_args_untyped(args);
-            return Some(Err(ret.referent().clone()));
+            return Err(ret.referent().clone());
         }
-        let call = self.lowered_call(
+        Ok(self.lowered_call(
             recv,
             recv_ty,
             &self_ty,
             ret.is_ref(),
-            *field_span,
-            &key,
+            field_span,
+            key,
             args,
             span,
-        );
-        Some(Ok(call))
+        ))
     }
 
     /// `recv.name(args)` as the plain call `key(receiver, args)`, with the
@@ -270,9 +345,16 @@ impl Checker {
         let receiver = self.receiver(recv, self_ty, ret_is_ref, field_span);
         // The rewritten call checks the receiver again; hand it the type found
         // above instead. A returned borrow passed on stays a borrow there.
+        // The borrow keeps the kind the callee declared but takes its type
+        // from the receiver as checked: the callee's own signature may still
+        // mention its type parameters (`first[T](...) -> &T`).
         let seen = match &receiver {
             Expr::Borrow { .. } => recv_ty,
-            _ => self.borrow_ret(recv).unwrap_or(recv_ty),
+            _ => match self.borrow_ret(recv) {
+                Some(Type::Ref(_)) => Type::Ref(Box::new(recv_ty)),
+                Some(Type::RefMut(_)) => Type::RefMut(Box::new(recv_ty)),
+                _ => recv_ty,
+            },
         };
         self.pretyped.insert(recv.span(), seen);
         let mut all = Vec::with_capacity(args.len() + 1);

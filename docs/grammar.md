@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.22)
+# SARFAR grammar (v0.23)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "import"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -57,9 +57,11 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | impl | import ;
+item         = function | main | struct | enum | trait | impl | import ;
 import       = "import", string ;                       (* a plain string, v0.20 *)
-impl         = "impl", ident, "{", { newline }, { function, { newline } }, "}" ;
+trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
+signature    = ident, "(", [ param list ], ")", "->", type ;                    (* no body *)
+impl         = "impl", [ ident, "for" ], ident, "{", { newline }, { function, { newline } }, "}" ;
 main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
@@ -70,7 +72,8 @@ enum         = "enum", ident, [ type params ], "{", { newline },
                { newline }, "}" ;
 variant      = ident, [ "(", field decl, { ",", field decl }, ")" ] ;
 function     = ident, [ type params ], "(", [ param list ], ")", "->", type, block ;
-type params  = "[", ident, { ",", ident }, "]" ;                (* v0.16 *)
+type params  = "[", type param, { ",", type param }, "]" ;          (* v0.16 *)
+type param   = ident, [ ":", ident, { "+", ident } ] ;               (* a bound: functions only, v0.23 *)
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "string" | "bool" | "[", type, "]"
@@ -293,6 +296,50 @@ Inside a generic item, nothing is known about a type parameter. A value of type 
 
 A type parameter never stands for a borrow (`SFR-E0031`). `wrap(&y)` for `wrap[T](a: T) -> [T]` is rejected, because generic code may store a `T` and borrows cannot be stored. Declare the parameter as `&T` to take a borrow.
 
+## Traits (v0.23)
+
+```sfr
+trait Describe {
+    describe(self: &Self) -> string
+    sides(self: &Self) -> int
+}
+
+struct Square {
+    side: int
+}
+
+impl Describe for Square {
+    describe(self: &Square) -> string {
+        return "square {self.side}"
+    }
+
+    sides(self: &Square) -> int {
+        return 4
+    }
+}
+
+announce[T: Describe](x: &T) -> string {
+    return x.describe()
+}
+
+main {
+    s := Square(side: 3)
+    echo(announce(&s))       (* square 3 *)
+}
+```
+
+A `trait` is a list of method signatures, one per line, with no bodies. Every method takes `self` first, typed `Self`, `&Self`, or `&mut Self` (`SFR-E0045` otherwise), so a trait has no associated functions. `Self` stands for the implementing type, in the trait and in any `impl` block.
+
+`impl Trait for Type { ... }` implements a trait for a struct or enum, including a generic one (`impl Describe for Bag { size(self: &Bag[T]) -> int { ... } }`) and the prelude's `Option` and `Result`. It must define every method of the trait (`SFR-E0054` for a missing one), define nothing else (`SFR-E0055`), and give each method the trait's signature with `Self` replaced by the type (`SFR-E0056`), which includes how `self` is taken. A trait impl method cannot declare type parameters of its own. An unknown trait is `SFR-E0053`. `int`, `string`, `bool`, arrays, and maps cannot implement a trait in v0.23: the name after `for` must be a struct or enum (`impl T for int` is a syntax error, `impl T for Map` is `SFR-E0039`).
+
+The methods of a trait impl are registered like those of a plain `impl Type` block, so `s.describe()` and `Square.describe(&s)` work as in v0.14, and the methods of all `impl` blocks of a type share one namespace: two traits that both declare `go` cannot both be implemented for one type, and a trait method cannot have the name of an inherent method (`SFR-E0007`). Implementing one trait twice for a type is also `SFR-E0007`. Trait names share the namespace of types and functions.
+
+A function may bound its type parameters: `[T: Describe]`, or `[T: Name + Score]` for several. Inside the function, a value of type `T` (or `&T`) has the methods of its bounds, called as usual (`x.describe()`); any other method is `SFR-E0040`, and so is a method two bounds both declare. A call to a function with bounds must use types that implement them (`SFR-E0057`). A type parameter of the caller counts only when the caller declared the same bound on it. Type arguments are still inferred, never written. Bounds are only allowed on functions and methods; `struct Bag[T: Describe]` is a syntax error. A trait is not a type: `x: &Describe` is `SFR-E0039`, so there are no trait objects.
+
+Dispatch is static. A call on a value whose type is known is the plain call to `Type.method`. A call through a bound is checked once, in the generic function, as a call to the trait's method with the receiver's type as `Self`. Before the program runs, each bounded function is copied once for every list of types it is called with, and in each copy the call names the implementing type's function. Nothing is looked up at run time, and the interpreter has no dynamic dispatch. At most 256 copies, each for type arguments of at most 64 parts, are made (`SFR-E0058`); this limit applies to all bounded functions of a program together. Ownership and borrowing are checked on the generic function as written, so an error in it is reported once; the borrow rules apply to a receiver unchanged. A type argument is never a borrow (`SFR-E0031`), and a trait signature may use `&Self` or `&mut Self` only as a whole parameter type or result, like any function.
+
+`trait` is a reserved word since v0.23.
+
 ## Option, Result, and `?` (v0.17)
 
 Every program starts with a prelude (`crates/sarfarc/src/prelude.sfr`) that declares:
@@ -484,6 +531,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.22 leaves out
+## What v0.23 leaves out
 
-The grammar has no traits, interfaces, or bounds on type parameters, no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

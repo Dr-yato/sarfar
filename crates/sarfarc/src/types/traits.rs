@@ -1,0 +1,552 @@
+//! Traits (v0.23): `trait` declarations, `impl Trait for Type`, and bounds on
+//! type parameters (`show[T: Trait](x: &T)`).
+//!
+//! A trait is a set of method signatures written with `Self`. Implementing it
+//! registers the methods as `Type.name`, exactly like an inherent `impl`, so a
+//! call on a value of a known type is the plain call it always was. Inside a
+//! generic function a method of a bound is the plain call `Trait.method(...)`,
+//! checked by treating `Self` as one more type parameter that the receiver
+//! fixes; [`super::lower`] resolves it to the implementing type's function
+//! once the program is known. Nothing is looked up at run time.
+
+use std::collections::HashMap;
+
+use super::generics::{substitute, Subst};
+use super::lower::CallInfo;
+use super::{Checker, FuncSig};
+use crate::ast::*;
+use crate::diagnostics::ErrorId;
+use crate::span::Span;
+
+/// A declared trait: its methods, in declaration order, with `Self` as the
+/// type parameter named `Self`.
+pub(super) struct TraitInfo {
+    pub(super) methods: Vec<(String, FuncSig)>,
+    /// Parameter names of each method, for messages that show a signature.
+    names: HashMap<String, Vec<String>>,
+}
+
+const SELF: &str = "Self";
+
+impl Checker {
+    /// Record every trait and register its methods as the body-less functions
+    /// `Trait.method` that calls through a bound refer to.
+    pub(super) fn register_traits(&mut self, program: &Program) {
+        for item in &program.items {
+            let Item::Trait(decl) = item else {
+                continue;
+            };
+            if self.trait_name_taken(decl) {
+                continue;
+            }
+            let methods = self.trait_methods(decl);
+            for (name, sig) in &methods {
+                self.functions
+                    .insert(method_key(&decl.name, name), sig.clone());
+            }
+            let mut names: HashMap<String, Vec<String>> = HashMap::new();
+            for method in &decl.methods {
+                names
+                    .entry(method.name.clone())
+                    .or_insert_with(|| method.params.iter().map(|p| p.name.clone()).collect());
+            }
+            self.traits
+                .insert(decl.name.clone(), TraitInfo { methods, names });
+        }
+    }
+
+    fn trait_name_taken(&mut self, decl: &TraitDecl) -> bool {
+        let name = &decl.name;
+        let what = if name == "Map" {
+            "`Map` is a built-in type and cannot be declared again".to_string()
+        } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
+            format!("`{name}` is already defined as a type")
+        } else if self.traits.contains_key(name) {
+            format!("trait `{name}` is already defined")
+        } else {
+            return false;
+        };
+        self.emit(
+            ErrorId::DuplicateDef,
+            decl.name_span,
+            what,
+            Some(
+                "Structs, enums, traits, and functions share one namespace. Rename one of them."
+                    .into(),
+            ),
+            None,
+            None,
+        );
+        true
+    }
+
+    fn trait_methods(&mut self, decl: &TraitDecl) -> Vec<(String, FuncSig)> {
+        let mut methods: Vec<(String, FuncSig)> = Vec::new();
+        let scope = [SELF.to_string()];
+        for method in &decl.methods {
+            if methods.iter().any(|(name, _)| *name == method.name) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    method.name_span,
+                    format!(
+                        "trait `{}` already declares a method named `{}`",
+                        decl.name, method.name
+                    ),
+                    Some("Rename one of the methods, or remove the duplicate.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            let (params, ret) = self.with_type_scope(&scope, |cx| {
+                cx.reject_nested_refs(method);
+                let params: Vec<Type> = method
+                    .params
+                    .iter()
+                    .map(|p| cx.resolve_type(&p.ty, p.span))
+                    .collect();
+                (params, cx.resolve_type(&method.ret, method.name_span))
+            });
+            self.check_trait_self(&decl.name, method, &params);
+            methods.push((
+                method.name.clone(),
+                FuncSig {
+                    params,
+                    ret,
+                    bounds: Vec::new(),
+                },
+            ));
+        }
+        methods
+    }
+
+    /// A borrow may only be the whole type of a parameter or of the result.
+    fn reject_nested_refs(&mut self, method: &TraitMethod) {
+        for param in &method.params {
+            let inner = if param.ty.is_ref() {
+                param.ty.referent()
+            } else {
+                &param.ty
+            };
+            if inner.contains_ref() {
+                self.ref_outside_param(param.span, &param.ty, "inside another type");
+            }
+        }
+        let inner = if method.ret.is_ref() {
+            method.ret.referent()
+        } else {
+            &method.ret
+        };
+        if inner.contains_ref() {
+            self.ref_outside_param(method.name_span, &method.ret, "inside a return type");
+        }
+    }
+
+    /// Every trait method takes `self` first, typed `Self`, `&Self`, or `&mut Self`
+    /// (`SFR-E0045`). Dispatch looks at the receiver, so there is no
+    /// associated function in a trait.
+    fn check_trait_self(&mut self, trait_name: &str, method: &TraitMethod, params: &[Type]) {
+        let first_ok = method.params.first().is_some_and(|p| p.name == "self")
+            && params.first().is_some_and(|ty| match ty.referent() {
+                Type::Param(name) => name == SELF,
+                Type::Error => true,
+                _ => false,
+            });
+        if !first_ok {
+            self.emit(
+                ErrorId::InvalidImpl,
+                method.name_span,
+                format!(
+                    "method `{}` of trait `{trait_name}` must take `self` first, typed `Self`, `&Self`, or `&mut Self`",
+                    method.name
+                ),
+                Some("Write `self: &Self` to read the value, `self: &mut Self` to change it, or `self: Self` to take it. A trait has no associated functions: calls are resolved from the receiver.".into()),
+                Some("&Self".into()),
+                method.params.first().map(|p| p.ty.to_string()),
+            );
+        }
+        for param in method.params.iter().skip(1) {
+            if param.name == "self" {
+                self.emit(
+                    ErrorId::InvalidImpl,
+                    param.span,
+                    "`self` must be the first parameter",
+                    Some("Move `self` to the front of the parameter list.".into()),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Validate and push the bounds of `func` for the duration of its check.
+    pub(super) fn enter_bounds(&mut self, func: &Function) {
+        for bound in &func.bounds {
+            if !self.traits.contains_key(&bound.trait_name) {
+                self.unknown_trait(&bound.trait_name, bound.span);
+                continue;
+            }
+            let entry = (bound.param.clone(), bound.trait_name.clone());
+            if !self.bounds_scope.contains(&entry) {
+                self.bounds_scope.push(entry);
+            }
+        }
+    }
+
+    pub(super) fn unknown_trait(&mut self, name: &str, span: Span) {
+        self.emit(
+            ErrorId::UnknownTrait,
+            span,
+            format!("unknown trait `{name}`"),
+            Some(format!(
+                "Declare it with `trait {name} {{ method(self: &Self) -> type }}`. Only traits can be used as a bound or after `impl`."
+            )),
+            None,
+            None,
+        );
+    }
+
+    /// True when a value of `ty` is known to implement `trait_name`: a struct
+    /// or enum with an `impl`, or a type parameter bounded by it.
+    fn satisfies(&self, ty: &Type, trait_name: &str) -> bool {
+        match ty {
+            Type::Error => true,
+            Type::Struct(name, _) | Type::Enum(name, _) => self
+                .trait_impls
+                .contains(&(trait_name.to_string(), name.clone())),
+            Type::Param(param) => self
+                .bounds_scope
+                .contains(&(param.clone(), trait_name.to_string())),
+            _ => false,
+        }
+    }
+
+    /// After inference: every bound of `callee` must hold for the type
+    /// argument it got (`SFR-E0057`). Records the call for [`super::lower`]
+    /// and reports an unknown argument or a failed bound.
+    pub(super) fn enforce_bounds(
+        &mut self,
+        callee: &str,
+        bounds: &[(String, String)],
+        subst: &Subst,
+        span: Span,
+    ) {
+        let mut params: Vec<(String, Type)> = Vec::new();
+        let mut ok = true;
+        for (param, trait_name) in bounds {
+            let Some(ty) = subst.get(param) else {
+                self.cannot_infer(&format!("`{callee}`"), std::slice::from_ref(param), span);
+                ok = false;
+                continue;
+            };
+            if !params.iter().any(|(name, _)| name == param) {
+                params.push((param.clone(), ty.clone()));
+            }
+            // An unknown trait was reported where it is written.
+            if !self.traits.contains_key(trait_name) || self.satisfies(ty, trait_name) {
+                continue;
+            }
+            ok = false;
+            self.emit(
+                ErrorId::UnsatisfiedBound,
+                span,
+                format!(
+                    "type `{ty}` does not implement trait `{trait_name}`, which `{callee}` requires of `{param}`"
+                ),
+                Some(format!(
+                    "Write `impl {trait_name} for {ty} {{ ... }}`, or call `{callee}` with a type that implements `{trait_name}`. Only structs and enums can implement a trait."
+                )),
+                Some(trait_name.clone()),
+                Some(ty.to_string()),
+            );
+        }
+        if ok {
+            self.call_info.insert(span, CallInfo::Generic { params });
+        }
+    }
+
+    /// `recv.name(args)` where `recv` has the type parameter `param`: the
+    /// method must come from exactly one of its bounds.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn bound_method(
+        &mut self,
+        recv: &Expr,
+        recv_ty: Type,
+        param: &str,
+        field: &str,
+        field_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Expr, Type> {
+        let mut providers: Vec<String> = Vec::new();
+        for (bound_param, trait_name) in &self.bounds_scope {
+            let has = self
+                .traits
+                .get(trait_name)
+                .is_some_and(|info| info.methods.iter().any(|(name, _)| name == field));
+            if bound_param == param && has && !providers.contains(trait_name) {
+                providers.push(trait_name.clone());
+            }
+        }
+        match providers.as_slice() {
+            [] => {
+                self.emit(
+                    ErrorId::NoSuchField,
+                    field_span,
+                    format!("type parameter `{param}` has no method `{field}`"),
+                    Some(format!(
+                        "Only the methods of a bound can be called on `{param}`. Add a bound whose trait declares `{field}`, for example `[{param}: Trait]`."
+                    )),
+                    None,
+                    Some(field.to_string()),
+                );
+                for arg in args {
+                    let _ = self.check_expr(arg, None);
+                }
+                Err(Type::Error)
+            }
+            [trait_name] => {
+                let key = method_key(trait_name, field);
+                self.call_info.insert(
+                    span,
+                    CallInfo::Dispatch {
+                        param: param.to_string(),
+                        method: field.to_string(),
+                    },
+                );
+                self.finish_method_call(
+                    recv,
+                    recv_ty,
+                    &format!("{trait_name}.{field}"),
+                    &key,
+                    field_span,
+                    args,
+                    span,
+                )
+            }
+            _ => {
+                self.emit(
+                    ErrorId::NoSuchField,
+                    field_span,
+                    format!(
+                        "method `{field}` is declared by more than one bound of `{param}`: {}",
+                        providers.join(", ")
+                    ),
+                    Some("Give the methods different names, or bound the parameter by only one of the traits.".into()),
+                    None,
+                    Some(field.to_string()),
+                );
+                for arg in args {
+                    let _ = self.check_expr(arg, None);
+                }
+                Err(Type::Error)
+            }
+        }
+    }
+
+    /// The type `Self` stands for in `impl Name`: `Name` with its own
+    /// parameters as arguments.
+    pub(super) fn impl_self_type(&self, name: &str) -> Type {
+        let args: Vec<Type> = self
+            .type_params
+            .get(name)
+            .map(|params| params.iter().map(|p| Type::Param(p.clone())).collect())
+            .unwrap_or_default();
+        if self.structs.contains_key(name) {
+            Type::Struct(name.to_string(), args)
+        } else {
+            Type::Enum(name.to_string(), args)
+        }
+    }
+
+    /// What `impl Trait for Type` needs before its methods are registered.
+    /// Returns false for a repeated impl, which is reported and skipped.
+    pub(super) fn claim_trait_impl(&mut self, block: &ImplBlock) -> bool {
+        let Some((trait_name, trait_span)) = &block.trait_name else {
+            return true;
+        };
+        if !self.traits.contains_key(trait_name) {
+            self.unknown_trait(trait_name, *trait_span);
+            return true;
+        }
+        let key = (trait_name.clone(), block.type_name.clone());
+        if !self.trait_impls.insert(key) {
+            self.emit(
+                ErrorId::DuplicateDef,
+                *trait_span,
+                format!(
+                    "`{}` already implements trait `{trait_name}`",
+                    block.type_name
+                ),
+                Some("Keep one `impl` of the trait for the type.".into()),
+                None,
+                None,
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Missing, extra, and mismatched methods of `impl Trait for Type`
+    /// (`SFR-E0054`, `SFR-E0055`, `SFR-E0056`).
+    pub(super) fn check_conformance(&mut self, block: &ImplBlock, impl_ty: &Type) {
+        let Some((trait_name, trait_span)) = &block.trait_name else {
+            return;
+        };
+        let Some(wanted) = self.traits.get(trait_name).map(|t| t.methods.clone()) else {
+            return;
+        };
+        let mut subst: Subst = HashMap::new();
+        subst.insert(SELF.to_string(), impl_ty.clone());
+        for (name, want) in &wanted {
+            match block.methods.iter().find(|m| m.name == *name) {
+                None => self.emit(
+                    ErrorId::MissingTraitMethod,
+                    *trait_span,
+                    format!(
+                        "`impl {trait_name} for {}` is missing the method `{name}`",
+                        block.type_name
+                    ),
+                    Some(format!(
+                        "Add `{}` to the impl, with a body.",
+                        self.written_signature(trait_name, name, want, &subst)
+                    )),
+                    Some(self.written_signature(trait_name, name, want, &subst)),
+                    None,
+                ),
+                Some(method) => self.compare_signature(block, method, want, &subst),
+            }
+        }
+        for method in &block.methods {
+            if !wanted.iter().any(|(name, _)| *name == method.name) {
+                self.emit(
+                    ErrorId::ExtraTraitMethod,
+                    method.name_span,
+                    format!(
+                        "trait `{trait_name}` has no method `{}`",
+                        method.name
+                    ),
+                    Some(format!(
+                        "Move `{}` into a plain `impl {} {{ ... }}` block, or declare it in the trait.",
+                        method.name, block.type_name
+                    )),
+                    None,
+                    Some(method.name.clone()),
+                );
+            }
+        }
+    }
+
+    /// The method as it is written in the trait, with `Self` replaced:
+    /// `area(self: &Square) -> int`.
+    fn written_signature(
+        &self,
+        trait_name: &str,
+        method: &str,
+        want: &FuncSig,
+        subst: &Subst,
+    ) -> String {
+        let names = self
+            .traits
+            .get(trait_name)
+            .and_then(|info| info.names.get(method))
+            .cloned()
+            .unwrap_or_default();
+        let params: Vec<String> = want
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| {
+                let name = names.get(i).map_or("_", String::as_str);
+                format!("{name}: {}", substitute(ty, subst))
+            })
+            .collect();
+        format!(
+            "{method}({}) -> {}",
+            params.join(", "),
+            substitute(&want.ret, subst)
+        )
+    }
+
+    fn compare_signature(
+        &mut self,
+        block: &ImplBlock,
+        method: &Function,
+        want: &FuncSig,
+        subst: &Subst,
+    ) {
+        let trait_name = block
+            .trait_name
+            .as_ref()
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default();
+        let (params, ret) = self.method_signature(&block.type_name, method);
+        let wanted_params: Vec<Type> = want.params.iter().map(|t| substitute(t, subst)).collect();
+        let wanted_ret = substitute(&want.ret, subst);
+        let written = self.written_signature(&trait_name, &method.name, want, subst);
+        let mismatch = |cx: &mut Self, message: String, expected: String, actual: String| {
+            cx.emit(
+                ErrorId::TraitMismatch,
+                method.name_span,
+                message,
+                Some(format!(
+                    "Declare it as trait `{trait_name}` does: `{written}`."
+                )),
+                Some(expected),
+                Some(actual),
+            );
+        };
+        if !method.type_params.is_empty() {
+            mismatch(
+                self,
+                format!(
+                    "`{}` in `impl {trait_name}` cannot declare type parameters; the trait does not",
+                    method.name
+                ),
+                "no type parameters".into(),
+                "type parameters".into(),
+            );
+            return;
+        }
+        if params.len() != wanted_params.len() {
+            mismatch(
+                self,
+                format!(
+                    "`{}` takes {} parameter(s) but trait `{trait_name}` declares {}",
+                    method.name,
+                    params.len(),
+                    wanted_params.len()
+                ),
+                wanted_params.len().to_string(),
+                params.len().to_string(),
+            );
+            return;
+        }
+        for (i, (got, wanted)) in params.iter().zip(&wanted_params).enumerate() {
+            if got != wanted && *got != Type::Error && *wanted != Type::Error {
+                let name = method.params.get(i).map_or("?", |p| p.name.as_str());
+                mismatch(
+                    self,
+                    format!(
+                        "parameter `{name}` of `{}` has type `{got}`, but trait `{trait_name}` declares `{wanted}`",
+                        method.name
+                    ),
+                    wanted.to_string(),
+                    got.to_string(),
+                );
+                return;
+            }
+        }
+        if ret != wanted_ret && ret != Type::Error && wanted_ret != Type::Error {
+            mismatch(
+                self,
+                format!(
+                    "`{}` returns `{ret}`, but trait `{trait_name}` declares `{wanted_ret}`",
+                    method.name
+                ),
+                wanted_ret.to_string(),
+                ret.to_string(),
+            );
+        }
+    }
+}

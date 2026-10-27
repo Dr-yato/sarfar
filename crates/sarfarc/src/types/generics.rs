@@ -38,6 +38,12 @@ impl Checker {
             inner => make(Box::new(inner)),
         };
         match ty {
+            // `Self` inside an `impl` (v0.23) is the implementing type.
+            Type::Named(name, args)
+                if name == "Self" && args.is_empty() && self.self_ty.is_some() =>
+            {
+                self.self_ty.clone().unwrap_or(Type::Error)
+            }
             Type::Named(name, args) if args.is_empty() && self.type_scope.contains(name) => {
                 Type::Param(name.clone())
             }

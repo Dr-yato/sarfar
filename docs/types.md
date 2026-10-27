@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, and `if` / `match` expressions in v0.22)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, and traits in v0.23)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -96,9 +96,19 @@ Function parameters and the return type are written by the programmer. They are 
 
 The branches of an `if` or `match` used as a value are checked one after another against one type. If the expression has an expected type (a binding annotation, a parameter, a returned value), that is the type. Otherwise the first branch that yields a value sets it, so later branches must match it, and an empty `[]` in a later branch takes its type from the first. A branch that always returns has no type and is skipped. A borrow is never the value: a branch reads as the owned type, and `&x` inside one is `SFR-E0032`.
 
+### Traits and bounds (v0.23)
+
+A `trait` declares method signatures written with `Self`. `impl Trait for Type` is checked against them with `Self` replaced by the type: every method present (`SFR-E0054`), none extra (`SFR-E0055`), each with the trait's parameter and return types (`SFR-E0056`). A type implements a trait only through such an `impl`, and only a struct or enum can. `Type` here is a type constructor: `impl Describe for Bag` covers `Bag[int]` and `Bag[string]` alike.
+
+A bound `[T: Trait]` is recorded with the function's signature. At a call, once type arguments are inferred, each bounded parameter's argument must implement its traits (`SFR-E0057`): a struct or enum with an `impl`, or a type parameter of the caller that has the same bound. Inside the function, `T` is still opaque, but `x.m()` for `x: T` or `x: &T` finds `m` in the traits `T` is bounded by. It is checked as the plain call `Trait.m(receiver, args)`, where `Trait.m` has the trait's signature and `Self` is one more parameter that the receiver's type fixes, so argument types, the result type, and the way `self` is lent all come from the trait. The result is the substituted return type; `-> Self` gives `T`.
+
+Method resolution on a value of a known struct or enum type is unchanged from v0.14: `Type.name`, whether the method came from a plain `impl` or from a trait impl. A trait is not a type, so it cannot be written where a type is expected (`SFR-E0039`).
+
+After checking, the interpreter's program is built by [`types/lower.rs`](../crates/sarfarc/src/types/lower.rs): every function with bounds is copied for each list of type arguments it is called with, starting from `main` and the functions without bounds, and in a copy each call through a bound is renamed to `Type.method` for the type that copy was made for. The move checker reads the program before this step, on the generic function as written.
+
 ## What this pass does not do
 
-Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. Generics arrived in v0.16 without bounds: a type parameter supports only what every type supports. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
+Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
 
 ## Type names (v0.12)
 

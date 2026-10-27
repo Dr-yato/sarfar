@@ -270,7 +270,7 @@ Category `name`. A type position (a parameter, a return type, a local's annotati
 <a id="sfr-e0040"></a>
 ### SFR-E0040 — no such field
 
-Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. So is calling a method on a type parameter that none of its bounds declares (v0.23), or one that two of its bounds both declare. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
 
 <a id="sfr-e0041"></a>
 ### SFR-E0041 — invalid struct literal
@@ -295,7 +295,7 @@ Category `structure`. A `match` without an `else` arm must have an arm for every
 <a id="sfr-e0045"></a>
 ### SFR-E0045 — invalid `self` parameter
 
-Category `structure`. In an `impl T` block, a parameter named `self` must be the first one and have type `T`, `&T`, or `&mut T`. `self: &T` lends the receiver for reading, `self: &mut T` lends it for writing, and `self: T` moves it into the method. A function without `self` is an associated function, called `T.name(...)`.
+Category `structure`. In an `impl T` block, a parameter named `self` must be the first one and have type `T`, `&T`, or `&mut T`. `self: &T` lends the receiver for reading, `self: &mut T` lends it for writing, and `self: T` moves it into the method. A function without `self` is an associated function, called `T.name(...)`. In a `trait` (v0.23), every method must take `self` first, typed `Self`, `&Self`, or `&mut Self`, because a call is resolved from its receiver; a trait has no associated functions.
 <a id="sfr-e0046"></a>
 ### SFR-E0046 — nested too deeply
 
@@ -330,3 +330,33 @@ Category `structure`. An `import "path"` could not be used. The file may not exi
 ### SFR-E0052 — no value from an `if` or `match` branch
 
 Category `type`. An `if` or `match` used as a value (`x := if c { 1 } else { 2 }`) has a branch that produces no value. Each branch is a block whose last statement must be an expression, and that expression is the branch's value. This is reported for an `if` without an `else`, for a branch that is empty or ends in a statement such as `echo(...)` or an assignment, and when every branch leaves with `return`, so nothing is left to give the expression a type. A branch that ends in `return` is fine as long as another branch yields a value. Add the missing `else`, or end the branch with the value it should produce. If you meant a statement, start the line with `if` or `match` instead of binding or passing it. `break` and `continue` cannot leave an `if` or `match` used as a value (`SFR-E0038`).
+
+<a id="sfr-e0053"></a>
+### SFR-E0053 — unknown trait
+
+Category `name`. A name used as a trait is not one. This covers `impl Nope for T` and a bound `[T: Nope]` when no `trait Nope { ... }` is declared, and a bound that names a struct, an enum, or a function instead of a trait. Declare the trait, or fix the spelling. A trait is not a type, so `x: &Describe` is `SFR-E0039`.
+
+<a id="sfr-e0054"></a>
+### SFR-E0054 — `impl` is missing a trait method
+
+Category `structure`. `impl Trait for Type` must define every method the trait declares. The message names the missing method and the suggestion gives its signature with `Self` replaced by the type. The diagnostic points at the trait's name in the `impl` line.
+
+<a id="sfr-e0055"></a>
+### SFR-E0055 — `impl` has a method the trait does not declare
+
+Category `structure`. A function in `impl Trait for Type` that the trait does not declare, including an associated function without `self`. Move it into a plain `impl Type { ... }` block, or add it to the trait.
+
+<a id="sfr-e0056"></a>
+### SFR-E0056 — `impl` method does not match the trait's signature
+
+Category `structure`. A method in `impl Trait for Type` has a different number of parameters, a different parameter type, or a different return type from the trait's declaration once `Self` is replaced by the type. Taking `self` differently counts: `self: &T` in the impl where the trait says `self: &mut Self`. A method in a trait impl also cannot declare type parameters of its own. `expected_type` and `actual_type` hold the two types, and the suggestion gives the signature to write.
+
+<a id="sfr-e0057"></a>
+### SFR-E0057 — type does not implement the required trait
+
+Category `type`. A call to a function with a bound, such as `show[T: Describe]`, was inferred to use a type that does not implement the trait. Only structs and enums can implement a trait, so `int`, `string`, `bool`, arrays, and maps always fail. A type parameter of the caller satisfies a bound only when the caller declares the same bound on it: `outer[U](x: &U)` cannot call `show(x)` for `show[T: Describe]`. `expected_type` is the trait and `actual_type` is the type. Add `impl Trait for Type { ... }`, or call the function with another type.
+
+<a id="sfr-e0058"></a>
+### SFR-E0058 — too many specialised copies, or a type argument that is too large
+
+Category `structure`. Traits are resolved before the program runs by making one copy of a bounded function for each list of types it is called with (see `docs/types.md`). A bounded function that calls itself with a type built from its own, each time larger (`grow(&Nest(inner: [clone(x)]))`), would need endlessly many. The checker stops and reports this once, at the call that went over, when the program needs more than 256 copies in all (very many function and type pairs also count) or a type argument of more than 64 parts (`Two[Two[...], Two[...]]` that doubles each time). Pass the same type on, or stop the recursion.

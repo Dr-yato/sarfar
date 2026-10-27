@@ -71,6 +71,12 @@ pub enum ErrorId {
     Unhandled,
     ImportError,
     NoArmValue,
+    UnknownTrait,
+    MissingTraitMethod,
+    ExtraTraitMethod,
+    TraitMismatch,
+    UnsatisfiedBound,
+    TooManyInstances,
 }
 
 impl ErrorId {
@@ -127,6 +133,12 @@ impl ErrorId {
         ErrorId::Unhandled,
         ErrorId::ImportError,
         ErrorId::NoArmValue,
+        ErrorId::UnknownTrait,
+        ErrorId::MissingTraitMethod,
+        ErrorId::ExtraTraitMethod,
+        ErrorId::TraitMismatch,
+        ErrorId::UnsatisfiedBound,
+        ErrorId::TooManyInstances,
     ];
 
     pub fn code(self) -> &'static str {
@@ -183,6 +195,12 @@ impl ErrorId {
             ErrorId::Unhandled => "SFR-E0050",
             ErrorId::ImportError => "SFR-E0051",
             ErrorId::NoArmValue => "SFR-E0052",
+            ErrorId::UnknownTrait => "SFR-E0053",
+            ErrorId::MissingTraitMethod => "SFR-E0054",
+            ErrorId::ExtraTraitMethod => "SFR-E0055",
+            ErrorId::TraitMismatch => "SFR-E0056",
+            ErrorId::UnsatisfiedBound => "SFR-E0057",
+            ErrorId::TooManyInstances => "SFR-E0058",
         }
     }
 
@@ -240,6 +258,12 @@ impl ErrorId {
             ErrorId::Unhandled => "sfr-e0050",
             ErrorId::ImportError => "sfr-e0051",
             ErrorId::NoArmValue => "sfr-e0052",
+            ErrorId::UnknownTrait => "sfr-e0053",
+            ErrorId::MissingTraitMethod => "sfr-e0054",
+            ErrorId::ExtraTraitMethod => "sfr-e0055",
+            ErrorId::TraitMismatch => "sfr-e0056",
+            ErrorId::UnsatisfiedBound => "sfr-e0057",
+            ErrorId::TooManyInstances => "sfr-e0058",
         }
     }
 
@@ -263,11 +287,16 @@ impl ErrorId {
             | ErrorId::MatchPattern
             | ErrorId::GenericArgs
             | ErrorId::TryMisuse
-            | ErrorId::NoArmValue => Category::Type,
-            ErrorId::UnknownType => Category::Name,
-            ErrorId::RecursiveStruct | ErrorId::MatchNotExhaustive | ErrorId::InvalidImpl => {
-                Category::Structure
-            }
+            | ErrorId::NoArmValue
+            | ErrorId::UnsatisfiedBound => Category::Type,
+            ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
+            ErrorId::RecursiveStruct
+            | ErrorId::MatchNotExhaustive
+            | ErrorId::InvalidImpl
+            | ErrorId::MissingTraitMethod
+            | ErrorId::ExtraTraitMethod
+            | ErrorId::TraitMismatch
+            | ErrorId::TooManyInstances => Category::Structure,
             ErrorId::ImmutableAssign => Category::Assignment,
             ErrorId::RefOutsideParam => Category::Type,
             ErrorId::UseAfterMove
@@ -535,7 +564,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 52);
+        assert_eq!(seen.len(), 58);
     }
 
     #[test]

@@ -232,6 +232,60 @@ fn hover_and_formatting_understand_if_and_match_expressions() {
 }
 
 #[test]
+fn hover_and_formatting_understand_traits() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/traits.sfr";
+    open(
+        &mut client,
+        uri,
+        "trait Named{\n    name(self:&Self)->string\n}\n\nstruct Pet{\n    id:int\n}\n\nimpl Named  for Pet{\n    name(self:&Pet)->string{\n        return \"pet\"\n    }\n}\n\nshow[T : Named](x:&T)->string{\n    return x.name()\n}\n\nmain {\n    p := Pet(id: 1)\n    echo(show(&p))\n}\n",
+    );
+    // A program with traits and a bound has no diagnostics.
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Over the `(` of `x.name()` (line 15, column 17): the call's type.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 15, "character": 17}}),
+    );
+    let text = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("string"), "{reply}");
+    // Formatting prints traits, trait impls, and bounds canonically.
+    let reply = client.request(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    let edits = reply["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "{reply}");
+    let new_text = edits[0]["newText"].as_str().unwrap();
+    for line in [
+        "trait Named {\n    name(self: &Self) -> string\n}\n",
+        "impl Named for Pet {\n",
+        "show[T: Named](x: &T) -> string {\n",
+    ] {
+        assert!(new_text.contains(line), "{new_text}");
+    }
+    client.finish();
+}
+
+#[test]
+fn an_unsatisfied_bound_is_published_as_a_diagnostic() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/bound.sfr";
+    open(
+        &mut client,
+        uri,
+        "trait Named {\n    name(self: &Self) -> string\n}\n\nstruct Rock {\n    w: int\n}\n\nshow[T: Named](x: &T) -> string {\n    return x.name()\n}\n\nmain {\n    r := Rock(w: 1)\n    echo(show(&r))\n}\n",
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0057", "{diags:?}");
+    client.finish();
+}
+
+#[test]
 fn formatting_returns_the_canonical_text() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/fmt.sfr";
