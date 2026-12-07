@@ -16,6 +16,8 @@ pub enum TokenKind {
     /// Digit sequence parsed as `i128`. The parser rejects values that do not fit in `i64`,
     /// except the unary-minus fold of [`I64_MIN_MAGNITUDE`].
     Int(i128),
+    /// `1.5`, `2e10`, `2.5e-3` (v0.26). Always finite.
+    Float(f64),
     String(Vec<StringPiece>),
     Newline,
     Eof,
@@ -48,6 +50,7 @@ pub enum TokenKind {
     TyInt,
     TyString,
     TyBool,
+    TyFloat,
     Plus,
     Minus,
     Star,
@@ -85,6 +88,7 @@ pub enum TokenKind {
 pub enum Tk {
     Ident,
     Int,
+    Float,
     String,
     Newline,
     Eof,
@@ -116,6 +120,7 @@ pub enum Tk {
     TyInt,
     TyString,
     TyBool,
+    TyFloat,
     Plus,
     Minus,
     Star,
@@ -154,6 +159,7 @@ impl TokenKind {
         match self {
             TokenKind::Ident(_) => Tk::Ident,
             TokenKind::Int(_) => Tk::Int,
+            TokenKind::Float(_) => Tk::Float,
             TokenKind::String(_) => Tk::String,
             TokenKind::Newline => Tk::Newline,
             TokenKind::Eof => Tk::Eof,
@@ -184,6 +190,7 @@ impl TokenKind {
             TokenKind::TyInt => Tk::TyInt,
             TokenKind::TyString => Tk::TyString,
             TokenKind::TyBool => Tk::TyBool,
+            TokenKind::TyFloat => Tk::TyFloat,
             TokenKind::Plus => Tk::Plus,
             TokenKind::Minus => Tk::Minus,
             TokenKind::Star => Tk::Star,
@@ -219,6 +226,7 @@ impl TokenKind {
         match self {
             TokenKind::Ident(name) => format!("name `{name}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
+            TokenKind::Float(x) => format!("number `{x:?}`"),
             TokenKind::String(_) => "string".to_string(),
             TokenKind::Newline => "newline".to_string(),
             TokenKind::Eof => "end of file".to_string(),
@@ -249,6 +257,7 @@ impl TokenKind {
             TokenKind::TyInt => "`int`".to_string(),
             TokenKind::TyString => "`string`".to_string(),
             TokenKind::TyBool => "`bool`".to_string(),
+            TokenKind::TyFloat => "`float`".to_string(),
             TokenKind::Plus => "`+`".to_string(),
             TokenKind::Minus => "`-`".to_string(),
             TokenKind::Star => "`*`".to_string(),

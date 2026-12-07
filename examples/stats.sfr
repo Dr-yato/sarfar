@@ -1,0 +1,29 @@
+// Floats (v0.26): summary statistics of some measurements. Floats never
+// mix with ints on their own: `to_float` and `to_int` convert.
+
+mean(xs: &[float]) -> float {
+    total := fold(&xs, 0.0, fn(sum: float, x: float) -> float { sum + x })
+    return total / to_float(len(xs))
+}
+
+std_dev(xs: &[float]) -> float {
+    m := mean(&xs)
+    squares := map(&xs, fn(x: float) -> float { (x - m) * (x - m) })
+    return sqrt(mean(&squares))
+}
+
+main {
+    readings := [12.5, 9.75, 14.0, 11.25, 10.5]
+    mut sorted := clone(readings)
+    sort(&mut sorted)
+    echo("readings: {readings}")
+    echo("min {sorted[0]}, max {sorted[len(sorted) - 1]}")
+    echo("mean: " + to_fixed(mean(&readings), 2))
+    echo("std dev: " + to_fixed(std_dev(&readings), 3))
+    average := mean(&readings)
+    above := filter(&readings, fn(x: float) -> bool { x > average })
+    echo("above the mean: {above}")
+    percent := to_int(round(to_float(len(above)) / to_float(len(readings)) * 100.0))
+    echo("{percent}% of readings are above the mean")
+    echo(parse_float("2.5e3"))
+}

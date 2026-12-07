@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, and function types in v0.25)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, and `float` in v0.26)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -11,6 +11,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | Type | Meaning |
 | --- | --- |
 | `int` | Signed 64-bit integer |
+| `float` | 64-bit binary floating point, always finite (v0.26). Copied |
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
@@ -26,6 +27,8 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). `len(x)` (v0.8) takes an array or a string (or a borrow of one) and has type `int`. v0.10 adds `contains(xs: [T], v: T) -> bool`, `slice(x, int, int)` with the type of `x` for an array or string, `push(&mut [T], T) -> int`, and `pop(&mut [T]) -> T`. See the built-in table in `docs/grammar.md`.
 
 A call to a function returning `&T` has type `T` where it is read, and `&T` where it is passed straight to a `&T` parameter, returned again, or bound with `:=` and no annotation (a borrow local). Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
+
+Arithmetic (`+ - * / %`), unary `-`, and ordered comparison take two operands of one numeric type, `int` or `float` (v0.26); the left operand decides, and the right is checked against it. `abs`, `min`, `max`, and `pow` take arguments of one numeric type and return it. There is no implicit conversion between `int` and `float`: `to_float` and `to_int` are the only way across, and a mismatch between the two is `SFR-E0008` with that conversion as the suggested fix.
 
 There is no implicit conversion between `int`, `string`, and `bool`. The one exception is string interpolation: `"n {expr}"` is a `string`, and `expr` keeps its own type. The interpreter prints that value inside the string. It does not change the type of `+` or of a binding.
 

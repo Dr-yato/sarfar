@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.25 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.26 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 520 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 541 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.25.0.
+All of the output shown in this README comes from actually running `sarfar` 0.26.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.25 |
+| Command | What it does in v0.26 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.25.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.26.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.25. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.26. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -133,7 +133,7 @@ main {
 
 ### Types and inference
 
-The types are `int` (signed 64-bit), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
+The types are `int` (signed 64-bit), `float` (64-bit, always finite, v0.26), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
 
 ```sfr
 identity(n: int) -> int {
@@ -770,6 +770,57 @@ A `trait` lists method signatures with no bodies; each takes `self` first (`Self
 
 Dispatch is static. There are no trait objects and no lookup at run time: a call on a known type is the plain `Type.method` call of v0.14, and before the program runs each function with bounds is copied for every list of types it is called with, with each call through a bound renamed to the implementing type's function. Ownership and borrowing need no new rules, and a type argument is still never a borrow. A type's inherent and trait methods share one namespace, bounds are only allowed on functions, and `int`, `string`, arrays, and maps cannot implement a trait yet.
 
+### Floats
+
+[`examples/stats.sfr`](examples/stats.sfr):
+
+```sfr
+// Floats (v0.26): summary statistics of some measurements. Floats never
+// mix with ints on their own: `to_float` and `to_int` convert.
+
+mean(xs: &[float]) -> float {
+    total := fold(&xs, 0.0, fn(sum: float, x: float) -> float { sum + x })
+    return total / to_float(len(xs))
+}
+
+std_dev(xs: &[float]) -> float {
+    m := mean(&xs)
+    squares := map(&xs, fn(x: float) -> float { (x - m) * (x - m) })
+    return sqrt(mean(&squares))
+}
+
+main {
+    readings := [12.5, 9.75, 14.0, 11.25, 10.5]
+    mut sorted := clone(readings)
+    sort(&mut sorted)
+    echo("readings: {readings}")
+    echo("min {sorted[0]}, max {sorted[len(sorted) - 1]}")
+    echo("mean: " + to_fixed(mean(&readings), 2))
+    echo("std dev: " + to_fixed(std_dev(&readings), 3))
+    average := mean(&readings)
+    above := filter(&readings, fn(x: float) -> bool { x > average })
+    echo("above the mean: {above}")
+    percent := to_int(round(to_float(len(above)) / to_float(len(readings)) * 100.0))
+    echo("{percent}% of readings are above the mean")
+    echo(parse_float("2.5e3"))
+}
+```
+
+```console
+$ sarfar run examples/stats.sfr
+readings: [12.5, 9.75, 14.0, 11.25, 10.5]
+min 9.75, max 14.0
+mean: 11.60
+std dev: 1.505
+above the mean: [12.5, 14.0]
+40% of readings are above the mean
+Result.Ok(value: 2500.0)
+```
+
+`float` is a 64-bit binary floating-point number, written `1.5`, `0.25`, `2e10`, or `2.5e-3`. Arithmetic takes two `int`s or two `float`s, never one of each: `to_float(n)` and `to_int(x)` convert, and `1 + 2.0` is a type error whose fix says so. `floor`, `ceil`, `round`, `sqrt`, `parse_float`, and `to_fixed(x, digits)` are built in, and `abs`, `min`, `max`, `pow`, and `sort` take floats too.
+
+Like integers, floats are checked: **a `float` is always finite**. `1.0 / 0.0` stops the program with `SFR-E0019`, `1e308 * 10.0` with `SFR-E0020`, and `sqrt(-1.0)` with `SFR-E0047`, so there is no infinity and no NaN, `==` means equal, and `<` sorts every value. `echo` writes the shortest text that reads back as the same float (`1.0`, `0.30000000000000004`, `1e20`). Floats are binary, so for money an exact decimal type is still on the roadmap.
+
 ### Closures and function values
 
 [`examples/closures.sfr`](examples/closures.sfr):
@@ -1111,7 +1162,7 @@ Put `{name}` inside a string literal to insert a variable's value, as in `echo("
 
 ### Checked arithmetic and bounds checks
 
-Integers never wrap silently. Overflow, division by zero, and out-of-bounds indexes all stop the program with a clear diagnostic instead of undefined behavior.
+Integers never wrap silently. Overflow, division by zero, and out-of-bounds indexes all stop the program with a clear diagnostic instead of undefined behavior. Floats (v0.26) are checked the same way: they never become infinite or NaN.
 
 ```console
 $ sarfar run overflow.sfr        # echo(9223372036854775807 + 1)
@@ -1365,11 +1416,11 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
-│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1393,6 +1444,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (traits: see the next row) |
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (bounds: see the next row) |
 | Traits: `trait`, `impl Trait for Type`, and bounds on type parameters `[T: Trait]`, with static dispatch (v0.23) | ✅ Implemented and tested (no trait objects, default methods, or traits for built-in types yet) |
+| `float`: always-finite 64-bit floats, explicit `to_float` / `to_int`, `floor` / `ceil` / `round` / `sqrt` / `parse_float` / `to_fixed` (v0.26) | ✅ Implemented and tested (no exact decimal type yet) |
 | Function values: `fn(int) -> int` types, closures that capture by copy or move, functions passed by name, prelude `map` / `filter` / `fold` / `any` / `all` (v0.25) | ✅ Implemented and tested (signatures are written out; no methods as values yet) |
 | Prelude `Option` / `Result`, the `?` operator, `parse_int`, `find` (v0.17) | ✅ Implemented and tested |
 | Input and output: `args`, `read_line`, `print`, `read_file`, `write_file`, with `--allow-read` / `--allow-write` permissions (v0.18) | ✅ Implemented and tested (files only; no network or processes) |
@@ -1417,7 +1469,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
 | Package manager, lockfiles | 🗓️ Planned |
-| Decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
+| Exact decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21) | ✅ Implemented and tested (no go-to-definition or completion yet) |
 | Agent protocol, MCP integration (beyond JSON diagnostics, `fmt`, and the LSP) | 🗓️ Planned |
 | Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
@@ -1432,7 +1484,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), and [v0.25](docs/v0.25-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), and [v0.26](docs/v0.26-verification.md).
 
 ## Documentation
 

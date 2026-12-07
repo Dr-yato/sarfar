@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.25.
+//! Interpreter for SARFAR v0.26.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -23,6 +23,7 @@ use crate::span::Span;
 
 mod builtins;
 mod compile;
+mod floats;
 mod io;
 mod maps;
 mod memory;
@@ -288,6 +289,7 @@ impl Vm<'_> {
     fn step(&mut self, op: Op) -> Rt<()> {
         match op {
             Op::Int(n) => self.stack.push(Value::Int(n)),
+            Op::Float(x) => self.stack.push(Value::Float(x)),
             Op::Bool(b) => self.stack.push(Value::Bool(b)),
             Op::Str(text) => self.stack.push(Value::Str(text)),
             Op::Load { name, span, take } => {
@@ -364,13 +366,14 @@ impl Vm<'_> {
                     fields: Fields(values),
                 });
             }
-            Op::Neg { span } => {
-                let n = self.pop_int(span)?;
-                match n.checked_neg() {
+            Op::Neg { span } => match self.pop(span)? {
+                Value::Int(n) => match n.checked_neg() {
                     Some(value) => self.stack.push(Value::Int(value)),
                     None => return Err(self.overflow(span, "-")),
-                }
-            }
+                },
+                Value::Float(x) => self.stack.push(Value::Float(-x)),
+                _ => return Err(self.internal(span, "negated a value that is not a number")),
+            },
             Op::Not { span } => {
                 let value = self.pop_bool(span)?;
                 self.stack.push(Value::Bool(!value));
@@ -791,6 +794,16 @@ impl Vm<'_> {
                 }
                 _ => Err(self.internal(span, "concatenated a string with a non-string")),
             },
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                if matches!(left, Value::Float(_)) =>
+            {
+                match (left, right) {
+                    (Value::Float(l), Value::Float(r)) => {
+                        Ok(Value::Float(self.float_arith(op, l, r, span)?))
+                    }
+                    _ => Err(self.internal(span, "mixed a float with a value that is not one")),
+                }
+            }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.expect_int(left, span)?;
                 let r = self.expect_int(right, span)?;
@@ -843,6 +856,7 @@ impl Vm<'_> {
     fn values_cmp(&self, left: &Value, right: &Value, span: Span) -> Rt<std::cmp::Ordering> {
         match (left, right) {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
+            (Value::Float(a), Value::Float(b)) => Ok(a.total_cmp(b)),
             (Value::Str(a), Value::Str(b)) => Ok(a.cmp(b)),
             _ => Err(self.internal(span, "ordered comparison of unsupported values")),
         }

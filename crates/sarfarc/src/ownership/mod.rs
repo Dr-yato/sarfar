@@ -431,7 +431,11 @@ impl Checker<'_> {
 
     fn expr(&mut self, expr: &Expr, mode: Mode) {
         match expr {
-            Expr::Error { .. } | Expr::Int { .. } | Expr::Bool { .. } | Expr::FuncRef { .. } => {}
+            Expr::Error { .. }
+            | Expr::Int { .. }
+            | Expr::Float { .. }
+            | Expr::Bool { .. }
+            | Expr::FuncRef { .. } => {}
             Expr::Lambda {
                 params,
                 body,

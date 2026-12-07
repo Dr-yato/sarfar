@@ -433,6 +433,7 @@ impl Checker {
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
+            Expr::Float { .. } => Type::Float,
             Expr::Bool { .. } => Type::Bool,
             Expr::Str { parts, .. } => {
                 for part in parts {
@@ -493,14 +494,20 @@ impl Checker {
             Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
             Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
             Expr::Unary { op, expr, .. } => match op {
-                UnaryOp::Neg => {
-                    let ty = self.check_expr(expr, Some(&Type::Int));
-                    if ty == Type::Error {
+                // `-x` negates an `int` or a `float` (v0.26).
+                UnaryOp::Neg => match self.check_expr(expr, None) {
+                    Type::Int => Type::Int,
+                    Type::Float => Type::Float,
+                    Type::Error => Type::Error,
+                    other => {
+                        self.type_mismatch_text(
+                            expr.span(),
+                            "int or float".into(),
+                            other.to_string(),
+                        );
                         Type::Error
-                    } else {
-                        Type::Int
                     }
-                }
+                },
                 UnaryOp::Not => {
                     let ty = self.check_expr(expr, Some(&Type::Bool));
                     if ty == Type::Error {
@@ -689,37 +696,52 @@ impl Checker {
                 let l = self.check_expr(left, None);
                 let want = match l {
                     Type::String => Type::String,
+                    Type::Float => Type::Float,
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.emit(
                             ErrorId::TypeMismatch,
                             left.span(),
-                            format!("`+` adds two `int`s or joins two `string`s, found `{other}`"),
+                            format!("`+` adds two numbers of one type or joins two `string`s, found `{other}`"),
                             Some(
                                 "Convert the value first, for example with `to_string(...)`."
                                     .into(),
                             ),
-                            Some("int or string".into()),
+                            Some("int, float, or string".into()),
                             Some(other.to_string()),
                         );
                         let _ = self.check_expr(right, None);
                         return Type::Error;
                     }
                 };
-                let r = self.check_expr(right, Some(&want));
+                let r = self.right_operand(op, left, &want, right);
                 if l == Type::Error || r == Type::Error {
                     Type::Error
                 } else {
                     want
                 }
             }
+            // Two `int`s or two `float`s (v0.26); the left operand decides.
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                let l = self.check_expr(left, Some(&Type::Int));
-                let r = self.check_expr(right, Some(&Type::Int));
+                let l = self.check_expr(left, None);
+                let want = match l {
+                    Type::Float => Type::Float,
+                    Type::Int | Type::Error => Type::Int,
+                    other => {
+                        self.type_mismatch_text(
+                            left.span(),
+                            "int or float".into(),
+                            other.to_string(),
+                        );
+                        let _ = self.check_expr(right, None);
+                        return Type::Error;
+                    }
+                };
+                let r = self.right_operand(op, left, &want, right);
                 if l == Type::Error || r == Type::Error {
                     Type::Error
                 } else {
-                    Type::Int
+                    want
                 }
             }
             BinOp::And | BinOp::Or => {
@@ -764,15 +786,14 @@ impl Checker {
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
-                let ok =
-                    (l == Type::Int && r == Type::Int) || (l == Type::String && r == Type::String);
+                let ok = l == r && matches!(l, Type::Int | Type::Float | Type::String);
                 if !ok {
                     self.emit(
                         ErrorId::TypeMismatch,
                         left.span().merge(right.span()),
-                        format!("ordered comparison expects two `int` values or two `string` values, found `{l}` and `{r}`"),
-                        Some("Compare two integers or two strings.".into()),
-                        Some("int or string".into()),
+                        format!("ordered comparison expects two `int`, two `float`, or two `string` values, found `{l}` and `{r}`"),
+                        Some("Compare two values of one of those types. Convert with `to_float(n)` or `to_int(x)` first.".into()),
+                        Some("int, float, or string".into()),
                         Some(format!("{l} and {r}")),
                     );
                     return Type::Error;
@@ -780,6 +801,48 @@ impl Checker {
                 Type::Bool
             }
         }
+    }
+
+    /// The right operand of an arithmetic operator, which must have the
+    /// left one's type `want`. One `int` and one `float` get their own
+    /// message, which converts the `int` side, since that is almost always
+    /// what was meant (v0.26).
+    fn right_operand(&mut self, op: BinOp, left: &Expr, want: &Type, right: &Expr) -> Type {
+        if !matches!(want, Type::Int | Type::Float) {
+            return self.check_expr(right, Some(want));
+        }
+        let r = self.check_expr(right, None);
+        let fix = match (want, &r) {
+            (Type::Int, Type::Float) => format!(
+                "Convert the `int` side: `to_float({}) {} {}`.",
+                crate::pretty::expr_text(left),
+                op.symbol(),
+                crate::pretty::operand_text(right)
+            ),
+            (Type::Float, Type::Int) => format!(
+                "Convert the `int` side: `{} {} to_float({})`.",
+                crate::pretty::operand_text(left),
+                op.symbol(),
+                crate::pretty::expr_text(right)
+            ),
+            _ if r == *want || r == Type::Error => return r,
+            _ => {
+                self.type_mismatch(right.span(), want, &r);
+                return Type::Error;
+            }
+        };
+        self.emit(
+            ErrorId::TypeMismatch,
+            left.span().merge(right.span()),
+            format!(
+                "`{}` takes two `int`s or two `float`s, found `{want}` and `{r}`",
+                op.symbol()
+            ),
+            Some(fix),
+            Some(want.to_string()),
+            Some(r.to_string()),
+        );
+        Type::Error
     }
 
     fn define(&mut self, name: &str, ty: Type, mutable: bool, span: Span) {
@@ -841,11 +904,23 @@ impl Checker {
     }
 
     fn type_mismatch_text(&mut self, span: Span, expected: String, actual: String) {
+        // `int` and `float` never convert on their own (v0.26): say how.
+        let fix = match (expected.as_str(), actual.as_str()) {
+            ("float", "int") => {
+                "Convert it with `to_float(...)`, or write a float literal such as `1.0`."
+                    .to_string()
+            }
+            ("int", "float") => {
+                "Convert it with `to_int(...)`, which drops the fraction, or `to_int(round(...))`."
+                    .to_string()
+            }
+            _ => format!("Change the value so it has type `{expected}`."),
+        };
         self.emit(
             ErrorId::TypeMismatch,
             span,
             format!("type mismatch: expected `{expected}`, found `{actual}`"),
-            Some(format!("Change the value so it has type `{expected}`.")),
+            Some(fix),
             Some(expected),
             Some(actual),
         );

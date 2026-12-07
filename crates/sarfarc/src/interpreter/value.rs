@@ -19,6 +19,8 @@ pub(super) struct Shape {
 
 pub(super) enum Value {
     Int(i64),
+    /// Always finite (v0.26).
+    Float(f64),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -131,6 +133,7 @@ impl Clone for Value {
             match task {
                 CloneTask::Visit(value) => match value {
                     Value::Int(n) => done.push(Value::Int(*n)),
+                    Value::Float(x) => done.push(Value::Float(*x)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
@@ -178,9 +181,11 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
     while let Some(pair) = pairs.pop() {
         match pair {
             (Value::Int(a), Value::Int(b)) if a != b => return Some(false),
+            (Value::Float(a), Value::Float(b)) if a != b => return Some(false),
             (Value::Bool(a), Value::Bool(b)) if a != b => return Some(false),
             (Value::Str(a), Value::Str(b)) if a != b => return Some(false),
             (Value::Int(_), Value::Int(_))
+            | (Value::Float(_), Value::Float(_))
             | (Value::Bool(_), Value::Bool(_))
             | (Value::Str(_), Value::Str(_)) => {}
             // Only reached through a struct or array that holds functions:
@@ -258,6 +263,9 @@ fn render(root: &Value, nested: bool) -> String {
         };
         match value {
             Value::Int(n) => out.push_str(&n.to_string()),
+            // The shortest text that reads back as the same float, always
+            // with a `.` or an exponent: `1.0`, `0.1`, `1e20` (v0.26).
+            Value::Float(x) => out.push_str(&format!("{x:?}")),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Str(text) if nested => {
                 out.push('"');

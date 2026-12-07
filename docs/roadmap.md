@@ -52,6 +52,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.22:** `if` / `else` and `match` as expressions. `x := if c { a } else { b }` and `return match s { Circle(r) { 3 * r * r } ... }` give a value. Branches are blocks whose last expression is the value, with statements allowed before it, all of one type. Exhaustiveness and arm rules are the statement's (`SFR-E0043`, `SFR-E0044`). A branch may `return` or use `?`; `break` and `continue` may not leave the expression (`SFR-E0038`). Ownership treats each branch as a block, so a value moved out of a branch is moved afterwards. New id `SFR-E0052` for a missing `else` or a branch without a value. Pattern guards, nested patterns, and matching on `int`, `string`, or `bool` remain.
 
+**v0.26:** `float`, a 64-bit binary floating-point number that is always finite: literals `1.5`, `2e10`; arithmetic and comparison on two floats, never mixed with `int` (`to_float`, `to_int`); and `floor`, `ceil`, `round`, `sqrt`, `parse_float`, `to_fixed`, with `abs`, `min`, `max`, `pow`, and `sort` working on floats too. Division by zero, overflow to infinity, and NaN are runtime errors, so `==` and `<` are total. An exact decimal type for money stays on the enterprise track.
+
 **v0.17:** a prelude with `Option[T]` and `Result[T, E]`, the `?` operator (propagate, or stop `main` with `SFR-E0050`), `parse_int`, and `find`. `&self` methods accept temporaries. New ids `SFR-E0049` and `SFR-E0050`.
 
 **v0.16:** generic functions, structs, and enums (`first[T]`, `Pair[A, B]`, `Option[T]`) with inferred type arguments, methods on generic types, and no bounds yet (bounds arrived in v0.23). A type argument may not be a borrow, which keeps references second-class. New id `SFR-E0048`.

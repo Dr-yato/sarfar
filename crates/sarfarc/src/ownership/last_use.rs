@@ -114,7 +114,11 @@ fn block_uses(stmts: &[Stmt], names: &mut HashSet<String>, borrow_fns: &HashSet<
 fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<String>) -> bool {
     match expr {
         Expr::Name { name, .. } => names.contains(name),
-        Expr::Int { .. } | Expr::Bool { .. } | Expr::Error { .. } | Expr::FuncRef { .. } => false,
+        Expr::Int { .. }
+        | Expr::Float { .. }
+        | Expr::Bool { .. }
+        | Expr::Error { .. }
+        | Expr::FuncRef { .. } => false,
         // A closure uses what it captures, when it is made (v0.25).
         Expr::Lambda { captures, .. } => captures.iter().any(|c| names.contains(&c.name)),
         Expr::Apply { callee, args, .. } => {

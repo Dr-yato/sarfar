@@ -416,6 +416,7 @@ impl Compiler<'_> {
                 message: "evaluated an invalid expression",
             }),
             Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
+            Expr::Float { value, .. } => self.code.push(Op::Float(*value)),
             Expr::FuncRef { name, span } => self.code.push(Op::FuncRef {
                 name: name.clone(),
                 span: *span,

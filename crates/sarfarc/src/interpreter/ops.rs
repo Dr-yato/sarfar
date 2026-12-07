@@ -7,6 +7,7 @@ use crate::span::Span;
 #[derive(Clone)]
 pub(super) enum Op {
     Int(i64),
+    Float(f64),
     Bool(bool),
     Str(String),
     Load {

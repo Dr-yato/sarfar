@@ -108,6 +108,7 @@ impl<'a> Lexer<'a> {
             token.kind,
             TokenKind::Ident(_)
                 | TokenKind::Int(_)
+                | TokenKind::Float(_)
                 | TokenKind::String(_)
                 | TokenKind::True
                 | TokenKind::False
@@ -117,6 +118,7 @@ impl<'a> Lexer<'a> {
                 | TokenKind::TyInt
                 | TokenKind::TyString
                 | TokenKind::TyBool
+                | TokenKind::TyFloat
                 | TokenKind::Else
                 | TokenKind::Main
         );
@@ -246,10 +248,47 @@ impl<'a> Lexer<'a> {
 
     fn lex_number(&mut self, start: Pos) -> Token {
         let mut text = String::new();
-        while matches!(self.peek_char(), Some(ch) if ch.is_ascii_digit()) {
-            text.push(self.bump_char().unwrap_or('0'));
+        self.take_digits(&mut text);
+        // `1.5` and `2e10` are floats (v0.26). A dot needs a digit after it,
+        // and an exponent needs digits, so `1.` and `1e` stay an integer
+        // followed by something else.
+        let mut float = false;
+        if self.peek_char() == Some('.') && self.peek_nth(1).is_some_and(|c| c.is_ascii_digit()) {
+            text.push(self.bump_char().unwrap_or('.'));
+            self.take_digits(&mut text);
+            float = true;
+        }
+        if matches!(self.peek_char(), Some('e' | 'E')) {
+            let signed = matches!(self.peek_nth(1), Some('+' | '-'));
+            let digit_at = if signed { 2 } else { 1 };
+            if self.peek_nth(digit_at).is_some_and(|c| c.is_ascii_digit()) {
+                self.bump_char();
+                text.push('e');
+                if signed {
+                    text.push(self.bump_char().unwrap_or('+'));
+                }
+                self.take_digits(&mut text);
+                float = true;
+            }
         }
         let span = Span::new(start, self.pos_now());
+        if float {
+            return match text.parse::<f64>() {
+                Ok(x) if x.is_finite() => self.finish(TokenKind::Float(x), start),
+                _ => {
+                    self.error(
+                        ErrorId::IntOutOfRange,
+                        span,
+                        format!("number literal `{text}` is too large for a `float`"),
+                        Some(
+                            "A `float` holds finite values up to about `1.7976931348623157e308`."
+                                .to_string(),
+                        ),
+                    );
+                    self.finish(TokenKind::Error, start)
+                }
+            };
+        }
         match text.parse::<i128>() {
             Ok(n) => self.finish(TokenKind::Int(n), start),
             Err(_) => {
@@ -297,6 +336,7 @@ impl<'a> Lexer<'a> {
             "int" => TokenKind::TyInt,
             "string" => TokenKind::TyString,
             "bool" => TokenKind::TyBool,
+            "float" => TokenKind::TyFloat,
             _ => TokenKind::Ident(text),
         };
         self.finish(kind, start)
@@ -467,6 +507,17 @@ impl<'a> Lexer<'a> {
 
     fn peek_char(&self) -> Option<char> {
         self.source[self.pos..].chars().next()
+    }
+
+    /// The character `n` places after the next one.
+    fn peek_nth(&self, n: usize) -> Option<char> {
+        self.source[self.pos..].chars().nth(n)
+    }
+
+    fn take_digits(&mut self, text: &mut String) {
+        while matches!(self.peek_char(), Some(ch) if ch.is_ascii_digit()) {
+            text.push(self.bump_char().unwrap_or('0'));
+        }
     }
 
     fn bump_char(&mut self) -> Option<char> {
