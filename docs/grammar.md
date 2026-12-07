@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.33)
+# SARFAR grammar (v0.34)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -746,6 +746,15 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `sqrt(x)` | `float` | Square root. A negative `x` is `SFR-E0047` (v0.26). |
 | `parse_float(s)` | `Result[float, string]` | The float `s` spells like a literal, with an optional `-`: `"2.5"`, `"-3"`, `"1e3"`. No spaces, `+`, `inf`, or `nan` (v0.26). |
 | `to_fixed(x, digits)` | `string` | `x` rounded, halves away from zero, to `digits` decimals (0 to 17, else `SFR-E0047`) and written with exactly that many: `to_fixed(2.5, 0)` is `"3"` (v0.26). |
+| `lines(s)` | `[string]` | `s` split at each `\n`, without a `\r` before it and without an empty line after a final `\n`. `lines("")` is `[]` (v0.34). |
+| `words(s)` | `[string]` | `s` split at runs of Unicode whitespace, with no empty strings (v0.34). |
+| `pad_start(s, width, fill)`, `pad_end(s, width, fill)` | `string` | `s` with the one-character `fill` added in front of or after it until it is `width` characters long. A longer `s` is returned whole; a negative `width` adds nothing. A `fill` that is not exactly one character, or a `width` above 1,000,000, is `SFR-E0047` (v0.34). |
+| `repeated(s, n)` | `string` | `n` copies of `s`, one after the other. A negative `n`, or a result over 1,000,000 characters, is `SFR-E0047` (v0.34). |
+| `last_find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the last occurrence of `part` (v0.34). |
+| `strip_prefix(s, p)`, `strip_suffix(s, p)` | `Option[string]` | `s` without `p` at its start or end, or `None` when it does not start or end with `p` (v0.34). |
+| `char_code(c)` | `int` | The Unicode code of the one character `c`; another length is `SFR-E0047` (v0.34). |
+| `from_char_code(n)` | `string` | The one-character string with code `n`. A negative `n`, a surrogate (55296 to 57343), or a code above 1114111 is `SFR-E0047` (v0.34). |
+| `is_digit(s)`, `is_alpha(s)`, `is_space(s)` | `bool` | `s` is not empty and every character is an ASCII digit, an ASCII letter, or whitespace (v0.34). |
 | `to_decimal(n)` | `decimal` | The `int` `n` as a decimal (v0.30). |
 | `round_to(d, places)` | `decimal` | `d` with exactly `places` places (0 to 18, else `SFR-E0047`), rounded half away from zero or padded: `round_to(2.345d, 2)` is `2.35` (v0.30). |
 | `parse_decimal(s)` | `Result[decimal, string]` | The decimal `s` spells: an optional `-`, digits, and an optional `.digits`. No exponent, no `d` (v0.30). |
@@ -756,6 +765,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.33 leaves out
+## What v0.34 leaves out
 
 The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no tuple patterns in `match` or `for`, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

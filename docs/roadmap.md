@@ -116,6 +116,8 @@ Core operations that are not syntax: collections beyond arrays, strings, I/O beh
 
 **v0.1:** not started. `echo` is a statement, not a library function.
 
+**v0.34:** more string built-ins: `lines`, `words`, `pad_start`, `pad_end`, `repeated`, `last_find`, `strip_prefix`, `strip_suffix`, `char_code`, `from_char_code`, `is_digit`, `is_alpha`, and `is_space`. Bad arguments are `SFR-E0047`. Formatting numbers into templates and regular expressions remain.
+
 **v0.15:** a string and number library: `split`, `join`, `trim`, `chars`, `upper`, `lower`, `starts_with`, `ends_with`, `replace`, `to_string`, substring `contains`, `abs`, `min`, `max`, checked `pow`, and in-place `sort` and `reverse`. `+` joins strings. New runtime id `SFR-E0047`. Functions that can fail without a crash (`parse_int`, `find`) wait for `Option` and `Result`, which need generics.
 
 **v0.19:** `Map[K, V]` with `int` or `string` keys, `{k: v}` literals, and `insert` / `remove` / `get` / `has` / `len` / `keys` / `values`, kept in key order for deterministic output.

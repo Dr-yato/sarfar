@@ -145,6 +145,23 @@ impl Vm<'_> {
                 let value = self.float_numeric(which, span)?;
                 self.stack.push(value);
             }
+            // More strings (v0.34).
+            Builtin::Lines
+            | Builtin::Words
+            | Builtin::PadStart
+            | Builtin::PadEnd
+            | Builtin::Repeated
+            | Builtin::LastFind
+            | Builtin::StripPrefix
+            | Builtin::StripSuffix
+            | Builtin::CharCode
+            | Builtin::FromCharCode
+            | Builtin::IsDigit
+            | Builtin::IsAlpha
+            | Builtin::IsSpace => {
+                let value = self.text_builtin(which, span)?;
+                self.stack.push(value);
+            }
             other => {
                 let value = self.text_or_number(other, span)?;
                 self.stack.push(value);

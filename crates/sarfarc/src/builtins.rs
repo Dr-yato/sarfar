@@ -81,6 +81,31 @@ pub enum Builtin {
     RoundTo,
     /// `parse_decimal(s) -> Result[decimal, string]` (v0.30).
     ParseDecimal,
+    /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
+    /// trailing `\r` on each line or an empty line after a final `\n`.
+    Lines,
+    /// `words(s)`: split on runs of Unicode whitespace, no empty strings.
+    Words,
+    /// `pad_start(s, width, fill)` / `pad_end(...)`: add the one-scalar
+    /// `fill` until `s` is `width` scalars long; never shortens `s`.
+    PadStart,
+    PadEnd,
+    /// `repeated(s, n)`: `n` copies of `s`, at most 1,000,000 scalars.
+    Repeated,
+    /// `last_find(s, part) -> Option[int]`: scalar index of the last match.
+    LastFind,
+    /// `strip_prefix(s, p)` / `strip_suffix(s, p) -> Option[string]`.
+    StripPrefix,
+    StripSuffix,
+    /// `char_code(c) -> int` and `from_char_code(n) -> string`: one scalar.
+    CharCode,
+    FromCharCode,
+    /// `is_digit(s)`, `is_alpha(s)`, `is_space(s) -> bool`: `s` is not
+    /// empty and every scalar is an ASCII digit, an ASCII letter, or
+    /// whitespace.
+    IsDigit,
+    IsAlpha,
+    IsSpace,
     /// `assert(cond) -> bool`: stop with `SFR-E0059` unless `cond` holds
     /// (v0.24). Returns `true`.
     Assert,
@@ -139,6 +164,19 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::ToDecimal, "to_decimal", 1, true),
     (Builtin::RoundTo, "round_to", 2, true),
     (Builtin::ParseDecimal, "parse_decimal", 1, true),
+    (Builtin::Lines, "lines", 1, true),
+    (Builtin::Words, "words", 1, true),
+    (Builtin::PadStart, "pad_start", 3, true),
+    (Builtin::PadEnd, "pad_end", 3, true),
+    (Builtin::Repeated, "repeated", 2, true),
+    (Builtin::LastFind, "last_find", 2, true),
+    (Builtin::StripPrefix, "strip_prefix", 2, true),
+    (Builtin::StripSuffix, "strip_suffix", 2, true),
+    (Builtin::CharCode, "char_code", 1, true),
+    (Builtin::FromCharCode, "from_char_code", 1, true),
+    (Builtin::IsDigit, "is_digit", 1, true),
+    (Builtin::IsAlpha, "is_alpha", 1, true),
+    (Builtin::IsSpace, "is_space", 1, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::MapInsert, "Map.insert", 3, false),

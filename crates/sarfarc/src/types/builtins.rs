@@ -268,6 +268,21 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string(), string()],
             Type::Enum("Option".into(), vec![Type::Int]),
         ),
+        // More strings (v0.34).
+        Builtin::Lines | Builtin::Words => (vec![string()], strings()),
+        Builtin::PadStart | Builtin::PadEnd => (vec![string(), Type::Int, string()], string()),
+        Builtin::Repeated => (vec![string(), Type::Int], string()),
+        Builtin::LastFind => (
+            vec![string(), string()],
+            Type::Enum("Option".into(), vec![Type::Int]),
+        ),
+        Builtin::StripPrefix | Builtin::StripSuffix => (
+            vec![string(), string()],
+            Type::Enum("Option".into(), vec![string()]),
+        ),
+        Builtin::CharCode => (vec![string()], Type::Int),
+        Builtin::FromCharCode => (vec![Type::Int], string()),
+        Builtin::IsDigit | Builtin::IsAlpha | Builtin::IsSpace => (vec![string()], Type::Bool),
         // Input and output (v0.18).
         Builtin::Args => (Vec::new(), strings()),
         Builtin::ReadLine => (Vec::new(), Type::Enum("Option".into(), vec![string()])),
