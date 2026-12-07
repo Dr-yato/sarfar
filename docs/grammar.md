@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.30)
+# SARFAR grammar (v0.31)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -97,7 +97,9 @@ match        = "match", expr, "{", { newline },
 arm          = pattern, [ "if", expr ], block ;               (* guard: v0.27 *)
 pattern      = ident, [ "(", binding, { ",", binding }, ")" ]
              | [ "-" ], int | string | "true" | "false" ;    (* literals: v0.27 *)
-binding      = ident, [ ":", ident ] ;
+binding      = ident, [ ":", ( ident | sub pattern ) ] ;
+sub pattern  = ident, "(", binding, { ",", binding }, ")"     (* nested: v0.31 *)
+             | [ "-" ], int | string | "true" | "false" ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
              | ident, step, { step }, "=", expr ;
@@ -244,6 +246,29 @@ On an `int`, `string`, or `bool`, each arm is one of:
 Any arm, on any subject, may have a **guard**: `pattern if cond { ... }`. The arm runs only when its pattern matches and `cond`, a `bool` (`SFR-E0026`), is true; otherwise the next arm is tried. Guards run in order, only after their pattern matched, and see the arm's bindings. A guard only reads: moving a value inside one is `SFR-E0034` (pass `&x` or `clone(x)`).
 
 Exhaustiveness: a guarded arm covers nothing, since it may not run. A `match` on an enum still needs an unguarded arm for every variant or an `else`. On an `int` or `string` it needs an `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also do (`SFR-E0044`). A value listed twice without a guard on the first, or any arm after a name arm without a guard (which matches everything), is `SFR-E0043`.
+
+## Nested patterns (v0.31)
+
+```sfr
+describe(o: Option[Result[int, string]]) -> string {
+    return match o {
+        Some(value: Ok(value: 0)) { "zero" }
+        Some(value: Ok(value: n)) { "number {n}" }
+        Some(value: Err(error)) { "error {error}" }
+        None { "nothing" }
+    }
+}
+```
+
+After `field:` in a pattern comes a name, which binds the field (or, renamed, `field: name`), or a nested pattern:
+
+- a **literal**, `field: 0`, `field: "hi"`, `field: true`, for a field of type `int`, `string`, or `bool` (`SFR-E0008` for another literal type, `SFR-E0043` for a field of another type);
+- a **variant** of the field's enum, `field: Some(value: n)`, with field patterns of its own, or a unit variant written by its name alone, `field: None`;
+- the field's **struct**, `center: Point(x: 0, y)`, whose own fields may again be patterns.
+
+Patterns nest to any depth. A bare name after `field:` is that unit variant when the field's enum has one of that name, and a new binding otherwise. Field patterns are tested outermost first; the arm runs when they all match, and its names are bound as for any arm. Each name may be bound once per arm (`SFR-E0007`). Nested patterns are not allowed at the top of an arm for an `int`, `string`, or `bool` subject, which already takes literals.
+
+Exhaustiveness looks inside nested patterns: `Some(value: Some(value: n))`, `Some(value: None)`, and `None` cover an `Option[Option[int]]`, and `Ok(value: true)`, `Ok(value: false)`, and `Err(error)` cover a `Result[bool, E]`. Arms that only cover a variant together through two different refutable fields need an `else`. An arm that matches every value of a variant makes any later arm for that variant `SFR-E0043`.
 
 ## `if` and `match` as expressions (v0.22)
 
@@ -703,6 +728,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.30 leaves out
+## What v0.31 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

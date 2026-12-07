@@ -18,6 +18,7 @@ mod generics;
 mod lower;
 mod maps;
 mod methods;
+mod patterns;
 mod results;
 mod stmts;
 mod traits;
@@ -95,13 +96,14 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         lambda_top: false,
         generic_fns: HashSet::new(),
         arm_guard: None,
+        unit_patterns: HashSet::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
     let program = &expanded;
     cx.register(program);
     cx.check_items(program);
-    let rewritten = desugar::rewrite_program(program, &cx.rewrites);
+    let rewritten = desugar::rewrite_program(program, &cx.rewrites, &cx.unit_patterns);
     let lowered = cx.lower(&rewritten);
     TypeCheck {
         diagnostics: cx.diagnostics,
@@ -202,6 +204,9 @@ struct Checker {
     /// The guard of the `match` arm whose body is checked next (v0.27).
     /// `check_block_impl` consumes it and checks it after the arm's bindings.
     arm_guard: Option<Expr>,
+    /// Names after `field:` in a pattern that are unit variants of the
+    /// field's enum, by span (v0.31). Desugaring turns them into patterns.
+    unit_patterns: HashSet<Span>,
 }
 
 impl Checker {

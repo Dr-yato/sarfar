@@ -1,0 +1,49 @@
+// Nested patterns (v0.31): simplify arithmetic expressions by matching on
+// the shape of their parts, `Add(left: Num(n: 0), right)` and so on.
+
+enum Expr {
+    Num(n: int),
+    Var(name: string),
+    Add(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr)
+}
+
+// Simplify the parts first, then the whole.
+simplify(e: Expr) -> Expr {
+    return match e {
+        Add(left, right) { rules(Expr.Add(left: simplify(left), right: simplify(right))) }
+        Mul(left, right) { rules(Expr.Mul(left: simplify(left), right: simplify(right))) }
+        else { e }
+    }
+}
+
+rules(e: Expr) -> Expr {
+    return match e {
+        Add(left: Num(n: 0), right) { right }
+        Add(left, right: Num(n: 0)) { left }
+        Add(left: Num(n: a), right: Num(n: b)) { Expr.Num(n: a + b) }
+        Mul(left: Num(n: 0)) { Expr.Num(n: 0) }
+        Mul(right: Num(n: 0)) { Expr.Num(n: 0) }
+        Mul(left: Num(n: 1), right) { right }
+        Mul(left, right: Num(n: 1)) { left }
+        else { e }
+    }
+}
+
+show(e: &Expr) -> string {
+    return match e {
+        Num(n) { to_string(n) }
+        Var(name) { name }
+        Add(left, right) { "(" + show(&left) + " + " + show(&right) + ")" }
+        Mul(left, right) { show(&left) + " * " + show(&right) }
+    }
+}
+
+main {
+    x := Expr.Var(name: "x")
+    examples := [Expr.Add(left: Expr.Num(n: 0), right: Expr.Mul(left: Expr.Num(n: 1), right: clone(x))), Expr.Mul(left: Expr.Add(left: Expr.Num(n: 2), right: Expr.Num(n: 3)), right: clone(x)), Expr.Mul(left: clone(x), right: Expr.Add(left: Expr.Num(n: 0), right: Expr.Num(n: 0))), Expr.Add(left: clone(x), right: Expr.Var(name: "y"))]
+    for e in &examples {
+        simpler := simplify(clone(e))
+        echo(show(&e) + "  =>  " + show(&simpler))
+    }
+}

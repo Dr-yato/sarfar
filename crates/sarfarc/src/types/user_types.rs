@@ -648,7 +648,10 @@ impl Checker {
                 (variant, fields)
             })
             .collect();
+        // Variants with an arm that matches every value of them, and the
+        // shape of every unguarded arm, for coverage (v0.31).
         let mut covered: Vec<&str> = Vec::new();
+        let mut rows: Vec<super::patterns::Shape> = Vec::new();
         let mut all_return = true;
         for arm in arms {
             let seeds = match &arm.literal {
@@ -665,12 +668,21 @@ impl Checker {
                     }
                     Vec::new()
                 }
-                None => self.arm_seeds(enum_name.as_deref(), &variants, arm, &covered),
+                None => {
+                    let (seeds, shape) =
+                        self.arm_seeds(enum_name.as_deref(), &variants, arm, &covered);
+                    // A guarded arm may not run, so it covers nothing (v0.27).
+                    if arm.guard.is_none() {
+                        if let super::patterns::Shape::Variant(_, fields) = &shape {
+                            if fields.iter().all(|(_, s)| s.irrefutable()) {
+                                covered.push(&arm.variant);
+                            }
+                        }
+                        rows.push(shape);
+                    }
+                    seeds
+                }
             };
-            // A guarded arm may not run, so it covers nothing (v0.27).
-            if arm.guard.is_none() && arm.literal.is_none() {
-                covered.push(&arm.variant);
-            }
             self.arm_guard = arm.guard.clone();
             all_return &= self.check_branch(&arm.body, ret, seeds, value.as_deref_mut());
         }
@@ -681,10 +693,11 @@ impl Checker {
             return false;
         };
         let order = self.enums.get(&enum_name).cloned().unwrap_or_default();
+        let row_refs: Vec<&super::patterns::Shape> = rows.iter().collect();
         let missing: Vec<&str> = order
             .iter()
             .map(|(name, _)| name.as_str())
-            .filter(|name| !covered.contains(name))
+            .filter(|name| !self.covers_variant(&row_refs, &subject_ty, name))
             .collect();
         if else_arm.is_none() && !missing.is_empty() {
             // A variant whose only arms have guards may still fall through.
@@ -693,7 +706,19 @@ impl Checker {
                 .copied()
                 .filter(|v| arms.iter().any(|a| a.guard.is_some() && a.variant == *v))
                 .collect();
-            let fix = if guarded.is_empty() {
+            // Arms whose nested patterns only cover part of a variant (v0.31).
+            let partial: Vec<&str> = missing
+                .iter()
+                .copied()
+                .filter(|v| arms.iter().any(|a| a.guard.is_none() && a.variant == *v))
+                .collect();
+            let fix = if !partial.is_empty() {
+                format!(
+                    "The arms for {} match only some of its values. Add an arm that matches the rest, such as `{}(...)` with names for its fields, or an `else {{ ... }}` arm at the end.",
+                    partial.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", "),
+                    partial[0]
+                )
+            } else if guarded.is_empty() {
                 "Add an arm for each missing variant, or an `else { ... }` arm at the end."
                     .to_string()
             } else {
@@ -819,20 +844,22 @@ impl Checker {
         );
     }
 
-    /// Validate one arm's variant and bindings, and return the locals it binds.
+    /// Validate one arm's variant and bindings. Returns the locals it binds
+    /// and the shape of its pattern, for coverage.
     fn arm_seeds(
         &mut self,
         enum_name: Option<&str>,
         variants: &HashMap<String, Fields>,
         arm: &MatchArm,
         covered: &[&str],
-    ) -> Vec<Seed> {
+    ) -> (Vec<Seed>, super::patterns::Shape) {
+        use super::patterns::Shape;
         let Some(enum_name) = enum_name else {
-            return arm
-                .bindings
-                .iter()
-                .map(|b| seed(&b.name, Type::Error, b.name_span))
+            let seeds = pattern_binds(&arm.bindings)
+                .into_iter()
+                .map(|(name, span)| seed(name, Type::Error, span))
                 .collect();
+            return (seeds, Shape::Bad);
         };
         let Some(fields) = variants.get(&arm.variant) else {
             let mut names: Vec<&str> = variants.keys().map(String::as_str).collect();
@@ -845,58 +872,29 @@ impl Checker {
                 None,
                 Some(arm.variant.clone()),
             );
-            return arm
-                .bindings
-                .iter()
-                .map(|b| seed(&b.name, Type::Error, b.name_span))
+            let seeds = pattern_binds(&arm.bindings)
+                .into_iter()
+                .map(|(name, span)| seed(name, Type::Error, span))
                 .collect();
+            return (seeds, Shape::Bad);
         };
         if covered.contains(&arm.variant.as_str()) {
             self.emit(
                 ErrorId::MatchPattern,
                 arm.variant_span,
                 format!(
-                    "variant `{}` already has an arm in this `match`",
+                    "variant `{}` already has an arm in this `match` that matches all of it",
                     arm.variant
                 ),
-                Some("Remove the second arm; only the first one could ever run.".into()),
+                Some("Remove this arm, or move it above the other one; only the first one could ever run.".into()),
                 None,
                 None,
             );
         }
+        let fields = fields.clone();
         let mut seeds = Vec::new();
-        for binding in &arm.bindings {
-            let ty = match fields.iter().find(|(name, _)| *name == binding.field) {
-                Some((_, ty)) => ty.clone(),
-                None => {
-                    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
-                    let fix = if names.is_empty() {
-                        format!(
-                            "`{}` has no fields. Write the arm as `{} {{ ... }}`.",
-                            arm.variant, arm.variant
-                        )
-                    } else {
-                        format!(
-                            "Its fields are: {}. Rename with `field: name`.",
-                            names.join(", ")
-                        )
-                    };
-                    self.emit(
-                        ErrorId::MatchPattern,
-                        binding.field_span,
-                        format!("variant `{}` has no field `{}`", arm.variant, binding.field),
-                        Some(fix),
-                        None,
-                        Some(binding.field.clone()),
-                    );
-                    Type::Error
-                }
-            };
-            // The move checker reads binding types from here.
-            self.types_by_span.insert(binding.name_span, ty.clone());
-            seeds.push(seed(&binding.name, ty, binding.name_span));
-        }
-        seeds
+        let shapes = self.check_field_patterns(&arm.variant, &fields, &arm.bindings, &mut seeds);
+        (seeds, Shape::Variant(arm.variant.clone(), shapes))
     }
 }
 

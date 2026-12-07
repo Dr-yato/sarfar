@@ -428,9 +428,10 @@ impl Checker<'_> {
             self.restore(&before);
             self.scopes.push(HashMap::new());
             if let Some(arm) = arm {
-                for binding in &arm.bindings {
-                    let ty = self.ty(binding.name_span);
-                    self.define(&binding.name, ty);
+                // Every name the pattern binds, nested ones included (v0.31).
+                for (name, span) in pattern_binds(&arm.bindings) {
+                    let ty = self.ty(span);
+                    self.define(name, ty);
                 }
                 // `n { ... }` on an `int`, `string`, or `bool` binds a copy (v0.27).
                 if arm.binds_value(enum_subject) {
