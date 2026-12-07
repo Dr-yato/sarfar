@@ -51,8 +51,43 @@ impl Checker {
             Type::Array(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Array),
             Type::Ref(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Ref),
             Type::RefMut(inner) => wrap(self.resolve_type_with(inner, span, report), Type::RefMut),
+            Type::Fn(params, ret) => self.resolve_fn_type(params, ret, span, report),
             other => other.clone(),
         }
+    }
+
+    /// `fn(A, B) -> R` (v0.25). A parameter may be a whole borrow, as for a
+    /// function; the result may not hold one, since nothing could say what
+    /// it points into (`SFR-E0031`).
+    fn resolve_fn_type(&mut self, params: &[Type], ret: &Type, span: Span, report: bool) -> Type {
+        let mut ok = true;
+        let mut resolved = Vec::with_capacity(params.len());
+        for param in params {
+            let nested = if param.is_ref() {
+                param.referent().contains_ref()
+            } else {
+                param.contains_ref()
+            };
+            if nested && report {
+                self.ref_outside_param(span, param, "inside a parameter of a function type");
+                ok = false;
+            }
+            match self.resolve_type_with(param, span, report) {
+                Type::Error => ok = false,
+                ty => resolved.push(ty),
+            }
+        }
+        if ret.contains_ref() {
+            if report {
+                self.ref_outside_param(span, ret, "as the result of a function type");
+            }
+            ok = false;
+        }
+        let ret = self.resolve_type_with(ret, span, report);
+        if !ok || ret == Type::Error {
+            return Type::Error;
+        }
+        Type::Fn(resolved, Box::new(ret))
     }
 
     fn resolve_named(&mut self, name: &str, args: &[Type], span: Span, report: bool) -> Type {
@@ -281,6 +316,10 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
             Box::new(substitute(key, subst)),
             Box::new(substitute(value, subst)),
         ),
+        Type::Fn(params, ret) => Type::Fn(
+            params.iter().map(|p| substitute(p, subst)).collect(),
+            Box::new(substitute(ret, subst)),
+        ),
         other => other.clone(),
     }
 }
@@ -303,6 +342,11 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
         (Type::Map(pk, pv), Type::Map(ak, av)) => super::maps::unify_map((pk, pv), (ak, av), subst),
         (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
             pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
+        }
+        (Type::Fn(pp, pr), Type::Fn(ap, ar)) => {
+            pp.len() == ap.len()
+                && pp.iter().zip(ap).all(|(p, a)| unify(p, a, subst))
+                && unify(pr, ar, subst)
         }
         _ => pattern == actual,
     }
@@ -329,6 +373,12 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
         Type::Map(key, value) => {
             collect_vars(key, out);
             collect_vars(value, out);
+        }
+        Type::Fn(params, ret) => {
+            for param in params {
+                collect_vars(param, out);
+            }
+            collect_vars(ret, out);
         }
         _ => {}
     }

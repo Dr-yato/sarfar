@@ -36,6 +36,8 @@ pub enum TokenKind {
     Impl,
     Trait,
     Import,
+    /// `fn`: a function type or a closure (v0.25).
+    Fn,
     For,
     In,
     Return,
@@ -102,6 +104,8 @@ pub enum Tk {
     Impl,
     Trait,
     Import,
+    /// `fn`: a function type or a closure (v0.25).
+    Fn,
     For,
     In,
     Return,
@@ -169,6 +173,7 @@ impl TokenKind {
             TokenKind::Impl => Tk::Impl,
             TokenKind::Trait => Tk::Trait,
             TokenKind::Import => Tk::Import,
+            TokenKind::Fn => Tk::Fn,
             TokenKind::For => Tk::For,
             TokenKind::In => Tk::In,
             TokenKind::Return => Tk::Return,
@@ -233,6 +238,7 @@ impl TokenKind {
             TokenKind::Impl => "`impl`".to_string(),
             TokenKind::Trait => "`trait`".to_string(),
             TokenKind::Import => "`import`".to_string(),
+            TokenKind::Fn => "`fn`".to_string(),
             TokenKind::For => "`for`".to_string(),
             TokenKind::In => "`in`".to_string(),
             TokenKind::Return => "`return`".to_string(),

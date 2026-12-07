@@ -1,4 +1,4 @@
-//! Move and borrow checker for SARFAR v0.23.
+//! Move and borrow checker for SARFAR v0.25.
 //!
 //! Runs after a clean typecheck and before the interpreter. `int` and `bool`
 //! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
@@ -431,7 +431,20 @@ impl Checker<'_> {
 
     fn expr(&mut self, expr: &Expr, mode: Mode) {
         match expr {
-            Expr::Error { .. } | Expr::Int { .. } | Expr::Bool { .. } => {}
+            Expr::Error { .. } | Expr::Int { .. } | Expr::Bool { .. } | Expr::FuncRef { .. } => {}
+            Expr::Lambda {
+                params,
+                body,
+                captures,
+                span,
+                ..
+            } => self.lambda(params, body, captures, *span),
+            // The function value is read (it is copied), then the arguments
+            // are checked like any call's.
+            Expr::Apply { callee, args, .. } => {
+                self.expr(callee, Mode::Read);
+                self.call_args(args);
+            }
             Expr::Str { parts, .. } => {
                 for part in parts {
                     if let StrPart::Expr(inner) = part {
@@ -488,20 +501,7 @@ impl Checker<'_> {
                 }
             }
             Expr::Call { callee, args, span } => {
-                self.calls.push(CallCx {
-                    floor: self.scopes.len(),
-                    arg: 0,
-                    mentions: Vec::new(),
-                });
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(cx) = self.calls.last_mut() {
-                        cx.arg = i;
-                    }
-                    self.expr(arg, Mode::Move);
-                }
-                if let Some(cx) = self.calls.pop() {
-                    self.call_conflicts(&cx.mentions);
-                }
+                self.call_args(args);
                 self.borrowed_result(callee, *span, mode);
             }
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
@@ -534,6 +534,53 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// The arguments of one call: each is moved, or lent if it is a borrow,
+    /// and no two may conflict (`SFR-E0035`).
+    fn call_args(&mut self, args: &[Expr]) {
+        self.calls.push(CallCx {
+            floor: self.scopes.len(),
+            arg: 0,
+            mentions: Vec::new(),
+        });
+        for (i, arg) in args.iter().enumerate() {
+            if let Some(cx) = self.calls.last_mut() {
+                cx.arg = i;
+            }
+            self.expr(arg, Mode::Move);
+        }
+        if let Some(cx) = self.calls.pop() {
+            self.call_conflicts(&cx.mentions);
+        }
+    }
+
+    /// A closure (v0.25). Making it moves each non-copy capture in, so the
+    /// captures are used where the closure is written. The body is checked
+    /// like a function's, on its own: its captures and parameters are owned
+    /// locals, since each call gets its own copy of the captures.
+    fn lambda(&mut self, params: &[Param], body: &Block, captures: &[Capture], span: Span) {
+        for capture in captures {
+            self.use_name(&capture.name, span, Mode::Move);
+        }
+        let scopes = std::mem::take(&mut self.scopes);
+        let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
+        let calls = std::mem::take(&mut self.calls);
+        let loans = std::mem::take(&mut self.loop_borrows);
+        self.scopes.push(HashMap::new());
+        for capture in captures {
+            self.define(&capture.name, capture.ty.clone());
+        }
+        for param in params {
+            self.define(&param.name, param.ty.clone());
+        }
+        self.scopes.push(HashMap::new());
+        self.stmts_mode(&body.stmts, Some(Mode::Move));
+        self.pop_scope();
+        self.scopes = scopes;
+        self.loop_depth = loop_depth;
+        self.calls = calls;
+        self.loop_borrows = loans;
     }
 
     /// An element (`recv[index]`) or a field (`recv.f`, no index) of `recv`.

@@ -43,6 +43,7 @@ impl Checker {
                 let ty = self.check_expr(&args[0], None);
                 match ty.referent().clone() {
                     Type::Array(inner) => {
+                        self.reject_fn_compare(args[0].span(), &inner, "`contains`");
                         let _ = self.check_expr(&args[1], Some(&inner));
                     }
                     // `contains(s, part)`: a substring test (v0.15).
@@ -84,6 +85,10 @@ impl Checker {
             }
             Builtin::AssertEq => {
                 let left = self.check_expr(&args[0], None);
+                if self.reject_fn_compare(args[0].span(), &left, "`assert_eq`") {
+                    let _ = self.check_expr(&args[1], None);
+                    return Type::Error;
+                }
                 let hint = (left != Type::Error).then_some(left);
                 let _ = self.check_expr(&args[1], hint.as_ref());
                 Type::Bool

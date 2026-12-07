@@ -45,6 +45,30 @@ impl Parser<'_> {
         }
     }
 
+    /// `fn(params) -> type { ... }` (v0.25). The body is a value block, so
+    /// a trailing `if` or `match` is its value, as in a branch.
+    pub(super) fn parse_lambda(&mut self) -> Expr {
+        if !self.enter() {
+            self.leave();
+            return Expr::Error {
+                span: self.peek().span,
+            };
+        }
+        let start = self.peek().span.start;
+        self.bump();
+        let params = self.parse_params();
+        let ret = self.parse_return_type();
+        let body = value_block(self.parse_block());
+        self.leave();
+        Expr::Lambda {
+            params,
+            ret,
+            body,
+            captures: Vec::new(),
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
     pub(super) fn parse_match_expr(&mut self) -> Expr {
         if !self.enter() {
             self.leave();

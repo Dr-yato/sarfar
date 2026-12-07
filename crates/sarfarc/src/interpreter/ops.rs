@@ -135,6 +135,22 @@ pub(super) enum Op {
     BindIter {
         span: Span,
     },
+    /// A declared function as a value (v0.25).
+    FuncRef {
+        name: String,
+        span: Span,
+    },
+    /// Pop `count` captured values, pushed in capture order, and push a
+    /// closure over the compiled closure body number `lambda` (v0.25).
+    MakeClosure {
+        lambda: usize,
+        count: usize,
+    },
+    /// Pop `argc` arguments, then a function value, and call it (v0.25).
+    CallValue {
+        argc: usize,
+        span: Span,
+    },
     /// `assert(cond)` (v0.24): pop a `bool`; or with `eq`, `assert_eq(l, r)`:
     /// pop two values and compare them. Push `true`, or stop with
     /// `SFR-E0059`. `text` is the checked expression as source.

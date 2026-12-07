@@ -110,7 +110,7 @@ Category `type`. The call does not pass one argument per parameter. Type fields 
 <a id="sfr-e0010"></a>
 ### SFR-E0010 — not a function
 
-Category `type`. The callee is a value, or a function was used as a value instead of being called. `actual_type` describes what was found. Functions are not values in v0.1.
+Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a generic function and a built-in are not: `f := first` for `first[T]`, or `f := len`, is this error. Wrap them in a closure instead. `actual_type` describes what was found.
 
 <a id="sfr-e0011"></a>
 ### SFR-E0011 — value is not an array
@@ -120,7 +120,7 @@ Category `type`. Indexing or `for` was applied to a non-array. `expected_type` i
 <a id="sfr-e0012"></a>
 ### SFR-E0012 — assignment to an immutable binding
 
-Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`.
+Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`. Inside a closure (v0.25), a captured binding cannot be assigned even if it was declared `mut`: the closure has its own copy, and the change would be lost.
 
 <a id="sfr-e0013"></a>
 ### SFR-E0013 — missing main
@@ -135,7 +135,7 @@ Category `structure`. More than one `main` block appears in the file.
 <a id="sfr-e0015"></a>
 ### SFR-E0015 — function may not return
 
-Category `structure`. Some path through the function reaches the closing `}` without `return`. `repeat` and `for` are not treated as always returning, because they may run zero times.
+Category `structure`. Some path through the function reaches the closing `}` without `return`. For a closure (v0.25), the body neither ends in an expression, its value, nor returns on every path. `repeat` and `for` are not treated as always returning, because they may run zero times.
 
 <a id="sfr-e0016"></a>
 ### SFR-E0016 — return outside a function
@@ -365,6 +365,11 @@ Category `structure`. Traits are resolved before the program runs by making one 
 ### SFR-E0059 — assertion failed
 
 Category `runtime`. `assert(cond)` found `cond` false, or `assert_eq(left, right)` found two different values (v0.24). The message quotes the checked expression as the formatter prints it, and `assert_eq` adds both values, with strings in quotes so `1` and `"1"` look different: ``assertion failed: `add(2, 2) == 5` (left: 4, right: 5)``. In `main` the program stops, keeping the output written so far. Under `sarfar test` only the test that failed stops; it is reported with its output and this diagnostic, and the other tests still run. Fix the code under test, or the expectation if that is what is wrong.
+
+<a id="sfr-e0060"></a>
+### SFR-E0060 — a closure cannot capture a borrow
+
+Category `ownership`. A closure (`fn(...) -> ... { ... }`, v0.25) uses a name from outside it that holds a borrow: a `&T` or `&mut T` parameter (including `self: &T` in a method), a borrow local such as `r := &xs`, or the variable of a `for v in &xs` loop. A closure is a value that can be stored, returned, and called later, after the loan has ended, so it cannot keep one. Copy what the closure needs into an owned local before making it, for example `by := self.by` or `copy := clone(xs)`, and use that local inside. `expected_type` is `owned value` and `actual_type` is the borrow's type. The diagnostic points at the closure.
 
 ## `sarfar test` report
 

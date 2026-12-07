@@ -191,13 +191,17 @@ pub enum Type {
     /// A type parameter inside the generic item that declares it (v0.16).
     /// Nothing is known about it, so values of it are moved, never copied.
     Param(String),
+    /// `fn(int, &[string]) -> bool` (v0.25): a function value. A parameter
+    /// may be a whole borrow; the result never is.
+    Fn(Vec<Type>, Box<Type>),
     Error,
 }
 
 impl Type {
-    /// `int` and `bool` are copied. `string`, `[T]`, and structs are moved.
+    /// `int`, `bool`, and function values (v0.25) are copied. `string`,
+    /// `[T]`, maps, structs, and enums are moved.
     pub fn is_copy(&self) -> bool {
-        matches!(self, Type::Int | Type::Bool)
+        matches!(self, Type::Int | Type::Bool | Type::Fn(..))
     }
 
     /// The type a value of this type reads as. A borrow reads as its referent.
@@ -212,7 +216,9 @@ impl Type {
         matches!(self, Type::Ref(_) | Type::RefMut(_))
     }
 
-    /// True when a borrow type appears anywhere inside this type.
+    /// True when a borrow type appears anywhere inside this type. A borrow
+    /// parameter of a function type does not count: a function value holds
+    /// no loan, it only takes one while it is called.
     pub fn contains_ref(&self) -> bool {
         match self {
             Type::Ref(_) | Type::RefMut(_) => true,
@@ -245,6 +251,10 @@ impl std::fmt::Display for Type {
             }
             Type::Param(name) => write!(f, "{name}"),
             Type::Map(key, value) => write!(f, "Map[{key}, {value}]"),
+            Type::Fn(params, ret) => {
+                let shown: Vec<String> = params.iter().map(Type::to_string).collect();
+                write!(f, "fn({}) -> {ret}", shown.join(", "))
+            }
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -508,6 +518,32 @@ pub enum Expr {
         else_arm: Option<Block>,
         span: Span,
     },
+    /// `fn(params) -> type { ... }` (v0.25): a closure. The body is a block
+    /// whose last expression is the result, or that returns on every path.
+    /// The parser leaves `captures` empty; the type checker fills in the
+    /// outer locals the body uses, which are copied or moved into the
+    /// closure when it is made.
+    Lambda {
+        params: Vec<Param>,
+        ret: Type,
+        body: Block,
+        captures: Vec<Capture>,
+        span: Span,
+    },
+    /// A call of a function value (v0.25): a local, a field, an element, or
+    /// any expression of a `fn` type. Only the type checker creates it, from
+    /// a call that does not name a function.
+    Apply {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        span: Span,
+    },
+    /// A declared function used as a value (v0.25). Only the type checker
+    /// creates it, from a name that is not a local.
+    FuncRef {
+        name: String,
+        span: Span,
+    },
     /// Placeholder produced when parsing fails. Never executed.
     Error {
         span: Span,
@@ -535,9 +571,19 @@ impl Expr {
             | Expr::Borrow { span, .. }
             | Expr::If { span, .. }
             | Expr::Match { span, .. }
+            | Expr::Lambda { span, .. }
+            | Expr::Apply { span, .. }
+            | Expr::FuncRef { span, .. }
             | Expr::Error { span } => *span,
         }
     }
+}
+
+/// An outer local a closure uses (v0.25), with its type there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capture {
+    pub name: String,
+    pub ty: Type,
 }
 
 /// `name: value` inside a struct literal.
@@ -594,12 +640,18 @@ pub fn variant_key(enum_name: &str, variant: &str) -> String {
 }
 
 /// The built-in a call targets, unless a user function with that name exists.
+/// The prelude always calls the built-ins, so a program's own `push` cannot
+/// change what the prelude's `map` does (v0.25).
 pub fn builtin_target(
     callee: &Expr,
     user_fns: &std::collections::HashSet<String>,
 ) -> Option<Builtin> {
     match callee {
-        Expr::Name { name, .. } if !user_fns.contains(name) => Builtin::from_name(name),
+        Expr::Name { name, span }
+            if crate::prelude::in_prelude(span.start.line) || !user_fns.contains(name) =>
+        {
+            Builtin::from_name(name)
+        }
         _ => None,
     }
 }

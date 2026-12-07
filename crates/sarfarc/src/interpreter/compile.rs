@@ -2,6 +2,7 @@
 //! `match` arms open and close scopes explicitly, so `break` and `continue`
 //! can unwind exactly the blocks they leave.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::ops::{Op, PathOp};
@@ -36,17 +37,22 @@ struct Compiler<'a> {
     user_fns: &'a HashSet<String>,
     /// Compiling `main`, where a failed `?` stops the program.
     in_main: bool,
+    /// Closure bodies compiled so far, in the order met (v0.25). A closure
+    /// is numbered by its index here, not by its span: lowering may copy a
+    /// function, and with it each closure inside, for several types.
+    lambdas: &'a RefCell<Vec<CompiledFn>>,
 }
 
 pub(super) fn compile_function(
     func: &Function,
     types: &HashMap<Span, Type>,
     user_fns: &HashSet<String>,
+    lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> CompiledFn {
     CompiledFn {
         name: func.name.clone(),
         params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code: compile_block(&func.body, types, user_fns, false),
+        code: compile_block(&func.body, types, user_fns, false, lambdas),
     }
 }
 
@@ -55,6 +61,7 @@ pub(super) fn compile_block(
     types: &HashMap<Span, Type>,
     user_fns: &HashSet<String>,
     in_main: bool,
+    lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> Vec<Op> {
     let mut compiler = Compiler {
         code: Vec::new(),
@@ -63,6 +70,7 @@ pub(super) fn compile_block(
         in_main,
         depth: 0,
         loops: Vec::new(),
+        lambdas,
     };
     compiler.block(block);
     compiler.code
@@ -408,6 +416,43 @@ impl Compiler<'_> {
                 message: "evaluated an invalid expression",
             }),
             Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
+            Expr::FuncRef { name, span } => self.code.push(Op::FuncRef {
+                name: name.clone(),
+                span: *span,
+            }),
+            // Captures are copied or moved in, in order, when the closure is
+            // made. The body is its own function, whose parameters are the
+            // captures and then the declared parameters.
+            Expr::Lambda {
+                params,
+                body,
+                captures,
+                span,
+                ..
+            } => {
+                for capture in captures {
+                    self.code.push(Op::Load {
+                        name: capture.name.clone(),
+                        span: *span,
+                        take: !capture.ty.is_copy(),
+                    });
+                }
+                let lambda = self.lambda(params, body, captures, *span);
+                self.code.push(Op::MakeClosure {
+                    lambda,
+                    count: captures.len(),
+                });
+            }
+            Expr::Apply { callee, args, span } => {
+                self.expr(callee, Use::Read);
+                for arg in args {
+                    self.expr(arg, Use::Move);
+                }
+                self.code.push(Op::CallValue {
+                    argc: args.len(),
+                    span: *span,
+                });
+            }
             Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
             Expr::Str { parts, span } => {
                 self.code.push(Op::Str(String::new()));
@@ -651,6 +696,39 @@ impl Compiler<'_> {
                 });
             }
         }
+    }
+
+    /// Compile a closure body as a function of its own and return its number.
+    fn lambda(
+        &mut self,
+        params: &[Param],
+        body: &Block,
+        captures: &[Capture],
+        span: Span,
+    ) -> usize {
+        let mut inner = Compiler {
+            code: Vec::new(),
+            types: self.types,
+            user_fns: self.user_fns,
+            in_main: false,
+            depth: 0,
+            loops: Vec::new(),
+            lambdas: self.lambdas,
+        };
+        inner.branch(body, Some(Use::Move));
+        inner.code.push(Op::Return { span });
+        let compiled = CompiledFn {
+            name: "<fn>".to_string(),
+            params: captures
+                .iter()
+                .map(|c| c.name.clone())
+                .chain(params.iter().map(|p| p.name.clone()))
+                .collect(),
+            code: inner.code,
+        };
+        let mut lambdas = self.lambdas.borrow_mut();
+        lambdas.push(compiled);
+        lambdas.len() - 1
     }
 
     /// `assert` / `assert_eq` (v0.24). The arguments are read, never moved,

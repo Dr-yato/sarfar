@@ -249,6 +249,11 @@ impl Checker {
         };
         let key = method_key(&type_name, field);
         if !self.functions.contains_key(&key) {
+            // `b.on_press(x)` calls the function stored in a field (v0.25).
+            if self.fn_field(&type_name, field) {
+                self.pretyped.insert(recv.span(), recv_ty);
+                return Some(Err(self.synth_apply(callee, args, span)));
+            }
             self.no_method(&type_name, field, *field_span, args);
             return Some(Err(Type::Error));
         }
@@ -391,6 +396,15 @@ impl Checker {
             // free for the synthetic borrow.
             span: Span::new(recv.span().start, field_span.end),
         }
+    }
+
+    /// Whether struct `type_name` has a field `field` of a function type.
+    fn fn_field(&self, type_name: &str, field: &str) -> bool {
+        self.structs.get(type_name).is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|(name, ty)| name == field && matches!(ty, Type::Fn(..)))
+        })
     }
 
     /// A bare struct or enum name that no local shadows.

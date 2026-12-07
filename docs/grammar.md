@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.24)
+# SARFAR grammar (v0.25)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import" | "fn"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "string" | "bool" ;
 
@@ -79,6 +79,7 @@ param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
+             | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
@@ -122,7 +123,9 @@ primary      = int | string | "true" | "false" | ident
              | "(", expr, ")" | array
              | "clone", "(", expr, ")"
              | map
-             | if expr | match expr ;                      (* v0.22 *)
+             | if expr | match expr                        (* v0.22 *)
+             | closure ;                                   (* v0.25 *)
+closure      = "fn", "(", [ param list ], ")", "->", type, block ;
 if expr      = "if", expr, block, "else", ( if expr | block ) ;
 match expr   = "match", expr, "{", { newline },
                { arm, { newline } }, [ "else", block, { newline } ], "}" ;
@@ -341,6 +344,53 @@ Dispatch is static. A call on a value whose type is known is the plain call to `
 
 `trait` is a reserved word since v0.23.
 
+## Closures and function values (v0.25)
+
+```sfr
+inc(n: int) -> int {
+    return n + 1
+}
+
+apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+adder(n: int) -> fn(int) -> int {
+    return fn(x: int) -> int { x + n }
+}
+
+main {
+    echo(apply(inc, 1))                       (* 2: a function is a value *)
+    add5 := adder(5)
+    echo(add5(10))                            (* 15 *)
+    nums := [1, 2, 3]
+    echo(map(&nums, fn(n: int) -> int { n * n }))   (* [1, 4, 9] *)
+}
+```
+
+`fn(A, B) -> R` is the type of a function value. A parameter of a function type may be a whole borrow, `fn(&[int]) -> int`, as for a declared function; the result may not hold one (`SFR-E0031`). Function values can be passed, returned, bound, and stored in arrays, maps, structs, and enums. They are copied, like `int`, never moved.
+
+A **closure** is written `fn(params) -> type { body }`. Its parameter and return types are written out, as for a declared function. The body is a block like a branch of an `if` used as a value: its last expression is the result, statements may come before it, and a trailing `if` or `match` is an expression. The body may instead `return` on every path. A body with neither is `SFR-E0015`. Inside the body, `return` and `?` leave the closure, not the function around it, and `break` and `continue` cannot reach a loop outside it (`SFR-E0038`).
+
+A closure may use the locals and parameters around it: its **captures**. Each capture is copied into the closure (for `int`, `bool`, and function values) or moved into it (anything else) when the closure is made, so a captured `string` is gone from the outer code afterwards (`SFR-E0028`; capture a `clone` to keep it), and capturing an outer value inside a loop is `SFR-E0030`. Every call starts from a fresh copy of the captures, so the body may read or move them, but it cannot assign them (`SFR-E0012`) or lend them as `&mut` (`SFR-E0033`): the change would be lost. A closure cannot capture a borrow, such as a `&T` parameter, `self` in a method, a borrow local, or the variable of `for v in &xs` (`SFR-E0060`); copy what it needs into a local first.
+
+A **declared function** is a value of its function type when named without a call: `apply(inc, 1)`. A generic function and a built-in are not values (`SFR-E0010`); wrap them in a closure. A function that returns a borrow is not one either (`SFR-E0031`).
+
+A call `f(args)` calls the local `f` when there is one of a function type, which takes precedence over a function or built-in of the same name; otherwise the function `f`. Any expression of a function type can be called: `adder(5)(10)`, `steps[0](1)`, and, when a struct has no method of that name, a field: `button.on_press(1)`. Calling a value of another type is `SFR-E0010`, with the wrong number of arguments `SFR-E0009`. Function values cannot be compared with `==`, `!=`, `assert_eq`, or `contains` (`SFR-E0008`). `echo` prints a function value as `<fn>`, or `<fn name>` for a declared function.
+
+`fn` is a reserved word since v0.25.
+
+The prelude (v0.25) adds functions over arrays, written in SARFAR. Each borrows the array and calls `f` on a copy of each element:
+
+| Call | Result |
+| --- | --- |
+| `map(&xs, f: fn(T) -> U)` | `[U]`: `f` of each element, in order |
+| `filter(&xs, keep: fn(T) -> bool)` | `[T]`: the elements `keep` accepts |
+| `fold(&xs, init: A, step: fn(A, T) -> A)` | `A`: `step` applied left to right, starting from `init` |
+| `any(&xs, test: fn(T) -> bool)`, `all(&xs, test)` | `bool` |
+
+A program that declares a function, type, or trait with one of these names uses its own instead, and the prelude itself always calls the built-ins, so redefining `push` does not change `map`.
+
 ## Tests (v0.24)
 
 ```sfr
@@ -453,7 +503,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -483,6 +533,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
 | `Name` | A declared struct (v0.12) or enum (v0.13) |
+| `fn(T) -> U` | A function value: a declared function or a closure (v0.25) |
 
 Precedence, tightest first:
 
@@ -553,6 +604,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.24 leaves out
+## What v0.25 leaves out
 
-The grammar has no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

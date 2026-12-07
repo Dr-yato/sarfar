@@ -29,6 +29,7 @@ impl Checker {
         seeds: Vec<Seed>,
         value: Option<Option<&Type>>,
     ) -> (bool, Option<Type>) {
+        let lambda_top = std::mem::take(&mut self.lambda_top);
         self.scopes.push(HashMap::new());
         for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
@@ -66,10 +67,28 @@ impl Checker {
             }
         }
         if value.is_some() && !has_tail && !always && !stopped {
-            self.no_branch_value(block);
+            if lambda_top {
+                self.closure_without_value(block, value.flatten());
+            } else {
+                self.no_branch_value(block);
+            }
         }
         self.scopes.pop();
         (always, tail)
+    }
+
+    /// A closure body (v0.25) that neither ends in a value nor returns.
+    fn closure_without_value(&mut self, block: &Block, ret: Option<&Type>) {
+        let span = block.stmts.last().map_or(block.span, Stmt::span);
+        let ret = ret.map(Type::to_string).unwrap_or_default();
+        self.emit(
+            ErrorId::MissingReturn,
+            span,
+            "this closure may finish without a value",
+            Some(format!("End the body with the value it returns, of type `{ret}`, or `return` on every path.")),
+            Some(ret),
+            None,
+        );
     }
 
     fn no_branch_value(&mut self, block: &Block) {
@@ -420,6 +439,17 @@ impl Checker {
     }
 
     pub(super) fn immutable(&mut self, name: &str, span: Span) {
+        if self.is_capture(name) {
+            self.emit(
+                ErrorId::ImmutableAssign,
+                span,
+                format!("cannot assign to `{name}` inside a closure that captured it"),
+                Some(format!("A closure gets its own copy of `{name}` on every call, so a change would be lost. Return the new value instead, or use a parameter.")),
+                None,
+                None,
+            );
+            return;
+        }
         self.emit(
             ErrorId::ImmutableAssign,
             span,

@@ -172,7 +172,7 @@ main {
 }
 
 #[test]
-fn name_has_the_binding_type_and_a_function_is_not_a_value() {
+fn name_has_the_binding_type_and_a_generic_function_is_not_a_value() {
     assert_run(
         "\
 main {
@@ -182,14 +182,15 @@ main {
 ",
         "4\n",
     );
+    // A function is a value of a `fn` type since v0.25; a generic one is not.
     assert_static(
         "\
-add(a: int, b: int) -> int {
-    return a + b
+first[T](a: T, b: T) -> T {
+    return a
 }
 
 main {
-    echo(add)
+    echo(first)
 }
 ",
         "SFR-E0010",

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.24.
+//! Interpreter for SARFAR v0.25.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -31,7 +31,7 @@ mod value;
 
 use compile::{compile_block, compile_function};
 use ops::{Loop, Op};
-use value::{debug_value, display_value, values_equal, Fields, MapKey, Shape, Value};
+use value::{debug_value, display_value, values_equal, Closure, Fields, MapKey, Shape, Value};
 
 /// Default number of nested SARFAR calls the interpreter will run.
 /// `main` does not count. Depth 10000 is well under this.
@@ -121,6 +121,8 @@ struct Prepared {
     main: Option<usize>,
     /// Each `test` block's name and the index of its compiled body.
     tests: Vec<(String, usize)>,
+    /// Index in `funcs` of the first closure body (v0.25).
+    lambda_base: usize,
 }
 
 impl Prepared {
@@ -129,17 +131,18 @@ impl Prepared {
         let mut main = None;
         let mut tests = Vec::new();
         let user_fns = user_functions(program);
+        let lambdas = std::cell::RefCell::new(Vec::new());
         for item in &program.items {
             match item {
                 Item::Function(func) => {
-                    funcs.push(compile_function(func, types, &user_fns));
+                    funcs.push(compile_function(func, types, &user_fns, &lambdas));
                 }
                 Item::Main(body) => {
                     main = Some(funcs.len());
                     funcs.push(CompiledFn {
                         name: "<main>".to_string(),
                         params: Vec::new(),
-                        code: compile_block(&body.body, types, &user_fns, true),
+                        code: compile_block(&body.body, types, &user_fns, true, &lambdas),
                     });
                 }
                 // A test runs like `main`: `?` stops it, `return` is not allowed.
@@ -148,7 +151,7 @@ impl Prepared {
                     funcs.push(CompiledFn {
                         name: format!("<test {}>", test.name),
                         params: Vec::new(),
-                        code: compile_block(&test.body, types, &user_fns, true),
+                        code: compile_block(&test.body, types, &user_fns, true, &lambdas),
                     });
                 }
                 // `impl` blocks were rewritten into functions by the type checker.
@@ -175,12 +178,15 @@ impl Prepared {
                 names.insert(func.name.clone(), index);
             }
         }
+        let lambda_base = funcs.len();
+        funcs.extend(lambdas.into_inner());
         Prepared {
             funcs,
             names,
             shapes,
             main,
             tests,
+            lambda_base,
         }
     }
 
@@ -192,6 +198,7 @@ impl Prepared {
             funcs: &self.funcs,
             names: &self.names,
             shapes: &self.shapes,
+            lambda_base: self.lambda_base,
             frames: vec![Frame {
                 func: entry,
                 ip: 0,
@@ -248,6 +255,8 @@ struct Vm<'a> {
     funcs: &'a [CompiledFn],
     names: &'a HashMap<String, usize>,
     shapes: &'a HashMap<String, Rc<Shape>>,
+    /// Index in `funcs` of the first closure body (v0.25).
+    lambda_base: usize,
     frames: Vec<Frame>,
     scopes: Vec<HashMap<String, Slot>>,
     stack: Vec<Value>,
@@ -587,19 +596,76 @@ impl Vm<'_> {
                 self.bind(&name, item, false);
             }
             Op::Assert { eq, text, span } => self.assert(eq, &text, span)?,
+            Op::FuncRef { name, span } => {
+                let Some(&func) = self.names.get(&name) else {
+                    return Err(self.internal(span, "a function value names an unknown function"));
+                };
+                self.stack.push(Value::Func(Rc::new(Closure {
+                    func,
+                    captured: Vec::new(),
+                    name: Some(name),
+                })));
+            }
+            Op::MakeClosure { lambda, count } => {
+                let mut captured = Vec::with_capacity(count);
+                for _ in 0..count {
+                    captured.push(self.pop(Span::point(1, 1))?);
+                }
+                captured.reverse();
+                self.stack.push(Value::Func(Rc::new(Closure {
+                    func: self.lambda_base + lambda,
+                    captured,
+                    name: None,
+                })));
+            }
+            Op::CallValue { argc, span } => {
+                let mut args = Vec::with_capacity(argc);
+                for _ in 0..argc {
+                    args.push(self.pop(span)?);
+                }
+                args.reverse();
+                let Value::Func(closure) = self.pop(span)? else {
+                    return Err(self.internal(span, "called a value that is not a function"));
+                };
+                // Each call binds its own copy of the captured values.
+                let mut values = closure.captured.clone();
+                values.extend(args);
+                let label = closure.name.clone().unwrap_or_else(|| "a closure".into());
+                self.enter_function(closure.func, values, &label, span)?;
+            }
             Op::Fail { span, message } => return Err(self.internal(span, message)),
         }
         Ok(())
     }
 
     fn call(&mut self, name: &str, argc: usize, span: Span) -> Rt<()> {
+        let Some(&func_index) = self.names.get(name) else {
+            return Err(self.internal(span, "call to an unknown function"));
+        };
+        let mut args = Vec::with_capacity(argc);
+        for _ in 0..argc {
+            args.push(self.pop(span)?);
+        }
+        args.reverse();
+        self.enter_function(func_index, args, &format!("`{name}`"), span)
+    }
+
+    /// Push a frame for `funcs[func_index]` with its parameters bound to
+    /// `args`. `label` names the callee in the recursion-limit message.
+    fn enter_function(
+        &mut self,
+        func_index: usize,
+        args: Vec<Value>,
+        label: &str,
+        span: Span,
+    ) -> Rt<()> {
         let call_depth = self.frames.len() - 1;
         if call_depth >= self.limit as usize {
             return Err(self.diag(
                 ErrorId::RecursionLimit,
                 span,
                 format!(
-                    "recursion limit of {} calls exceeded while calling `{name}`",
+                    "recursion limit of {} calls exceeded while calling {label}",
                     self.limit
                 ),
                 Some(
@@ -607,18 +673,13 @@ impl Vm<'_> {
                 ),
             ));
         }
-        let Some(&func_index) = self.names.get(name) else {
+        let Some(func) = self.funcs.get(func_index) else {
             return Err(self.internal(span, "call to an unknown function"));
         };
-        if self.funcs[func_index].params.len() != argc {
+        if func.params.len() != args.len() {
             return Err(self.internal(span, "call arity did not match the function"));
         }
-        let mut args = Vec::with_capacity(argc);
-        for _ in 0..argc {
-            args.push(self.pop(span)?);
-        }
-        args.reverse();
-        let params = self.funcs[func_index].params.clone();
+        let params = func.params.clone();
         self.frames.push(Frame {
             func: func_index,
             ip: 0,

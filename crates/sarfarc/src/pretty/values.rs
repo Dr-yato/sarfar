@@ -1,4 +1,5 @@
-//! Formatting of `if` and `match` used as values (v0.22).
+//! Formatting of `if` and `match` used as values (v0.22), and of closures
+//! (v0.25), whose bodies follow the same rules.
 //!
 //! Short branches stay on one line: `if c { a } else { b }`. When any branch
 //! has statements before its value, every branch gets its own lines. The text
@@ -120,6 +121,16 @@ fn push_block(out: &mut String, branch: &Branch, one_line: bool) {
             out.push('}');
         }
     }
+}
+
+/// A closure (v0.25): `fn(n: int) -> int { n * 2 }` when its body is one
+/// short value, otherwise one statement per line, like a branch.
+pub(super) fn fmt_lambda(params: &str, ret: &Type, body: &Block) -> String {
+    let body = branch(body);
+    let one_line = matches!(body, Branch::Inline(_));
+    let mut out = format!("fn({params}) -> {ret}");
+    push_block(&mut out, &body, one_line);
+    out
 }
 
 /// `match` as a value: one arm per line, short arms on one line.

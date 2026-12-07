@@ -321,6 +321,22 @@ impl Parser<'_> {
                 Type::Ref(inner)
             };
         }
+        // `fn(int, string) -> bool` (v0.25).
+        if self.eat(Tk::Fn) {
+            self.expect(Tk::LParen, "`(`");
+            let mut params = Vec::new();
+            if !self.at(Tk::RParen) {
+                loop {
+                    params.push(self.parse_type());
+                    if !self.eat(Tk::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(Tk::RParen, "`)`");
+            let ret = self.parse_return_type();
+            return Type::Fn(params, Box::new(ret));
+        }
         if self.eat(Tk::TyInt) {
             return Type::Int;
         }
@@ -354,7 +370,7 @@ impl Parser<'_> {
             return Type::Named(name, args);
         }
         self.error_here(
-            "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, or a struct or enum name)",
+            "expected a type (`int`, `string`, `bool`, `[...]`, `&...`, `fn(...) -> ...`, or a struct or enum name)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error

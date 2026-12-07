@@ -110,6 +110,14 @@ An `if` or `match` used as a value is checked exactly like the statement form, w
 
 Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.bump(x.value())` is `SFR-E0035`. The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
 
+### Closures (v0.25)
+
+A closure owns copies of what it captures. When the closure is made, each capture is used like an argument moved into a call: an `int`, `bool`, or function value is copied, and anything else is moved, so `name` is gone after `f := fn() -> string { name }` (`SFR-E0028` on a later use), and making such a closure inside a loop from a value declared outside it is `SFR-E0030`. In a call, a closure argument that captures `xs` next to `&xs` is `SFR-E0035`, as a move next to a loan always is.
+
+The body is checked like a separate function, whose locals are the captures and the parameters. Every call binds a fresh deep copy of the captured values, so the body may move a capture out (return it, pass it on) and the next call has it again. Assigning a capture, or lending it as `&mut`, is rejected by the type pass because the change would be lost (`SFR-E0012`, `SFR-E0033`).
+
+A closure never holds a loan. Capturing a borrow is `SFR-E0060`, and a function type's result cannot be a borrow (`SFR-E0031`), so a function value can be stored anywhere and outlive any block. Borrow parameters of a function value are loans for one call, checked at that call like those of any function. Function values themselves are immutable and copied; copies share the captured values, which no one can change.
+
 ## Borrows
 
 A borrow lends a value, or one element of an array, without moving it. There are two kinds, written where the value is lent:
@@ -296,6 +304,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 | `SFR-E0034` | Move of a `string` or array out of a borrow. |
 | `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, or a write to an array a `for` loop is borrowing. |
 | `SFR-E0036` | A returned borrow that does not point into a borrowed parameter. |
+| `SFR-E0060` | A closure that uses a borrow from outside it (v0.25). |
 
 `push(&mut xs, v)` and `pop(&mut xs)` (v0.10) are ordinary `&mut` loans for these rules: they cannot run while another loan of `xs` is live, so no loan ever points past a resized array.
 

@@ -212,7 +212,11 @@ impl<'a> Rewriter<'a> {
     }
 
     fn expr(&self, expr: &Expr) -> Expr {
-        if let Expr::Call { span, .. } = expr {
+        // A method call becomes its plain call; a call of a function value an
+        // `Apply`, a function used as a value a `FuncRef`, and a closure gets
+        // its captures (v0.25).
+        if let Expr::Call { span, .. } | Expr::Name { span, .. } | Expr::Lambda { span, .. } = expr
+        {
             if let Some(plain) = self.calls.get(span) {
                 // The plain call's arguments may hold method calls of their own.
                 return self.children(plain);
@@ -365,9 +369,29 @@ impl<'a> Rewriter<'a> {
                 expr: boxed(expr),
                 span: *span,
             },
-            Expr::Int { .. } | Expr::Bool { .. } | Expr::Name { .. } | Expr::Error { .. } => {
-                expr.clone()
-            }
+            Expr::Lambda {
+                params,
+                ret,
+                body,
+                captures,
+                span,
+            } => Expr::Lambda {
+                params: params.clone(),
+                ret: ret.clone(),
+                body: self.block(body),
+                captures: captures.clone(),
+                span: *span,
+            },
+            Expr::Apply { callee, args, span } => Expr::Apply {
+                callee: boxed(callee),
+                args: args.iter().map(|a| self.expr(a)).collect(),
+                span: *span,
+            },
+            Expr::Int { .. }
+            | Expr::Bool { .. }
+            | Expr::Name { .. }
+            | Expr::FuncRef { .. }
+            | Expr::Error { .. } => expr.clone(),
         }
     }
 }
