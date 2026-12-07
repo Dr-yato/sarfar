@@ -42,6 +42,14 @@ pub(super) enum Op {
         name: String,
         span: Span,
     },
+    /// Pop one value per `PathOp::Index` and push a copy of the element or
+    /// field at `name` followed by `path`, without copying the rest of the
+    /// value (v0.33). Bounds are checked as for `Index`.
+    ReadPlace {
+        name: String,
+        path: Vec<PathOp>,
+        span: Span,
+    },
     /// Pops the value, then one index per `PathOp::Index`, and writes the
     /// place `name` followed by `path`.
     PlaceAssign {
@@ -210,6 +218,9 @@ pub(super) enum Loop {
         index: usize,
         name: String,
         index_name: Option<String>,
+        /// For a map (v0.33): the keys, which the first name gets instead
+        /// of a position.
+        keys: Option<Vec<Value>>,
     },
     /// `for i in a..b` (v0.28): `current` up to and including `last`.
     Range {

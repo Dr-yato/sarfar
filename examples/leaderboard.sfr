@@ -1,0 +1,23 @@
+// Collections (v0.33): loop over a map's entries, sort with a comparison,
+// and count and find in arrays.
+
+main {
+    mut points: Map[string, int] := {}
+    for game in ["ada:3", "lin:5", "ada:4", "bob:1", "lin:2"] {
+        parts := split(game, ":")
+        name := clone(parts[0])
+        old := points.get(clone(name)).unwrap_or(0)
+        points.insert(name, old + parse_int(parts[1])?)
+    }
+    mut table: [(string, int)] := []
+    for name, total in &points {
+        push(&mut table, (name, total))
+    }
+    sort_by(&mut table, fn(a: (string, int), b: (string, int)) -> bool { a.1 > b.1 })
+    for i, row in &table {
+        echo("{i + 1}. {row.0} {row.1}")
+    }
+    totals := map(&table, fn(row: (string, int)) -> int { row.1 })
+    echo(count(&totals, fn(t: int) -> bool { t >= 5 }))
+    echo(position(&table, fn(row: (string, int)) -> bool { row.0 == "bob" }))
+}

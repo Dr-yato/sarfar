@@ -296,6 +296,7 @@ impl Checker<'_> {
             }
             Stmt::For {
                 name,
+                name_span,
                 index,
                 iter,
                 body,
@@ -328,7 +329,10 @@ impl Checker<'_> {
                         None
                     }
                 };
+                // A map's key, or its value, as the type checker recorded (v0.33).
+                let map_iter = matches!(self.ty(iter.span()).referent(), Type::Map(..));
                 let elem = match self.ty(iter.span()).referent().clone() {
+                    _ if map_iter => self.ty(*name_span),
                     Type::Array(inner) if matches!(iter, Expr::Borrow { mutable: true, .. }) => {
                         Type::RefMut(inner)
                     }
@@ -344,8 +348,9 @@ impl Checker<'_> {
                 }
                 self.loop_depth += 1;
                 self.scopes.push(HashMap::new());
-                if let Some((index, _)) = index {
-                    self.define(index, Type::Int);
+                if let Some((index, index_span)) = index {
+                    let ty = self.ty(*index_span);
+                    self.define(index, ty);
                 }
                 self.define(name, elem);
                 self.stmts(&body.stmts);
