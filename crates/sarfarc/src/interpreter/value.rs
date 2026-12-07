@@ -215,6 +215,12 @@ pub(super) fn display_value(value: &Value) -> String {
     render(value, false)
 }
 
+/// A value as it appears inside an array: strings quoted. Used where the
+/// difference between `1` and `"1"` matters, as in `assert_eq` (v0.24).
+pub(super) fn debug_value(value: &Value) -> String {
+    render(value, true)
+}
+
 fn render(root: &Value, nested: bool) -> String {
     let mut out = String::new();
     let mut pieces = vec![Piece::Value(root, nested)];

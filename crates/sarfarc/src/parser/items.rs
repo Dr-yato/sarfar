@@ -1,4 +1,5 @@
-//! Top-level items: `main`, functions, structs, and enums.
+//! Top-level items: `main`, functions, structs, enums, traits, `impl`
+//! blocks, imports, and tests.
 
 use super::Parser;
 use crate::ast::*;
@@ -28,12 +29,15 @@ impl Parser<'_> {
         if self.at(Tk::Enum) {
             return Some(Item::Enum(self.parse_enum()));
         }
+        if self.test_follows() {
+            return self.parse_test().map(Item::Test);
+        }
         if self.at(Tk::Ident) {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, a struct, an enum, a `trait`, or an `impl` block",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, or `impl Name { ... }`.".into()),
+            "expected `main`, a function, a struct, an enum, a `trait`, an `impl` block, or a `test`",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, `impl Name { ... }`, or `test \"name\" { ... }`.".into()),
         );
         self.sync_toplevel();
         None
@@ -262,6 +266,46 @@ impl Parser<'_> {
         Some(ImportDecl {
             path,
             span: Span::new(start, self.prev_span.end),
+        })
+    }
+
+    /// `test` followed by a string (v0.24). Anywhere else `test` is an
+    /// ordinary name, so programs that use it as one keep working.
+    fn test_follows(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(name) if name == "test")
+            && matches!(
+                self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                Some(TokenKind::String(_))
+            )
+    }
+
+    /// `test "name" { ... }` (v0.24). The name is a plain, non-empty string.
+    fn parse_test(&mut self) -> Option<TestDecl> {
+        let start = self.peek().span.start;
+        self.bump();
+        let tok = self.bump();
+        let name = match &tok.kind {
+            TokenKind::String(pieces) => match pieces.as_slice() {
+                [crate::lexer::StringPiece::Text(text)] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let span = Span::new(start, self.prev_span.end);
+        let body = self.parse_block();
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
+            self.error(
+                tok.span,
+                "a test is named by a plain, non-empty string, such as `test \"adds numbers\" { ... }`",
+                Some("Write the name without `{...}` interpolation.".into()),
+            );
+            return None;
+        };
+        Some(TestDecl {
+            name,
+            name_span: tok.span,
+            body,
+            span,
         })
     }
 

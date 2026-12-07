@@ -28,6 +28,19 @@ pub enum Item {
     /// `import "file.sfr"` (v0.20). Loading replaces it with that file's
     /// items, so later passes never see it.
     Import(ImportDecl),
+    /// `test "name" { ... }` (v0.24): a block that `sarfar test` runs on its
+    /// own, like a small `main`. `check` and `run` check it but never run it.
+    Test(TestDecl),
+}
+
+/// A named test. Its body is checked and run like `main`'s.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub body: Block,
+    /// From `test` through the name.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -547,7 +560,9 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
             Item::Enum(e) => Some(e.name.clone()),
-            Item::Main(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) => None,
+            Item::Main(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) | Item::Test(_) => {
+                None
+            }
         })
         .collect()
 }

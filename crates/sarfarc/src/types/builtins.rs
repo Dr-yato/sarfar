@@ -77,6 +77,17 @@ impl Checker {
                 let _ = self.check_expr(&args[0], None);
                 Type::Int
             }
+            // v0.24. `assert_eq` compares like `==`: two values of one type.
+            Builtin::Assert => {
+                let _ = self.check_expr(&args[0], Some(&Type::Bool));
+                Type::Bool
+            }
+            Builtin::AssertEq => {
+                let left = self.check_expr(&args[0], None);
+                let hint = (left != Type::Error).then_some(left);
+                let _ = self.check_expr(&args[1], hint.as_ref());
+                Type::Bool
+            }
             Builtin::Push | Builtin::Pop | Builtin::Sort | Builtin::Reverse => {
                 self.allow_borrow = true;
                 let ty = self.check_expr(&args[0], None);

@@ -198,6 +198,16 @@ fn specialise(
             }
             Item::Function(_) => {}
             Item::Main(main) => items.push(Item::Main(cx.main_body(main))),
+            Item::Test(test) => {
+                let main = cx.main_body(&Main {
+                    span: test.span,
+                    body: test.body.clone(),
+                });
+                items.push(Item::Test(TestDecl {
+                    body: main.body,
+                    ..test.clone()
+                }));
+            }
             other => items.push(other.clone()),
         }
     }

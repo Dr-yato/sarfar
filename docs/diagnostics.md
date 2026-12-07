@@ -9,8 +9,8 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
-| 1 | One or more diagnostics, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.11 (`build`, `test`). |
+| 1 | One or more diagnostics, a failed test under `sarfar test`, or `fmt --check` would rewrite the file. |
+| 2 | Usage error, or a command that is not implemented in v0.24 (`build`). |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
 
 ## JSON shape
@@ -360,3 +360,28 @@ Category `type`. A call to a function with a bound, such as `show[T: Describe]`,
 ### SFR-E0058 — too many specialised copies, or a type argument that is too large
 
 Category `structure`. Traits are resolved before the program runs by making one copy of a bounded function for each list of types it is called with (see `docs/types.md`). A bounded function that calls itself with a type built from its own, each time larger (`grow(&Nest(inner: [clone(x)]))`), would need endlessly many. The checker stops and reports this once, at the call that went over, when the program needs more than 256 copies in all (very many function and type pairs also count) or a type argument of more than 64 parts (`Two[Two[...], Two[...]]` that doubles each time). Pass the same type on, or stop the recursion.
+
+<a id="sfr-e0059"></a>
+### SFR-E0059 — assertion failed
+
+Category `runtime`. `assert(cond)` found `cond` false, or `assert_eq(left, right)` found two different values (v0.24). The message quotes the checked expression as the formatter prints it, and `assert_eq` adds both values, with strings in quotes so `1` and `"1"` look different: ``assertion failed: `add(2, 2) == 5` (left: 4, right: 5)``. In `main` the program stops, keeping the output written so far. Under `sarfar test` only the test that failed stops; it is reported with its output and this diagnostic, and the other tests still run. Fix the code under test, or the expectation if that is what is wrong.
+
+## `sarfar test` report
+
+`sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.
+
+```json
+{
+  "ok": false,
+  "diagnostics": [],
+  "tests": [
+    { "name": "adds", "ok": true, "stdout": "", "diagnostics": [] },
+    { "name": "adds wrongly", "ok": false, "stdout": "checking\n", "diagnostics": [ { "id": "SFR-E0059", "...": "..." } ] }
+  ],
+  "passed": 1,
+  "failed": 1,
+  "filtered_out": 0
+}
+```
+
+The exit code is 0 when every test that ran passed, 1 when a test failed or the program did not check, 2 for a usage error, and 3 when the file could not be read.

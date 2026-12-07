@@ -121,6 +121,7 @@ pub fn check_moves(
                 cx.scopes.pop();
             }
             Item::Main(main) => cx.block(&main.body),
+            Item::Test(test) => cx.block(&test.body),
             // `impl` blocks were rewritten into functions by the type checker.
             Item::Struct(_) | Item::Enum(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) => {}
         }

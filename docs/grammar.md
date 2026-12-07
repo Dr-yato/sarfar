@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.23)
+# SARFAR grammar (v0.24)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -57,8 +57,9 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | trait | impl | import ;
+item         = function | main | struct | enum | trait | impl | import | test ;
 import       = "import", string ;                       (* a plain string, v0.20 *)
+test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
 signature    = ident, "(", [ param list ], ")", "->", type ;                    (* no body *)
 impl         = "impl", [ ident, "for" ], ident, "{", { newline }, { function, { newline } }, "}" ;
@@ -340,6 +341,25 @@ Dispatch is static. A call on a value whose type is known is the plain call to `
 
 `trait` is a reserved word since v0.23.
 
+## Tests (v0.24)
+
+```sfr
+add(a: int, b: int) -> int {
+    return a + b
+}
+
+test "add handles negatives" {
+    assert_eq(add(-2, 2), 0)
+    assert(add(-2, -2) < 0)
+}
+```
+
+`test "name" { ... }` is a top-level item, like `main`, and its body follows `main`'s rules: `return` is `SFR-E0016`, and a failed `?` stops it with `SFR-E0050`. The name is a plain, non-empty string without interpolation (`SFR-E0005`), and two tests with one name are `SFR-E0007`. Test names are not functions and live apart from the namespace of functions and types. `test` is special only at the start of a top-level item and before a string, so it stays an ordinary name everywhere else (`test(n: int) -> int`, `test := 1`).
+
+`sarfar check` and `sarfar run` type- and move-check every test, and `run` never runs one. `sarfar test <file>` checks the program without requiring `main`, then runs each test in program order (imported files' tests first, as their items come first), each in a fresh interpreter: a test sees only its own locals, and `main` does not run. A test passes when its block runs to the end. A failed `assert`, or any other run-time error, fails that test only. See the CLI section of the README and `docs/diagnostics.md` for the report.
+
+`assert(cond)` and `assert_eq(left, right)` are built-ins and work in any code, not only tests. In `main`, a failed one stops the program with `SFR-E0059`.
+
 ## Option, Result, and `?` (v0.17)
 
 Every program starts with a prelude (`crates/sarfarc/src/prelude.sfr`) that declares:
@@ -433,7 +453,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, `impl` blocks, functions, and exactly one `main` block. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A function is not a value; call it with parentheses. `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -526,11 +546,13 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
 | `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18). |
 | `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
+| `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
+| `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
 
 `string + string` joins two strings (v0.15). The left operand decides: `+` adds two `int`s or joins two `string`s, and mixing them is `SFR-E0008`. Use `to_string(n)` to put a number in a string, or interpolation: `"total {n}"`.
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.23 leaves out
+## What v0.24 leaves out
 
-The grammar has no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

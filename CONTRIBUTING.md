@@ -11,11 +11,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-`cargo test` tests this compiler. `sarfar test` is a stub and will exit 2.
+`cargo test` tests this compiler. `sarfar test <file>` runs the `test` blocks of a SARFAR program (v0.24).
 
 ## Scope
 
-v0.23 is a lexer, parser, dedicated type checker, move and borrow checker, interpreter, diagnostics, formatter, and CLI. Do not add regions, stored references, native code generation, a package manager, a standard library, or a benchmark harness in a drive-by change. Those have homes on `docs/roadmap.md`.
+v0.24 is a lexer, parser, dedicated type checker, move and borrow checker, interpreter, test runner, diagnostics, formatter, and CLI. Do not add regions, stored references, native code generation, a package manager, a standard library, or a benchmark harness in a drive-by change. Those have homes on `docs/roadmap.md`.
 
 If a change would drop the Rust implementation or alter a core form in `docs/grammar.md` (`main`, `:=`, `mut` with `=`, function syntax, `echo`, interpolation), stop and write the decision down. Do not take it silently.
 

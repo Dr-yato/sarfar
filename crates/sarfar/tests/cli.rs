@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.23.0"
+        "sarfar 0.24.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -140,16 +140,174 @@ fn version_and_help() {
 }
 
 #[test]
-fn build_and_test_are_honest_stubs() {
-    for command in ["build", "test"] {
-        let output = sarfar().arg(command).output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{command}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("not implemented yet in v0.23"),
-            "{command}: {stderr}"
-        );
-    }
+fn build_is_an_honest_stub() {
+    let output = sarfar().arg("build").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not implemented yet in v0.24"), "{stderr}");
+}
+
+const TESTED: &str = "\
+add(a: int, b: int) -> int {
+    return a + b
+}
+
+test \"adds\" {
+    assert_eq(add(2, 2), 4)
+}
+
+test \"adds wrongly\" {
+    echo(\"checking\")
+    assert_eq(add(2, 2), 5)
+}
+
+test \"negatives\" {
+    assert(add(-1, -1) < 0)
+}
+";
+
+#[test]
+fn test_runs_every_test_and_reports_failures() {
+    let dir = temp_dir("test-cmd");
+    let file = dir.join("math.sfr");
+    fs::write(&file, TESTED).unwrap();
+    let output = sarfar().arg("test").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.starts_with("running 3 tests\n"), "{stdout}");
+    assert!(stdout.contains("test adds ... ok\n"), "{stdout}");
+    assert!(
+        stdout.contains("test adds wrongly ... FAILED\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("test negatives ... ok\n"), "{stdout}");
+    assert!(
+        stdout.contains("---- adds wrongly ----\nchecking\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("error[SFR-E0059]: assertion failed: `add(2, 2) == 5` (left: 4, right: 5)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("test result: FAILED. 2 passed; 1 failed; 0 filtered out\n"),
+        "{stdout}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_exits_0_when_every_selected_test_passes() {
+    let dir = temp_dir("test-filter");
+    let file = dir.join("math.sfr");
+    fs::write(&file, TESTED).unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--filter", "neg"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "running 1 test\ntest negatives ... ok\n\ntest result: ok. 1 passed; 0 failed; 2 filtered out\n"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_reports_json() {
+    let dir = temp_dir("test-json");
+    let file = dir.join("math.sfr");
+    fs::write(&file, TESTED).unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: sarfarc::TestReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.passed, 2);
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.tests[1].name, "adds wrongly");
+    assert_eq!(report.tests[1].stdout, "checking\n");
+    assert_eq!(report.tests[1].diagnostics[0].id, "SFR-E0059");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_with_a_static_error_runs_nothing() {
+    let dir = temp_dir("test-static");
+    let file = dir.join("broken.sfr");
+    fs::write(&file, "test \"t\" {\n    assert(1)\n}\n").unwrap();
+    let output = sarfar().arg("test").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[SFR-E0008]"), "{stderr}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_grants_file_access_only_when_asked() {
+    let dir = temp_dir("test-perms");
+    fs::write(dir.join("data.txt"), "hello").unwrap();
+    let file = dir.join("reads.sfr");
+    let path = dir.join("data.txt");
+    fs::write(
+        &file,
+        format!(
+            "test \"reads\" {{\n    text := read_file(\"{}\")?\n    assert_eq(text, \"hello\")\n}}\n",
+            path.display()
+        ),
+    )
+    .unwrap();
+    let denied = sarfar().arg("test").arg(&file).output().unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    let allowed = sarfar()
+        .arg("test")
+        .arg(format!("--allow-read={}", dir.display()))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        allowed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&allowed.stdout)
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_example_passes() {
+    let output = sarfar()
+        .arg("test")
+        .arg(workspace().join("examples/testing.sfr"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("test result: ok."), "{stdout}");
+}
+
+#[test]
+fn test_usage_errors_exit_2() {
+    let missing = sarfar().arg("test").output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    let bad = sarfar()
+        .args(["test", "x.sfr", "--filter"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
 }
 
 #[test]

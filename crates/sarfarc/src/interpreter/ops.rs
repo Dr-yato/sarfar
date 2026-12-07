@@ -135,6 +135,14 @@ pub(super) enum Op {
     BindIter {
         span: Span,
     },
+    /// `assert(cond)` (v0.24): pop a `bool`; or with `eq`, `assert_eq(l, r)`:
+    /// pop two values and compare them. Push `true`, or stop with
+    /// `SFR-E0059`. `text` is the checked expression as source.
+    Assert {
+        eq: bool,
+        text: String,
+        span: Span,
+    },
     Fail {
         span: Span,
         message: &'static str,

@@ -60,6 +60,10 @@ impl Printer {
     fn print_item(&mut self, item: &Item) {
         match item {
             Item::Main(main) => self.print_header_block("main", &main.body),
+            Item::Test(test) => {
+                let header = format!("test \"{}\"", escape_source(&test.name));
+                self.print_header_block(&header, &test.body);
+            }
             Item::Import(import) => {
                 self.write_indent();
                 self.out
@@ -620,6 +624,7 @@ impl Printer {
 fn item_bounds(item: &Item) -> (u32, u32) {
     match item {
         Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
+        Item::Test(test) => (test.span.start.line, last_line(test.body.span)),
         Item::Function(func) => (func.span.start.line, last_line(func.span)),
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
@@ -694,6 +699,12 @@ fn source_lines(source: &str) -> Vec<String> {
 /// Source text of an expression, as the formatter prints it. Used in hints.
 pub fn expr_text(expr: &Expr) -> String {
     fmt_expr(expr, 0)
+}
+
+/// [`expr_text`] for one side of `==`: parenthesised when it is itself a
+/// comparison or looser, so `left == right` reads unambiguously (v0.24).
+pub fn operand_text(expr: &Expr) -> String {
+    fmt_expr(expr, BinOp::Eq.precedence() + 1)
 }
 
 fn fmt_expr(expr: &Expr, min: u8) -> String {

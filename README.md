@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.23 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.24 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 436 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 475 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.23.0.
+All of the output shown in this README comes from actually running `sarfar` 0.24.0.
 
 ## Install and build from source
 
@@ -94,26 +94,26 @@ You can also run the CLI without installing it:
 cargo run -p sarfar -- run examples/hello.sfr
 ```
 
-`cargo test` tests the compiler itself. `sarfar test`, which will run tests for SARFAR packages, doesn't exist yet.
+`cargo test` tests the compiler itself. `sarfar test <file>` runs the tests written in a SARFAR program (see [Tests](#tests-sarfar-test)).
 
 ## CLI usage
 
-| Command | What it does in v0.23 |
+| Command | What it does in v0.24 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
+| `sarfar test <file> [--filter TEXT] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.23.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.24.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
-| `sarfar test` | ⛔ **Not implemented yet.** Reserved for package tests; exits with code 2 |
 
-**Exit codes:** `0` success · `1` diagnostics reported (or `fmt --check` would change the file) · `2` usage error or unimplemented command · `3` I/O error.
+**Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.23. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.24. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -981,6 +981,62 @@ oldest: Emma (1815)
 
 Each file is loaded once, all items share one namespace, and an error in an imported file is reported with that file's name and line.
 
+### Tests: `sarfar test`
+
+[`examples/testing.sfr`](examples/testing.sfr) (excerpt) keeps its tests next to the code they check:
+
+```sfr
+// Reverse Polish notation: "3 4 + 2 *" is (3 + 4) * 2.
+rpn(text: string) -> Result[int, string] {
+    ...
+}
+
+test "rpn adds and multiplies" {
+    assert_eq(rpn("3 4 + 2 *"), Result.Ok(value: 14))
+    assert_eq(rpn("5")?, 5)
+}
+
+test "rpn rejects words that are not numbers" {
+    assert(rpn("3 four +").is_err())
+}
+```
+
+```console
+$ sarfar test examples/testing.sfr
+running 3 tests
+test a stack pops what was pushed last ... ok
+test rpn adds and multiplies ... ok
+test rpn rejects words that are not numbers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 filtered out
+```
+
+A failing test shows what it printed and why it stopped, and the other tests still run:
+
+```console
+$ sarfar test math.sfr
+running 2 tests
+test adds ... ok
+test adds wrongly ... FAILED
+
+failures:
+
+---- adds wrongly ----
+checking
+error[SFR-E0059]: assertion failed: `add(2, 2) == 5` (left: 4, right: 5)
+  --> math.sfr:11:5
+   |
+11 |     assert_eq(add(2, 2), 5)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: The program checked something that did not hold here. Fix the code under test, or the expectation if that is what is wrong.
+   = docs: docs/diagnostics.md#sfr-e0059
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out
+```
+
+A `test` body follows the rules of `main`, so `?` fails the test on an error. Each test runs in a fresh interpreter, `main` never runs under `sarfar test`, and a file of only functions and tests needs no `main`. `sarfar run` and `sarfar check` still check every test. `--filter TEXT` runs the tests whose name contains `TEXT`, `--allow-read` and `--allow-write` work as for `run`, and `--output json` gives one report with every test's output and diagnostics. `assert` and `assert_eq` work outside tests too: in `main` a failure stops the program with `SFR-E0059`. Tests in imported files run as well.
+
 ### `repeat`
 
 ```sfr
@@ -1242,7 +1298,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │   │   └── tests/cli.rs, tests/lsp.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
-│       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret
+│       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret (or run the tests)
+│       │   ├── testing.rs     the `sarfar test` report
 │       │   ├── sources.rs     imports: loading files and mapping errors back to them
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
@@ -1254,7 +1311,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1282,6 +1339,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Input and output: `args`, `read_line`, `print`, `read_file`, `write_file`, with `--allow-read` / `--allow-write` permissions (v0.18) | ✅ Implemented and tested (files only; no network or processes) |
 | `Map[K, V]` with `{k: v}` literals and `insert` / `get` / `remove` / `has` / `keys` / `values` (v0.19) | ✅ Implemented and tested |
 | `import "file.sfr"`: programs in several files, errors located per file (v0.20) | ✅ Implemented and tested (one shared namespace; no `pub` yet) |
+| `test "name" { ... }` blocks, `assert` / `assert_eq`, and `sarfar test` with `--filter` and JSON output (v0.24) | ✅ Implemented and tested |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
@@ -1294,7 +1352,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | String and number library (`split`, `join`, `trim`, `chars`, `upper`/`lower`, `replace`, `to_string`, `abs`/`min`/`max`/`pow`, `sort`, `reverse`), `+` on strings (v0.15) | ✅ Implemented and tested |
 | JSON diagnostics with stable IDs, exit codes | ✅ Implemented and tested |
 | Deep recursion (heap call stack, default limit 100,000, `SARFAR_RECURSION_LIMIT`) | ✅ Implemented and tested |
-| `sarfar build`, `sarfar test` | ⛔ Stubs that exit with code 2 |
+| `sarfar build` | ⛔ Stub that exits with code 2 |
 | References inside data structures, regions | 🗓️ Planned (next in phase 7) |
 | IR, optimization, LLVM native executables | 🗓️ Planned |
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
@@ -1315,7 +1373,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), and [v0.23](docs/v0.23-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), and [v0.24](docs/v0.24-verification.md).
 
 ## Documentation
 
