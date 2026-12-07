@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, and `float` in v0.26)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, and default trait methods in v0.29)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -105,6 +105,8 @@ The branches of an `if` or `match` used as a value are checked one after another
 A `trait` declares method signatures written with `Self`. `impl Trait for Type` is checked against them with `Self` replaced by the type: every method present (`SFR-E0054`), none extra (`SFR-E0055`), each with the trait's parameter and return types (`SFR-E0056`). A type implements a trait only through such an `impl`, and only a struct or enum can. `Type` here is a type constructor: `impl Describe for Bag` covers `Bag[int]` and `Bag[string]` alike.
 
 A bound `[T: Trait]` is recorded with the function's signature. At a call, once type arguments are inferred, each bounded parameter's argument must implement its traits (`SFR-E0057`): a struct or enum with an `impl`, or a type parameter of the caller that has the same bound. Inside the function, `T` is still opaque, but `x.m()` for `x: T` or `x: &T` finds `m` in the traits `T` is bounded by. It is checked as the plain call `Trait.m(receiver, args)`, where `Trait.m` has the trait's signature and `Self` is one more parameter that the receiver's type fixes, so argument types, the result type, and the way `self` is lent all come from the trait. The result is the substituted return type; `-> Self` gives `T`.
+
+A trait method with a body (v0.29) is checked once as the generic function `[Self: Trait](params) -> ret`, so inside it `Self` is a type parameter with the trait as its only bound. An impl that leaves the method out gets a method `Type.name` that calls that function with `Self` as the type, and lowering copies the default for each such type. `int`, `float`, `string`, and `bool` may be the type of a trait impl; their methods are `int.name` and so on, found from the receiver's type like a struct's.
 
 Method resolution on a value of a known struct or enum type is unchanged from v0.14: `Type.name`, whether the method came from a plain `impl` or from a trait impl. A trait is not a type, so it cannot be written where a type is expected (`SFR-E0039`).
 

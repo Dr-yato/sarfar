@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.28.
+//! SARFAR compiler library (`sarfarc`) v0.29.
 //!
 //! Pipeline implemented here:
 //!

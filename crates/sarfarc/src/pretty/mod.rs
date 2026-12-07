@@ -125,15 +125,22 @@ impl Printer {
         let mut prev = decl.span.start.line;
         for method in &decl.methods {
             self.emit_gap(prev, method.span.start.line);
-            self.write_indent();
-            self.out.push_str(&format!(
+            let header = format!(
                 "{}({}) -> {}",
                 method.name,
                 param_list(&method.params),
                 method.ret
-            ));
-            self.append_trailing_line(last_line(method.span));
-            self.out.push('\n');
+            );
+            match &method.body {
+                // A default method (v0.29).
+                Some(body) => self.print_header_block(&header, body),
+                None => {
+                    self.write_indent();
+                    self.out.push_str(&header);
+                    self.append_trailing_line(last_line(method.span));
+                    self.out.push('\n');
+                }
+            }
             prev = last_line(method.span);
         }
         self.emit_gap(prev, last_line(decl.span));

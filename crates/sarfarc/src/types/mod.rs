@@ -96,6 +96,9 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         generic_fns: HashSet::new(),
         arm_guard: None,
     };
+    // Default trait methods become functions and forwarders (v0.29).
+    let expanded = traits::expand_defaults(program);
+    let program = &expanded;
     cx.register(program);
     cx.check_items(program);
     let rewritten = desugar::rewrite_program(program, &cx.rewrites);

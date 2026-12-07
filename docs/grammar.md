@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.28)
+# SARFAR grammar (v0.29)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -64,8 +64,9 @@ item         = function | main | struct | enum | trait | impl | import | test ;
 import       = "import", string ;                       (* a plain string, v0.20 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
-signature    = ident, "(", [ param list ], ")", "->", type ;                    (* no body *)
-impl         = "impl", [ ident, "for" ], ident, "{", { newline }, { function, { newline } }, "}" ;
+signature    = ident, "(", [ param list ], ")", "->", type, [ block ] ;          (* a block: default, v0.29 *)
+impl         = "impl", [ ident, "for" ], impl type, "{", { newline }, { function, { newline } }, "}" ;
+impl type    = ident | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29 *)
 main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
@@ -372,7 +373,7 @@ main {
 
 A `trait` is a list of method signatures, one per line, with no bodies. Every method takes `self` first, typed `Self`, `&Self`, or `&mut Self` (`SFR-E0045` otherwise), so a trait has no associated functions. `Self` stands for the implementing type, in the trait and in any `impl` block.
 
-`impl Trait for Type { ... }` implements a trait for a struct or enum, including a generic one (`impl Describe for Bag { size(self: &Bag[T]) -> int { ... } }`) and the prelude's `Option` and `Result`. It must define every method of the trait (`SFR-E0054` for a missing one), define nothing else (`SFR-E0055`), and give each method the trait's signature with `Self` replaced by the type (`SFR-E0056`), which includes how `self` is taken. A trait impl method cannot declare type parameters of its own. An unknown trait is `SFR-E0053`. `int`, `string`, `bool`, arrays, and maps cannot implement a trait in v0.23: the name after `for` must be a struct or enum (`impl T for int` is a syntax error, `impl T for Map` is `SFR-E0039`).
+`impl Trait for Type { ... }` implements a trait for a struct or enum, including a generic one (`impl Describe for Bag { size(self: &Bag[T]) -> int { ... } }`) and the prelude's `Option` and `Result`. It must define every method of the trait (`SFR-E0054` for a missing one), define nothing else (`SFR-E0055`), and give each method the trait's signature with `Self` replaced by the type (`SFR-E0056`), which includes how `self` is taken. A trait impl method cannot declare type parameters of its own. An unknown trait is `SFR-E0053`. Since v0.29 the type after `for` may also be `int`, `float`, `string`, or `bool` (see below); arrays and maps cannot implement a trait (`impl T for Map` is `SFR-E0039`).
 
 The methods of a trait impl are registered like those of a plain `impl Type` block, so `s.describe()` and `Square.describe(&s)` work as in v0.14, and the methods of all `impl` blocks of a type share one namespace: two traits that both declare `go` cannot both be implemented for one type, and a trait method cannot have the name of an inherent method (`SFR-E0007`). Implementing one trait twice for a type is also `SFR-E0007`. Trait names share the namespace of types and functions.
 
@@ -381,6 +382,32 @@ A function may bound its type parameters: `[T: Describe]`, or `[T: Name + Score]
 Dispatch is static. A call on a value whose type is known is the plain call to `Type.method`. A call through a bound is checked once, in the generic function, as a call to the trait's method with the receiver's type as `Self`. Before the program runs, each bounded function is copied once for every list of types it is called with, and in each copy the call names the implementing type's function. Nothing is looked up at run time, and the interpreter has no dynamic dispatch. At most 256 copies, each for type arguments of at most 64 parts, are made (`SFR-E0058`); this limit applies to all bounded functions of a program together. Ownership and borrowing are checked on the generic function as written, so an error in it is reported once; the borrow rules apply to a receiver unchanged. A type argument is never a borrow (`SFR-E0031`), and a trait signature may use `&Self` or `&mut Self` only as a whole parameter type or result, like any function.
 
 `trait` is a reserved word since v0.23.
+
+### Default methods and built-in types (v0.29)
+
+```sfr
+trait Label {
+    label(self: &Self) -> string
+
+    framed(self: &Self) -> string {
+        return "[" + self.label() + "]"
+    }
+}
+
+impl Label for int {
+    label(self: &int) -> string {
+        return "#{self}"
+    }
+}
+
+main {
+    echo(42.framed())     (* [#42] *)
+}
+```
+
+A trait method with a body is a **default**. An `impl` of the trait may leave it out and get the default, or define it with the same signature to replace it (`SFR-E0056` otherwise). A method without a body must still be defined (`SFR-E0054`). Inside a default, `Self` is the implementing type, unknown to the default itself: `self` has the trait's methods, called as through a bound, and nothing else (`SFR-E0040`). A default body is type- and move-checked once, where it is written, whether or not any impl uses it. Dispatch stays static: each type that uses a default gets its own copy before the program runs, as a bounded generic function does.
+
+`int`, `float`, `string`, and `bool` can implement traits: `impl Label for int { ... }`, with `self: &int` and so on. Their methods are called like any other, `42.framed()`, `n.label()`, and they satisfy bounds: `show[T: Label](x: &T)` accepts `&n` for an `int` `n`. A built-in type has no `impl` block of its own (`impl int { ... }` is `SFR-E0039`), and arrays and maps still cannot implement a trait.
 
 ## Closures and function values (v0.25)
 
@@ -663,6 +690,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.28 leaves out
+## What v0.29 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

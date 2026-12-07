@@ -1,0 +1,71 @@
+// Default methods and traits for built-in types (v0.29). `Label` needs one
+// method; `framed` and `report` come with it.
+
+trait Label {
+    label(self: &Self) -> string
+
+    framed(self: &Self) -> string {
+        text := self.label()
+        mut line := ""
+        for i in 0..len(text) {
+            line = line + "-"
+        }
+        return "+{line}+\n|{text}|\n+{line}+"
+    }
+
+    report(self: &Self, others: &[Self]) -> string {
+        mut parts := [self.label()]
+        for other in &others {
+            push(&mut parts, other.label())
+        }
+        return join(parts, " / ")
+    }
+}
+
+impl Label for int {
+    label(self: &int) -> string {
+        return "#{self}"
+    }
+}
+
+impl Label for string {
+    label(self: &string) -> string {
+        return upper(self)
+    }
+}
+
+struct Invoice {
+    id: int,
+    total: float
+}
+
+impl Label for Invoice {
+    label(self: &Invoice) -> string {
+        return "invoice {self.id}: " + to_fixed(self.total, 2)
+    }
+
+    framed(self: &Invoice) -> string {
+        return "[ " + self.label() + " ]"
+    }
+}
+
+loudest[T: Label](items: &[T]) -> string {
+    mut best := ""
+    for item in &items {
+        text := item.label()
+        if len(text) > len(best) {
+            best = text
+        }
+    }
+    return best
+}
+
+main {
+    echo(42.framed())
+    echo("tea".framed())
+    echo(Invoice(id: 7, total: 19.5).framed())
+    more := [2, 3]
+    echo(1.report(&more))
+    words := ["ox", "zebra", "cat"]
+    echo(loudest(&words))
+}

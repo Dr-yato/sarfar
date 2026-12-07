@@ -40,6 +40,24 @@ impl Checker {
         if self.structs.contains_key(name) || self.enums.contains_key(name) {
             return true;
         }
+        // A built-in type may implement a trait (v0.29), but has no
+        // methods of its own.
+        if super::traits::builtin_impl_type(name).is_some() {
+            if block.trait_name.is_some() {
+                return true;
+            }
+            self.emit(
+                ErrorId::UnknownType,
+                block.type_span,
+                format!("the built-in type `{name}` has no `impl` block of its own"),
+                Some(format!(
+                    "Declare a trait with the methods and implement it: `impl Trait for {name} {{ ... }}`."
+                )),
+                None,
+                None,
+            );
+            return false;
+        }
         self.emit(
             ErrorId::UnknownType,
             block.type_span,
@@ -138,7 +156,9 @@ impl Checker {
                 && first.is_some_and(|ty| match ty.referent() {
                     Type::Struct(n, _) | Type::Enum(n, _) => n == type_name,
                     Type::Error => true,
-                    _ => false,
+                    other => {
+                        super::traits::builtin_impl_name(other).is_some_and(|n| n == type_name)
+                    }
                 });
             if !ok_type {
                 self.emit(
@@ -155,8 +175,11 @@ impl Checker {
 
     /// Check the bodies of every `impl` function, named `Type.name`.
     pub(super) fn check_impl(&mut self, block: &ImplBlock) {
+        let builtin = block.trait_name.is_some()
+            && super::traits::builtin_impl_type(&block.type_name).is_some();
         if !self.structs.contains_key(&block.type_name)
             && !self.enums.contains_key(&block.type_name)
+            && !builtin
         {
             return;
         }
@@ -217,6 +240,12 @@ impl Checker {
                 return Some(Err(Type::Error));
             }
             Type::Struct(name, _) | Type::Enum(name, _) => name.clone(),
+            // Trait methods of a built-in type (v0.29): `int.show`.
+            other if super::traits::builtin_impl_name(other).is_some() => {
+                super::traits::builtin_impl_name(other)
+                    .unwrap_or_default()
+                    .to_string()
+            }
             // A type parameter has the methods of its bounds (v0.23).
             Type::Param(param) => {
                 let param = param.clone();

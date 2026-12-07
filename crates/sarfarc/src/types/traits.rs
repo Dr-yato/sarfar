@@ -209,6 +209,11 @@ impl Checker {
     /// True when a value of `ty` is known to implement `trait_name`: a struct
     /// or enum with an `impl`, or a type parameter bounded by it.
     fn satisfies(&self, ty: &Type, trait_name: &str) -> bool {
+        if let Some(name) = builtin_impl_name(ty) {
+            return self
+                .trait_impls
+                .contains(&(trait_name.to_string(), name.to_string()));
+        }
         match ty {
             Type::Error => true,
             Type::Struct(name, _) | Type::Enum(name, _) => self
@@ -254,7 +259,7 @@ impl Checker {
                     "type `{ty}` does not implement trait `{trait_name}`, which `{callee}` requires of `{param}`"
                 ),
                 Some(format!(
-                    "Write `impl {trait_name} for {ty} {{ ... }}`, or call `{callee}` with a type that implements `{trait_name}`. Only structs and enums can implement a trait."
+                    "Write `impl {trait_name} for {ty} {{ ... }}`, or call `{callee}` with a type that implements `{trait_name}`. Structs, enums, `int`, `float`, `string`, and `bool` can implement a trait."
                 )),
                 Some(trait_name.clone()),
                 Some(ty.to_string()),
@@ -290,13 +295,28 @@ impl Checker {
         }
         match providers.as_slice() {
             [] => {
+                // Inside a default method (v0.29) `Self` is bounded by the
+                // trait being declared.
+                let in_default = self
+                    .bounds_scope
+                    .iter()
+                    .find(|(p, _)| p == param && param == SELF)
+                    .map(|(_, t)| t.clone());
+                let (message, fix) = match in_default {
+                    Some(trait_name) => (
+                        format!("trait `{trait_name}` has no method `{field}`"),
+                        format!("A default method can only call the methods its trait declares on `self`. Declare `{field}` in `trait {trait_name}`, or call one it has."),
+                    ),
+                    None => (
+                        format!("type parameter `{param}` has no method `{field}`"),
+                        format!("Only the methods of a bound can be called on `{param}`. Add a bound whose trait declares `{field}`, for example `[{param}: Trait]`."),
+                    ),
+                };
                 self.emit(
                     ErrorId::NoSuchField,
                     field_span,
-                    format!("type parameter `{param}` has no method `{field}`"),
-                    Some(format!(
-                        "Only the methods of a bound can be called on `{param}`. Add a bound whose trait declares `{field}`, for example `[{param}: Trait]`."
-                    )),
+                    message,
+                    Some(fix),
                     None,
                     Some(field.to_string()),
                 );
@@ -347,6 +367,9 @@ impl Checker {
     /// The type `Self` stands for in `impl Name`: `Name` with its own
     /// parameters as arguments.
     pub(super) fn impl_self_type(&self, name: &str) -> Type {
+        if let Some(ty) = builtin_impl_type(name) {
+            return ty;
+        }
         let args: Vec<Type> = self
             .type_params
             .get(name)
@@ -548,5 +571,170 @@ impl Checker {
                 ret.to_string(),
             );
         }
+    }
+}
+
+/// The built-in type an `impl Trait for int` (v0.29) is for.
+pub(super) fn builtin_impl_type(name: &str) -> Option<Type> {
+    match name {
+        "int" => Some(Type::Int),
+        "float" => Some(Type::Float),
+        "string" => Some(Type::String),
+        "bool" => Some(Type::Bool),
+        _ => None,
+    }
+}
+
+/// The name methods of a built-in type are registered under (`int.show`).
+pub(super) fn builtin_impl_name(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Int => Some("int"),
+        Type::Float => Some("float"),
+        Type::String => Some("string"),
+        Type::Bool => Some("bool"),
+        _ => None,
+    }
+}
+
+/// First line of the code [`expand_defaults`] writes. Like the prelude's,
+/// these lines are beyond any source file, so no span collides with one.
+const GENERATED_FIRST_LINE: u32 = 3_000_000_000;
+
+/// The generic function that holds the default body of `method` in
+/// `trait_name`. A dot cannot appear in a SARFAR name, and `Trait.method`
+/// is taken by the trait's signature, so this name is free.
+fn default_key(trait_name: &str, method: &str) -> String {
+    format!("{trait_name}.{method}.default")
+}
+
+/// Default methods (v0.29), before anything is checked. Each default body
+/// becomes one generic function, `[Self: Trait](params) -> ret`, so it is
+/// checked once, with `Self` opaque and the trait's methods callable on it.
+/// Each `impl Trait for Type` that leaves the method out gets a method that
+/// forwards to it, `name(params) -> ret { return Trait.name.default(...) }`,
+/// so calls on a known type and through a bound find it as usual, and
+/// lowering specialises the default for each type that uses it.
+pub(super) fn expand_defaults(program: &Program) -> Program {
+    let mut defaults: HashMap<&str, Vec<&TraitMethod>> = HashMap::new();
+    for item in &program.items {
+        if let Item::Trait(decl) = item {
+            let with_body: Vec<&TraitMethod> =
+                decl.methods.iter().filter(|m| m.body.is_some()).collect();
+            if !with_body.is_empty() {
+                defaults.insert(&decl.name, with_body);
+            }
+        }
+    }
+    if defaults.is_empty() {
+        return program.clone();
+    }
+    let mut line = GENERATED_FIRST_LINE;
+    let mut items = Vec::with_capacity(program.items.len());
+    for item in &program.items {
+        match item {
+            Item::Trait(decl) if defaults.contains_key(decl.name.as_str()) => {
+                items.push(item.clone());
+                for method in &defaults[decl.name.as_str()] {
+                    items.push(Item::Function(default_function(&decl.name, method)));
+                }
+            }
+            Item::Impl(block) => {
+                let mut block = block.clone();
+                let missing = block
+                    .trait_name
+                    .as_ref()
+                    .and_then(|(name, _)| defaults.get(name.as_str()).map(|ms| (name.clone(), ms)));
+                if let Some((trait_name, methods)) = missing {
+                    for method in methods.iter() {
+                        if !block.methods.iter().any(|m| m.name == method.name) {
+                            block.methods.push(forwarder(&trait_name, method, line));
+                            line += 1;
+                        }
+                    }
+                }
+                items.push(Item::Impl(block));
+            }
+            other => items.push(other.clone()),
+        }
+    }
+    Program { items }
+}
+
+fn default_function(trait_name: &str, method: &TraitMethod) -> Function {
+    Function {
+        name: default_key(trait_name, &method.name),
+        name_span: method.name_span,
+        type_params: vec![(SELF.to_string(), method.name_span)],
+        bounds: vec![Bound {
+            param: SELF.to_string(),
+            trait_name: trait_name.to_string(),
+            span: method.name_span,
+        }],
+        params: method.params.clone(),
+        ret: method.ret.clone(),
+        body: method.body.clone().unwrap_or(Block {
+            stmts: Vec::new(),
+            span: method.span,
+        }),
+        span: method.span,
+    }
+}
+
+/// `name(params) -> ret { return Trait.name.default(args) }` on `line`,
+/// where each argument passes its parameter on as it was received.
+fn forwarder(trait_name: &str, method: &TraitMethod, line: u32) -> Function {
+    let mut column = 1;
+    let mut next = || {
+        let span = Span::new(
+            crate::span::Pos::new(line, column),
+            crate::span::Pos::new(line, column + 1),
+        );
+        column += 2;
+        span
+    };
+    let args: Vec<Expr> = method
+        .params
+        .iter()
+        .map(|param| {
+            let name = Expr::Name {
+                name: param.name.clone(),
+                span: next(),
+            };
+            match &param.ty {
+                Type::Ref(_) | Type::RefMut(_) => Expr::Borrow {
+                    mutable: matches!(param.ty, Type::RefMut(_)),
+                    expr: Box::new(name),
+                    span: next(),
+                },
+                _ => name,
+            }
+        })
+        .collect();
+    let callee = Expr::Name {
+        name: default_key(trait_name, &method.name),
+        span: next(),
+    };
+    let call = Expr::Call {
+        callee: Box::new(callee),
+        args,
+        span: next(),
+    };
+    let ret_span = next();
+    let body_span = next();
+    Function {
+        name: method.name.clone(),
+        name_span: method.name_span,
+        type_params: Vec::new(),
+        bounds: Vec::new(),
+        params: method.params.clone(),
+        ret: method.ret.clone(),
+        body: Block {
+            stmts: vec![Stmt::Return {
+                value: call,
+                span: ret_span,
+            }],
+            span: body_span,
+        },
+        span: body_span,
     }
 }

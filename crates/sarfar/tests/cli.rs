@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.28.0"
+        "sarfar 0.29.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.28"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.29"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -368,6 +368,24 @@ fn run_ranges_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n1. ada: 88\n2. grace: 95\n3. linus: 71\n1 2 3\n2 4 6\n3 6 9\n"
+    );
+}
+
+#[test]
+fn run_defaults_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/defaults.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "+---+\n|#42|\n+---+\n+---+\n|TEA|\n+---+\n[ invoice 7: 19.50 ]\n#1 / #2 / #3\nZEBRA\n"
     );
 }
 

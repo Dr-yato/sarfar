@@ -339,7 +339,7 @@ Category `name`. A name used as a trait is not one. This covers `impl Nope for T
 <a id="sfr-e0054"></a>
 ### SFR-E0054 — `impl` is missing a trait method
 
-Category `structure`. `impl Trait for Type` must define every method the trait declares. The message names the missing method and the suggestion gives its signature with `Self` replaced by the type. The diagnostic points at the trait's name in the `impl` line.
+Category `structure`. `impl Trait for Type` must define every method the trait declares without a default body (since v0.29 a method with a body may be left out). The message names the missing method and the suggestion gives its signature with `Self` replaced by the type. The diagnostic points at the trait's name in the `impl` line.
 
 <a id="sfr-e0055"></a>
 ### SFR-E0055 — `impl` has a method the trait does not declare

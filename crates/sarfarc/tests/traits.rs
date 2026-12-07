@@ -984,7 +984,8 @@ main {
 }
 
 #[test]
-fn a_trait_method_with_a_body_is_a_syntax_error() {
+fn a_trait_method_with_a_body_is_a_default() {
+    // Since v0.29 a body is a default method, not a syntax error.
     let report = check_source(
         "test.sfr",
         "\
@@ -999,7 +1000,7 @@ main {
 }
 ",
     );
-    assert!(report.diagnostics.iter().any(|d| d.id == "SFR-E0005"));
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
 }
 
 #[test]
@@ -1759,7 +1760,8 @@ main {
 }
 
 #[test]
-fn built_in_types_cannot_implement_a_trait_yet() {
+fn built_in_types_implement_traits_but_maps_cannot() {
+    // Since v0.29 `int` may implement a trait; maps and arrays still cannot.
     let report = check_source(
         "test.sfr",
         "\
@@ -1778,7 +1780,7 @@ main {
 }
 ",
     );
-    assert!(report.diagnostics.iter().any(|d| d.id == "SFR-E0005"));
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_static(
         "\
 trait Describe {
