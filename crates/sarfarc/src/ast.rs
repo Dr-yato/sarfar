@@ -177,6 +177,8 @@ pub enum Type {
     Int,
     /// A 64-bit binary floating-point number that is always finite (v0.26).
     Float,
+    /// An exact base-10 number with up to 18 places (v0.30).
+    Decimal,
     String,
     Bool,
     Array(Box<Type>),
@@ -205,7 +207,10 @@ impl Type {
     /// `int`, `float` (v0.26), `bool`, and function values (v0.25) are copied. `string`,
     /// `[T]`, maps, structs, and enums are moved.
     pub fn is_copy(&self) -> bool {
-        matches!(self, Type::Int | Type::Float | Type::Bool | Type::Fn(..))
+        matches!(
+            self,
+            Type::Int | Type::Float | Type::Decimal | Type::Bool | Type::Fn(..)
+        )
     }
 
     /// The type a value of this type reads as. A borrow reads as its referent.
@@ -241,6 +246,7 @@ impl std::fmt::Display for Type {
         match self {
             Type::Int => write!(f, "int"),
             Type::Float => write!(f, "float"),
+            Type::Decimal => write!(f, "decimal"),
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
             Type::Array(inner) => write!(f, "[{inner}]"),
@@ -441,6 +447,11 @@ pub enum Expr {
         value: f64,
         span: Span,
     },
+    /// A `decimal` literal, `19.99d` (v0.30). Never negative.
+    Decimal {
+        value: crate::decimal::Dec,
+        span: Span,
+    },
     Bool {
         value: bool,
         span: Span,
@@ -592,6 +603,7 @@ impl Expr {
         match self {
             Expr::Int { span, .. }
             | Expr::Float { span, .. }
+            | Expr::Decimal { span, .. }
             | Expr::Bool { span, .. }
             | Expr::Str { span, .. }
             | Expr::Name { span, .. }

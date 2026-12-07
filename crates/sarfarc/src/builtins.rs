@@ -74,6 +74,13 @@ pub enum Builtin {
     ParseFloat,
     /// `to_fixed(x: float, digits: int) -> string`: `digits` decimals.
     ToFixed,
+    /// `to_decimal(n: int) -> decimal` (v0.30).
+    ToDecimal,
+    /// `round_to(d: decimal, places: int) -> decimal`: half away from zero,
+    /// or padded with zeros (v0.30).
+    RoundTo,
+    /// `parse_decimal(s) -> Result[decimal, string]` (v0.30).
+    ParseDecimal,
     /// `assert(cond) -> bool`: stop with `SFR-E0059` unless `cond` holds
     /// (v0.24). Returns `true`.
     Assert,
@@ -129,6 +136,9 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Sqrt, "sqrt", 1, true),
     (Builtin::ParseFloat, "parse_float", 1, true),
     (Builtin::ToFixed, "to_fixed", 2, true),
+    (Builtin::ToDecimal, "to_decimal", 1, true),
+    (Builtin::RoundTo, "round_to", 2, true),
+    (Builtin::ParseDecimal, "parse_decimal", 1, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::MapInsert, "Map.insert", 3, false),

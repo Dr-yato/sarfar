@@ -138,6 +138,10 @@ impl Parser<'_> {
                 value,
                 span: tok.span,
             },
+            TokenKind::Decimal(value) => Expr::Decimal {
+                value,
+                span: tok.span,
+            },
             TokenKind::True => Expr::Bool {
                 value: true,
                 span: tok.span,

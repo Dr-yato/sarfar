@@ -56,6 +56,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.22:** `if` / `else` and `match` as expressions. `x := if c { a } else { b }` and `return match s { Circle(r) { 3 * r * r } ... }` give a value. Branches are blocks whose last expression is the value, with statements allowed before it, all of one type. Exhaustiveness and arm rules are the statement's (`SFR-E0043`, `SFR-E0044`). A branch may `return` or use `?`; `break` and `continue` may not leave the expression (`SFR-E0038`). Ownership treats each branch as a block, so a value moved out of a branch is moved afterwards. New id `SFR-E0052` for a missing `else` or a branch without a value. Pattern guards, nested patterns, and matching on `int`, `string`, or `bool` remain.
 
+**v0.30:** `decimal`, an exact base-10 number for money: literals `19.99d`, exact `+ - * %` that keep their places, `/` rounded to 18 places, checked overflow and division by zero, `to_decimal`, `round_to`, `parse_decimal`, and `abs` / `min` / `max` / `sort`. It never mixes with `int` or `float`. Arbitrary precision and a money type with currencies remain.
+
 **v0.26:** `float`, a 64-bit binary floating-point number that is always finite: literals `1.5`, `2e10`; arithmetic and comparison on two floats, never mixed with `int` (`to_float`, `to_int`); and `floor`, `ceil`, `round`, `sqrt`, `parse_float`, `to_fixed`, with `abs`, `min`, `max`, `pow`, and `sort` working on floats too. Division by zero, overflow to infinity, and NaN are runtime errors, so `==` and `<` are total. An exact decimal type for money stays on the enterprise track.
 
 **v0.27:** `match` on `int`, `string`, and `bool` values with literal arms (`0`, `-1`, `"quit"`, `true`) and name arms that bind the value, and `if` guards on any arm, including enum arms. Guarded arms do not count toward exhaustiveness, guards only read, and unreachable or duplicate arms are `SFR-E0043`. Nested patterns, or-patterns, and ranges remain.
@@ -148,7 +150,7 @@ These are libraries and tools on top of the language, not secret compiler featur
 
 | Piece | v0.1 |
 | --- | --- |
-| Exact decimal / money types | Not started |
+| Exact decimal / money types | v0.30: `decimal`, exact base 10 with up to 18 places, checked; currencies and a money type remain |
 | Database access | Not started |
 | HTTP | Not started |
 | Authentication | Not started |

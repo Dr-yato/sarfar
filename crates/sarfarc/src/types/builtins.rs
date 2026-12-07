@@ -83,6 +83,8 @@ impl Checker {
                 let first = self.check_expr(&args[0], None);
                 let ty = match first {
                     Type::Int | Type::Float | Type::Error => first,
+                    // v0.30: `abs`, `min`, and `max`, but no `pow`.
+                    Type::Decimal if which != Builtin::Pow => first,
                     other => {
                         self.builtin_mismatch(&args[0], name, "`int` or `float`", &other);
                         Type::Error
@@ -93,6 +95,24 @@ impl Checker {
                     let _ = self.check_expr(arg, want.as_ref());
                 }
                 ty
+            }
+            // `to_float` takes an `int` or a `decimal`, `to_int` a `float` or
+            // a `decimal` (v0.30).
+            Builtin::ToFloat | Builtin::ToInt => {
+                let ty = self.check_expr(&args[0], None);
+                let from = if which == Builtin::ToFloat {
+                    Type::Int
+                } else {
+                    Type::Float
+                };
+                if ty != Type::Error && ty != from && ty != Type::Decimal {
+                    self.builtin_mismatch(&args[0], name, &format!("`{from}` or `decimal`"), &ty);
+                }
+                if which == Builtin::ToFloat {
+                    Type::Float
+                } else {
+                    Type::Int
+                }
             }
             // v0.24. `assert_eq` compares like `==`: two values of one type.
             Builtin::Assert => {
@@ -156,13 +176,13 @@ impl Checker {
                     }
                     Builtin::Pop => elem.unwrap_or(Type::Error),
                     Builtin::Sort => {
-                        if let Some(elem) =
-                            elem.filter(|e| !matches!(e, Type::Int | Type::Float | Type::String))
-                        {
+                        if let Some(elem) = elem.filter(|e| {
+                            !matches!(e, Type::Int | Type::Float | Type::Decimal | Type::String)
+                        }) {
                             self.builtin_mismatch(
                                 &args[0],
                                 name,
-                                "`&mut [int]`, `&mut [float]`, or `&mut [string]`",
+                                "an array of `int`, `float`, `decimal`, or `string`",
                                 &Type::RefMut(Box::new(Type::Array(Box::new(elem)))),
                             );
                         }
@@ -224,8 +244,13 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         Builtin::StartsWith | Builtin::EndsWith => (vec![string(), string()], Type::Bool),
         Builtin::Replace => (vec![string(), string(), string()], string()),
         // Floats (v0.26).
-        Builtin::ToFloat => (vec![Type::Int], Type::Float),
-        Builtin::ToInt => (vec![Type::Float], Type::Int),
+        // Decimals (v0.30).
+        Builtin::ToDecimal => (vec![Type::Int], Type::Decimal),
+        Builtin::RoundTo => (vec![Type::Decimal, Type::Int], Type::Decimal),
+        Builtin::ParseDecimal => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Decimal, Type::String]),
+        ),
         Builtin::Floor | Builtin::Ceil | Builtin::Round | Builtin::Sqrt => {
             (vec![Type::Float], Type::Float)
         }

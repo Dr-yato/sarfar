@@ -441,6 +441,7 @@ impl Checker {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
             Expr::Float { .. } => Type::Float,
+            Expr::Decimal { .. } => Type::Decimal,
             Expr::Bool { .. } => Type::Bool,
             Expr::Str { parts, .. } => {
                 for part in parts {
@@ -507,10 +508,11 @@ impl Checker {
             }
             Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
             Expr::Unary { op, expr, .. } => match op {
-                // `-x` negates an `int` or a `float` (v0.26).
+                // `-x` negates an `int`, a `float` (v0.26), or a `decimal` (v0.30).
                 UnaryOp::Neg => match self.check_expr(expr, None) {
                     Type::Int => Type::Int,
                     Type::Float => Type::Float,
+                    Type::Decimal => Type::Decimal,
                     Type::Error => Type::Error,
                     other => {
                         self.type_mismatch_text(
@@ -710,6 +712,7 @@ impl Checker {
                 let want = match l {
                     Type::String => Type::String,
                     Type::Float => Type::Float,
+                    Type::Decimal => Type::Decimal,
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.emit(
@@ -739,6 +742,7 @@ impl Checker {
                 let l = self.check_expr(left, None);
                 let want = match l {
                     Type::Float => Type::Float,
+                    Type::Decimal => Type::Decimal,
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.type_mismatch_text(
@@ -799,12 +803,13 @@ impl Checker {
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
-                let ok = l == r && matches!(l, Type::Int | Type::Float | Type::String);
+                let ok =
+                    l == r && matches!(l, Type::Int | Type::Float | Type::Decimal | Type::String);
                 if !ok {
                     self.emit(
                         ErrorId::TypeMismatch,
                         left.span().merge(right.span()),
-                        format!("ordered comparison expects two `int`, two `float`, or two `string` values, found `{l}` and `{r}`"),
+                        format!("ordered comparison expects two `int`, `float`, `decimal`, or `string` values, found `{l}` and `{r}`"),
                         Some("Compare two values of one of those types. Convert with `to_float(n)` or `to_int(x)` first.".into()),
                         Some("int, float, or string".into()),
                         Some(format!("{l} and {r}")),
@@ -821,23 +826,31 @@ impl Checker {
     /// message, which converts the `int` side, since that is almost always
     /// what was meant (v0.26).
     fn right_operand(&mut self, op: BinOp, left: &Expr, want: &Type, right: &Expr) -> Type {
-        if !matches!(want, Type::Int | Type::Float) {
+        if !matches!(want, Type::Int | Type::Float | Type::Decimal) {
             return self.check_expr(right, Some(want));
         }
         let r = self.check_expr(right, None);
+        let convert = |ty: &Type| match ty {
+            Type::Decimal => "to_decimal",
+            _ => "to_float",
+        };
         let fix = match (want, &r) {
-            (Type::Int, Type::Float) => format!(
-                "Convert the `int` side: `to_float({}) {} {}`.",
+            (Type::Int, Type::Float | Type::Decimal) => format!(
+                "Convert the `int` side: `{}({}) {} {}`.",
+                convert(&r),
                 crate::pretty::expr_text(left),
                 op.symbol(),
                 crate::pretty::operand_text(right)
             ),
-            (Type::Float, Type::Int) => format!(
-                "Convert the `int` side: `{} {} to_float({})`.",
+            (Type::Float | Type::Decimal, Type::Int) => format!(
+                "Convert the `int` side: `{} {} {}({})`.",
                 crate::pretty::operand_text(left),
                 op.symbol(),
+                convert(want),
                 crate::pretty::expr_text(right)
             ),
+            // v0.30: neither converts to the other on its own.
+            (Type::Float, Type::Decimal) | (Type::Decimal, Type::Float) => "A `float` and a `decimal` do not mix. Write the float as a decimal literal, such as `1.5d`, or convert the decimal with `to_float(...)`.".to_string(),
             _ if r == *want || r == Type::Error => return r,
             _ => {
                 self.type_mismatch(right.span(), want, &r);
@@ -848,7 +861,7 @@ impl Checker {
             ErrorId::TypeMismatch,
             left.span().merge(right.span()),
             format!(
-                "`{}` takes two `int`s or two `float`s, found `{want}` and `{r}`",
+                "`{}` takes two `int`s, two `float`s, or two `decimal`s, found `{want}` and `{r}`",
                 op.symbol()
             ),
             Some(fix),
@@ -927,6 +940,8 @@ impl Checker {
                 "Convert it with `to_int(...)`, which drops the fraction, or `to_int(round(...))`."
                     .to_string()
             }
+            ("decimal", "int") => "Convert it with `to_decimal(...)`, or write a decimal literal such as `1d`.".to_string(),
+            ("decimal", "float") => "Write a decimal literal such as `1.5d`. A `float` does not convert to a `decimal`, since it is not exact.".to_string(),
             _ => format!("Change the value so it has type `{expected}`."),
         };
         self.emit(

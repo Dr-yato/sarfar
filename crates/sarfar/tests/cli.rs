@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.29.0"
+        "sarfar 0.30.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.29"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.30"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -386,6 +386,24 @@ fn run_defaults_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "+---+\n|#42|\n+---+\n+---+\n|TEA|\n+---+\n[ invoice 7: 19.50 ]\n#1 / #2 / #3\nZEBRA\n"
+    );
+}
+
+#[test]
+fn run_invoice_example_with_decimals() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/invoice.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3 x coffee @ 3.40 = 10.20\n2 x croissant @ 2.15 = 4.30\n1 x juice @ 5.00 = 5.00\nsubtotal: 19.50\ntax:      1.66\ntotal:    21.16\nshares: 7.06, 7.05, 7.05\ntrue\n"
     );
 }
 

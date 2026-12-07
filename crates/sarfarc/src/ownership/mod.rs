@@ -462,6 +462,7 @@ impl Checker<'_> {
             Expr::Error { .. }
             | Expr::Int { .. }
             | Expr::Float { .. }
+            | Expr::Decimal { .. }
             | Expr::Bool { .. }
             | Expr::FuncRef { .. } => {}
             Expr::Lambda {

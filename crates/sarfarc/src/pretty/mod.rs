@@ -713,6 +713,8 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
         Expr::Int { value, .. } => value.to_string(),
         // The shortest text that reads back as the same float (v0.26).
         Expr::Float { value, .. } => format!("{value:?}"),
+        // As written, places included: `19.90d` (v0.30).
+        Expr::Decimal { value, .. } => format!("{}d", value.to_text()),
         Expr::Bool { value: true, .. } => "true".to_string(),
         Expr::Bool { value: false, .. } => "false".to_string(),
         Expr::Name { name, .. } => name.clone(),

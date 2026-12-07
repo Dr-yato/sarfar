@@ -21,6 +21,8 @@ pub(super) enum Value {
     Int(i64),
     /// Always finite (v0.26).
     Float(f64),
+    /// Exact base 10 (v0.30).
+    Decimal(crate::decimal::Dec),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -134,6 +136,7 @@ impl Clone for Value {
                 CloneTask::Visit(value) => match value {
                     Value::Int(n) => done.push(Value::Int(*n)),
                     Value::Float(x) => done.push(Value::Float(*x)),
+                    Value::Decimal(d) => done.push(Value::Decimal(*d)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
@@ -182,10 +185,12 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
         match pair {
             (Value::Int(a), Value::Int(b)) if a != b => return Some(false),
             (Value::Float(a), Value::Float(b)) if a != b => return Some(false),
+            (Value::Decimal(a), Value::Decimal(b)) if a.compare(*b).is_ne() => return Some(false),
             (Value::Bool(a), Value::Bool(b)) if a != b => return Some(false),
             (Value::Str(a), Value::Str(b)) if a != b => return Some(false),
             (Value::Int(_), Value::Int(_))
             | (Value::Float(_), Value::Float(_))
+            | (Value::Decimal(_), Value::Decimal(_))
             | (Value::Bool(_), Value::Bool(_))
             | (Value::Str(_), Value::Str(_)) => {}
             // Only reached through a struct or array that holds functions:
@@ -266,6 +271,8 @@ fn render(root: &Value, nested: bool) -> String {
             // The shortest text that reads back as the same float, always
             // with a `.` or an exponent: `1.0`, `0.1`, `1e20` (v0.26).
             Value::Float(x) => out.push_str(&format!("{x:?}")),
+            // Every place it has, without the `d` of a literal (v0.30).
+            Value::Decimal(d) => out.push_str(&d.to_text()),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Str(text) if nested => {
                 out.push('"');
