@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.37.0"
+        "sarfar 0.38.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.37"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.38"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -582,6 +582,24 @@ fn check_json_names_a_missing_tuple_case() {
     assert_eq!(d.span.start.line, 3);
     assert!(output.stderr.is_empty());
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_sets_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/sets.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "editor + admin: {\"comment\", \"delete\", \"invite\", \"read\", \"write\"}\nshared: {\"write\"}\nonly the editor: {\"comment\", \"read\"}\nviewer adds read\neditor adds comment\neditor adds write\nfalse\n2 actions: {\"read\", \"write\"}\n"
+    );
 }
 
 #[test]

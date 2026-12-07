@@ -2,13 +2,14 @@
 //!
 //! An initializer is a constant expression: literals, other constants,
 //! unary and binary operators, string interpolation, and arrays, tuples,
-//! maps, struct literals, and enum variants built from those, plus reading
-//! an element or field of them. Anything else, a call, a function, a
-//! closure, `if`, `match`, `?`, or a name that is not a constant, is
-//! `SFR-E0062`, and so is a cycle between constants. Constants are checked
-//! in dependency order, so declaration order does not matter. A use of a
-//! constant is rewritten into [`Expr::ConstRef`], a fresh copy of its value;
-//! the interpreter evaluates every constant once before the program runs.
+//! maps, sets (v0.38), struct literals, and enum variants built from those,
+//! plus reading an element or field of them. Anything else, a call, a
+//! function, a closure, `if`, `match`, `?`, or a name that is not a
+//! constant, is `SFR-E0062`, and so is a cycle between constants.
+//! Constants are checked in dependency order, so declaration order does not
+//! matter. A use of a constant is rewritten into [`Expr::ConstRef`], a fresh
+//! copy of its value; the interpreter evaluates every constant once before
+//! the program runs.
 
 use std::collections::{HashMap, HashSet};
 
@@ -119,6 +120,7 @@ impl Checker {
             || self.enums.contains_key(name)
             || self.traits.contains_key(name)
             || name == "Map"
+            || name == "Set"
         {
             format!("`{name}` is already defined as a type or trait")
         } else {
@@ -161,7 +163,7 @@ impl Checker {
             ),
             Expr::Unary { expr, .. } => self.const_expr_problem(expr, consts),
             Expr::Binary { left, right, .. } => self.first_problem([&**left, &**right], consts),
-            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
+            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 self.first_problem(elems.iter(), consts)
             }
             Expr::MapLit { entries, .. } => {
@@ -216,7 +218,7 @@ impl Checker {
             ErrorId::NotConstant,
             span,
             format!("the value of constant `{name}` must be known before the program runs: {why}"),
-            Some("Build a constant from literals, other constants, operators, and array, tuple, map, struct, or variant literals. Compute anything else in a function.".into()),
+            Some("Build a constant from literals, other constants, operators, and array, tuple, map, set, struct, or variant literals. Compute anything else in a function.".into()),
             None,
             None,
         );
@@ -264,7 +266,10 @@ fn const_names(expr: &Expr, consts: &HashMap<&str, &ConstDecl>, out: &mut Vec<St
             each(right);
         }
         // A call's arguments too: `Point(A, 0)` is checked, then reported.
-        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::Call { args: elems, .. } => {
+        Expr::Array { elems, .. }
+        | Expr::Tuple { elems, .. }
+        | Expr::SetLit { elems, .. }
+        | Expr::Call { args: elems, .. } => {
             for e in elems {
                 each(e);
             }

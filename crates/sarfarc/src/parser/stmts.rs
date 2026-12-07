@@ -474,7 +474,9 @@ impl Parser<'_> {
     }
 
     /// Past the `)` that closes a tuple pattern with an error in it, on the
-    /// same line (v0.37). Stops before a newline, `{`, or `}`.
+    /// same line (v0.37). Stops before a newline, `{`, or `}`, except that a
+    /// `{ ... }` closed on the same line with more of the pattern after it,
+    /// such as the set literal in `({1, 2}, _)` (v0.38), is skipped.
     fn skip_to_close_paren(&mut self) {
         let mut depth = 0usize;
         loop {
@@ -485,11 +487,50 @@ impl Parser<'_> {
                     return;
                 }
                 Tk::RParen => depth -= 1,
+                Tk::LBrace if self.braces_inside_pattern() => {
+                    let mut braces = 0usize;
+                    loop {
+                        match self.bump().kind.class() {
+                            Tk::LBrace => braces += 1,
+                            Tk::RBrace if braces == 1 => break,
+                            Tk::RBrace => braces -= 1,
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
                 Tk::Newline | Tk::Eof | Tk::LBrace | Tk::RBrace => return,
                 _ => {}
             }
             self.bump();
         }
+    }
+
+    /// At a `{`: whether its `}` comes on the same line and is followed
+    /// by more of the line, so the braces are a value inside the pattern,
+    /// not the block of an arm or loop.
+    fn braces_inside_pattern(&self) -> bool {
+        let mut braces = 0usize;
+        let mut rest = self.tokens[self.pos..].iter();
+        for token in rest.by_ref() {
+            match token.kind.class() {
+                Tk::LBrace => braces += 1,
+                Tk::RBrace => {
+                    braces = braces.saturating_sub(1);
+                    if braces == 0 {
+                        break;
+                    }
+                }
+                Tk::Newline | Tk::Eof => return false,
+                _ => {}
+            }
+        }
+        rest.next().is_some_and(|token| {
+            !matches!(
+                token.kind.class(),
+                Tk::Newline | Tk::Eof | Tk::LBrace | Tk::RBrace
+            )
+        })
     }
 
     /// One nested pattern: after `field:`, or an element of a tuple pattern.

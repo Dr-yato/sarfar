@@ -329,12 +329,27 @@ impl Checker {
                             (true, None) => *value,
                         }
                     }
+                    // A set (v0.38): its values in order; a second name gets
+                    // the position, as for an array.
+                    Type::Set(elem) => {
+                        if borrowed == Some(true) {
+                            self.emit(
+                                ErrorId::NotIndexable,
+                                iter.span(),
+                                "a `for` loop cannot change a set's values in place",
+                                Some("Loop over `&s` and change the set with `insert` / `remove` after the loop, or build a new set.".into()),
+                                Some("&set".into()),
+                                Some("&mut set".into()),
+                            );
+                        }
+                        *elem
+                    }
                     Type::Error => Type::Error,
                     other => {
                         self.emit(
                             ErrorId::NotIndexable,
                             iter.span(),
-                            format!("`for` expects an array or a map, found `{other}`"),
+                            format!("`for` expects an array, a map, or a set, found `{other}`"),
                             Some(
                                 "Iterate an array, for example `for x in [1, 2, 3] { ... }`, or a range, `for i in 0..n`."
                                     .into(),

@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.37 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.38 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 752 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 772 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.37.0.
+All of the output shown in this README comes from actually running `sarfar` 0.38.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.37 |
+| Command | What it does in v0.38 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.37.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.38.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.37. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.38. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -1440,7 +1440,7 @@ error[SFR-E0062]: the value of constant `COUNT` must be known before the program
 2 | const COUNT := len(NAMES)
   |                ^^^^^^^^^^
    |
-   = suggested fix: Build a constant from literals, other constants, operators, and array, tuple, map, struct, or variant literals. Compute anything else in a function.
+   = suggested fix: Build a constant from literals, other constants, operators, and array, tuple, map, set, struct, or variant literals. Compute anything else in a function.
    = docs: docs/diagnostics.md#sfr-e0062
 ```
 
@@ -1782,6 +1782,71 @@ Option.Some(value: 2)
 ```
 
 `for key, value in &m` loops over a map's entries in key order, with each value borrowed; `for key in &m` gives just the keys. `sort_by` is a stable sort with a comparison function, and `count` and `position` answer questions about an array. All three are written in SARFAR, in the prelude.
+
+### Sets
+
+[`examples/sets.sfr`](examples/sets.sfr):
+
+```sfr
+// Sets (v0.38): who can do what. A `Set` keeps each value once, in order,
+// and combines with `union`, `intersection`, and `difference`.
+
+struct Role {
+    name: string,
+    can: Set[string]
+}
+
+main {
+    viewer := Role(name: "viewer", can: {"read"})
+    editor := Role(name: "editor", can: {"read", "write", "comment"})
+    admin := Role(name: "admin", can: {"delete", "write", "invite"})
+
+    combined := editor.can.union(&admin.can)
+    echo("editor + admin: {combined}")
+    echo("shared: {editor.can.intersection(&admin.can)}")
+    echo("only the editor: {editor.can.difference(&admin.can)}")
+
+    mut granted: Set[string] := {}
+    for role in [viewer, editor] {
+        for action in &role.can {
+            if granted.insert(clone(action)) {
+                echo("{role.name} adds {action}")
+            }
+        }
+    }
+    echo(granted.has("delete"))
+    granted.remove("comment")
+    echo("{granted.len()} actions: {granted}")
+}
+```
+
+```console
+$ sarfar run examples/sets.sfr
+editor + admin: {"comment", "delete", "invite", "read", "write"}
+shared: {"write"}
+only the editor: {"comment", "read"}
+viewer adds read
+editor adds comment
+editor adds write
+false
+2 actions: {"read", "write"}
+```
+
+v0.38 adds `Set[T]`, a set of `int` or `string` values kept in order (numbers ascending, strings by Unicode scalar), so printing and looping give the same result every run. A literal is `{"read", "write"}`, and `{}` is an empty set where a `Set` is expected, as in `mut granted: Set[string] := {}`. `insert` and `remove` need `mut` and return whether they changed the set, `has`, `len`, and `values` read it, and `union`, `intersection`, and `difference` take a borrowed other set and return a new one. `for x in &s` loops in order. Sets move like maps, compare with `==`, and print as `{1, 2}`. A set of any other type is `SFR-E0008`:
+
+```console
+$ sarfar check prices.sfr        # prices := {1.5, 2.5}
+error[SFR-E0008]: set values must be `int` or `string`, found `float`
+  --> prices.sfr:2:16
+  |
+2 |     prices := {1.5, 2.5}
+  |                ^^^
+   |
+   = expected type: int or string
+   = actual type: float
+   = suggested fix: Use `int` or `string` values, for example ids or names.
+   = docs: docs/diagnostics.md#sfr-e0008
+```
 
 ### Imports: programs in several files
 
@@ -2171,15 +2236,15 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested and tuple patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested and tuple patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
-│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2214,6 +2279,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Combinators on `Option` (`map`, `and_then`, `filter`, `ok_or`, `unwrap_or_else`, `expect`) and `Result` (`map`, `map_err`, `and_then`, `unwrap_or_else`, `expect`), and `panic(message)` with `SFR-E0061` (v0.35) | ✅ Implemented and tested |
 | Input and output: `args`, `read_line`, `print`, `read_file`, `write_file`, with `--allow-read` / `--allow-write` permissions (v0.18) | ✅ Implemented and tested (files only; no network or processes) |
 | `Map[K, V]` with `{k: v}` literals and `insert` / `get` / `remove` / `has` / `keys` / `values` (v0.19); `for key, value in &m` (v0.33) | ✅ Implemented and tested |
+| `Set[T]` of `int` or `string` values, kept in order: `{1, 2}` literals, `insert` / `remove` / `has` / `len` / `values`, `union` / `intersection` / `difference` with a borrowed set, `for x in &s` (v0.38) | ✅ Implemented and tested (no sets of other types yet) |
 | Prelude `sort_by` (stable), `count`, `position` (v0.33) | ✅ Implemented and tested |
 | `import "file.sfr"`: programs in several files, errors located per file (v0.20) | ✅ Implemented and tested (one shared namespace; no `pub` yet) |
 | `test "name" { ... }` blocks, `assert` / `assert_eq`, and `sarfar test` with `--filter` and JSON output (v0.24) | ✅ Implemented and tested |
@@ -2253,7 +2319,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), and [v0.37](docs/v0.37-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), and [v0.38](docs/v0.38-verification.md).
 
 ## Documentation
 

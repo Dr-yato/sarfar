@@ -21,6 +21,7 @@ mod maps;
 mod methods;
 mod patterns;
 mod results;
+mod sets;
 mod stmts;
 mod traits;
 mod user_types;
@@ -696,6 +697,7 @@ impl Checker {
             } => self.synth_match_expr(subject, arms, else_arm, *span, expected, tail_ok),
             Expr::Try { expr, span } => self.synth_try(expr, *span),
             Expr::MapLit { entries, span } => self.synth_map_literal(entries, *span, expected),
+            Expr::SetLit { elems, span } => self.synth_set_literal(elems, *span, expected),
             Expr::TempRef { expr, .. } => match self.check_expr(expr, None) {
                 Type::Error => Type::Error,
                 ty => Type::Ref(Box::new(ty)),

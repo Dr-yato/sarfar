@@ -5,7 +5,7 @@
 //! (clone, drop, equality, printing) uses an explicit stack, so the depth of a
 //! value is limited by memory, not by the host thread's stack.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -33,6 +33,8 @@ pub(super) enum Value {
     },
     /// `Map[K, V]` (v0.19), kept in key order.
     Map(BTreeMap<MapKey, Value>),
+    /// `Set[T]` (v0.38), kept in order.
+    Set(BTreeSet<MapKey>),
     /// A function value (v0.25): a declared function, or a closure with the
     /// values it captured. Immutable, so copies share it.
     Func(Rc<Closure>),
@@ -140,6 +142,7 @@ impl Clone for Value {
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
+                    Value::Set(set) => done.push(Value::Set(set.clone())),
                     Value::Ref { scope, name, path } => done.push(Value::Ref {
                         scope: *scope,
                         name: name.clone(),
@@ -224,6 +227,11 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
                 }
                 pairs.extend(a.iter().zip(b.iter()));
             }
+            (Value::Set(a), Value::Set(b)) => {
+                if a != b {
+                    return Some(false);
+                }
+            }
             (Value::Map(a), Value::Map(b)) => {
                 if a.len() != b.len() || !a.keys().eq(b.keys()) {
                     return Some(false);
@@ -289,6 +297,19 @@ fn render(root: &Value, nested: bool) -> String {
                         pieces.push(Piece::Text(", ".into()));
                     }
                 }
+            }
+            // `{1, 2}`, with strings quoted (v0.38).
+            Value::Set(set) => {
+                let shown: Vec<String> = set
+                    .iter()
+                    .map(|key| match key {
+                        MapKey::Int(n) => n.to_string(),
+                        MapKey::Str(s) => format!("\"{}\"", escape_display(s)),
+                    })
+                    .collect();
+                out.push('{');
+                out.push_str(&shown.join(", "));
+                out.push('}');
             }
             Value::Map(map) => {
                 out.push('{');

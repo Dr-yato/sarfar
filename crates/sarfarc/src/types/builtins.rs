@@ -39,6 +39,9 @@ impl Checker {
         if which.is_map() {
             return self.synth_map_builtin(which, args);
         }
+        if which.is_set() {
+            return self.synth_set_builtin(which, args);
+        }
         match which {
             Builtin::Len => {
                 let ty = self.check_expr(&args[0], None);

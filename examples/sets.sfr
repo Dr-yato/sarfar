@@ -1,0 +1,30 @@
+// Sets (v0.38): who can do what. A `Set` keeps each value once, in order,
+// and combines with `union`, `intersection`, and `difference`.
+
+struct Role {
+    name: string,
+    can: Set[string]
+}
+
+main {
+    viewer := Role(name: "viewer", can: {"read"})
+    editor := Role(name: "editor", can: {"read", "write", "comment"})
+    admin := Role(name: "admin", can: {"delete", "write", "invite"})
+
+    combined := editor.can.union(&admin.can)
+    echo("editor + admin: {combined}")
+    echo("shared: {editor.can.intersection(&admin.can)}")
+    echo("only the editor: {editor.can.difference(&admin.can)}")
+
+    mut granted: Set[string] := {}
+    for role in [viewer, editor] {
+        for action in &role.can {
+            if granted.insert(clone(action)) {
+                echo("{role.name} adds {action}")
+            }
+        }
+    }
+    echo(granted.has("delete"))
+    granted.remove("comment")
+    echo("{granted.len()} actions: {granted}")
+}

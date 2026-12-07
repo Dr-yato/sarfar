@@ -129,7 +129,7 @@ fn const_refs(expr: &Expr, out: &mut Vec<String>) {
             const_refs(left, out);
             const_refs(right, out);
         }
-        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
+        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
             for e in elems {
                 const_refs(e, out);
             }
@@ -1041,6 +1041,12 @@ impl Compiler<'_> {
                     self.expr(elem, Use::Move);
                 }
                 self.code.push(Op::MakeTuple(elems.len()));
+            }
+            Expr::SetLit { elems, .. } => {
+                for elem in elems {
+                    self.expr(elem, Use::Move);
+                }
+                self.code.push(Op::MakeSet(elems.len()));
             }
             Expr::Struct {
                 enum_name,

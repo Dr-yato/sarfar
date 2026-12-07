@@ -260,6 +260,17 @@ impl Checker {
                 ));
             }
             // Maps have built-in methods (v0.19).
+            // Sets have built-in methods too (v0.38).
+            Type::Set(..) => {
+                return Some(self.set_method(
+                    recv,
+                    recv_ty.clone(),
+                    field,
+                    *field_span,
+                    args,
+                    span,
+                ));
+            }
             Type::Map(..) => {
                 return Some(self.map_method(
                     recv,

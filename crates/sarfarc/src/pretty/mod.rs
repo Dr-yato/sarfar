@@ -794,6 +794,14 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             }
         }
         Expr::Try { expr, .. } => format!("{}?", fmt_expr(expr, POSTFIX_PREC)),
+        Expr::SetLit { elems, .. } => {
+            let rendered = elems
+                .iter()
+                .map(|e| fmt_expr(e, 0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{{rendered}}}")
+        }
         Expr::MapLit { entries, .. } => {
             let rendered = entries
                 .iter()

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.37.
+//! Interpreter for SARFAR v0.38.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -29,6 +29,7 @@ mod io;
 mod maps;
 mod memory;
 mod ops;
+mod sets;
 mod text;
 mod value;
 
@@ -503,6 +504,17 @@ impl Vm<'_> {
                     fields: Fields(items),
                 });
             }
+            Op::MakeSet(count) => {
+                let mut set = std::collections::BTreeSet::new();
+                for _ in 0..count {
+                    let value = self.pop(Span::point(1, 1))?;
+                    let key = MapKey::from_value(value).ok_or_else(|| {
+                        self.internal(Span::point(1, 1), "set value is not int or string")
+                    })?;
+                    set.insert(key);
+                }
+                self.stack.push(Value::Set(set));
+            }
             Op::Untuple { count, span } => match self.pop(span)? {
                 Value::Struct { mut fields, .. } if fields.len() == count => {
                     self.stack.append(&mut fields.0);
@@ -694,6 +706,25 @@ impl Vm<'_> {
                                 name,
                                 index_name,
                                 keys,
+                            });
+                    }
+                }
+                // A set (v0.38), copied or moved in: its values in order.
+                Value::Set(set) => {
+                    if set.is_empty() {
+                        self.set_ip(after);
+                    } else {
+                        let items = set.iter().map(MapKey::to_value).collect();
+                        self.frames
+                            .last_mut()
+                            .expect("frame")
+                            .loops
+                            .push(Loop::For {
+                                items,
+                                index: 0,
+                                name,
+                                index_name,
+                                keys: None,
                             });
                     }
                 }
