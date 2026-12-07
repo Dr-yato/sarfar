@@ -1,0 +1,48 @@
+// Tuples (v0.32): return several values at once, and take them apart.
+
+// The smallest and the largest number, in one pass.
+min_max(xs: &[int]) -> (int, int) {
+    mut lo := xs[0]
+    mut hi := xs[0]
+    for x in &xs {
+        lo = min(lo, x)
+        hi = max(hi, x)
+    }
+    return (lo, hi)
+}
+
+// How many words of each length, as (length, count) pairs.
+by_length(words: &[string]) -> [(int, int)] {
+    mut counts: [(int, int)] := []
+    for w in &words {
+        n := len(w)
+        mut at := -1
+        for i, pair in &counts {
+            if pair.0 == n {
+                at = i
+            }
+        }
+        if at < 0 {
+            push(&mut counts, (n, 1))
+        } else {
+            counts[at].1 = counts[at].1 + 1
+        }
+    }
+    return counts
+}
+
+main {
+    nums := [7, -2, 15, 4]
+    (lo, hi) := min_max(&nums)
+    echo("range {lo}..{hi}")
+
+    words := ["to", "be", "or", "not", "to", "be", "maybe"]
+    for pair in by_length(&words) {
+        (size, count) := pair
+        echo("{count} word(s) of length {size}")
+    }
+
+    mut origin := (0, 0)
+    origin.0 = 3
+    echo(origin)
+}

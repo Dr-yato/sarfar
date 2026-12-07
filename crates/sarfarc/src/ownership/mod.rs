@@ -230,6 +230,14 @@ impl Checker<'_> {
                     });
                 }
             }
+            // `(a, b) := t` (v0.32): the tuple moves, each name owns its part.
+            Stmt::LetTuple { names, init, .. } => {
+                self.expr(init, Mode::Move);
+                for (name, span) in names {
+                    let ty = self.ty(*span);
+                    self.define(name, ty);
+                }
+            }
             Stmt::Assign {
                 name,
                 name_span,
@@ -561,7 +569,7 @@ impl Checker<'_> {
                 self.part(expr, recv, Some(index), mode == Mode::Read)
             }
             Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read),
-            Expr::Array { elems, .. } => {
+            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Mode::Move);
                 }

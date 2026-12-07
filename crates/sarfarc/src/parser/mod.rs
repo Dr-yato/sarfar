@@ -311,7 +311,14 @@ impl Parser<'_> {
                     span,
                 };
             } else if self.eat(Tk::Dot) {
-                let (field, field_span) = self.expect_ident();
+                // `t.0` (v0.32): a tuple position is a field named by digits.
+                let (field, field_span) = match self.peek().kind {
+                    TokenKind::Int(n) => {
+                        let span = self.bump().span;
+                        (n.to_string(), span)
+                    }
+                    _ => self.expect_ident(),
+                };
                 let span = Span::new(expr.span().start, self.prev_span.end);
                 expr = Expr::Field {
                     recv: Box::new(expr),
@@ -338,6 +345,33 @@ impl Parser<'_> {
             } else {
                 Type::Ref(inner)
             };
+        }
+        // `(int, string)` (v0.32): at least two elements.
+        if self.at(Tk::LParen) {
+            let start = self.peek().span;
+            self.bump();
+            let mut elems = Vec::new();
+            if !self.at(Tk::RParen) {
+                loop {
+                    elems.push(self.parse_type());
+                    if !self.eat(Tk::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(Tk::RParen, "`)`");
+            if elems.len() < 2 {
+                self.error(
+                    start.merge(self.prev_span),
+                    "a tuple type has at least two elements, such as `(int, string)`",
+                    Some(
+                        "Write the type itself without parentheses, or add the other elements."
+                            .into(),
+                    ),
+                );
+                return Type::Error;
+            }
+            return Type::Tuple(elems);
         }
         // `fn(int, string) -> bool` (v0.25).
         if self.eat(Tk::Fn) {

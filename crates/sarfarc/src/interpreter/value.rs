@@ -305,6 +305,17 @@ fn render(root: &Value, nested: bool) -> String {
                     }
                 }
             }
+            // A tuple (v0.32): `(1, "a")`.
+            Value::Struct { shape, fields } if shape.name.is_empty() => {
+                out.push('(');
+                pieces.push(Piece::Text(")".into()));
+                for (i, field) in fields.iter().enumerate().rev() {
+                    pieces.push(Piece::Value(field, true));
+                    if i > 0 {
+                        pieces.push(Piece::Text(", ".into()));
+                    }
+                }
+            }
             Value::Struct { shape, fields } if fields.is_empty() => out.push_str(&shape.name),
             Value::Struct { shape, fields } => {
                 out.push_str(&shape.name);

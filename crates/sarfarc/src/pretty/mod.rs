@@ -310,6 +310,18 @@ impl Printer {
                 line.push_str(&self.fmt(init));
                 self.simple(*span, &line);
             }
+            // `(a, b) := t` (v0.32).
+            Stmt::LetTuple {
+                mutable,
+                names,
+                init,
+                span,
+            } => {
+                let names: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
+                let prefix = if *mutable { "mut " } else { "" };
+                let line = format!("{prefix}({}) := {}", names.join(", "), self.fmt(init));
+                self.simple(*span, &line);
+            }
             Stmt::Assign {
                 name, value, span, ..
             } => {
@@ -805,6 +817,10 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             params, ret, body, ..
         } => fmt_lambda(&param_list(params), ret, body),
         Expr::FuncRef { name, .. } => name.clone(),
+        Expr::Tuple { elems, .. } => {
+            let shown: Vec<String> = elems.iter().map(|e| fmt_expr(e, 0)).collect();
+            format!("({})", shown.join(", "))
+        }
         Expr::Range {
             start,
             end,

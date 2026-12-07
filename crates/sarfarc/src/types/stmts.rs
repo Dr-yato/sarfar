@@ -164,6 +164,45 @@ impl Checker {
                 self.define(name, bound, *mutable, *name_span);
                 false
             }
+            // `(a, b) := t` (v0.32).
+            Stmt::LetTuple {
+                mutable,
+                names,
+                init,
+                ..
+            } => {
+                let ty = self.check_expr(init, None);
+                let elems = match &ty {
+                    Type::Tuple(elems) if elems.len() == names.len() => elems.clone(),
+                    Type::Error => vec![Type::Error; names.len()],
+                    other => {
+                        let shape = vec!["_"; names.len()].join(", ");
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            init.span(),
+                            format!(
+                                "`({})` takes apart a tuple of {} elements, found `{other}`",
+                                names
+                                    .iter()
+                                    .map(|(n, _)| n.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                                names.len()
+                            ),
+                            Some("Name one binding per element of the tuple.".into()),
+                            Some(format!("({shape})")),
+                            Some(other.to_string()),
+                        );
+                        vec![Type::Error; names.len()]
+                    }
+                };
+                for ((name, span), ty) in names.iter().zip(elems) {
+                    // The move checker reads the element types from here.
+                    self.types_by_span.insert(*span, ty.clone());
+                    self.define(name, ty, *mutable, *span);
+                }
+                false
+            }
             Stmt::Assign {
                 name,
                 name_span,

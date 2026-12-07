@@ -214,6 +214,26 @@ impl Checker {
     pub(super) fn field_type(&mut self, recv: &Type, field: &str, span: Span) -> Type {
         let (struct_name, args) = match recv {
             Type::Error => return Type::Error,
+            // `t.0` (v0.32).
+            Type::Tuple(elems) => {
+                return match field.parse::<usize>().ok().and_then(|i| elems.get(i)) {
+                    Some(ty) => ty.clone(),
+                    None => {
+                        self.emit(
+                            ErrorId::NoSuchField,
+                            span,
+                            format!("the tuple `{recv}` has no element `.{field}`"),
+                            Some(format!(
+                                "Its elements are `.0` to `.{}`.",
+                                elems.len().saturating_sub(1)
+                            )),
+                            None,
+                            Some(field.to_string()),
+                        );
+                        Type::Error
+                    }
+                };
+            }
             Type::Struct(name, args) => (name, args),
             Type::Enum(name, _) => {
                 self.emit(
@@ -910,6 +930,8 @@ fn seed(name: &str, ty: Type, span: Span) -> Seed {
 fn buildable(ty: &Type, built: &HashSet<String>) -> bool {
     match ty {
         Type::Struct(name, _) | Type::Enum(name, _) => built.contains(name),
+        // A tuple holds its elements directly (v0.32).
+        Type::Tuple(elems) => elems.iter().all(|t| buildable(t, built)),
         _ => true,
     }
 }

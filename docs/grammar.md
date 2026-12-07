@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.31)
+# SARFAR grammar (v0.32)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -85,6 +85,7 @@ param        = ident, ":", type ;
 type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
+             | "(", type, ",", type, { ",", type }, ")"             (* tuple, v0.32 *)
              | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
@@ -100,7 +101,8 @@ pattern      = ident, [ "(", binding, { ",", binding }, ")" ]
 binding      = ident, [ ":", ( ident | sub pattern ) ] ;
 sub pattern  = ident, "(", binding, { ",", binding }, ")"     (* nested: v0.31 *)
              | [ "-" ], int | string | "true" | "false" ;
-let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
+let          = [ "mut" ], ident, [ ":", type ], ":=", expr
+             | [ "mut" ], "(", ident, ",", ident, { ",", ident }, ")", ":=", expr ;   (* v0.32 *)
 assign       = ident, "=", expr
              | ident, step, { step }, "=", expr ;
 step         = "[", expr, "]" | ".", ident ;
@@ -126,11 +128,12 @@ borrow       = "&", [ "mut" ], unary ;         (* call arguments and for sources
 postfix      = primary, { call | index | field | "?" } ;      (* "?" since v0.17 *)
 call         = "(", [ arg list | field list ], ")" ;
 index        = "[", expr, "]" ;
-field        = ".", ident ;
+field        = ".", ( ident | int ) ;                   (* `t.0`: v0.32 *)
 field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal *)
 arg list     = expr, { ",", expr } ;
 primary      = int | float | decimal | string | "true" | "false" | ident
              | "(", expr, ")" | array
+             | "(", expr, ",", expr, { ",", expr }, ")"    (* tuple, v0.32 *)
              | "clone", "(", expr, ")"
              | map
              | if expr | match expr                        (* v0.22 *)
@@ -435,6 +438,26 @@ A trait method with a body is a **default**. An `impl` of the trait may leave it
 
 `int`, `float`, `string`, and `bool` can implement traits: `impl Label for int { ... }`, with `self: &int` and so on. Their methods are called like any other, `42.framed()`, `n.label()`, and they satisfy bounds: `show[T: Label](x: &T)` accepts `&n` for an `int` `n`. A built-in type has no `impl` block of its own (`impl int { ... }` is `SFR-E0039`), and arrays and maps still cannot implement a trait.
 
+## Tuples (v0.32)
+
+```sfr
+divmod(a: int, b: int) -> (int, int) {
+    return (a / b, a % b)
+}
+
+main {
+    (q, r) := divmod(17, 5)
+    t := ("ada", 36)
+    echo("{t.0} is {t.1}")
+}
+```
+
+A tuple groups two or more values of any types: `(1, "a")` has type `(int, string)`. Parentheses around one value only group, so `(x)` is `x`, and a tuple type with fewer than two elements is `SFR-E0005`. `t.0`, `t.1`, ... read an element (`SFR-E0040` past the end), and since they are places, `t.0 = v` and `&mut t.1` work as for struct fields. `t.0.1` reads an element of an element.
+
+`(a, b) := t` takes a tuple apart into one binding per element, all immutable, or all mutable with `mut (a, b) := t`. The tuple must have exactly that many elements (`SFR-E0008`), and each name may appear once (`SFR-E0007`). The tuple is moved; each name owns its element.
+
+A tuple moves like a struct, and moving one non-copy element out of a stored tuple is `SFR-E0029`, as for a field: take the tuple apart, or `clone` the element. `==` compares tuples element by element, and `echo` prints `(1, "a")`. A tuple cannot be a map key, cannot hold a borrow, and a struct cannot contain itself through one (`SFR-E0042`).
+
 ## Closures and function values (v0.25)
 
 ```sfr
@@ -728,6 +751,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.31 leaves out
+## What v0.32 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no tuple patterns in `match` or `for`, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

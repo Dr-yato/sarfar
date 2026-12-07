@@ -40,6 +40,7 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             }
             used
         }
+        Stmt::LetTuple { init, .. } => expr_uses(init, names, borrow_fns),
         Stmt::Assign { name, value, .. } => {
             names.contains(name) | expr_uses(value, names, borrow_fns)
         }
@@ -163,7 +164,7 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             expr_uses(recv, names, borrow_fns) | expr_uses(index, names, borrow_fns)
         }
         Expr::Field { recv, .. } => expr_uses(recv, names, borrow_fns),
-        Expr::Array { elems, .. } => {
+        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
             let mut used = false;
             for elem in elems {
                 used |= expr_uses(elem, names, borrow_fns);

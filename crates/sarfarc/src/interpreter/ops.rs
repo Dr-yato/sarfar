@@ -89,6 +89,13 @@ pub(super) enum Op {
     Dup,
     Pop,
     MakeArray(usize),
+    /// Pop `n` values, pushed first to last, and build a tuple (v0.32).
+    MakeTuple(usize),
+    /// Pop a tuple of `count` elements and push them, first to last.
+    Untuple {
+        count: usize,
+        span: Span,
+    },
     /// Pop `n` key-value pairs, pushed key first, and build a map (v0.19).
     MakeMap(usize),
     Index {
