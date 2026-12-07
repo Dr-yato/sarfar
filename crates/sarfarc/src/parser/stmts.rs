@@ -353,20 +353,44 @@ impl Parser<'_> {
                 else_arm = Some(block);
             } else {
                 let arm_start = self.peek().span.start;
-                let (variant, variant_span) = self.expect_ident();
-                if !variant.is_empty() && else_arm.is_some() {
+                let (variant, variant_span, literal) = if self.literal_pattern_follows() {
+                    let mut literal = self.parse_literal_pattern();
+                    if !self.at(Tk::LBrace) && !self.at(Tk::If) {
+                        // `1 + 1 { ... }`: one error, then on to the block.
+                        let span = literal.span().merge(self.peek().span);
+                        self.error_id(
+                            span,
+                            ErrorId::MatchPattern,
+                            "a pattern is a single value, such as `0`, `-1`, `\"quit\"`, or `true`",
+                            Some("Compute other values in a guard instead: `x if x == 1 + 1 { ... }`.".into()),
+                        );
+                        while !self.at(Tk::LBrace) && !self.at(Tk::Newline) && !self.at(Tk::Eof) {
+                            self.bump();
+                        }
+                        literal = Expr::Error { span };
+                    }
+                    (String::new(), literal.span(), Some(literal))
+                } else {
+                    let (variant, span) = self.expect_ident();
+                    (variant, span, None)
+                };
+                if (!variant.is_empty() || literal.is_some()) && else_arm.is_some() {
                     misplaced_else.get_or_insert(variant_span);
                 }
-                let bindings = if self.eat(Tk::LParen) {
+                let bindings = if literal.is_none() && self.eat(Tk::LParen) {
                     self.parse_pattern_bindings()
                 } else {
                     Vec::new()
                 };
+                // `if cond` (v0.27): the arm runs only when `cond` holds.
+                let guard = self.eat(Tk::If).then(|| self.parse_expr());
                 let body = self.parse_block();
                 arms.push(MatchArm {
                     variant,
                     variant_span,
                     bindings,
+                    literal,
+                    guard,
                     body,
                     span: Span::new(arm_start, self.prev_span.end),
                 });
@@ -387,6 +411,40 @@ impl Parser<'_> {
         }
         let span = Span::new(start, self.prev_span.end);
         (subject, arms, else_arm, span)
+    }
+
+    /// A literal arm starts with a number, `-`, a string, `true`, or `false`.
+    fn literal_pattern_follows(&self) -> bool {
+        matches!(
+            self.peek().kind.class(),
+            Tk::Int | Tk::Float | Tk::Minus | Tk::String | Tk::True | Tk::False
+        )
+    }
+
+    /// `0`, `-1`, `"quit"`, `true` (v0.27). Anything else in its place,
+    /// such as an interpolated string or `1 + 1`, is `SFR-E0043`.
+    fn parse_literal_pattern(&mut self) -> Expr {
+        let expr = self.parse_unary();
+        let ok = match &expr {
+            Expr::Int { .. } | Expr::Bool { .. } => true,
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => matches!(inner.as_ref(), Expr::Int { .. }),
+            Expr::Str { parts, .. } => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+            _ => false,
+        };
+        if !ok {
+            self.error_id(
+                expr.span(),
+                ErrorId::MatchPattern,
+                "a pattern here is an `int`, a plain `string`, or `true` / `false`",
+                Some("Write the value itself, such as `0`, `-1`, `\"quit\"`, or `true`. Compare anything else in a guard: `x if x == ...`.".into()),
+            );
+            return Expr::Error { span: expr.span() };
+        }
+        expr
     }
 
     /// After `(` in a pattern: `field` or `field: name`, comma-separated.

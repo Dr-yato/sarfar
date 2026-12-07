@@ -109,6 +109,7 @@ pub fn check_moves(
                 _ => None,
             })
             .collect(),
+        in_guard: false,
     };
     for item in &program.items {
         match item {
@@ -144,6 +145,8 @@ struct Checker<'a> {
     user_fns: HashSet<String>,
     /// Functions that return `&T` / `&mut T`.
     borrow_fns: HashSet<String>,
+    /// Checking a `match` guard, which may not move anything (v0.27).
+    in_guard: bool,
 }
 
 impl Checker<'_> {
@@ -403,18 +406,34 @@ impl Checker<'_> {
         tail: Option<Mode>,
     ) {
         self.expr(subject, Mode::Read);
+        let subject_ty = self.ty(subject.span()).referent().clone();
+        let enum_subject = matches!(subject_ty, Type::Enum(..));
         let before = self.snapshot();
         let mut merged: Option<Vec<HashMap<String, bool>>> = None;
         let branches = arms
             .iter()
-            .map(|arm| (arm.bindings.as_slice(), &arm.body))
-            .chain(else_arm.iter().map(|block| (&[][..], block)));
-        for (bindings, body) in branches {
+            .map(Some)
+            .zip(arms.iter().map(|arm| &arm.body))
+            .chain(else_arm.iter().map(|block| (None, block)));
+        for (arm, body) in branches {
             self.restore(&before);
             self.scopes.push(HashMap::new());
-            for binding in bindings {
-                let ty = self.ty(binding.name_span);
-                self.define(&binding.name, ty);
+            if let Some(arm) = arm {
+                for binding in &arm.bindings {
+                    let ty = self.ty(binding.name_span);
+                    self.define(&binding.name, ty);
+                }
+                // `n { ... }` on an `int`, `string`, or `bool` binds a copy (v0.27).
+                if arm.binds_value(enum_subject) {
+                    self.define(&arm.variant, subject_ty.clone());
+                }
+                // A guard only reads (v0.27): it runs before the arm is chosen,
+                // so a move in it would happen even when the arm is not taken.
+                if let Some(guard) = &arm.guard {
+                    let outer = std::mem::replace(&mut self.in_guard, true);
+                    self.expr(guard, Mode::Read);
+                    self.in_guard = outer;
+                }
             }
             self.stmts_mode(&body.stmts, tail);
             self.pop_scope();
@@ -672,6 +691,17 @@ impl Checker<'_> {
             self.forbid_loop_borrowed(name, span, "mutably borrow");
         }
         if touch != Touch::Move {
+            return;
+        }
+        if self.in_guard {
+            self.emit(
+                ErrorId::MoveOutOfBorrow,
+                span,
+                format!("cannot move `{name}` in a `match` guard; a guard only reads"),
+                Some(format!("Read it instead: pass `&{name}` or `clone({name})`, or move it in the arm's body.")),
+                Some(ty.referent().to_string()),
+                Some("moved in a guard".into()),
+            );
             return;
         }
         if let Some(holder) = self.loan_on(name, false) {

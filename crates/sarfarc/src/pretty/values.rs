@@ -150,8 +150,12 @@ pub(super) fn fmt_match_value(
     out
 }
 
-fn arm_header(arm: &MatchArm) -> String {
-    let mut header = arm.variant.clone();
+/// `Variant(fields)`, a literal, or a name, then any guard (v0.27).
+pub(super) fn arm_header(arm: &MatchArm) -> String {
+    let mut header = match &arm.literal {
+        Some(literal) => fmt_expr(literal, 0),
+        None => arm.variant.clone(),
+    };
     if !arm.bindings.is_empty() {
         let bindings: Vec<String> = arm
             .bindings
@@ -165,6 +169,10 @@ fn arm_header(arm: &MatchArm) -> String {
             })
             .collect();
         header.push_str(&format!("({})", bindings.join(", ")));
+    }
+    if let Some(guard) = &arm.guard {
+        header.push_str(" if ");
+        header.push_str(&fmt_expr(guard, 0));
     }
     header
 }

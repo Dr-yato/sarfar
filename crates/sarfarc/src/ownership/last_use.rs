@@ -93,6 +93,9 @@ fn stmt_uses(stmt: &Stmt, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
         } => {
             let mut used = expr_uses(subject, names, borrow_fns);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    used |= expr_uses(guard, names, borrow_fns);
+                }
                 used |= block_uses(&arm.body.stmts, names, borrow_fns);
             }
             if let Some(block) = else_arm {
@@ -200,6 +203,9 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
         } => {
             let mut used = expr_uses(subject, names, borrow_fns);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    used |= expr_uses(guard, names, borrow_fns);
+                }
                 used |= block_uses(&arm.body.stmts, names, borrow_fns);
             }
             if let Some(block) = else_arm {

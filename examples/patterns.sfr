@@ -1,0 +1,72 @@
+// Patterns (v0.27): `match` on strings, ints, and bools, names that bind the
+// value, and `if` guards. A tiny stack calculator runs a list of commands.
+
+enum Step {
+    Push(n: int),
+    Run(op: string),
+    Bad(word: string)
+}
+
+parse(word: string) -> Step {
+    return match parse_int(word) {
+        Ok(value) { Step.Push(n: value) }
+        Err(error) { if len(word) == 1 { Step.Run(op: word) } else { Step.Bad(word: word) } }
+    }
+}
+
+describe(n: int) -> string {
+    return match n {
+        0 { "zero" }
+        1 { "one" }
+        x if x < 0 { "negative" }
+        x if x % 2 == 0 { "even" }
+        else { "odd" }
+    }
+}
+
+main {
+    mut stack: [int] := []
+    for word in split("4 5 + 3 * -2 x pow 9 / 0 / + 0 -7 8 1", " ") {
+        match parse(word) {
+            Push(n) {
+                push(&mut stack, n)
+            }
+            Run(op) if len(stack) < 2 {
+                echo("`{op}` needs two numbers")
+            }
+            Run(op) {
+                b := pop(&mut stack)
+                a := pop(&mut stack)
+                result := match op {
+                    "+" { a + b }
+                    "-" { a - b }
+                    "*" { a * b }
+                    "/" if b != 0 { a / b }
+                    "/" {
+                        echo("cannot divide {a} by zero")
+                        a
+                    }
+                    other {
+                        echo("unknown operator `{other}`")
+                        a
+                    }
+                }
+                push(&mut stack, result)
+            }
+            Bad(word) {
+                echo("skipping `{word}`")
+            }
+        }
+    }
+    for n in &stack {
+        echo("{n} is {describe(n)}")
+    }
+    match len(stack) == 1 {
+        true {
+            echo("one result")
+        }
+        false {
+            echo("{len(stack)} results")
+        }
+    }
+}

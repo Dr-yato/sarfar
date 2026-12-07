@@ -94,6 +94,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         lambdas: std::cell::RefCell::new(Vec::new()),
         lambda_top: false,
         generic_fns: HashSet::new(),
+        arm_guard: None,
     };
     cx.register(program);
     cx.check_items(program);
@@ -195,6 +196,9 @@ struct Checker {
     lambda_top: bool,
     /// Functions with type parameters, which cannot be used as values.
     generic_fns: HashSet<String>,
+    /// The guard of the `match` arm whose body is checked next (v0.27).
+    /// `check_block_impl` consumes it and checks it after the arm's bindings.
+    arm_guard: Option<Expr>,
 }
 
 impl Checker {

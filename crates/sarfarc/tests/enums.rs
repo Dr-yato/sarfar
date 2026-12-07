@@ -259,8 +259,9 @@ fn bad_patterns_are_rejected() {
             "SFR-E0043",
         );
     }
+    // An `int` can be matched since v0.27; an array still cannot.
     assert_static(
-        "main {\n    n := 3\n    match n {\n        else {\n        }\n    }\n}\n",
+        "main {\n    n := [3]\n    match n {\n        else {\n        }\n    }\n}\n",
         "SFR-E0043",
     );
 }

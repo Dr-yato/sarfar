@@ -30,9 +30,14 @@ impl Checker {
         value: Option<Option<&Type>>,
     ) -> (bool, Option<Type>) {
         let lambda_top = std::mem::take(&mut self.lambda_top);
+        let guard = self.arm_guard.take();
         self.scopes.push(HashMap::new());
         for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
+        }
+        // A `match` guard sees the arm's bindings (v0.27).
+        if let Some(guard) = guard {
+            self.demand(&guard, &Type::Bool, ErrorId::ConditionNotBool, "guard");
         }
         let mut always = false;
         // After `return`, `break`, or `continue` the rest of the block never runs.
@@ -485,6 +490,7 @@ impl Checker {
         let place = match kind {
             "if" => "`if` condition must be `bool`",
             "while" => "`while` condition must be `bool`",
+            "guard" => "a `match` guard must be `bool`",
             _ => "`repeat` count must be `int`",
         };
         self.emit(
