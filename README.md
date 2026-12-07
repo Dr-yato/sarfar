@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.27 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.28 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 566 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 581 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.27.0.
+All of the output shown in this README comes from actually running `sarfar` 0.28.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.27 |
+| Command | What it does in v0.28 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.27.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.28.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.27. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.28. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -175,6 +175,69 @@ main {
     }
 }
 ```
+
+### Ranges and indexed loops
+
+[`examples/ranges.sfr`](examples/ranges.sfr):
+
+```sfr
+// Ranges and indexed loops (v0.28): a sieve of Eratosthenes, and a ranking
+// that numbers its lines.
+
+primes_below(limit: int) -> [int] {
+    mut is_prime: [bool] := []
+    for n in 0..limit {
+        push(&mut is_prime, n >= 2)
+    }
+    for n in 2..limit {
+        if is_prime[n] {
+            mut multiple := n * n
+            while multiple < limit {
+                is_prime[multiple] = false
+                multiple = multiple + n
+            }
+        }
+    }
+    mut primes: [int] := []
+    for n, prime in &is_prime {
+        if prime {
+            push(&mut primes, n)
+        }
+    }
+    return primes
+}
+
+main {
+    echo(primes_below(30))
+
+    scores := [88, 95, 71]
+    names := ["ada", "grace", "linus"]
+    for i, score in &scores {
+        echo("{i + 1}. {names[i]}: {score}")
+    }
+
+    for row in 1..=3 {
+        mut line := ""
+        for col in 1..=3 {
+            line = line + to_string(row * col) + " "
+        }
+        echo(trim(line))
+    }
+}
+```
+
+```console
+$ sarfar run examples/ranges.sfr
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+1. ada: 88
+2. grace: 95
+3. linus: 71
+1 2 3
+2 4 6
+3 6 9
+```
+
+`for i in a..b` counts from `a` up to, not including, `b`, and `a..=b` includes `b`. The bounds are `int`s evaluated once. `for i, x in xs` (or `&xs`, `&mut xs`) also gives each element's position, from 0. A range is only a `for` source, not a value.
 
 ### Nested assignment and `len`
 
@@ -1515,7 +1578,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1548,6 +1611,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | `import "file.sfr"`: programs in several files, errors located per file (v0.20) | ✅ Implemented and tested (one shared namespace; no `pub` yet) |
 | `test "name" { ... }` blocks, `assert` / `assert_eq`, and `sarfar test` with `--filter` and JSON output (v0.24) | ✅ Implemented and tested |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
+| Ranges `for i in 0..n` / `1..=n` and indexed loops `for i, x in xs` (v0.28) | ✅ Implemented and tested (no ranges as values or steps yet) |
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
 | Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
@@ -1580,7 +1644,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), and [v0.27](docs/v0.27-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), and [v0.28](docs/v0.28-verification.md).
 
 ## Documentation
 

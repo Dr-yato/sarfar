@@ -127,6 +127,15 @@ pub(super) enum Op {
     },
     For {
         name: String,
+        /// `for i, x in xs` (v0.28): the name that gets the position.
+        index: Option<String>,
+        after: usize,
+        span: Span,
+    },
+    /// `for i in a..b` (v0.28): pop the end, then the start.
+    ForRange {
+        name: String,
+        inclusive: bool,
         after: usize,
         span: Span,
     },
@@ -186,10 +195,18 @@ pub(super) enum Loop {
         len: usize,
         index: usize,
         name: String,
+        index_name: Option<String>,
     },
     For {
         items: Vec<Value>,
         index: usize,
+        name: String,
+        index_name: Option<String>,
+    },
+    /// `for i in a..b` (v0.28): `current` up to and including `last`.
+    Range {
+        current: i64,
+        last: i64,
         name: String,
     },
 }

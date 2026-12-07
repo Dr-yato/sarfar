@@ -287,7 +287,11 @@ impl Checker<'_> {
                 self.loop_depth -= 1;
             }
             Stmt::For {
-                name, iter, body, ..
+                name,
+                index,
+                iter,
+                body,
+                ..
             } => {
                 // `for v in &xs` lends `xs` to the loop; `for v in xs` moves it.
                 let lent = match iter {
@@ -322,6 +326,8 @@ impl Checker<'_> {
                     }
                     Type::Array(inner) if matches!(iter, Expr::Borrow { .. }) => Type::Ref(inner),
                     Type::Array(inner) => *inner,
+                    // `for i in a..b` (v0.28).
+                    _ if matches!(iter, Expr::Range { .. }) => Type::Int,
                     other => other,
                 };
                 let pushed = lent.is_some();
@@ -330,6 +336,9 @@ impl Checker<'_> {
                 }
                 self.loop_depth += 1;
                 self.scopes.push(HashMap::new());
+                if let Some((index, _)) = index {
+                    self.define(index, Type::Int);
+                }
                 self.define(name, elem);
                 self.stmts(&body.stmts);
                 self.pop_scope();
@@ -508,6 +517,11 @@ impl Checker<'_> {
             }
             // The temporary is consumed by the call that borrows it.
             Expr::TempRef { expr, .. } => self.expr(expr, Mode::Move),
+            // The bounds of `for i in a..b` (v0.28) are read once.
+            Expr::Range { start, end, .. } => {
+                self.expr(start, Mode::Read);
+                self.expr(end, Mode::Read);
+            }
             Expr::Binary { left, right, .. } => {
                 // Both sides, including `&&` and `||`. Execution may skip the
                 // right side; rejecting that move is conservative.

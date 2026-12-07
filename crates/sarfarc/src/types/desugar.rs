@@ -167,12 +167,14 @@ impl<'a> Rewriter<'a> {
             Stmt::For {
                 name,
                 name_span,
+                index,
                 iter,
                 body,
                 span,
             } => Stmt::For {
                 name: name.clone(),
                 name_span: *name_span,
+                index: index.clone(),
                 iter: self.expr(iter),
                 body: self.block(body),
                 span: *span,
@@ -382,6 +384,17 @@ impl<'a> Rewriter<'a> {
                 ret: ret.clone(),
                 body: self.block(body),
                 captures: captures.clone(),
+                span: *span,
+            },
+            Expr::Range {
+                start,
+                end,
+                inclusive,
+                span,
+            } => Expr::Range {
+                start: boxed(start),
+                end: boxed(end),
+                inclusive: *inclusive,
                 span: *span,
             },
             Expr::Apply { callee, args, span } => Expr::Apply {

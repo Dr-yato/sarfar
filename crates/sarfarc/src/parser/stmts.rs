@@ -298,18 +298,46 @@ impl Parser<'_> {
     pub(super) fn parse_for(&mut self) -> Stmt {
         let start = self.peek().span.start;
         self.bump();
-        let (name, name_span) = self.expect_ident();
+        let (mut name, mut name_span) = self.expect_ident();
+        // `for i, x in xs` (v0.28): the first name is the index.
+        let mut index = None;
+        if self.eat(Tk::Comma) {
+            let (element, element_span) = self.expect_ident();
+            index = Some((name, name_span));
+            (name, name_span) = (element, element_span);
+        }
         if !self.eat(Tk::In) {
             self.error_here(
                 "expected `in` in a `for` loop",
                 Some("Write `for name in array { ... }`.".into()),
             );
         }
-        let iter = self.parse_expr();
+        self.range_ok = true;
+        let mut iter = self.parse_expr();
+        // `for i in 0..n` and `for i in 1..=n` (v0.28).
+        let inclusive = self.at(Tk::DotDotEq);
+        if self.eat(Tk::DotDot) || self.eat(Tk::DotDotEq) {
+            let end = self.parse_expr();
+            let span = iter.span().merge(end.span());
+            iter = Expr::Range {
+                start: Box::new(iter),
+                end: Box::new(end),
+                inclusive,
+                span,
+            };
+            if let Some((_, index_span)) = &index {
+                self.error(
+                    *index_span,
+                    "a range has no index: its numbers are the index",
+                    Some(format!("Write `for {name} in ...` with one name.")),
+                );
+            }
+        }
         let body = self.parse_block();
         Stmt::For {
             name,
             name_span,
+            index,
             iter,
             body,
             span: Span::new(start, self.prev_span.end),

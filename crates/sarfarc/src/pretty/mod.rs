@@ -387,15 +387,23 @@ impl Printer {
                 self.out.push('\n');
             }
             Stmt::For {
-                name, iter, body, ..
+                name,
+                index,
+                iter,
+                body,
+                ..
             } => {
                 self.hoist_between(iter.span().start.line, body.span.start.line);
                 if iter.span().start.line != body.span.start.line {
                     self.lift_trailing(iter.span().start.line);
                 }
                 self.write_indent();
+                let names = match index {
+                    Some((index, _)) => format!("{index}, {name}"),
+                    None => name.clone(),
+                };
                 self.out
-                    .push_str(&format!("for {name} in {}", self.fmt(iter)));
+                    .push_str(&format!("for {names} in {}", self.fmt(iter)));
                 self.out.push_str(" {");
                 self.append_trailing_line(body.span.start.line);
                 self.out.push('\n');
@@ -788,6 +796,15 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             params, ret, body, ..
         } => fmt_lambda(&param_list(params), ret, body),
         Expr::FuncRef { name, .. } => name.clone(),
+        Expr::Range {
+            start,
+            end,
+            inclusive,
+            ..
+        } => {
+            let dots = if *inclusive { "..=" } else { ".." };
+            format!("{}{dots}{}", fmt_expr(start, 0), fmt_expr(end, 0))
+        }
         Expr::Error { .. } => "<error>".to_string(),
     };
     if prec < min {

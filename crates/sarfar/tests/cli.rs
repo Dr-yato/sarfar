@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.27.0"
+        "sarfar 0.28.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.27"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.28"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -350,6 +350,24 @@ fn run_patterns_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "unknown operator `x`\nskipping `pow`\ncannot divide 3 by zero\n`+` needs two numbers\n3 is odd\n0 is zero\n-7 is negative\n8 is even\n1 is one\n5 results\n"
+    );
+}
+
+#[test]
+fn run_ranges_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/ranges.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n1. ada: 88\n2. grace: 95\n3. linus: 71\n1 2 3\n2 4 6\n3 6 9\n"
     );
 }
 

@@ -261,8 +261,50 @@ impl Compiler<'_> {
                 self.close_loop(next, after);
                 self.code[setup] = Op::Repeat { after, span: *span };
             }
+            // `for i in a..b` (v0.28): the bounds are evaluated once.
             Stmt::For {
                 name,
+                iter:
+                    Expr::Range {
+                        start,
+                        end,
+                        inclusive,
+                        ..
+                    },
+                body,
+                span,
+                ..
+            } => {
+                self.expr(start, Use::Read);
+                self.expr(end, Use::Read);
+                let setup = self.emit(Op::ForRange {
+                    name: name.clone(),
+                    inclusive: *inclusive,
+                    after: 0,
+                    span: *span,
+                });
+                let body_ip = self.code.len();
+                self.open_loop(true);
+                self.enter();
+                self.code.push(Op::BindIter { span: *span });
+                for stmt in &body.stmts {
+                    self.stmt(stmt);
+                }
+                self.exit();
+                let next = self.code.len();
+                self.code.push(Op::ForNext { body: body_ip });
+                let after = self.code.len();
+                self.close_loop(next, after);
+                self.code[setup] = Op::ForRange {
+                    name: name.clone(),
+                    inclusive: *inclusive,
+                    after,
+                    span: *span,
+                };
+            }
+            Stmt::For {
+                name,
+                index,
                 iter,
                 body,
                 span,
@@ -277,8 +319,10 @@ impl Compiler<'_> {
                     Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
                     _ => self.expr(iter, Use::Move),
                 }
+                let index = index.as_ref().map(|(index, _)| index.clone());
                 let setup = self.emit(Op::For {
                     name: name.clone(),
+                    index: index.clone(),
                     after: 0,
                     span: *span,
                 });
@@ -296,6 +340,7 @@ impl Compiler<'_> {
                 self.close_loop(next, after);
                 self.code[setup] = Op::For {
                     name: name.clone(),
+                    index,
                     after,
                     span: *span,
                 };
@@ -450,6 +495,10 @@ impl Compiler<'_> {
             }),
             Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
             Expr::Float { value, .. } => self.code.push(Op::Float(*value)),
+            Expr::Range { span, .. } => self.code.push(Op::Fail {
+                span: *span,
+                message: "a range outside a `for` loop",
+            }),
             Expr::FuncRef { name, span } => self.code.push(Op::FuncRef {
                 name: name.clone(),
                 span: *span,

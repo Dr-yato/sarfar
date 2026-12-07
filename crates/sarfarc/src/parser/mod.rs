@@ -37,6 +37,7 @@ pub fn parse(file: &str, source: &str, mut tokens: Vec<Token>) -> ParseOutput {
         diagnostics: Vec::new(),
         depth: 0,
         aborted: false,
+        range_ok: false,
     };
     let program = parser.parse_program();
     ParseOutput {
@@ -62,6 +63,9 @@ struct Parser<'a> {
     depth: u32,
     /// Set after `SFR-E0046`: parsing jumped to the end of the input.
     aborted: bool,
+    /// Set right before parsing a `for` source, the one place a range may
+    /// follow (v0.28). `parse_expr` consumes it.
+    range_ok: bool,
 }
 
 impl Parser<'_> {
@@ -111,6 +115,7 @@ impl Parser<'_> {
     }
 
     fn parse_expr(&mut self) -> Expr {
+        let range_ok = std::mem::take(&mut self.range_ok);
         if !self.enter() {
             self.leave();
             return Expr::Error {
@@ -119,6 +124,19 @@ impl Parser<'_> {
         }
         let expr = self.parse_or();
         self.leave();
+        if !range_ok && (self.at(Tk::DotDot) || self.at(Tk::DotDotEq)) {
+            // `r := 0..3`: one clear error, then skip the end of the range.
+            let span = self.peek().span;
+            self.error(
+                span,
+                "a range `a..b` can only be the source of a `for` loop",
+                Some(
+                    "Loop over it directly, `for i in a..b { ... }`. Ranges are not values.".into(),
+                ),
+            );
+            self.bump();
+            let _ = self.parse_or();
+        }
         expr
     }
 

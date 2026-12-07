@@ -76,6 +76,9 @@ pub enum TokenKind {
     Comma,
     /// `.` before a field name (v0.12).
     Dot,
+    /// `..` and `..=` in a range, `for i in 0..n` (v0.28).
+    DotDot,
+    DotDotEq,
     LParen,
     RParen,
     LBrace,
@@ -146,6 +149,9 @@ pub enum Tk {
     Comma,
     /// `.` before a field name (v0.12).
     Dot,
+    /// `..` and `..=` in a range, `for i in 0..n` (v0.28).
+    DotDot,
+    DotDotEq,
     LParen,
     RParen,
     LBrace,
@@ -213,6 +219,8 @@ impl TokenKind {
             TokenKind::Colon => Tk::Colon,
             TokenKind::Comma => Tk::Comma,
             TokenKind::Dot => Tk::Dot,
+            TokenKind::DotDot => Tk::DotDot,
+            TokenKind::DotDotEq => Tk::DotDotEq,
             TokenKind::LParen => Tk::LParen,
             TokenKind::RParen => Tk::RParen,
             TokenKind::LBrace => Tk::LBrace,
@@ -280,6 +288,8 @@ impl TokenKind {
             TokenKind::Colon => "`:`".to_string(),
             TokenKind::Comma => "`,`".to_string(),
             TokenKind::Dot => "`.`".to_string(),
+            TokenKind::DotDot => "`..`".to_string(),
+            TokenKind::DotDotEq => "`..=`".to_string(),
             TokenKind::LParen => "`(`".to_string(),
             TokenKind::RParen => "`)`".to_string(),
             TokenKind::LBrace => "`{`".to_string(),
