@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.40.
+//! Interpreter for SARFAR v0.41.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -498,15 +498,31 @@ impl Vm<'_> {
                 Value::Struct { shape, .. } => self.stack.push(Value::Bool(shape.name == key)),
                 _ => return Err(self.internal(span, "matched a value that is not an enum")),
             },
-            Op::MakeStruct { name, fields, span } => {
+            Op::MakeStruct {
+                name,
+                fields,
+                base,
+                span,
+            } => {
                 let Some(shape) = self.shapes.get(&name).cloned() else {
                     return Err(self.internal(span, &format!("unknown struct `{name}`")));
+                };
+                // `..base` (v0.41): every field starts as the base's.
+                let mut slots: Vec<Option<Value>> = if base {
+                    match self.pop(span)? {
+                        Value::Struct { mut fields, .. } => std::mem::take(&mut fields.0)
+                            .into_iter()
+                            .map(Some)
+                            .collect(),
+                        _ => return Err(self.internal(span, "`..base` is not a struct")),
+                    }
+                } else {
+                    vec![None; shape.fields.len()]
                 };
                 let mut written = Vec::with_capacity(fields.len());
                 for field in fields.iter().rev() {
                     written.push((field, self.pop(span)?));
                 }
-                let mut slots: Vec<Option<Value>> = vec![None; shape.fields.len()];
                 for (field, value) in written {
                     let i = self.field_slot(&shape, field, span)?;
                     slots[i] = Some(value);

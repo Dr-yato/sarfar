@@ -12,10 +12,12 @@ impl Parser<'_> {
     pub(super) fn named_args_follow(&mut self) -> bool {
         let mark = self.mark();
         self.bump();
-        let yes = self.at(Tk::Ident) && {
-            self.bump();
-            self.at(Tk::Colon)
-        };
+        // `Name(..base)` (v0.41) is a struct literal too.
+        let yes = self.at(Tk::DotDot)
+            || self.at(Tk::Ident) && {
+                self.bump();
+                self.at(Tk::Colon)
+            };
         self.reset(mark);
         yes
     }
@@ -48,7 +50,19 @@ impl Parser<'_> {
             }
         };
         let mut fields = Vec::new();
+        let mut base = None;
         loop {
+            // `..base` (v0.41), always last.
+            if self.eat(Tk::DotDot) {
+                base = Some(Box::new(self.parse_expr()));
+                if self.at(Tk::Comma) {
+                    self.error_here(
+                        "`..base` comes last in a struct literal",
+                        Some("Write the fields first: `Name(field: value, ..base)`.".into()),
+                    );
+                }
+                break;
+            }
             if !self.at(Tk::Ident) {
                 self.error_here(
                     "every field in a struct literal is named: `field: value`",
@@ -92,6 +106,7 @@ impl Parser<'_> {
             name,
             name_span,
             fields,
+            base,
             span: Span::new(callee.span().start, self.prev_span.end),
         }
     }

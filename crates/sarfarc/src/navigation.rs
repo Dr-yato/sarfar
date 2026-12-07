@@ -1173,7 +1173,9 @@ fn completions_here(path: &str, source: &str, line: u32, column: u32) -> Vec<Com
         start -= 1;
     }
     let prefix: String = chars[start..cursor].iter().collect();
-    let after_dot = start > 0 && chars[start - 1] == '.';
+    // One dot is a member; two are `..base` (v0.41) or a range (v0.28),
+    // after which comes a name.
+    let after_dot = start > 0 && chars[start - 1] == '.' && (start < 2 || chars[start - 2] != '.');
     // `p.` alone does not parse: complete as if a name followed the dot.
     let mut cx = if after_dot && prefix.is_empty() {
         None

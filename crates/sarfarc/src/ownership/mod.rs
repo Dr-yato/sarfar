@@ -612,9 +612,13 @@ impl Checker<'_> {
                 }
             }
             // Fields move in, in the order they are written.
-            Expr::Struct { fields, .. } => {
+            Expr::Struct { fields, base, .. } => {
                 for field in fields {
                     self.expr(&field.value, Mode::Move);
+                }
+                // `..base` (v0.41) runs last and is moved whole.
+                if let Some(base) = base {
+                    self.expr(base, Mode::Move);
                 }
             }
         }

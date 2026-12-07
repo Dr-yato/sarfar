@@ -73,6 +73,9 @@ pub(super) enum Op {
     MakeStruct {
         name: String,
         fields: Vec<String>,
+        /// `..base` (v0.41): a struct value pushed after the fields, which
+        /// supplies every field not written.
+        base: bool,
         span: Span,
     },
     Neg {

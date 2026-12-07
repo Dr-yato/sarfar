@@ -249,6 +249,11 @@ impl Printer {
             self.emit_gap(prev, line);
             self.write_indent();
             self.out.push_str(&format!("{}: {}", field.name, field.ty));
+            // A default value (v0.41).
+            if let Some(default) = &field.default {
+                self.out.push_str(" := ");
+                self.out.push_str(&fmt_expr(default, 0));
+            }
             if i + 1 < decl.fields.len() {
                 self.out.push(',');
             }
@@ -781,13 +786,18 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             enum_name,
             name,
             fields,
+            base,
             ..
         } => {
-            let rendered = fields
+            let mut parts: Vec<String> = fields
                 .iter()
                 .map(|f| format!("{}: {}", f.name, fmt_expr(&f.value, 0)))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect();
+            // `..base` (v0.41), last.
+            if let Some(base) = base {
+                parts.push(format!("..{}", fmt_expr(base, 0)));
+            }
+            let rendered = parts.join(", ");
             match enum_name {
                 Some((enum_name, _)) => format!("{enum_name}.{name}({rendered})"),
                 None => format!("{name}({rendered})"),

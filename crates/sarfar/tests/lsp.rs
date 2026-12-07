@@ -920,3 +920,47 @@ fn test_blocks_are_checked_but_never_run_by_the_server() {
     assert!(diags.is_empty(), "{diags:?}");
     client.finish();
 }
+
+#[test]
+fn navigation_understands_defaults_and_base_literals() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/settings.sfr";
+    let text = "const PORT := 8080\n\nstruct Settings {\n    name: string,\n    port: int := PORT,\n    tags: Set[string] := {\"web\"}\n}\n\nmain {\n    base := Settings(name: \"api\")\n    dev := Settings(port: 9000, ..base)\n    echo(dev.tags.len())\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let definition = |client: &mut Client, needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["range"]["start"].clone()
+    };
+    // A field written beside `..base`, the base, and a constant in a default.
+    assert_eq!(
+        definition(&mut client, "port: 9000", 0),
+        lsp_pos(text, "port: int", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "..base", 2),
+        lsp_pos(text, "base :=", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "PORT,", 0),
+        lsp_pos(text, "PORT :=", 0, 0)
+    );
+    // After `..`, names; after `dev.tags.`, the set methods.
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "..base", 0, 3)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    assert!(items.iter().any(|item| item["label"] == "base"), "{reply}");
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "tags.len", 0, 5)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    assert!(items.iter().any(|item| item["label"] == "union"), "{reply}");
+    client.finish();
+}

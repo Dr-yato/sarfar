@@ -158,6 +158,9 @@ pub struct FieldDecl {
     pub name: String,
     pub name_span: Span,
     pub ty: Type,
+    /// `field: type := value` in a struct (v0.41): the value a literal
+    /// gets when it leaves the field out. A constant expression.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 
@@ -629,6 +632,10 @@ pub enum Expr {
         name: String,
         name_span: Span,
         fields: Vec<FieldInit>,
+        /// `Name(field: value, ..base)` (v0.41): the fields not written
+        /// come from `base`, a value of the same struct, which is moved.
+        /// It runs after the written fields.
+        base: Option<Box<Expr>>,
         span: Span,
     },
     /// `expr?` (v0.17): the payload of a `Some` / `Ok`. On `None` / `Err` the

@@ -403,12 +403,14 @@ impl Checker {
 
     /// `Name(field: value, ...)` for a struct, or `Enum.Variant(field: value,
     /// ...)`: every declared field named exactly once.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn synth_struct_literal(
         &mut self,
         enum_name: Option<&(String, Span)>,
         name: &str,
         name_span: Span,
         inits: &[FieldInit],
+        base: Option<&Expr>,
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
@@ -421,6 +423,9 @@ impl Checker {
         let Some((label, fields, ty)) = target else {
             for init in inits {
                 let _ = self.check_expr(&init.value, None);
+            }
+            if let Some(base) = base {
+                let _ = self.check_expr(base, None);
             }
             return Type::Error;
         };
@@ -437,12 +442,32 @@ impl Checker {
             }
             _ => Subst::new(),
         };
-        self.check_field_inits(&label, &fields, inits, span, &mut subst);
+        // Fields a literal may leave out: every one with `..base`, and those
+        // with a default value (v0.41).
+        let defaults = if is_enum {
+            Vec::new()
+        } else {
+            self.defaults.get(&type_name).cloned().unwrap_or_default()
+        };
+        let optional: Vec<&str> = if base.is_some() {
+            fields.iter().map(|(f, _)| f.as_str()).collect()
+        } else {
+            defaults.iter().map(|(f, _)| f.as_str()).collect()
+        };
+        self.check_field_inits(&label, &fields, inits, span, &mut subst, &optional);
         let params = self
             .type_params
             .get(&type_name)
             .cloned()
             .unwrap_or_default();
+        if let Some(base) = base {
+            self.check_base(&label, &type_name, is_enum, &params, base, &mut subst);
+            if is_enum {
+                return Type::Error;
+            }
+        } else if !is_enum {
+            self.fill_defaults(&label, enum_name, name, name_span, inits, &defaults, span);
+        }
         let missing: Vec<String> = params
             .iter()
             .filter(|p| !subst.contains_key(*p))
@@ -543,6 +568,7 @@ impl Checker {
         inits: &[FieldInit],
         span: Span,
         subst: &mut Subst,
+        optional: &[&str],
     ) {
         let mut seen: Vec<&str> = Vec::new();
         for init in inits {
@@ -586,23 +612,191 @@ impl Checker {
         let missing: Vec<&str> = fields
             .iter()
             .map(|(field, _)| field.as_str())
-            .filter(|field| !seen.contains(field))
+            .filter(|field| !seen.contains(field) && !optional.contains(field))
             .collect();
         if !missing.is_empty() {
             self.emit(
                 ErrorId::StructLiteral,
                 span,
                 format!("missing field(s) in `{label}`: {}", missing.join(", ")),
-                Some("Give every field a value. SARFAR has no default field values.".into()),
+                Some("Give every field a value, declare a default in the struct (`field: type := value`), or take the rest from another value with `..base`.".into()),
                 None,
                 None,
             );
         }
     }
 
+    /// `..base` (v0.41): a value of the same struct, whose type arguments
+    /// must agree with those the written fields gave.
+    fn check_base(
+        &mut self,
+        label: &str,
+        type_name: &str,
+        is_enum: bool,
+        params: &[String],
+        base: &Expr,
+        subst: &mut Subst,
+    ) {
+        // Once the written fields fix every type argument, the base is
+        // expected to be that struct, so `..panic("...")` (v0.35) has its type.
+        let known: Option<Vec<Type>> = params.iter().map(|p| subst.get(p).cloned()).collect();
+        let expected = known
+            .filter(|args| !is_enum && !args.contains(&Type::Error))
+            .map(|args| Type::Struct(type_name.to_string(), args));
+        let base_ty = self.check_expr(base, expected.as_ref());
+        if is_enum {
+            self.emit(
+                ErrorId::StructLiteral,
+                base.span(),
+                format!("`{label}` is a variant, and only a struct literal takes `..base`"),
+                Some("Write every field of the variant.".into()),
+                None,
+                None,
+            );
+            return;
+        }
+        let args = match &base_ty {
+            Type::Error => return,
+            Type::Struct(name, args) if name == type_name => args.clone(),
+            other => {
+                self.type_mismatch_text(base.span(), label.to_string(), other.to_string());
+                return;
+            }
+        };
+        for (param, arg) in params.iter().zip(args) {
+            match subst.get(param) {
+                Some(known) if *known != arg && *known != Type::Error && arg != Type::Error => {
+                    let known = known.clone();
+                    self.emit(
+                        ErrorId::TypeMismatch,
+                        base.span(),
+                        format!("`..base` has `{param}` = `{arg}`, but the fields written give `{known}`"),
+                        Some("Use a base whose type arguments match the fields written.".into()),
+                        Some(known.to_string()),
+                        Some(arg.to_string()),
+                    );
+                }
+                Some(_) => {}
+                None => {
+                    subst.insert(param.clone(), arg);
+                }
+            }
+        }
+    }
+
+    /// A struct literal that leaves out fields with defaults (v0.41) stands
+    /// for one with their default values written in. Inside a default value
+    /// a literal must name every field, so that defaults never expand
+    /// without end.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_defaults(
+        &mut self,
+        label: &str,
+        enum_name: Option<&(String, Span)>,
+        name: &str,
+        name_span: Span,
+        inits: &[FieldInit],
+        defaults: &[(String, Expr)],
+        span: Span,
+    ) {
+        let left_out: Vec<&(String, Expr)> = defaults
+            .iter()
+            .filter(|(field, _)| !inits.iter().any(|i| i.name == *field))
+            .collect();
+        if left_out.is_empty() {
+            return;
+        }
+        if self.in_default {
+            self.emit(
+                ErrorId::StructLiteral,
+                span,
+                format!("a struct literal inside a default value names every field, but this `{label}` leaves some out"),
+                Some("Write every field here; defaults are not used inside another default.".into()),
+                None,
+                None,
+            );
+            return;
+        }
+        let mut fields = inits.to_vec();
+        for (field, value) in left_out {
+            fields.push(FieldInit {
+                name: field.clone(),
+                name_span,
+                value: value.clone(),
+            });
+        }
+        self.rewrites.insert(
+            span,
+            Expr::Struct {
+                enum_name: enum_name.cloned(),
+                name: name.to_string(),
+                name_span,
+                fields,
+                base: None,
+                span,
+            },
+        );
+    }
+
+    /// Check the default values of a struct's fields (v0.41): constant
+    /// expressions of the field's type that do not mention a type parameter.
+    pub(super) fn check_struct_defaults(&mut self, decl: &StructDecl) {
+        let Some(fields) = self.structs.get(&decl.name).cloned() else {
+            return;
+        };
+        for field in &decl.fields {
+            let Some(default) = &field.default else {
+                continue;
+            };
+            let ty = fields
+                .iter()
+                .find(|(name, _)| *name == field.name)
+                .map(|(_, ty)| ty.clone())
+                .unwrap_or(Type::Error);
+            if !super::generics::vars_of(&ty).is_empty() {
+                self.emit(
+                    ErrorId::StructLiteral,
+                    default.span(),
+                    format!("field `{}` has type `{ty}`, which depends on a type parameter, so it cannot have a default", field.name),
+                    Some("Give defaults only to fields whose type is the same for every use of the struct.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            // The rule for a constant's value (v0.36), so a default may name
+            // constants but not call anything, `panic` included.
+            if let Some((at, why)) = self.default_problem(default) {
+                self.emit(
+                    ErrorId::StructLiteral,
+                    at,
+                    format!("the default of `{}` is not a constant: {why}", field.name),
+                    Some("Build a default like a constant: from literals, constants, operators, and array, tuple, map, set, struct, or variant literals. Pass anything computed in the literal instead.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
+            let outer = std::mem::replace(&mut self.in_default, true);
+            let _ = self.check_expr(default, Some(&ty));
+            self.in_default = outer;
+        }
+    }
+
     /// `Name(a, b)` where `Name` is a struct: fields must be named.
-    pub(super) fn positional_struct(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+    pub(super) fn positional_struct(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&Type>,
+    ) -> Type {
         let fields = self.structs.get(name).cloned().unwrap_or_default();
+        // `Name()` for a struct whose every field has a default (v0.41).
+        let defaulted = self.defaults.get(name).map_or(0, Vec::len);
+        if args.is_empty() && !fields.is_empty() && defaulted == fields.len() {
+            return self.synth_struct_literal(None, name, span, &[], None, span, expected);
+        }
         self.emit(
             ErrorId::StructLiteral,
             span,

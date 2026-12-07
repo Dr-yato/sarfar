@@ -267,7 +267,7 @@ impl Checker {
         }
 
         if self.structs.contains_key(name) && !self.functions.contains_key(name) {
-            return self.positional_struct(name, args, span);
+            return self.positional_struct(name, args, span, expected);
         }
 
         if self.consts.contains_key(name) && !self.functions.contains_key(name) {
