@@ -227,7 +227,7 @@ impl Checker {
                     && !self.enums.contains_key(name)
                     && self.lookup(name).is_none())
             {
-                return self.synth_builtin(which, args, span);
+                return self.synth_builtin(which, args, span, expected);
             }
         }
 

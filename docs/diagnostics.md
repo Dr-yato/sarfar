@@ -371,6 +371,11 @@ Category `runtime`. `assert(cond)` found `cond` false, or `assert_eq(left, right
 
 Category `ownership`. A closure (`fn(...) -> ... { ... }`, v0.25) uses a name from outside it that holds a borrow: a `&T` or `&mut T` parameter (including `self: &T` in a method), a borrow local such as `r := &xs`, or the variable of a `for v in &xs` loop. A closure is a value that can be stored, returned, and called later, after the loan has ended, so it cannot keep one. Copy what the closure needs into an owned local before making it, for example `by := self.by` or `copy := clone(xs)`, and use that local inside. `expected_type` is `owned value` and `actual_type` is the borrow's type. The diagnostic points at the closure.
 
+<a id="sfr-e0061"></a>
+### SFR-E0061 — the program stopped itself
+
+Category `runtime`. `panic(message)` ran, or `expect(message)` (v0.35) found `None` or an `Err`. The message is `stopped: ` followed by the message, and for a `Result` also `: ` and the error. When the stop happens inside the prelude, as for `expect`, the diagnostic points at the program's own call, not into the prelude. Under `sarfar test` only that test stops. Handle the case instead, with `match`, `unwrap_or`, or `?`, if it can really happen.
+
 ## `sarfar test` report
 
 `sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.

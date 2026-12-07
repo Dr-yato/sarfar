@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.34.0"
+        "sarfar 0.35.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.34"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.35"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -476,6 +476,24 @@ fn run_textkit_example_with_string_built_ins() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "name.... SARFAR\nversion.   0.34\nmotto... fast  safe   simple\n[\"fast\", \"safe\", \"simple\"]\n=-=-=-=-=-\nOption.Some(value: 3)\n83 T\n42: digit=true alpha=false space=false\nabc: digit=false alpha=true space=false\n : digit=false alpha=false space=true\nx1: digit=false alpha=false space=false\n"
+    );
+}
+
+#[test]
+fn run_combinators_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/combinators.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "example.org:8080\nretries: `many` is not an integer, using 3\n3\ntimeout: none\nsecure: false\nResult.Ok(value: 24)\n"
     );
 }
 

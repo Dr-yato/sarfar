@@ -1,7 +1,8 @@
 //! The prelude (v0.17): `Option` and `Result` with their methods, since
-//! v0.25 `map`, `filter`, `fold`, `any`, and `all`, and since v0.33
-//! `count`, `position`, and `sort_by`, written in SARFAR (`prelude.sfr`)
-//! and declared before every program.
+//! v0.25 `map`, `filter`, `fold`, `any`, and `all`, since v0.33 `count`,
+//! `position`, and `sort_by`, and since v0.35 combinator methods on
+//! `Option` and `Result`, written in SARFAR (`prelude.sfr`) and declared
+//! before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
 //! spans can equal a span of the program. Passes key types and rewrites by
@@ -40,11 +41,37 @@ pub fn with_prelude(program: Program) -> Program {
             _ => None,
         })
         .collect();
+    // Methods a program adds to `Option` or `Result` replace the prelude's
+    // methods of the same name (v0.35).
+    let own_methods: HashSet<(&str, &str)> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Impl(block) => Some(block),
+            _ => None,
+        })
+        .flat_map(|block| {
+            block
+                .methods
+                .iter()
+                .map(move |m| (block.type_name.as_str(), m.name.as_str()))
+        })
+        .collect();
     let mut items: Vec<Item> = parsed
         .program
         .items
         .into_iter()
         .filter(|item| !matches!(item, Item::Function(f) if taken.contains(f.name.as_str())))
+        .map(|item| match item {
+            Item::Impl(mut block) if block.trait_name.is_none() => {
+                let type_name = block.type_name.clone();
+                block
+                    .methods
+                    .retain(|m| !own_methods.contains(&(type_name.as_str(), m.name.as_str())));
+                Item::Impl(block)
+            }
+            other => other,
+        })
         .collect();
     items.extend(program.items);
     Program { items }

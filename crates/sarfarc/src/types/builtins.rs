@@ -8,7 +8,13 @@ use crate::span::Span;
 impl Checker {
     /// Type a call to a built-in. `len`, `contains`, and `slice` read their
     /// arguments; `push` and `pop` take `&mut [T]` first.
-    pub(super) fn synth_builtin(&mut self, which: Builtin, args: &[Expr], span: Span) -> Type {
+    pub(super) fn synth_builtin(
+        &mut self,
+        which: Builtin,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&Type>,
+    ) -> Type {
         let name = which.name();
         if args.len() != which.arity() {
             self.emit(
@@ -113,6 +119,12 @@ impl Checker {
                 } else {
                     Type::Int
                 }
+            }
+            // `panic(message)` never returns (v0.35), so it takes the type
+            // its place expects, or `int` where nothing is expected.
+            Builtin::Panic => {
+                let _ = self.check_expr(&args[0], Some(&Type::String));
+                expected.map_or(Type::Int, |ty| ty.referent().clone())
             }
             // v0.24. `assert_eq` compares like `==`: two values of one type.
             Builtin::Assert => {
