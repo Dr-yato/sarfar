@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::value::{MapKey, Value};
+use super::value::{set_weight, MapKey, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::span::Span;
@@ -21,6 +21,9 @@ impl Vm<'_> {
             Builtin::SetUnion | Builtin::SetIntersection | Builtin::SetDifference => {
                 let other = self.set_copy(arg.unwrap_or(Value::Bool(false)), span)?;
                 let mine = self.set_copy(receiver, span)?;
+                // Under a step limit (v0.40), reading both sets counts, as
+                // `sort` counts its elements; the result counts as it is built.
+                self.charge_steps(set_weight(&mine) + set_weight(&other));
                 let result: BTreeSet<MapKey> = match which {
                     Builtin::SetUnion => mine.union(&other).cloned().collect(),
                     Builtin::SetIntersection => mine.intersection(&other).cloned().collect(),
@@ -29,7 +32,7 @@ impl Vm<'_> {
                 Ok(Value::Set(result))
             }
             Builtin::SetLen => {
-                let len = self.set_copy(receiver, span)?.len();
+                let len = self.with_set(receiver, span, |set| set.len())?;
                 i64::try_from(len)
                     .map(Value::Int)
                     .map_err(|_| self.overflow(span, "len"))

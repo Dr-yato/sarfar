@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.39.
+//! Interpreter for SARFAR v0.40.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -35,7 +35,9 @@ mod value;
 
 use compile::{compile_block, compile_constants, compile_function};
 use ops::{Loop, Op};
-use value::{debug_value, display_value, values_equal, Closure, Fields, MapKey, Shape, Value};
+use value::{
+    debug_value, display_value, values_equal, weight, Closure, Fields, MapKey, Shape, Value,
+};
 
 /// Default number of nested SARFAR calls the interpreter will run.
 /// `main` does not count. Depth 10000 is well under this.
@@ -90,31 +92,33 @@ pub struct TestRun {
     pub output: ExecOutput,
 }
 
-/// Run every `test` block whose name contains `filter` (all of them without
-/// one), in program order, each in a fresh interpreter: nothing a test does
-/// is visible to the next (v0.24). Also returns how many were filtered out.
+/// Run every `test` block that `select` picks, in program order, each in a
+/// fresh interpreter: nothing a test does is visible to the next (v0.24).
+/// `select` is [`crate::TestOptions::selects`]. Also returns how many were
+/// filtered out and how many skipped (v0.40).
 pub fn execute_tests(
     file: &str,
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
     options: &RunOptions,
-    filter: Option<&str>,
-) -> (Vec<TestRun>, usize) {
+    select: &dyn Fn(&str) -> Option<bool>,
+) -> (Vec<TestRun>, usize, usize) {
     let prepared = Prepared::new(program, types);
     let mut runs = Vec::new();
+    let mut filtered_out = 0;
     let mut skipped = 0;
     for (name, index) in &prepared.tests {
-        if filter.is_some_and(|f| !name.contains(f)) {
-            skipped += 1;
-            continue;
+        match select(name) {
+            None => filtered_out += 1,
+            Some(false) => skipped += 1,
+            Some(true) => runs.push(TestRun {
+                name: name.clone(),
+                output: prepared.run(file, source, *index, options),
+            }),
         }
-        runs.push(TestRun {
-            name: name.clone(),
-            output: prepared.run(file, source, *index, options),
-        });
     }
-    (runs, skipped)
+    (runs, filtered_out, skipped)
 }
 
 /// A program compiled to ops once, ready to run from `main` or from any test.
@@ -223,6 +227,8 @@ impl Prepared {
             names: &self.names,
             shapes: &self.shapes,
             lambda_base: self.lambda_base,
+            steps: 0,
+            max_steps: options.max_steps.unwrap_or(u64::MAX),
             frames: vec![Frame {
                 func: entry,
                 ip: 0,
@@ -256,6 +262,10 @@ impl Prepared {
                 loops: Vec::new(),
                 call_span: None,
             }];
+            // A step limit is for `main` or the test (v0.40). Constants
+            // cannot loop or call, so computing them always ends, and it
+            // does not use up the test's steps.
+            vm.steps = 0;
         }
         match vm.run() {
             Ok(()) => ExecOutput {
@@ -305,6 +315,12 @@ struct Vm<'a> {
     shapes: &'a HashMap<String, Rc<Shape>>,
     /// Index in `funcs` of the first closure body (v0.25).
     lambda_base: usize,
+    /// Steps taken so far, and how many may be taken before a loop or call
+    /// stops with `SFR-E0064` (v0.40). A step is an op, plus, under a
+    /// limit, the [`weight`] of what it copies or a built-in builds.
+    /// Without a limit, `u64::MAX`, which is never reached.
+    steps: u64,
+    max_steps: u64,
     frames: Vec<Frame>,
     scopes: Vec<HashMap<String, Slot>>,
     stack: Vec<Value>,
@@ -330,6 +346,68 @@ impl Vm<'_> {
             let op = self.funcs[func].code[ip].clone();
             self.frames[frame_idx].ip = ip + 1;
             self.step(op)?;
+            self.steps += 1;
+            if self.steps > self.max_steps {
+                self.check_steps(frame_idx, ip)?;
+            }
+        }
+    }
+
+    /// The step limit (v0.40). Every op is a step, in the program, the
+    /// prelude, and closures alike, and copies and built-ins add their
+    /// size (see [`weight`]). Once the limit is passed, the next op
+    /// that jumps back or calls a function stops the run: endless work has
+    /// to do one or the other, and straight-line code ends on its own.
+    /// `frame_idx` and `ip` are where the op that just ran was.
+    fn check_steps(&self, frame_idx: usize, ip: usize) -> Rt<()> {
+        let called = self.frames.len() > frame_idx + 1;
+        let went_back = self.frames.len() == frame_idx + 1 && self.frames[frame_idx].ip <= ip;
+        if !called && !went_back {
+            return Ok(());
+        }
+        let span = if called {
+            // The call that was just made.
+            self.frames.last().and_then(|frame| frame.call_span)
+        } else {
+            // The loop: the op that jumped back, or the first op with a
+            // span where it jumped to, which is the loop's condition or the
+            // start of its body.
+            let frame = &self.frames[frame_idx];
+            let code = &self.funcs[frame.func].code;
+            code[ip]
+                .span()
+                .or_else(|| code[frame.ip..].iter().find_map(Op::span))
+        };
+        // Inside the prelude, point at the program's own call.
+        let at = self.user_span(span.unwrap_or(Span::point(1, 1)));
+        Err(self.diag(
+            ErrorId::StepLimit,
+            at,
+            format!(
+                "stopped after {} interpreter steps; this loop or call may never end",
+                self.max_steps
+            ),
+            Some(format!("Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is {}).", crate::DEFAULT_TEST_STEPS)),
+        ))
+    }
+
+    /// Whether a step limit is set. Only then is the work of copies and
+    /// built-ins measured, so `sarfar run` does none of it (v0.40).
+    fn limited(&self) -> bool {
+        self.max_steps != u64::MAX
+    }
+
+    /// Count `n` steps more than the op itself (v0.40).
+    fn charge_steps(&mut self, n: u64) {
+        if self.limited() {
+            self.steps = self.steps.saturating_add(n);
+        }
+    }
+
+    /// Count a copy of `value`: see [`weight`] (v0.40).
+    fn charge(&mut self, value: &Value) {
+        if self.limited() {
+            self.steps = self.steps.saturating_add(weight(value));
         }
     }
 
@@ -348,12 +426,26 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
-            Op::Builtin { which, span } => self.builtin(which, span)?,
+            Op::Builtin { which, span } => {
+                self.builtin(which, span)?;
+                // Under a step limit, what a built-in builds counts too
+                // (v0.40); what it moves out of an array or map does not.
+                if self.limited()
+                    && !matches!(
+                        which,
+                        Builtin::Pop | Builtin::MapRemove | Builtin::MapInsert
+                    )
+                {
+                    let extra = self.stack.last().map_or(0, weight);
+                    self.charge_steps(extra);
+                }
+            }
             Op::Deref { span } => match self.pop(span)? {
                 Value::Ref { scope, name, path } => {
                     let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
                         self.internal(span, &format!("loan of `{name}` outlived its owner"))
                     })?;
+                    self.charge(&value);
                     self.stack.push(value);
                 }
                 other => self.stack.push(other),
@@ -383,6 +475,7 @@ impl Vm<'_> {
                     .value_at(scope, &owner, &resolved)
                     .cloned()
                     .ok_or_else(|| self.internal(span, &format!("use of moved value `{owner}`")))?;
+                self.charge(&value);
                 self.stack.push(value);
             }
             Op::Assign { name, span } => {
@@ -463,6 +556,7 @@ impl Vm<'_> {
                 let value = self.stack.last().cloned().ok_or_else(|| {
                     self.internal(Span::point(1, 1), "duplicated an empty value stack")
                 })?;
+                self.charge(&value);
                 self.stack.push(value);
             }
             Op::Pop => {
@@ -534,7 +628,9 @@ impl Vm<'_> {
                 match self.pop(span)? {
                     Value::Array(items) => {
                         let i = self.as_index(index, items.len(), span)?;
-                        self.stack.push(items[i].clone());
+                        let item = items[i].clone();
+                        self.charge(&item);
+                        self.stack.push(item);
                     }
                     _ => return Err(self.internal(span, "indexed a non-array")),
                 }
@@ -807,8 +903,10 @@ impl Vm<'_> {
                         }
                         _ => return Err(self.internal(span, "missing for binding")),
                     };
+                self.charge(&item);
                 // `for i, x in xs` (v0.28): the position first.
                 if let Some((index_name, position)) = position {
+                    self.charge(&position);
                     self.bind(&index_name, position, false);
                 }
                 self.bind(&name, item, false);
@@ -847,6 +945,9 @@ impl Vm<'_> {
                 };
                 // Each call binds its own copy of the captured values.
                 let mut values = closure.captured.clone();
+                for value in &values {
+                    self.charge(value);
+                }
                 values.extend(args);
                 let label = closure.name.clone().unwrap_or_else(|| "a closure".into());
                 self.enter_function(closure.func, values, &label, span)?;

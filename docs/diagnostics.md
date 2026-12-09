@@ -182,7 +182,7 @@ Category `runtime`. The interpreter refuses to nest more calls than its heap-fra
 <a id="sfr-e0024"></a>
 ### SFR-E0024 — cannot read source file
 
-Category `io`. The CLI could not read the path as UTF-8. The process exits 3.
+Category `io`. The CLI could not read the path as UTF-8. The process exits 3. Under `sarfar test <dir>` (v0.40) it is also reported for a directory under it that cannot be listed and for a test file whose path is not valid UTF-8; the other files still run.
 
 <a id="sfr-e0025"></a>
 ### SFR-E0025 — interpreter invariant failed
@@ -383,6 +383,11 @@ Category `runtime`. `panic(message)` ran, or `expect(message)` (v0.35) found `No
 
 Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value, a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Compute such values in a function instead, and pass them where they are needed.
 
+<a id="sfr-e0064"></a>
+### SFR-E0064 — step limit reached
+
+Category `runtime`. A test took more interpreter steps than it may (v0.40), almost always because a loop never ends or a recursion never stops. Every operation the interpreter runs is one step: in the test itself, in the functions and closures it calls, and in the prelude (`map`, `sort_by`, and the rest). Copying a value, and a built-in that builds one, also count its size: one step for every element, field, map entry, or set value (v0.38) inside it and for every 1,024 bytes of text; `sort` and `reverse` count one per element, and a set's `union`, `intersection`, and `difference` one per value of both sets they read, on top of the set they build. Moving a value, lending it, and reading one element do not. `sarfar test` gives each test 50,000,000 steps, or `N` with `--timeout-steps N`, counted from zero for every test once the constants have been computed. Once the limit is passed, the test stops the next time a loop goes round again or a function is called, so straight-line code is never cut off. The message gives the limit: `stopped after 50000000 interpreter steps; this loop or call may never end`. The diagnostic points at that loop (its condition, or the `for` or `repeat` statement) or at that call; when it happens inside the prelude, at the program's own call of the prelude function. Only that test fails: the other tests, and the other files of a directory run, still run. `sarfar run` has no step limit (a library caller can set one with `RunOptions::max_steps`). Make sure the loop's condition can become false and the recursion reaches its base case; if the work is only long, raise the limit.
+
 ## `sarfar test` report
 
 `sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.
@@ -401,4 +406,27 @@ Category `structure`. A `const` (v0.36) has a value that is not a constant expre
 }
 ```
 
+Since v0.40 the report also counts `skipped`, the tests left out with `--skip`; a report without the field reads as `0`.
+
 The exit code is 0 when every test that ran passed, 1 when a test failed or the program did not check, 2 for a usage error, and 3 when the file could not be read.
+
+`sarfar test <dir> --output json` (v0.40) prints one object for the whole directory: one entry per file, each with the file's path and its report in the shape above, and the totals over all files. A file that did not check, or a file or directory that could not be read (`SFR-E0024`, also for a test file whose path is not valid UTF-8), has its diagnostics in its report and counts in `files_failed`.
+
+```json
+{
+  "ok": false,
+  "files": [
+    { "file": "tests/a.sfr", "report": { "ok": true, "diagnostics": [], "tests": ["..."], "passed": 1, "failed": 0, "filtered_out": 0, "skipped": 0 } },
+    { "file": "tests/sub/b.sfr", "report": { "ok": false, "...": "..." } }
+  ],
+  "passed": 2,
+  "failed": 1,
+  "filtered_out": 0,
+  "skipped": 0,
+  "files_failed": 0
+}
+```
+
+The exit code for a directory is 0 when every file checked and every test passed, 3 when a file could not be read, and 1 otherwise.
+
+`--list --output json` (v0.40) prints `{"tests": [...], "diagnostics": [...]}` for a file and `{"files": [{"file": ..., "tests": [...], "diagnostics": [...]}]}` for a directory: the names of the tests that would run, in order. A file that does not parse lists no tests and carries its parse diagnostics; the other files of a directory are still listed. The exit code is 0 when every file parsed, 3 when a file could not be read, and 1 otherwise.

@@ -1,10 +1,42 @@
 //! Results of `sarfar test` (v0.24): one outcome per `test` block, plus the
 //! totals. Human output and `--output json` are two views of [`TestReport`],
-//! as with [`crate::Report`].
+//! as with [`crate::Report`]. Since v0.40 a whole directory of test files
+//! gives one [`SuiteReport`].
 
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::Diagnostic;
+use crate::run_options::RunOptions;
+
+/// Interpreter steps one test may take before it fails with `SFR-E0064`,
+/// unless [`TestOptions::max_steps`] says otherwise (v0.40). Generous: a
+/// test that takes this long is almost always a loop that never ends.
+pub const DEFAULT_TEST_STEPS: u64 = 50_000_000;
+
+/// Which tests run, and how (v0.40).
+#[derive(Debug, Clone, Default)]
+pub struct TestOptions {
+    /// Arguments, input, and file permissions, as for a program. Output is
+    /// always collected per test, never streamed.
+    pub run: RunOptions,
+    /// Only tests whose name contains this.
+    pub filter: Option<String>,
+    /// Leave out tests whose name contains any of these.
+    pub skip: Vec<String>,
+    /// Steps each test may take; `None` is [`DEFAULT_TEST_STEPS`].
+    pub max_steps: Option<u64>,
+}
+
+impl TestOptions {
+    /// Whether a test of this name runs: `Some(true)` runs it, `Some(false)`
+    /// skips it, and `None` means the filter leaves it out.
+    pub fn selects(&self, name: &str) -> Option<bool> {
+        if self.filter.as_deref().is_some_and(|f| !name.contains(f)) {
+            return None;
+        }
+        Some(!self.skip.iter().any(|s| name.contains(s.as_str())))
+    }
+}
 
 /// How one `test` block went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +63,9 @@ pub struct TestReport {
     pub failed: usize,
     /// Tests skipped because their name does not contain the filter.
     pub filtered_out: usize,
+    /// Tests left out with `--skip` (v0.40).
+    #[serde(default)]
+    pub skipped: usize,
 }
 
 impl TestReport {
@@ -43,10 +78,11 @@ impl TestReport {
             passed: 0,
             failed: 0,
             filtered_out: 0,
+            skipped: 0,
         }
     }
 
-    pub fn from_outcomes(tests: Vec<TestOutcome>, filtered_out: usize) -> Self {
+    pub fn from_outcomes(tests: Vec<TestOutcome>, filtered_out: usize, skipped: usize) -> Self {
         let passed = tests.iter().filter(|t| t.ok).count();
         let failed = tests.len() - passed;
         Self {
@@ -56,6 +92,7 @@ impl TestReport {
             passed,
             failed,
             filtered_out,
+            skipped,
         }
     }
 
@@ -66,5 +103,70 @@ impl TestReport {
             return crate::report_exit_code(&crate::Report::failure("", self.diagnostics.clone()));
         }
         i32::from(!self.ok)
+    }
+}
+
+/// The tests of one file of a directory run (v0.40).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTests {
+    /// The file, as the directory and its relative path joined.
+    pub file: String,
+    pub report: TestReport,
+}
+
+/// A file a directory run covers (v0.40), from [`crate::test_files`]: its
+/// path as text, and its source or why it could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestFile {
+    pub file: String,
+    pub source: Result<String, String>,
+}
+
+/// `sarfar test <dir>` (v0.40): every file under the directory that has a
+/// `test` block, sorted by path, with the totals over all of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuiteReport {
+    /// No failed test and no file that failed to check.
+    pub ok: bool,
+    pub files: Vec<FileTests>,
+    pub passed: usize,
+    pub failed: usize,
+    pub filtered_out: usize,
+    pub skipped: usize,
+    /// Files that could not be read or did not check, so none of their
+    /// tests ran.
+    pub files_failed: usize,
+}
+
+impl SuiteReport {
+    pub fn from_files(files: Vec<FileTests>) -> Self {
+        let sum = |f: fn(&TestReport) -> usize| files.iter().map(|t| f(&t.report)).sum();
+        let passed = sum(|r| r.passed);
+        let failed = sum(|r| r.failed);
+        let filtered_out = sum(|r| r.filtered_out);
+        let skipped = sum(|r| r.skipped);
+        let files_failed = files
+            .iter()
+            .filter(|f| !f.report.diagnostics.is_empty())
+            .count();
+        Self {
+            ok: failed == 0 && files_failed == 0,
+            files,
+            passed,
+            failed,
+            filtered_out,
+            skipped,
+            files_failed,
+        }
+    }
+
+    /// `0` when everything passed, `3` when a file could not be read,
+    /// otherwise `1`.
+    pub fn exit_code(&self) -> i32 {
+        if self.files.iter().any(|f| f.report.exit_code() == 3) {
+            3
+        } else {
+            i32::from(!self.ok)
+        }
     }
 }

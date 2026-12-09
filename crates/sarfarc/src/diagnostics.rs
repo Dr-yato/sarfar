@@ -81,6 +81,7 @@ pub enum ErrorId {
     InvalidCapture,
     Panic,
     NotConstant,
+    StepLimit,
 }
 
 impl ErrorId {
@@ -147,6 +148,7 @@ impl ErrorId {
         ErrorId::InvalidCapture,
         ErrorId::Panic,
         ErrorId::NotConstant,
+        ErrorId::StepLimit,
     ];
 
     pub fn code(self) -> &'static str {
@@ -213,6 +215,7 @@ impl ErrorId {
             ErrorId::InvalidCapture => "SFR-E0060",
             ErrorId::Panic => "SFR-E0061",
             ErrorId::NotConstant => "SFR-E0062",
+            ErrorId::StepLimit => "SFR-E0064",
         }
     }
 
@@ -280,6 +283,7 @@ impl ErrorId {
             ErrorId::InvalidCapture => "sfr-e0060",
             ErrorId::Panic => "sfr-e0061",
             ErrorId::NotConstant => "sfr-e0062",
+            ErrorId::StepLimit => "sfr-e0064",
         }
     }
 
@@ -342,6 +346,7 @@ impl ErrorId {
             | ErrorId::Unhandled
             | ErrorId::AssertFailed
             | ErrorId::Panic
+            | ErrorId::StepLimit
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -584,7 +589,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 62);
+        assert_eq!(seen.len(), 63);
     }
 
     #[test]

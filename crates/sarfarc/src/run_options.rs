@@ -21,6 +21,11 @@ pub struct RunOptions {
     pub read: Access,
     /// Files `write_file` may create or replace.
     pub write: Access,
+    /// Interpreter steps the program may take (v0.40). Past them, the next
+    /// loop turn or call stops it with `SFR-E0064`. `None`: no limit, as
+    /// for `sarfar run`. `sarfar test` gives each test
+    /// [`crate::DEFAULT_TEST_STEPS`] unless told otherwise.
+    pub max_steps: Option<u64>,
 }
 
 /// Standard input for a run.

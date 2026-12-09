@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.39.0"
+        "sarfar 0.40.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.39"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.40"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -461,6 +461,190 @@ fn run_leaderboard_example() {
     );
 }
 
+const PAIR: &str = "\
+test \"fast add\" {
+    assert_eq(1 + 1, 2)
+}
+
+test \"slow sum\" {
+    mut total := 0
+    for i in 0..100 {
+        total = total + i
+    }
+    assert_eq(total, 4950)
+}
+";
+
+#[test]
+fn test_runs_every_test_file_in_a_directory() {
+    let dir = temp_dir("test-dir");
+    fs::write(
+        dir.join("a.sfr"),
+        "test \"a passes\" {\n    assert(true)\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(
+        dir.join("sub/b.sfr"),
+        "test \"b passes\" {\n    assert(true)\n}\n\ntest \"b fails\" {\n    echo(\"out\")\n    assert_eq(1, 2)\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("c.sfr"), "main {\n    echo(1)\n}\n").unwrap();
+    fs::write(dir.join("d.sfr"), "test \"d\" {\n    x: int := \"no\"\n}\n").unwrap();
+    let output = sarfar().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let a = dir.join("a.sfr").display().to_string();
+    let b = dir.join("sub/b.sfr").display().to_string();
+    let d = dir.join("d.sfr").display().to_string();
+    assert!(
+        stdout.starts_with("running 3 tests in 3 files\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("\n{a}\ntest a passes ... ok\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "\n{b}\ntest b passes ... ok\ntest b fails ... FAILED\n"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("\n{d}\ndoes not check\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("---- {b}: b fails ----\nout\nerror[SFR-E0059]")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("---- {d} ----\nerror[SFR-E0008]")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("c.sfr"), "{stdout}");
+    assert!(
+        stdout.ends_with(
+            "test result: FAILED. 2 passed; 1 failed; 0 filtered out; 1 file did not check\n"
+        ),
+        "{stdout}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_reports_a_directory_as_json() {
+    let dir = temp_dir("test-dir-json");
+    fs::write(dir.join("one.sfr"), PAIR).unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let suite: sarfarc::SuiteReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(suite.ok);
+    assert_eq!(suite.passed, 2);
+    assert_eq!(suite.files.len(), 1);
+    assert_eq!(
+        suite.files[0].file,
+        dir.join("one.sfr").display().to_string()
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_list_prints_names_without_running() {
+    let dir = temp_dir("test-list");
+    let file = dir.join("pair.sfr");
+    fs::write(&file, PAIR).unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "fast add\nslow sum\n"
+    );
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--list", "--skip", "slow"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}: fast add\n", file.display())
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_skip_leaves_tests_out_and_counts_them() {
+    let dir = temp_dir("test-skip");
+    let file = dir.join("pair.sfr");
+    fs::write(&file, PAIR).unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--skip", "slow"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "running 1 test\ntest fast add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out; 1 skipped\n"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_timeout_steps_fails_an_endless_test() {
+    let dir = temp_dir("test-steps");
+    let file = dir.join("spin.sfr");
+    fs::write(
+        &file,
+        "test \"spins\" {\n    while true {\n        echo(1)\n    }\n}\n\ntest \"ok\" {\n    assert(true)\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--timeout-steps", "1000"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("test spins ... FAILED\ntest ok ... ok\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("error[SFR-E0064]"), "{stdout}");
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .arg("--timeout-steps=1000")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    for bad in ["0", "many", "-5", "1.5", "99999999999999999999999"] {
+        let output = sarfar()
+            .arg("test")
+            .arg(&file)
+            .args(["--timeout-steps", bad])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{bad}");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn run_textkit_example_with_string_built_ins() {
     let output = sarfar()
@@ -603,6 +787,257 @@ fn run_sets_example() {
 }
 
 #[test]
+fn test_skip_repeats_and_applies_after_the_filter() {
+    let dir = temp_dir("test-skip-more");
+    let file = dir.join("three.sfr");
+    fs::write(
+        &file,
+        "test \"fast add\" {\n    assert(true)\n}\n\ntest \"fast compare\" {\n    assert(true)\n}\n\ntest \"slow sum\" {\n    assert(true)\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--skip=compare", "--skip", "nothing", "--filter", "fast"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "running 1 test\ntest fast add ... ok\n\ntest result: ok. 1 passed; 0 failed; 1 filtered out; 1 skipped\n"
+    );
+    // A test the filter already left out is not counted as skipped too.
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--filter", "fast", "--skip", "s"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with("test result: ok. 0 passed; 0 failed; 1 filtered out; 2 skipped\n"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_list_prints_json_for_a_file_and_a_directory() {
+    let dir = temp_dir("test-list-json");
+    let file = dir.join("pair.sfr");
+    fs::write(&file, PAIR).unwrap();
+    // Listing does not type-check, so this file's test is listed too.
+    let typed_wrong = dir.join("sub/wrong.sfr");
+    fs::create_dir_all(typed_wrong.parent().unwrap()).unwrap();
+    fs::write(
+        &typed_wrong,
+        "test \"typed wrong\" {\n    x: int := \"no\"\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--list", "--output", "json", "--filter", "add"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "tests": ["fast add"], "diagnostics": [] })
+    );
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--list", "--output=json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "files": [
+            { "file": file.display().to_string(), "tests": ["fast add", "slow sum"], "diagnostics": [] },
+            { "file": typed_wrong.display().to_string(), "tests": ["typed wrong"], "diagnostics": [] },
+        ] })
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_list_needs_each_file_to_parse() {
+    let dir = temp_dir("test-list-broken");
+    let good = dir.join("a.sfr");
+    let broken = dir.join("b.sfr");
+    fs::write(&good, "test \"good\" {\n    assert(true)\n}\n").unwrap();
+    fs::write(&broken, "test \"open\" {\n    echo(\n").unwrap();
+    // One file: its parse error, exit 1.
+    let output = sarfar()
+        .arg("test")
+        .arg(&broken)
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0005]"));
+    // A directory: the files that parse are still listed.
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}: good\n", good.display())
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0005]"));
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--list", "--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["files"][0]["tests"], serde_json::json!(["good"]));
+    assert_eq!(json["files"][1]["tests"], serde_json::json!([]));
+    assert_eq!(json["files"][1]["diagnostics"][0]["id"], "SFR-E0005");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_list_and_run_a_directory_with_tuple_patterns_and_sets() {
+    let dir = temp_dir("test-list-patterns");
+    let crossing = dir.join("crossing.sfr");
+    let tags = dir.join("sub/tags.sfr");
+    fs::create_dir_all(tags.parent().unwrap()).unwrap();
+    fs::write(
+        &crossing,
+        "crossing(green: bool, walkers: bool) -> string {\n    return match (green, walkers) {\n        (true, false) { \"go\" }\n        (true, true) { \"wait\" }\n        (false, _) { \"stop\" }\n    }\n}\n\ntest \"tuple arms\" {\n    assert_eq(crossing(true, false), \"go\")\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        &tags,
+        "test \"sets in patterns\" {\n    for (name, tags) in [(\"a\", {1, 2}), (\"b\", {3})] {\n        assert(tags.len() > 0)\n    }\n    (s, _) := ({\"x\"}, 1)\n    assert(s.has(\"x\"))\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{}: tuple arms\n{}: sets in patterns\n",
+            crossing.display(),
+            tags.display()
+        )
+    );
+    assert!(output.stderr.is_empty());
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--list", "--output", "json", "--skip", "arms"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "files": [
+            { "file": crossing.display().to_string(), "tests": [], "diagnostics": [] },
+            { "file": tags.display().to_string(), "tests": ["sets in patterns"], "diagnostics": [] },
+        ] })
+    );
+    let output = sarfar().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with("test result: ok. 2 passed; 0 failed; 0 filtered out\n"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_directory_with_an_unreadable_file_exits_3() {
+    let dir = temp_dir("test-dir-unreadable");
+    fs::write(dir.join("a.sfr"), "test \"a\" {\n    assert(true)\n}\n").unwrap();
+    fs::write(dir.join("b.sfr"), [0xff, 0xfe, 0x00]).unwrap();
+    let output = sarfar().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("error[SFR-E0024]"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "{}\ncannot be read\n",
+            dir.join("b.sfr").display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "test result: FAILED. 1 passed; 0 failed; 0 filtered out; 1 file did not check\n"
+        ),
+        "{stdout}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// An empty `repeat` turn is a few interpreter steps (entering and leaving
+/// its block, then counting the turn), so 20,000,000 turns pass the default
+/// limit of 50,000,000 steps for a test. The cheapest steps there are, so
+/// this stays quick in a debug build.
+const LONG_LOOP: &str = "\
+main {
+    repeat 20000000 {
+    }
+    echo(\"done\")
+}
+
+test \"repeats\" {
+    repeat 20000000 {
+    }
+}
+";
+
+#[test]
+fn test_has_a_default_step_limit_and_run_has_none() {
+    let dir = temp_dir("test-default-steps");
+    let file = dir.join("long.sfr");
+    fs::write(&file, LONG_LOOP).unwrap();
+    let output = sarfar().arg("test").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("error[SFR-E0064]: stopped after 50000000 interpreter steps"),
+        "{stdout}"
+    );
+    // The same work under `sarfar run` is not limited.
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+    // And `run` has no option to set one.
+    let output = sarfar()
+        .arg("run")
+        .arg(&file)
+        .args(["--timeout-steps", "10"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn test_usage_errors_exit_2() {
     let missing = sarfar().arg("test").output().unwrap();
     assert_eq!(missing.status.code(), Some(2));
@@ -611,6 +1046,47 @@ fn test_usage_errors_exit_2() {
         .output()
         .unwrap();
     assert_eq!(bad.status.code(), Some(2));
+    for args in [
+        &["test", "x.sfr", "--skip"][..],
+        &["test", "x.sfr", "--timeout-steps"],
+        &["test", "x.sfr", "--timeout-steps="],
+        &["test", "x.sfr", "--list=yes"],
+    ] {
+        let bad = sarfar().args(args).output().unwrap();
+        assert_eq!(bad.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn test_rejects_a_repeated_filter_or_step_limit() {
+    let dir = temp_dir("test-repeated-flags");
+    let file = dir.join("pair.sfr");
+    fs::write(&file, PAIR).unwrap();
+    // Only one of the two would be used, so neither is: exit 2, nothing runs.
+    for args in [
+        &["--filter", "fast", "--filter", "slow"][..],
+        &["--filter=fast", "--filter", "slow"],
+        &["--timeout-steps", "10", "--timeout-steps=20"],
+    ] {
+        let output = sarfar().arg("test").arg(&file).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("more than once"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    // `--skip` adds up, and `--list` twice is still a listing.
+    let output = sarfar()
+        .arg("test")
+        .arg(&file)
+        .args(["--list", "--list", "--skip", "fast", "--skip", "nothing"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "slow sum\n");
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

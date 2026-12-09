@@ -156,6 +156,8 @@ Packages, lockfiles, and checksums. `sarfar test` runs a program's tests, which 
 
 **v0.24:** `test "name" { ... }` blocks, the `assert` and `assert_eq` built-ins, and `sarfar test <file>`, which checks the program without requiring `main` and runs each test in a fresh interpreter, in the main file and every file it imports, with `--filter`, the file permissions of `run`, and a JSON report. New id `SFR-E0059`. Running a whole package's tests, fixtures, and benchmarks remain.
 
+**v0.40:** `sarfar test <dir>` runs every test file under a directory and reports them together, `--list` names the tests without running them, `--skip TEXT` leaves tests out, and a step limit (`--timeout-steps N`, 50,000,000 by default, counted per test after the constants, with copies and built-in results counted by size) fails a test that never ends with the new id `SFR-E0064` instead of hanging. Unreadable files and directories are reported rather than skipped, and only regular files are read. Packages, fixtures, parallel runs, and benchmarks remain.
+
 ### 14. 1.0
 
 The language is stable when the phases above have a native compiler, a memory model, a capability story, a standard library, a package manager, and a benchmark suite that has been run. v0.1 is not that language.

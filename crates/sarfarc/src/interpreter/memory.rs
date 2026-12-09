@@ -76,8 +76,11 @@ impl Vm<'_> {
         }
         // Reading through a loan copies; nothing is ever moved out of a loan.
         let (scope, owner, path) = self.owner(scope, name);
-        match self.value_at(scope, &owner, &path) {
-            Some(value) => Ok(value.clone()),
+        match self.value_at(scope, &owner, &path).cloned() {
+            Some(value) => {
+                self.charge(&value);
+                Ok(value)
+            }
             None if borrowed => {
                 Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
             }
