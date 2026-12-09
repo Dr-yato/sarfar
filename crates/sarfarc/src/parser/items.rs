@@ -26,6 +26,9 @@ impl Parser<'_> {
         if self.at(Tk::Import) {
             return self.parse_import().map(Item::Import);
         }
+        if self.at(Tk::Const) {
+            return Some(Item::Const(self.parse_const()));
+        }
         if self.at(Tk::Enum) {
             return Some(Item::Enum(self.parse_enum()));
         }
@@ -36,8 +39,8 @@ impl Parser<'_> {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, a struct, an enum, a `trait`, an `impl` block, or a `test`",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, `impl Name { ... }`, or `test \"name\" { ... }`.".into()),
+            "expected `main`, a function, a struct, an enum, a `trait`, an `impl` block, a `test`, or a `const`",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, `impl Name { ... }`, `test \"name\" { ... }`, or `const NAME := value`.".into()),
         );
         self.sync_toplevel();
         None
@@ -241,6 +244,48 @@ impl Parser<'_> {
             self.eat(Tk::RParen);
         }
         fields
+    }
+
+    /// `const NAME := expr` or `const NAME: type := expr` (v0.36).
+    fn parse_const(&mut self) -> ConstDecl {
+        let start = self.peek().span.start;
+        self.bump();
+        let (name, name_span) = self.expect_ident();
+        let ty = self.eat(Tk::Colon).then(|| self.parse_type());
+        let init = if self.eat(Tk::ColonEq) {
+            if self.at_expr_boundary() {
+                self.error_here(
+                    "expected the constant's value after `:=`",
+                    Some("Write `const NAME := value`.".into()),
+                );
+                Expr::Error {
+                    span: self.peek().span,
+                }
+            } else {
+                self.parse_expr()
+            }
+        } else {
+            // One error, then read `const X = 1` as if `:=` had been written.
+            self.error_here(
+                "expected `:=` in a constant",
+                Some("Write `const NAME := value`.".into()),
+            );
+            if self.eat(Tk::Eq) && !self.at_expr_boundary() {
+                self.parse_expr()
+            } else {
+                self.sync_toplevel();
+                Expr::Error {
+                    span: self.prev_span,
+                }
+            }
+        };
+        ConstDecl {
+            name,
+            name_span,
+            ty,
+            init,
+            span: Span::new(start, self.prev_span.end),
+        }
     }
 
     /// `import "path"` (v0.20). The path is a plain string: no interpolation.

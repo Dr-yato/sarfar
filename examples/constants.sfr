@@ -1,0 +1,32 @@
+// Constants (v0.36): named values known before the program runs. Each use
+// is a fresh copy, so a constant can be read anywhere and never moves.
+
+const APP := "shop"
+const VERSION := 3
+const BANNER := "{APP} v{VERSION}"
+const TAX_RATE := 0.08d
+const FREE_SHIPPING_FROM := 50.00d
+const SIZES := ["S", "M", "L"]
+const ORIGIN := (0, 0)
+
+shipping(subtotal: decimal) -> decimal {
+    if subtotal >= FREE_SHIPPING_FROM {
+        return 0.00d
+    }
+    return 4.99d
+}
+
+total(subtotal: decimal) -> decimal {
+    return subtotal + round_to(subtotal * TAX_RATE, 2) + shipping(subtotal)
+}
+
+main {
+    echo(BANNER)
+    for size in SIZES {
+        echo("size {size}")
+    }
+    echo(total(20.00d))
+    echo(total(80.00d))
+    echo(ORIGIN)
+    echo(len(SIZES))
+}

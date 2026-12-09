@@ -1,0 +1,6 @@
+const NAMES := ["ada", "linus"]
+const COUNT := len(NAMES)
+
+main {
+    echo(COUNT)
+}

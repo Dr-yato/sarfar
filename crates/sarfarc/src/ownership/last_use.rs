@@ -123,7 +123,8 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
         | Expr::Decimal { .. }
         | Expr::Bool { .. }
         | Expr::Error { .. }
-        | Expr::FuncRef { .. } => false,
+        | Expr::FuncRef { .. }
+        | Expr::ConstRef { .. } => false,
         // A closure uses what it captures, when it is made (v0.25).
         Expr::Lambda { captures, .. } => captures.iter().any(|c| names.contains(&c.name)),
         Expr::Apply { callee, args, .. } => {

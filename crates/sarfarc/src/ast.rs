@@ -31,6 +31,29 @@ pub enum Item {
     /// `test "name" { ... }` (v0.24): a block that `sarfar test` runs on its
     /// own, like a small `main`. `check` and `run` check it but never run it.
     Test(TestDecl),
+    /// `const NAME := expr` (v0.36): a value known before the program runs.
+    Const(ConstDecl),
+}
+
+/// A top-level constant (v0.36). Its initializer is a constant expression:
+/// literals, other constants, operators, interpolation, and arrays,
+/// tuples, maps, structs, and variants built from them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<Type>,
+    pub init: Expr,
+    pub span: Span,
+}
+
+/// The start of every [`const_slot`].
+pub const CONST_PREFIX: &str = "$const.";
+
+/// The interpreter slot that holds constant `name`. `$` cannot start a
+/// SARFAR name, so no local can shadow it at run time.
+pub fn const_slot(name: &str) -> String {
+    format!("{CONST_PREFIX}{name}")
 }
 
 /// A named test. Its body is checked and run like `main`'s.
@@ -640,6 +663,12 @@ pub enum Expr {
         name: String,
         span: Span,
     },
+    /// A use of a constant (v0.36): a fresh copy of its value, read from
+    /// the slot [`const_slot`] names. Only the type checker creates it.
+    ConstRef {
+        slot: String,
+        span: Span,
+    },
     /// `start..end` or `start..=end` (v0.28). Only ever the source of a
     /// `for` loop, which counts through the `int`s from `start` to `end`.
     Range {
@@ -681,6 +710,7 @@ impl Expr {
             | Expr::Lambda { span, .. }
             | Expr::Apply { span, .. }
             | Expr::FuncRef { span, .. }
+            | Expr::ConstRef { span, .. }
             | Expr::Range { span, .. }
             | Expr::Error { span } => *span,
         }
@@ -714,9 +744,12 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             Item::Function(f) => Some(f.name.clone()),
             Item::Struct(s) => Some(s.name.clone()),
             Item::Enum(e) => Some(e.name.clone()),
-            Item::Main(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) | Item::Test(_) => {
-                None
-            }
+            Item::Main(_)
+            | Item::Impl(_)
+            | Item::Trait(_)
+            | Item::Import(_)
+            | Item::Test(_)
+            | Item::Const(_) => None,
         })
         .collect()
 }
@@ -777,6 +810,8 @@ pub enum PlaceStep<'a> {
 pub fn place_parts(expr: &Expr) -> Option<(&str, Span, Vec<PlaceStep<'_>>)> {
     match expr {
         Expr::Name { name, span } => Some((name, *span, Vec::new())),
+        // A constant is a place to read and lend (v0.36), never to change.
+        Expr::ConstRef { slot, span } => Some((slot, *span, Vec::new())),
         Expr::Index { recv, index, .. } => {
             let (name, span, mut steps) = place_parts(recv)?;
             steps.push(PlaceStep::Index(index));

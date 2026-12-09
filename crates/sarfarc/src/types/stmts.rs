@@ -444,6 +444,10 @@ impl Checker {
     }
 
     pub(super) fn check_assign(&mut self, name: &str, name_span: Span, value: &Expr) {
+        if self.assign_to_constant(name, name_span) {
+            let _ = self.check_expr(value, None);
+            return;
+        }
         if let Some(binding) = self.lookup(name) {
             let target = binding.ty.referent().clone();
             match binding.ty {
@@ -489,8 +493,11 @@ impl Checker {
         path: &[Step],
         value: &Expr,
     ) {
+        let constant = self.assign_to_constant(name, name_span);
         let Some(binding) = self.lookup(name) else {
-            self.undefined(name, name_span);
+            if !constant {
+                self.undefined(name, name_span);
+            }
             for step in path {
                 if let Step::Index(index) = step {
                     let _ = self.check_expr(index, Some(&Type::Int));

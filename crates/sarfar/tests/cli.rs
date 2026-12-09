@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.35.0"
+        "sarfar 0.36.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.35"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.36"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -495,6 +495,50 @@ fn run_combinators_example() {
         String::from_utf8_lossy(&output.stdout),
         "example.org:8080\nretries: `many` is not an integer, using 3\n3\ntimeout: none\nsecure: false\nResult.Ok(value: 24)\n"
     );
+}
+
+#[test]
+fn run_constants_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/constants.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "shop v3\nsize S\nsize M\nsize L\n26.59\n86.40\n(0, 0)\n3\n"
+    );
+}
+
+#[test]
+fn a_constant_example_with_a_call_reports_sfr_e0062() {
+    let output = sarfar()
+        .arg("check")
+        .arg(workspace().join("examples/errors/not-constant.sfr"))
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0062");
+    assert_eq!(d.category, sarfarc::Category::Structure);
+    assert_eq!((d.span.start.line, d.span.start.column), (2, 16));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0062");
+    let human = sarfar()
+        .arg("check")
+        .arg(workspace().join("examples/errors/not-constant.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0062]"));
 }
 
 #[test]

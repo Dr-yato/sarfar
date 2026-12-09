@@ -121,6 +121,7 @@ pub fn check_moves(
                 cx.block(&func.body);
                 cx.scopes.pop();
             }
+            Item::Const(_) => {}
             Item::Main(main) => cx.block(&main.body),
             Item::Test(test) => cx.block(&test.body),
             // `impl` blocks were rewritten into functions by the type checker.
@@ -478,7 +479,9 @@ impl Checker<'_> {
             | Expr::Float { .. }
             | Expr::Decimal { .. }
             | Expr::Bool { .. }
-            | Expr::FuncRef { .. } => {}
+            | Expr::FuncRef { .. }
+            // A constant is a fresh copy each time (v0.36): nothing moves.
+            | Expr::ConstRef { .. } => {}
             Expr::Lambda {
                 params,
                 body,

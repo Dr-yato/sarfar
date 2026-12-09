@@ -159,6 +159,19 @@ impl Checker {
         if !mutable {
             return Type::Ref(Box::new(base));
         }
+        // A constant is lent for reading only (v0.36).
+        if self.lookup(name).is_none() && self.consts.contains_key(name) {
+            self.emit(
+                ErrorId::BorrowMutability,
+                span,
+                format!("cannot borrow `{name}` as mutable because it is a constant"),
+                Some(format!(
+                    "Copy it into a local first: `mut value := {name}`, then lend `&mut value`."
+                )),
+                Some("mut binding".into()),
+                Some("constant".into()),
+            );
+        }
         if let Some(binding) = self.lookup(name) {
             match binding.ty {
                 Type::RefMut(_) => {}
@@ -219,12 +232,14 @@ impl Checker {
         if let Some(which) = Builtin::from_name(name) {
             // A declared function or struct takes the name from the built-in,
             // matching `ast::builtin_target`, which the later passes use.
+            // So does a constant (v0.36), which then cannot be called.
             // Prelude code always means the built-in (v0.25).
             let in_prelude = crate::prelude::in_prelude(name_span.start.line);
             if in_prelude
                 || (!self.functions.contains_key(name)
                     && !self.structs.contains_key(name)
                     && !self.enums.contains_key(name)
+                    && !self.consts.contains_key(name)
                     && self.lookup(name).is_none())
             {
                 return self.synth_builtin(which, args, span, expected);
@@ -253,6 +268,21 @@ impl Checker {
 
         if self.structs.contains_key(name) && !self.functions.contains_key(name) {
             return self.positional_struct(name, args, span);
+        }
+
+        if self.consts.contains_key(name) && !self.functions.contains_key(name) {
+            self.emit(
+                ErrorId::NotAFunction,
+                *name_span,
+                format!("`{name}` is a constant, not a function"),
+                Some("Remove the call parentheses to use its value.".into()),
+                None,
+                Some("constant".into()),
+            );
+            for arg in args {
+                let _ = self.check_expr(arg, None);
+            }
+            return Type::Error;
         }
 
         if self.enums.contains_key(name) && !self.functions.contains_key(name) {

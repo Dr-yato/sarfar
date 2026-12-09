@@ -80,6 +80,7 @@ pub enum ErrorId {
     AssertFailed,
     InvalidCapture,
     Panic,
+    NotConstant,
 }
 
 impl ErrorId {
@@ -145,6 +146,7 @@ impl ErrorId {
         ErrorId::AssertFailed,
         ErrorId::InvalidCapture,
         ErrorId::Panic,
+        ErrorId::NotConstant,
     ];
 
     pub fn code(self) -> &'static str {
@@ -210,6 +212,7 @@ impl ErrorId {
             ErrorId::AssertFailed => "SFR-E0059",
             ErrorId::InvalidCapture => "SFR-E0060",
             ErrorId::Panic => "SFR-E0061",
+            ErrorId::NotConstant => "SFR-E0062",
         }
     }
 
@@ -276,6 +279,7 @@ impl ErrorId {
             ErrorId::AssertFailed => "sfr-e0059",
             ErrorId::InvalidCapture => "sfr-e0060",
             ErrorId::Panic => "sfr-e0061",
+            ErrorId::NotConstant => "sfr-e0062",
         }
     }
 
@@ -308,7 +312,8 @@ impl ErrorId {
             | ErrorId::MissingTraitMethod
             | ErrorId::ExtraTraitMethod
             | ErrorId::TraitMismatch
-            | ErrorId::TooManyInstances => Category::Structure,
+            | ErrorId::TooManyInstances
+            | ErrorId::NotConstant => Category::Structure,
             ErrorId::ImmutableAssign => Category::Assignment,
             ErrorId::RefOutsideParam => Category::Type,
             ErrorId::UseAfterMove
@@ -579,7 +584,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 61);
+        assert_eq!(seen.len(), 62);
     }
 
     #[test]

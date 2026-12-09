@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.35)
+# SARFAR grammar (v0.36)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -19,7 +19,7 @@ ident start  = "A"…"Z" | "a"…"z" | "_" ;
 ident continue = ident start | "0"…"9" ;
 
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
-             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import" | "fn"
+             | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import" | "fn" | "const"
              | "return" | "echo" | "clone" | "true" | "false"
              | "int" | "float" | "decimal" | "string" | "bool" ;
 
@@ -61,7 +61,8 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | trait | impl | import | test ;
+item         = function | main | struct | enum | trait | impl | import | test | const ;
+const        = "const", ident, [ ":", type ], ":=", expr ;   (* a constant expression, v0.36 *)
 import       = "import", string ;                       (* a plain string, v0.20 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
@@ -620,7 +621,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -801,6 +802,29 @@ and to `Result[T, E]`:
 
 `panic(message: string)` stops the program with `SFR-E0061` and `stopped: ` followed by the message. It never returns, so it has the type its place expects: `else { panic("...") }` can end a branch of any type, and with nothing expected (`x := panic("...")`) it is an `int`. A statement `panic(...)` ends its block like `return`: a function may end in one instead of a `return`, and a statement after one is `SFR-E0017`. A function or type the program declares named `panic` takes precedence, except inside the prelude.
 
-## What v0.35 leaves out
+## Constants (v0.36)
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no tuple patterns in `match` or `for`, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+```sfr
+const APP := "shop"
+const VERSION := 3
+const BANNER := "{APP} v{VERSION}"
+const TAX_RATE: decimal := 0.08d
+const SIZES := ["S", "M", "L"]
+
+main {
+    echo(BANNER)
+    for size in SIZES {
+        echo(size)
+    }
+}
+```
+
+`const NAME := value` or `const NAME: type := value` declares a constant at the top level, in any file of the program; `const` inside a block is `SFR-E0005`, and a local is written `NAME := value` there. Its value must be a constant expression: literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, struct literals, and enum variants built from them, as well as an element or field of those (`PRIMES[0]`, `ORIGIN.x`). A call, a function, a closure, `if`, `match`, `?`, or a name that is not a constant is `SFR-E0062`, reported at the first such part, and so are constants that depend on each other in a cycle. A positional struct literal, `Point(0, 0)`, is the usual `SFR-E0041`. Constants may use constants declared later; the order they are written in does not matter. With a type written, the value must have it (`SFR-E0008`).
+
+Every constant is computed once, before `main` or a test starts, so an error in one, such as an overflow, is reported then, with its usual id. Each use of a constant is a fresh copy of its value: using a `string` or array constant never moves anything, and `mut copy := LIST` gives a local that can change. A constant itself cannot change: assigning it is `SFR-E0012`, and lending it as `&mut` is `SFR-E0033`; `&LIST` lends it for reading.
+
+Constants share the namespace of functions, structs, enums, and traits (`SFR-E0007`). A local may shadow one for the rest of its block. A constant is not a function (`SFR-E0010` when called). Like a declared function, a constant named like a built-in function or a prelude function takes the name in the program, so `max(1, 2)` beside `const max := 10` is `SFR-E0010`; the prelude keeps using the built-ins. `const` is a reserved word since v0.36.
+
+## What v0.36 leaves out
+
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no tuple patterns in `match` or `for`, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

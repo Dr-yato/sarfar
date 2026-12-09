@@ -60,6 +60,15 @@ impl Printer {
     fn print_item(&mut self, item: &Item) {
         match item {
             Item::Main(main) => self.print_header_block("main", &main.body),
+            // `const NAME: type := value` (v0.36).
+            Item::Const(decl) => {
+                let mut line = format!("const {}", decl.name);
+                if let Some(ty) = &decl.ty {
+                    line.push_str(&format!(": {ty}"));
+                }
+                line.push_str(&format!(" := {}", self.fmt(&decl.init)));
+                self.simple(decl.span, &line);
+            }
             Item::Test(test) => {
                 let header = format!("test \"{}\"", escape_source(&test.name));
                 self.print_header_block(&header, &test.body);
@@ -636,6 +645,7 @@ impl Printer {
 fn item_bounds(item: &Item) -> (u32, u32) {
     match item {
         Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
+        Item::Const(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Test(test) => (test.span.start.line, last_line(test.body.span)),
         Item::Function(func) => (func.span.start.line, last_line(func.span)),
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
@@ -817,6 +827,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             params, ret, body, ..
         } => fmt_lambda(&param_list(params), ret, body),
         Expr::FuncRef { name, .. } => name.clone(),
+        Expr::ConstRef { slot, .. } => slot.trim_start_matches(CONST_PREFIX).to_string(),
         Expr::Tuple { elems, .. } => {
             let shown: Vec<String> = elems.iter().map(|e| fmt_expr(e, 0)).collect();
             format!("({})", shown.join(", "))
