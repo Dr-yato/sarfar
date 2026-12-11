@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.39.
+//! SARFAR compiler library (`sarfarc`) v0.40.
 //!
 //! Pipeline implemented here:
 //!
@@ -41,7 +41,9 @@ pub use navigation::{
 };
 pub use run_options::{Access, Input, RunOptions};
 pub use span::{Pos, Span};
-pub use testing::{TestOutcome, TestReport};
+pub use testing::{
+    FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, DEFAULT_TEST_STEPS,
+};
 
 use ast::Program;
 use ast::Type;
@@ -123,7 +125,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
 /// each of its `test` blocks on its own (v0.24). Nothing runs when a check
 /// fails; the report then carries the static diagnostics.
 pub fn test_source(path: &str, source: &str) -> TestReport {
-    test_source_with(path, source, &RunOptions::default(), None)
+    test_source_opts(path, source, &TestOptions::default())
 }
 
 /// Like [`test_source`], with file permissions from `options` and only the
@@ -135,25 +137,41 @@ pub fn test_source_with(
     options: &RunOptions,
     filter: Option<&str>,
 ) -> TestReport {
-    on_compiler_stack(|| test_source_here(path, source, options, filter))
+    let options = TestOptions {
+        run: options.clone(),
+        filter: filter.map(str::to_string),
+        ..TestOptions::default()
+    };
+    test_source_opts(path, source, &options)
 }
 
-fn test_source_here(
-    path: &str,
-    source: &str,
-    options: &RunOptions,
-    filter: Option<&str>,
-) -> TestReport {
+/// [`test_source`] with every choice of [`TestOptions`] (v0.40): which
+/// tests run, and how many steps each may take. The step limit is
+/// `options.max_steps`, else `options.run.max_steps`, else
+/// [`DEFAULT_TEST_STEPS`].
+pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> TestReport {
+    on_compiler_stack(|| test_source_here(path, source, options))
+}
+
+fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
     let (compiled, map) = compile_as(path, source, Mode::Tests);
     let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return TestReport::not_run(diagnostics),
     };
-    let options = RunOptions {
+    let run = RunOptions {
         stream: false,
-        ..options.clone()
+        max_steps: Some(
+            options
+                .max_steps
+                .or(options.run.max_steps)
+                .unwrap_or(DEFAULT_TEST_STEPS),
+        ),
+        ..options.run.clone()
     };
-    let (runs, filtered_out) = execute_tests(path, source, &program, &types, &options, filter);
+    let select = |name: &str| options.selects(name);
+    let (runs, filtered_out, skipped) =
+        execute_tests(path, source, &program, &types, &run, &select);
     let tests = runs
         .into_iter()
         .map(|run| TestOutcome {
@@ -163,7 +181,148 @@ fn test_source_here(
             diagnostics: map.fix_all(run.output.diagnostics),
         })
         .collect();
-    TestReport::from_outcomes(tests, filtered_out)
+    TestReport::from_outcomes(tests, filtered_out, skipped)
+}
+
+/// The names of the tests [`test_source_opts`] would run, in the order it
+/// would run them, without checking or running anything (v0.40). Only the
+/// program and its imports have to parse.
+pub fn list_tests(
+    path: &str,
+    source: &str,
+    options: &TestOptions,
+) -> Result<Vec<String>, Vec<Diagnostic>> {
+    on_compiler_stack(|| {
+        let (loaded, _) = sources::load(path, source);
+        let program = loaded?;
+        Ok(program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ast::Item::Test(test) if options.selects(&test.name) == Some(true) => {
+                    Some(test.name.clone())
+                }
+                _ => None,
+            })
+            .collect())
+    })
+}
+
+/// Whether the file itself declares a `test` block (v0.40), which is what
+/// makes `sarfar test <dir>` include it. A file that does not parse counts
+/// when one of its lines starts with `test "`.
+pub fn declares_tests(path: &str, source: &str) -> bool {
+    on_compiler_stack(|| {
+        let lexed = lex(path, source);
+        if lexed.diagnostics.is_empty() {
+            let parsed = parse(path, source, lexed.tokens);
+            if parsed.diagnostics.is_empty() {
+                return parsed
+                    .program
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ast::Item::Test(_)));
+            }
+        }
+        source.lines().any(|line| line.starts_with("test \""))
+    })
+}
+
+/// `sarfar test <dir>` (v0.40): run [`test_source_opts`] on every file
+/// [`test_files`] finds under `dir`, sorted by path. A file or directory
+/// that cannot be read is reported with `SFR-E0024`, and the other files
+/// still run.
+pub fn test_directory(dir: &std::path::Path, options: &TestOptions) -> SuiteReport {
+    let files = test_files(dir)
+        .into_iter()
+        .map(|found| {
+            let report = match &found.source {
+                Ok(source) => test_source_opts(&found.file, source, options),
+                Err(err) => TestReport::not_run(vec![io_diagnostic(&found.file, err)]),
+            };
+            FileTests {
+                file: found.file,
+                report,
+            }
+        })
+        .collect();
+    SuiteReport::from_files(files)
+}
+
+/// What [`test_directory`] runs, sorted by path, each file read once
+/// (v0.40): every regular `.sfr` file under `dir`, or link to one, that
+/// [`declares_tests`]. Hidden files and directories (names starting with
+/// `.`) are left out, and links to directories are not followed. A file or
+/// directory that cannot be read is in the list with the reason, and so is
+/// a test file whose path is not UTF-8, since its imports could not be
+/// found by name.
+pub fn test_files(dir: &std::path::Path) -> Vec<TestFile> {
+    let mut found = Vec::new();
+    collect_sfr_files(dir, &mut found);
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+        .into_iter()
+        .filter_map(|(path, problem)| {
+            let file = path.display().to_string();
+            let source = match problem {
+                Some(problem) => Err(problem),
+                None => match std::fs::read_to_string(&path) {
+                    Ok(source) if !declares_tests(&file, &source) => return None,
+                    Ok(_) if path.to_str().is_none() => {
+                        Err("the path is not valid UTF-8; rename it to test it".to_string())
+                    }
+                    Ok(source) => Ok(source),
+                    Err(err) => Err(err.to_string()),
+                },
+            };
+            Some(TestFile { file, source })
+        })
+        .collect()
+}
+
+/// Every regular `.sfr` file under `dir` (or link to one), and every
+/// directory or entry that could not be read, with the reason.
+fn collect_sfr_files(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Option<String>)>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            out.push((dir.to_path_buf(), Some(err.to_string())));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                out.push((dir.to_path_buf(), Some(err.to_string())));
+                break;
+            }
+        };
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let sfr = path.extension().is_some_and(|ext| ext == "sfr");
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(err) => {
+                if sfr {
+                    out.push((path, Some(err.to_string())));
+                }
+                continue;
+            }
+        };
+        if kind.is_dir() {
+            collect_sfr_files(&path, out);
+        } else if sfr
+            // Only regular files: reading a named pipe or a device could
+            // wait forever. A link counts when it leads to a regular file;
+            // one to a directory is not followed, so the walk cannot loop.
+            && (kind.is_file() || (kind.is_symlink() && path.is_file()))
+        {
+            out.push((path, None));
+        }
+    }
 }
 
 /// Parse `source` and pretty-print it.

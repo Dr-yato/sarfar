@@ -13,8 +13,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use sarfarc::{
-    check_source, format_source, io_diagnostic, render_human, report_exit_code, run_source_with,
-    test_source_with, Access, Input, Report, RunOptions, TestReport, VERSION,
+    check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
+    run_source_with, test_directory, test_files, test_source_opts, Access, Input, Report,
+    RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport, VERSION,
 };
 
 fn main() -> ExitCode {
@@ -67,15 +68,19 @@ COMMANDS:
         --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
         --output human|json              Diagnostics format (human output streams as it runs)
     check <file> [--output human|json]   Parse, typecheck, and check moves; do not run
-    test <file> [options]                Run the file's `test "name" {{ ... }}` blocks
+    test <file|dir> [options]            Run the `test "name" {{ ... }}` blocks of a file, or of
+                                         every .sfr file under a directory
         --filter TEXT                    Only the tests whose name contains TEXT
+        --skip TEXT                      Leave out tests whose name contains TEXT (repeatable)
+        --list                           Print the test names; run nothing
+        --timeout-steps N                Fail a test after N interpreter steps (default 50000000)
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
         --output human|json              Report format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
     lsp                                  Language server over stdin/stdout for editors
-    build                                Not implemented in v0.39
+    build                                Not implemented in v0.40
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -84,7 +89,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.39
+    2    usage error, or a command that is not implemented in v0.40
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -93,9 +98,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.39");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.40");
     eprintln!(
-        "note: v0.39 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.40 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -135,48 +140,67 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         stream: output == Output::Human,
         read,
         write,
+        max_steps: None,
     };
     Ok(emit(&run_source_with(&file, &source, &options), output))
 }
 
-/// `sarfar test <file>` (v0.24): check the program, then run each `test`
-/// block on its own and report every outcome.
+/// `sarfar test <file|dir>` (v0.24, directories since v0.40): check the
+/// program, then run each `test` block on its own and report every outcome.
 fn cmd_test(args: &[String]) -> Result<i32, String> {
     let mut own = Vec::new();
+    let mut options = TestOptions::default();
     let mut read = Access::Denied;
     let mut write = Access::Denied;
-    let mut filter = None;
+    let mut list = false;
     let mut index = 0;
     while index < args.len() {
-        let arg = &args[index];
+        let arg = args[index].clone();
         if let Some(rest) = arg.strip_prefix("--allow-read") {
             grant(&mut read, rest, "--allow-read")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-write") {
             grant(&mut write, rest, "--allow-write")?;
-        } else if arg == "--filter" {
-            index += 1;
-            let value = args
-                .get(index)
-                .ok_or_else(|| "missing value for --filter".to_string())?;
-            filter = Some(value.clone());
-        } else if let Some(value) = arg.strip_prefix("--filter=") {
-            filter = Some(value.to_string());
+        } else if arg == "--list" {
+            list = true;
+        } else if let Some(value) = flag_value("--filter", &arg, args, &mut index)? {
+            once("--filter", options.filter.is_some())?;
+            options.filter = Some(value);
+        } else if let Some(value) = flag_value("--skip", &arg, args, &mut index)? {
+            options.skip.push(value);
+        } else if let Some(value) = flag_value("--timeout-steps", &arg, args, &mut index)? {
+            once("--timeout-steps", options.max_steps.is_some())?;
+            let steps = value
+                .parse::<u64>()
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or_else(|| {
+                    format!(
+                        "`--timeout-steps` needs a whole number of steps above 0, found `{value}`"
+                    )
+                })?;
+            options.max_steps = Some(steps);
         } else {
-            own.push(arg.clone());
+            own.push(arg);
         }
         index += 1;
     }
-    let (file, output) = parse_file_output(&own)?;
-    let source = match read_source(&file) {
-        Ok(source) => source,
-        Err(report) => return Ok(emit(&report, output)),
-    };
-    let options = RunOptions {
+    let (path, output) = parse_file_output(&own)?;
+    options.run = RunOptions {
         read,
         write,
         ..RunOptions::default()
     };
-    let report = test_source_with(&file, &source, &options, filter.as_deref());
+    if Path::new(&path).is_dir() {
+        return Ok(test_dir(&path, &options, output, list));
+    }
+    let source = match read_source(&path) {
+        Ok(source) => source,
+        Err(report) => return Ok(emit(&report, output)),
+    };
+    if list {
+        return Ok(list_file(&path, &source, &options, output));
+    }
+    let report = test_source_opts(&path, &source, &options);
     match output {
         Output::Json => match serde_json::to_string_pretty(&report) {
             Ok(json) => println!("{json}"),
@@ -190,6 +214,160 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     Ok(report.exit_code())
 }
 
+/// A flag that takes one value may be given once (v0.40): only one of two
+/// would be used, so a second is a usage error rather than silently winning.
+fn once(flag: &str, given: bool) -> Result<(), String> {
+    if given {
+        Err(format!("`{flag}` given more than once"))
+    } else {
+        Ok(())
+    }
+}
+
+/// The value of `--name VALUE` or `--name=VALUE` when `arg` is that flag.
+fn flag_value(
+    flag: &str,
+    arg: &str,
+    args: &[String],
+    index: &mut usize,
+) -> Result<Option<String>, String> {
+    if arg == flag {
+        *index += 1;
+        return args
+            .get(*index)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| format!("missing value for {flag}"));
+    }
+    Ok(arg.strip_prefix(&format!("{flag}=")).map(str::to_string))
+}
+
+/// `sarfar test <file> --list` (v0.40): the names of the tests that would
+/// run, one per line, or `{"tests": [...], "diagnostics": [...]}`. Exit 1
+/// when the file does not parse.
+fn list_file(path: &str, source: &str, options: &TestOptions, output: Output) -> i32 {
+    let (names, diagnostics) = match list_tests(path, source, options) {
+        Ok(names) => (names, Vec::new()),
+        Err(diagnostics) => (Vec::new(), diagnostics),
+    };
+    match output {
+        Output::Json => println!(
+            "{}",
+            serde_json::json!({ "tests": names, "diagnostics": diagnostics })
+        ),
+        Output::Human => {
+            for name in &names {
+                println!("{name}");
+            }
+            eprint!("{}", render_human(&diagnostics));
+        }
+    }
+    list_exit_code(&diagnostics)
+}
+
+/// `0` for a listing without diagnostics, `3` when a file could not be
+/// read, otherwise `1`, as for a run.
+fn list_exit_code(diagnostics: &[sarfarc::Diagnostic]) -> i32 {
+    if diagnostics.is_empty() {
+        0
+    } else {
+        report_exit_code(&Report::failure("", diagnostics.to_vec()))
+    }
+}
+
+/// `sarfar test <dir>` (v0.40): every test file under the directory, or
+/// with `--list`, the names of their tests.
+fn test_dir(dir: &str, options: &TestOptions, output: Output, list: bool) -> i32 {
+    if list {
+        return list_dir(dir, options, output);
+    }
+    let suite = test_directory(Path::new(dir), options);
+    match output {
+        Output::Json => match serde_json::to_string_pretty(&suite) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("error: failed to encode the JSON test report: {err}");
+                return 2;
+            }
+        },
+        Output::Human => print_suite_report(&suite),
+    }
+    suite.exit_code()
+}
+
+/// `sarfar test <dir> --list` (v0.40): `file: name` per test, or
+/// `{"files": [{"file", "tests", "diagnostics"}, ...]}`. A file that does
+/// not parse lists no tests and gives its diagnostics; the others are
+/// still listed.
+fn list_dir(dir: &str, options: &TestOptions, output: Output) -> i32 {
+    let mut all = Vec::new();
+    let mut files = Vec::new();
+    for found in test_files(Path::new(dir)) {
+        let file = found.file;
+        let listed = match &found.source {
+            Ok(source) => list_tests(&file, source, options),
+            Err(err) => Err(vec![io_diagnostic(&file, err)]),
+        };
+        let (names, diagnostics) = match listed {
+            Ok(names) => (names, Vec::new()),
+            Err(diagnostics) => (Vec::new(), diagnostics),
+        };
+        all.extend(diagnostics.iter().cloned());
+        files.push((file, names, diagnostics));
+    }
+    match output {
+        Output::Json => {
+            let files: Vec<_> = files
+                .iter()
+                .map(|(file, names, diagnostics)| {
+                    serde_json::json!({ "file": file, "tests": names, "diagnostics": diagnostics })
+                })
+                .collect();
+            println!("{}", serde_json::json!({ "files": files }));
+        }
+        Output::Human => {
+            for (file, names, _) in &files {
+                for name in names {
+                    println!("{file}: {name}");
+                }
+            }
+            eprint!("{}", render_human(&all));
+        }
+    }
+    list_exit_code(&all)
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("{n} {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+/// The totals line shared by a file and a directory run.
+fn totals(ok: bool, passed: usize, failed: usize, filtered: usize, skipped: usize) -> String {
+    let verdict = if ok { "ok" } else { "FAILED" };
+    let mut line = format!(
+        "test result: {verdict}. {passed} passed; {failed} failed; {filtered} filtered out"
+    );
+    if skipped > 0 {
+        line.push_str(&format!("; {skipped} skipped"));
+    }
+    line
+}
+
+/// One test's failure: what it printed, then the diagnostic that stopped it.
+fn print_failure(header: &str, test: &TestOutcome) {
+    println!();
+    println!("---- {header} ----");
+    print!("{}", test.stdout);
+    if !test.stdout.is_empty() && !test.stdout.ends_with('\n') {
+        println!();
+    }
+    print!("{}", render_human(&test.diagnostics));
+}
+
 /// The human view of a [`TestReport`]: one line per test, then the output
 /// and diagnostic of each failure, then the totals.
 fn print_test_report(report: &TestReport) {
@@ -197,9 +375,7 @@ fn print_test_report(report: &TestReport) {
         eprint!("{}", render_human(&report.diagnostics));
         return;
     }
-    let count = report.tests.len();
-    let plural = if count == 1 { "" } else { "s" };
-    println!("running {count} test{plural}");
+    println!("running {}", plural(report.tests.len(), "test"));
     for test in &report.tests {
         let verdict = if test.ok { "ok" } else { "FAILED" };
         println!("test {} ... {verdict}", test.name);
@@ -209,21 +385,81 @@ fn print_test_report(report: &TestReport) {
         println!();
         println!("failures:");
         for test in failures {
-            println!();
-            println!("---- {} ----", test.name);
-            print!("{}", test.stdout);
-            if !test.stdout.is_empty() && !test.stdout.ends_with('\n') {
-                println!();
-            }
-            print!("{}", render_human(&test.diagnostics));
+            print_failure(&test.name, test);
         }
     }
-    let verdict = if report.ok { "ok" } else { "FAILED" };
     println!();
     println!(
-        "test result: {verdict}. {} passed; {} failed; {} filtered out",
-        report.passed, report.failed, report.filtered_out
+        "{}",
+        totals(
+            report.ok,
+            report.passed,
+            report.failed,
+            report.filtered_out,
+            report.skipped
+        )
     );
+}
+
+/// The human view of a [`SuiteReport`] (v0.40): each file and its tests,
+/// then every failure, then the files that did not check, then the totals.
+fn print_suite_report(suite: &SuiteReport) {
+    let tests: usize = suite.files.iter().map(|f| f.report.tests.len()).sum();
+    println!(
+        "running {} in {}",
+        plural(tests, "test"),
+        plural(suite.files.len(), "file")
+    );
+    for file in &suite.files {
+        println!();
+        println!("{}", file.file);
+        if file.report.exit_code() == 3 {
+            println!("cannot be read");
+        } else if !file.report.diagnostics.is_empty() {
+            println!("does not check");
+        }
+        for test in &file.report.tests {
+            let verdict = if test.ok { "ok" } else { "FAILED" };
+            println!("test {} ... {verdict}", test.name);
+        }
+    }
+    if suite.failed > 0 {
+        println!();
+        println!("failures:");
+        for file in &suite.files {
+            for test in file.report.tests.iter().filter(|t| !t.ok) {
+                print_failure(&format!("{}: {}", file.file, test.name), test);
+            }
+        }
+    }
+    if suite.files_failed > 0 {
+        println!();
+        println!("files that did not check:");
+        for file in suite
+            .files
+            .iter()
+            .filter(|f| !f.report.diagnostics.is_empty())
+        {
+            println!();
+            println!("---- {} ----", file.file);
+            print!("{}", render_human(&file.report.diagnostics));
+        }
+    }
+    println!();
+    let mut line = totals(
+        suite.ok,
+        suite.passed,
+        suite.failed,
+        suite.filtered_out,
+        suite.skipped,
+    );
+    if suite.files_failed > 0 {
+        line.push_str(&format!(
+            "; {} did not check",
+            plural(suite.files_failed, "file")
+        ));
+    }
+    println!("{line}");
 }
 
 /// `--allow-read` grants every path; `--allow-read=DIR` adds one directory.

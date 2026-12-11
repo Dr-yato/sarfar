@@ -188,7 +188,7 @@ impl Vm<'_> {
 
     /// `span`, or, when it is inside the prelude, the call into the prelude
     /// that led there.
-    fn user_span(&self, span: Span) -> Span {
+    pub(super) fn user_span(&self, span: Span) -> Span {
         let mut at = span;
         for frame in self.frames.iter().rev() {
             if !crate::prelude::in_prelude(at.start.line) {
@@ -247,6 +247,8 @@ impl Vm<'_> {
             return Err(self.internal(span, "sort of an array that is not [int] or [string]"));
         }
         let len = items.len();
+        // Every element moved counts as a step under a limit (v0.40).
+        self.charge_steps(len as u64);
         let len = i64::try_from(len).map_err(|_| self.overflow(span, which.name()))?;
         self.stack.push(Value::Int(len));
         Ok(())

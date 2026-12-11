@@ -193,6 +193,65 @@ pub(super) enum Op {
     },
 }
 
+impl Op {
+    /// Where in the source this op comes from, when it records that. Used
+    /// to place a step-limit stop (v0.40).
+    pub(super) fn span(&self) -> Option<Span> {
+        match self {
+            Op::Load { span, .. }
+            | Op::Builtin { span, .. }
+            | Op::Deref { span }
+            | Op::Borrow { span, .. }
+            | Op::Assign { span, .. }
+            | Op::ReadPlace { span, .. }
+            | Op::PlaceAssign { span, .. }
+            | Op::Field { span, .. }
+            | Op::IsVariant { span, .. }
+            | Op::MakeStruct { span, .. }
+            | Op::Neg { span }
+            | Op::Not { span }
+            | Op::Binary { span, .. }
+            | Op::JumpIfFalse { span, .. }
+            | Op::JumpIfTrue { span, .. }
+            | Op::Untuple { span, .. }
+            | Op::Index { span }
+            | Op::Concat { span }
+            | Op::Call { span, .. }
+            | Op::Return { span }
+            | Op::Try { span, .. }
+            | Op::Repeat { span, .. }
+            | Op::RepeatNext { span, .. }
+            | Op::For { span, .. }
+            | Op::ForRange { span, .. }
+            | Op::BindIter { span }
+            | Op::FuncRef { span, .. }
+            | Op::CallValue { span, .. }
+            | Op::Assert { span, .. }
+            | Op::Fail { span, .. } => Some(*span),
+            Op::Int(_)
+            | Op::Float(_)
+            | Op::Decimal(_)
+            | Op::Bool(_)
+            | Op::Str(_)
+            | Op::Bind { .. }
+            | Op::Jump(_)
+            | Op::Dup
+            | Op::Pop
+            | Op::MakeArray(_)
+            | Op::MakeTuple(_)
+            | Op::MakeSet(_)
+            | Op::MakeMap(_)
+            | Op::Echo
+            | Op::Stringify
+            | Op::Enter
+            | Op::Exit
+            | Op::PopLoop
+            | Op::ForNext { .. }
+            | Op::MakeClosure { .. } => None,
+        }
+    }
+}
+
 /// One step of a place after its root name. Indexes come from the stack;
 /// fields are resolved by name against the struct found at run time.
 #[derive(Clone)]

@@ -179,6 +179,68 @@ impl Clone for Value {
     }
 }
 
+/// Bytes of text that count as one step when copied or built (v0.40).
+const TEXT_PER_STEP: usize = 1024;
+
+/// What copying or building `value` costs under a step limit, in steps on
+/// top of the op that does it (v0.40): one for every value inside it (an
+/// element, a field, a map entry, a set's value, at any depth) and one for
+/// every 1,024 bytes of text. A number, `bool`, function, or loan costs nothing more.
+/// Without this, one op could copy a million elements, and a loop of such
+/// ops would run for hours inside the limit.
+/// What copying a set's values costs (v0.38 sets under the v0.40 limit):
+/// one per value, and one per 1,024 bytes of text.
+pub(super) fn set_weight(set: &BTreeSet<MapKey>) -> u64 {
+    set.iter()
+        .map(|key| match key {
+            MapKey::Str(text) => 1 + (text.len() / TEXT_PER_STEP) as u64,
+            MapKey::Int(_) => 1,
+        })
+        .sum()
+}
+
+pub(super) fn weight(value: &Value) -> u64 {
+    fn heavy(value: &Value) -> bool {
+        match value {
+            Value::Str(text) => text.len() >= TEXT_PER_STEP,
+            Value::Array(_) | Value::Struct { .. } | Value::Map(_) | Value::Set(_) => true,
+            _ => false,
+        }
+    }
+    if !heavy(value) {
+        return 0;
+    }
+    let mut total = 0u64;
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Str(text) => total += (text.len() / TEXT_PER_STEP) as u64,
+            Value::Array(items) => {
+                total += items.len() as u64;
+                pending.extend(items.iter().filter(|v| heavy(v)));
+            }
+            Value::Struct { fields, .. } => {
+                total += fields.len() as u64;
+                pending.extend(fields.iter().filter(|v| heavy(v)));
+            }
+            Value::Map(map) => {
+                total += map.len() as u64;
+                for (key, value) in map {
+                    if let MapKey::Str(text) = key {
+                        total += (text.len() / TEXT_PER_STEP) as u64;
+                    }
+                    if heavy(value) {
+                        pending.push(value);
+                    }
+                }
+            }
+            Value::Set(set) => total += set_weight(set),
+            _ => {}
+        }
+    }
+    total
+}
+
 /// Structural equality. `None` when the two values have different kinds,
 /// which the type checker rules out. Two shapes with different names are two
 /// variants of one enum, so they are simply unequal.

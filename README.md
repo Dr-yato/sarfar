@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.39 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.40 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 821 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 876 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.39.0.
+All of the output shown in this README comes from actually running `sarfar` 0.40.0.
 
 ## Install and build from source
 
@@ -94,26 +94,26 @@ You can also run the CLI without installing it:
 cargo run -p sarfar -- run examples/hello.sfr
 ```
 
-`cargo test` tests the compiler itself. `sarfar test <file>` runs the tests written in a SARFAR program (see [Tests](#tests-sarfar-test)).
+`cargo test` tests the compiler itself. `sarfar test <file|dir>` runs the tests written in SARFAR programs (see [Tests](#tests-sarfar-test)).
 
 ## CLI usage
 
-| Command | What it does in v0.39 |
+| Command | What it does in v0.40 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
-| `sarfar test <file> [--filter TEXT] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24) |
+| `sarfar test <file\|dir> [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.39.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.40.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.39. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.40. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -1938,6 +1938,78 @@ test result: FAILED. 1 passed; 1 failed; 0 filtered out
 
 A `test` body follows the rules of `main`, so `?` fails the test on an error. Each test runs in a fresh interpreter, `main` never runs under `sarfar test`, and a file of only functions and tests needs no `main`. `sarfar run` and `sarfar check` still check every test. `--filter TEXT` runs the tests whose name contains `TEXT`, `--allow-read` and `--allow-write` work as for `run`, and `--output json` gives one report with every test's output and diagnostics. `assert` and `assert_eq` work outside tests too: in `main` a failure stops the program with `SFR-E0059`. Tests in imported files run as well.
 
+### Test directories, `--skip`, `--list`, and a step limit
+
+Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file under it that declares a `test` block, in order of path, and reports them together:
+
+```console
+$ sarfar test examples
+running 3 tests in 1 file
+
+examples/testing.sfr
+test a stack pops what was pushed last ... ok
+test rpn adds and multiplies ... ok
+test rpn rejects words that are not numbers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 filtered out
+```
+
+`--skip TEXT` leaves out the tests whose name contains `TEXT`. It may be given more than once and applies after `--filter`. `--list` prints the tests that would run, without checking or running anything:
+
+```console
+$ sarfar test examples --list --skip rpn
+examples/testing.sfr: a stack pops what was pushed last
+$ sarfar test examples --skip rpn
+running 1 test in 1 file
+
+examples/testing.sfr
+test a stack pops what was pushed last ... ok
+
+test result: ok. 1 passed; 0 failed; 0 filtered out; 2 skipped
+```
+
+A test that never ends fails instead of hanging. Each test may take 50,000,000 interpreter steps, or `N` with `--timeout-steps N`. In `spin.sfr` the second loop counts the wrong way:
+
+```sfr
+test "counts down" {
+    mut n := 10
+    while n > 0 {
+        n = n - 1
+    }
+    assert_eq(n, 0)
+}
+
+test "never stops" {
+    mut n := 10
+    while n > 0 {
+        n = n + 1
+    }
+}
+```
+
+```console
+$ sarfar test spin.sfr --timeout-steps 100000
+running 2 tests
+test counts down ... ok
+test never stops ... FAILED
+
+failures:
+
+---- never stops ----
+error[SFR-E0064]: stopped after 100000 interpreter steps; this loop or call may never end
+  --> spin.sfr:11:11
+   |
+11 |     while n > 0 {
+   |           ^
+   |
+   = suggested fix: Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is 50000000).
+   = docs: docs/diagnostics.md#sfr-e0064
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out
+```
+
+Every operation is a step, in the test, in what it calls, and in the prelude. Copying a value, or building one in a built-in, also counts one step per element, field, map entry, or set value and per 1,024 bytes of text, so a loop that copies a large array on every turn cannot stay under the limit for long. The count starts afresh for every test, after the constants are computed. Only that test fails; the other tests and files still run. `sarfar run` has no limit. In a directory, hidden files are left out, links to directories are not followed, and only regular files are read. A file that does not parse or check fails as a whole. A file or directory that cannot be read is reported with `SFR-E0024` and makes the exit code 3. `--output json` gives one report with an entry per file and the totals. The step limit counts interpreter operations, not time.
+
 ### `repeat`
 
 ```sfr
@@ -2241,7 +2313,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
 │       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret (or run the tests)
-│       │   ├── testing.rs     the `sarfar test` report
+│       │   ├── testing.rs     the `sarfar test` report, and test runs over a directory (v0.40)
 │       │   ├── sources.rs     imports: loading files and mapping errors back to them
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
@@ -2255,7 +2327,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2293,7 +2365,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 | `Set[T]` of `int` or `string` values, kept in order: `{1, 2}` literals, `insert` / `remove` / `has` / `len` / `values`, `union` / `intersection` / `difference` with a borrowed set, `for x in &s` (v0.38) | ✅ Implemented and tested (no sets of other types yet) |
 | Prelude `sort_by` (stable), `count`, `position` (v0.33) | ✅ Implemented and tested |
 | `import "file.sfr"`: programs in several files, errors located per file (v0.20) | ✅ Implemented and tested (one shared namespace; no `pub` yet) |
-| `test "name" { ... }` blocks, `assert` / `assert_eq`, and `sarfar test` with `--filter` and JSON output (v0.24) | ✅ Implemented and tested |
+| `test "name" { ... }` blocks, `assert` / `assert_eq`, and `sarfar test` with `--filter` and JSON output (v0.24); directory runs, `--skip`, `--list`, and a step limit per test (v0.40) | ✅ Implemented and tested (no fixtures, parallel runs, or benchmarks yet) |
 | Functions, `if` / `else if` / `else`, `repeat`, `for … in`, `while`, `break`, `continue`, interpolation | ✅ Implemented and tested |
 | Ranges `for i in 0..n` / `1..=n` and indexed loops `for i, x in xs` (v0.28) | ✅ Implemented and tested (no ranges as values or steps yet) |
 | Static type checking with local inference | ✅ Implemented and tested |
@@ -2330,7 +2402,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), and [v0.39](docs/v0.39-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), and [v0.40](docs/v0.40-verification.md).
 
 ## Documentation
 

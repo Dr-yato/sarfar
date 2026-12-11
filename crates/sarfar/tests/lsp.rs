@@ -875,3 +875,48 @@ fn navigation_understands_tuple_patterns_and_sets() {
     assert_eq!(reply["result"][0]["name"], "main", "{reply}");
     client.finish();
 }
+
+#[test]
+fn test_blocks_are_checked_but_never_run_by_the_server() {
+    // v0.40 gave tests a step limit; the server never runs a test, so an
+    // endless one is no trouble, and navigation inside tests still works.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/spins.sfr";
+    let text = "main {\n    echo(1)\n}\n\ntest \"spins\" {\n    mut n := 0\n    while true {\n        n = n + 1\n    }\n}\n\ntest \"pairs\" {\n    (q, tags) := (2, {\"a\", \"b\"})\n    assert_eq(q + tags.len(), 4)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "q + tags", 0, 0)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "q, tags)", 0, 0),
+        "{reply}"
+    );
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let names: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list of symbols")
+        .iter()
+        .map(|symbol| symbol["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["main", "test \"spins\"", "test \"pairs\""],
+        "{reply}"
+    );
+    // A step-limit id is never published: only `sarfar test` runs tests.
+    let fixed = text.replace("while true", "while n < 3");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": fixed}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    client.finish();
+}
