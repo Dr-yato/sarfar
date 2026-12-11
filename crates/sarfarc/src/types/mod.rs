@@ -29,6 +29,7 @@ mod user_types;
 mod values;
 
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::run_options::Interface;
 use crate::span::Span;
 use money::money_fix;
 use std::collections::HashSet;
@@ -57,17 +58,43 @@ pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnos
     typecheck(file, source, program).diagnostics
 }
 
+/// The type pass for `sarfar check`, the language server, and navigation.
+/// The program needs `main` unless the file is a test file (v0.47): one
+/// that declares `test` blocks itself, not only in files it imports.
 pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
-    typecheck_with(file, source, program, true)
+    typecheck_with(file, source, program, MainRule::UnlessTestFile)
+}
+
+/// [`typecheck`] for running the program (v0.47), which always needs
+/// `main`. For a test file, the fix says how to run its tests through
+/// `interface`: `sarfar test`, or the `sarfar_test` tool of `sarfar mcp`.
+pub fn typecheck_run(
+    file: &str,
+    source: &str,
+    program: &Program,
+    interface: Interface,
+) -> TypeCheck {
+    typecheck_with(file, source, program, MainRule::Always(interface))
 }
 
 /// [`typecheck`] for `sarfar test` (v0.24), where a program made only of
 /// declarations and `test` blocks needs no `main`.
 pub fn typecheck_tests(file: &str, source: &str, program: &Program) -> TypeCheck {
-    typecheck_with(file, source, program, false)
+    typecheck_with(file, source, program, MainRule::Never)
 }
 
-fn typecheck_with(file: &str, source: &str, program: &Program, require_main: bool) -> TypeCheck {
+/// When a program needs a `main` block (`SFR-E0013`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainRule {
+    /// Running the program, through this interface.
+    Always(Interface),
+    /// `sarfar check` and editors (v0.47): unless the file declares tests.
+    UnlessTestFile,
+    /// `sarfar test` (v0.24).
+    Never,
+}
+
+fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRule) -> TypeCheck {
     let mut cx = Checker {
         file: file.to_string(),
         source: source.to_string(),
@@ -95,7 +122,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         value_depth: 0,
         tail_ok: false,
         diverged_tail: false,
-        require_main,
+        main_rule,
         lambdas: std::cell::RefCell::new(Vec::new()),
         lambda_top: false,
         generic_fns: HashSet::new(),
@@ -200,8 +227,10 @@ struct Checker {
     tail_ok: bool,
     /// Set by a tail `if` / `match` whose every branch leaves the function.
     diverged_tail: bool,
-    /// `SFR-E0013` when there is no `main`; off for `sarfar test` (v0.24).
-    require_main: bool,
+    /// When there is no `main`, whether that is `SFR-E0013`: always for
+    /// `run`, never for `sarfar test` (v0.24), and for `check` unless the
+    /// file is a test file (v0.47).
+    main_rule: MainRule,
     /// Closures being checked, innermost last, with the outer bindings each
     /// one uses (v0.25). A cell because [`Checker::lookup`] records them.
     lambdas: std::cell::RefCell<Vec<closures::LambdaCx>>,
@@ -355,12 +384,29 @@ impl Checker {
         }
         self.register_impls(program);
         self.register_constants(program);
-        if mains == 0 && self.require_main {
+        // A test file declares tests itself; tests of an imported file do
+        // not make the file that imports it one.
+        let test_file = test_names
+            .values()
+            .any(|span| crate::sources::in_main_file(span.start.line));
+        let (required, how_to_test) = match self.main_rule {
+            MainRule::Always(Interface::Cli) => (true, format!("`sarfar test {}`", self.file)),
+            MainRule::Always(Interface::Mcp) => (true, "the `sarfar_test` tool".to_string()),
+            MainRule::UnlessTestFile => (!test_file, String::new()),
+            MainRule::Never => (false, String::new()),
+        };
+        if mains == 0 && required {
+            let entry = "an entry block:\nmain {\n    echo(\"hello\")\n}";
+            let fix = if test_file {
+                format!("This file has `test` blocks and no `main`: run its tests with {how_to_test}, or add {entry}")
+            } else {
+                format!("Add {entry}")
+            };
             self.emit(
                 ErrorId::MissingMain,
                 Span::point(1, 1),
                 "this file has no `main` block",
-                Some("Add an entry block:\nmain {\n    echo(\"hello\")\n}".into()),
+                Some(fix),
                 None,
                 None,
             );

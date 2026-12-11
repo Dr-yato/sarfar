@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.46)
+# SARFAR grammar (v0.47)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -57,6 +57,8 @@ A block opened inside such a group, which only an `if` or `match` used as a valu
 A break between a binary operator and its operand is not a continuation. Put the operator's operands on the same line, or wrap the expression in parentheses.
 
 `//` comments run to the end of the line and do not consume the newline.
+
+`\n`, `\r\n`, and a lone `\r` each end a line. Every line number counts them that way: in diagnostics and their snippets, in the formatter, and in the language server, whose positions follow LSP, which counts lines the same way (fixed for a lone `\r` in v0.47).
 
 ## Syntactic grammar
 
@@ -668,7 +670,7 @@ test "add handles negatives" {
 
 `test "name" { ... }` is a top-level item, like `main`, and its body follows `main`'s rules: `return` is `SFR-E0016`, and a failed `?` stops it with `SFR-E0050`. The name is a plain, non-empty string without interpolation (`SFR-E0005`), and two tests with one name are `SFR-E0007`. Test names are not functions and live apart from the namespace of functions and types. `test` is special only at the start of a top-level item and before a string, so it stays an ordinary name everywhere else (`test(n: int) -> int`, `test := 1`).
 
-`sarfar check` and `sarfar run` type- and move-check every test, and `run` never runs one. `sarfar test <file>` checks the program without requiring `main`, then runs each test in program order (imported files' tests first, as their items come first), each in a fresh interpreter: a test sees only its own locals, and `main` does not run. A test passes when its block runs to the end. A failed `assert`, or any other run-time error, fails that test only. See the CLI section of the README and `docs/diagnostics.md` for the report.
+`sarfar check` and `sarfar run` type- and move-check every test, and `run` never runs one. A file that declares `test` blocks itself and has no `main` is a test file (v0.47): `sarfar check` and the language server accept it, and `sarfar run` reports `SFR-E0013` with a fix that says to use `sarfar test`. Tests in a file it imports do not make a file a test file. `sarfar test <file>` checks the program without requiring `main`, then runs each test in program order (imported files' tests first, as their items come first), each in a fresh interpreter: a test sees only its own locals, and `main` does not run. A test passes when its block runs to the end. A failed `assert`, or any other run-time error, fails that test only. See the CLI section of the README and `docs/diagnostics.md` for the report.
 
 Since v0.40, `sarfar test <dir>` runs every `.sfr` file under the directory that declares a `test` block itself, in order of path, each as `sarfar test <file>` would, and reports them together. Hidden files and directories (names starting with `.`) are left out, though a hidden directory named on the command line runs; a symbolic link to a directory is not followed, and one to a file counts as that file. Only regular files are read, so a named pipe or a device called `x.sfr` is passed over. A file that does not parse counts when one of its lines starts with `test "`. A file that does not parse or check fails as a whole and none of its tests run. A file or directory under it that cannot be read, and a test file whose path is not valid UTF-8 (its imports could not be found by name), are reported with `SFR-E0024` and make the exit code 3; the other files still run. A file imported by another test file runs its tests in both. A constant that fails when it is computed fails every test of its file, as for one file, and the other files still run. `--skip TEXT` leaves out the tests whose name contains `TEXT` (it may be given more than once; `--filter` applies first, so a test it leaves out is not also counted as skipped), and `--list` prints the names of the tests that would run, as `file: name` for a directory, without checking or running anything; each file must still parse. `--filter` and `--timeout-steps` may each be given once; a second one is a usage error (exit 2).
 
@@ -769,7 +771,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), and exactly one `main` block, which `sarfar test` does not require. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), and exactly one `main` block, which `sarfar test` does not require, nor, for a file that declares `test` blocks (v0.47), `sarfar check`. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -963,7 +965,7 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `args()` | `[string]` | The program's arguments: everything after `--` on the `sarfar run` command line (v0.18). |
 | `read_line()` | `Option[string]` | The next line of standard input without its line ending, or `None` at the end (v0.18). |
 | `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
-| `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18). |
+| `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18), which names the `allow_read` argument instead under `sarfar mcp` (v0.47). |
 | `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
 | `to_float(n)` | `float` | An `int`, or (v0.30) a `decimal`, as the nearest float (v0.26). |
 | `to_int(x)` | `int` | A `float` or (v0.30) `decimal` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
@@ -1103,6 +1105,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.46 leaves out
+## What v0.47 leaves out
 
 The grammar has no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

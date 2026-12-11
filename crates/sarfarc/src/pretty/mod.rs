@@ -726,18 +726,10 @@ fn last_line(span: Span) -> u32 {
     }
 }
 
+/// The source's lines, by the lexer's line breaks (v0.47: a lone `\r` too).
+/// A final line break ends the last line; it does not start a blank one.
 fn source_lines(source: &str) -> Vec<String> {
-    let mut lines: Vec<String> = source
-        .split('\n')
-        .map(|line| line.trim_end_matches('\r').to_string())
-        .collect();
-    // `split` keeps an empty trailing piece for a final newline. That piece is
-    // the terminator, not a blank line. A real blank line remains as an empty
-    // entry before it.
-    if source.ends_with('\n') && lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    lines
+    crate::lines::lines(source).map(str::to_string).collect()
 }
 
 /// Source text of an expression, as the formatter prints it. Used in hints.

@@ -1,4 +1,4 @@
-# Editor support (v0.21, navigation since v0.39, references and rename since v0.43)
+# Editor support (v0.21, navigation since v0.39, references and rename since v0.43, open imports since v0.47)
 
 `sarfar lsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server. It reads and writes LSP messages on stdin and stdout. Any editor with an LSP client can use it.
 
@@ -9,14 +9,20 @@ What it does:
 | Errors as you type, with their `SFR-E....` code and the suggested fix | `textDocument/publishDiagnostics` |
 | Errors inside imported files, shown in those files | `textDocument/publishDiagnostics` |
 | Format document (the same output as `sarfar fmt`) | `textDocument/formatting` |
-| The type of the expression under the cursor, of a name a pattern binds, such as `age` in `for (name, age) in &people`, or of a closure parameter, including types a closure leaves out (v0.45) | `textDocument/hover` |
+| The type of the expression under the cursor, of a name a pattern binds, such as `age` in `for (name, age) in &people`, or of a closure parameter, including types a closure leaves out (v0.45). On a closure's `fn`, its parameter list, or its braces, the closure's own type, also when it spans several lines (v0.47) | `textDocument/hover` |
 | Go to the declaration of the name under the cursor, also in an imported file (v0.39) | `textDocument/definition` |
 | Complete names, and fields and methods after `.` (v0.39) | `textDocument/completion` |
 | An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39) | `textDocument/documentSymbol` |
 | Find every use of the name under the cursor, across the program's files (v0.43) | `textDocument/references` |
 | Rename the name under the cursor everywhere it is used, or say why it cannot be renamed (v0.43) | `textDocument/rename`, `textDocument/prepareRename` |
 
-The server syncs whole documents and checks the open file on every change. Imported files are read from disk, so save an imported file before its changes show up in the files that import it. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n` or `\r\n`. A request about a document that is not open, or without a usable position, gets `null`. Workspace symbols and signature help are not implemented yet.
+The server syncs whole documents and checks the open file on every change. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n`, `\r\n`, or (since v0.47) a lone `\r`, mixed in one file or not, as LSP and the lexer allow. A request about a document that is not open, or without a usable position, gets `null`. Workspace symbols and signature help are not implemented yet.
+
+**Open files are what imports read (v0.47).** An imported file that is open in the editor is read from the editor's text, saved or not, and even when it was never saved: `import "util.sfr"` of a new, unsaved `util.sfr` works in the editor, for diagnostics, hover, definition, completion, references, and rename. Other imported files are read from disk. The directory rule is the same as for `sarfar run`: an import, open or not, must stay inside the directory of the file being checked. Opening, changing, or closing a file checks again every open file whose program read it, or whose imports failed, so an error goes away as soon as the file it needs is open. An open file shows the diagnostics of its own check; an imported file that is not open shows the errors the files importing it find in it. `sarfar run`, `check`, and `test` read the disk only, and so does `sarfar mcp`, which has no editor.
+
+A file that declares `test` blocks and no `main` is a test file (v0.47): the server, like `sarfar check`, does not report `SFR-E0013` for it.
+
+Files are compared by their real path, with symbolic links resolved (v0.47), and answered with the URIs the editor uses: an open file by the URI it was opened with, and an imported file that is not open by its path inside the importing file's directory, spelled as the editor spelled that directory. So a workspace reached through a link (on macOS, `/var` is a link to `/private/var`) gets diagnostics, definitions, references, and edits under the editor's own URIs.
 
 ## Navigation (v0.39)
 
@@ -49,7 +55,7 @@ In patterns (v0.42), a name bound in every alternative of an or-pattern, `Circle
 1. the open file, and every file it imports, directly or not;
 2. unless the symbol is a local or a parameter, the program of each other file open in the editor whose program contains the file that declares the symbol (for a prelude item, the open file): that file and every file it imports. This is how the files that import the open file are found: the server only knows the files the editor has open, so open the file that imports this one to have its uses found and renamed.
 
-Open files are read from the editor's text, saved or not; other files from disk. A file that is neither open nor imported by an open file is not searched, and neither is a program that does not parse.
+Open files are read from the editor's text, saved or not (since v0.47 also when they are imported and were never saved); other files from disk. A file that is neither open nor imported by an open file is not searched, and neither is a program that does not parse.
 
 **Rename** changes the declaration and every reference, in every searched file, and leaves comments and the text of strings alone. Where one name plays two parts, both stay right: in a pattern, `Circle(r)` binds a local named like the field, so renaming the field gives `Circle(radius: r)` and renaming the local gives `Circle(r: radius)`; in a literal, `Point(x: x)` renames the field or the value, whichever was asked. Renaming a name an or-pattern binds renames it in every alternative: `Circle(r) | Ring(r) { r }` becomes `Circle(r: size) | Ring(r: size) { size }`. Fields are renamed in struct literals that leave out fields with defaults or take the rest from `..base` (v0.41), and constants in field defaults. Renaming a trait's method also renames that method in every `impl` of the trait (and renaming it in an `impl` renames the trait's and the other impls'), so the impls keep matching the trait.
 
@@ -62,7 +68,7 @@ A rename is refused, with the reason, when:
 - a use of the old or the new name would then mean a different declaration: a use of the renamed symbol that a declaration of the new name in scope there would capture, a use of an existing name that the renamed symbol would capture, or a call of a built-in that a function or constant of the same name would take over;
 - or the renamed program would have a type error it does not have now.
 
-The last three are checked by renaming in memory, reading the renamed program again, and comparing. `textDocument/prepareRename` (offered to clients that support it) answers with the name's range and the name, or with `null` where a rename is refused before a new name is known; a refused `textDocument/rename` is an error response (`RequestFailed`) whose message is the reason. The library calls are `sarfarc::references_at`, `prepare_rename_at`, and `rename_at`.
+The last three are checked by renaming in memory, reading the renamed program again, and comparing. `textDocument/prepareRename` (offered to clients that support it) answers with the name's range and the name, or with `null` where a rename is refused before a new name is known; a refused `textDocument/rename` is an error response (`RequestFailed`) whose message is the reason. The library calls are `sarfarc::references_at`, `prepare_rename_at`, and `rename_at`. The server uses `check_source_open`, `type_at_open`, `definition_at_open`, `completions_at_open`, and `prepare_rename_at_open` (v0.47), which take the open files as `references_at` does; the calls without `_open` read imports from disk.
 
 Install `sarfar` first, so the editor can find it on `PATH`:
 

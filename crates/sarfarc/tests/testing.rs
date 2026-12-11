@@ -285,9 +285,65 @@ fn tests_do_not_need_a_main_block() {
     let src = format!("{LIB}\ntest \"t\" {{\n    assert_eq(add(1, 1), 2)\n}}\n");
     let report = tests(&src);
     assert!(report.ok, "{}", render_human(&report.diagnostics));
-    // `check` and `run` still need `main`.
+    // v0.47: a file with tests and no `main` is a test file, which `check`
+    // accepts. `run` still needs `main`, and says how to run the tests.
     let checked = check_source("test.sfr", &src);
-    assert!(checked.diagnostics.iter().any(|d| d.id == "SFR-E0013"));
+    assert!(checked.ok, "{}", render_human(&checked.diagnostics));
+    let ran = run_source("test.sfr", &src);
+    assert_eq!(
+        ran.diagnostics.len(),
+        1,
+        "{}",
+        render_human(&ran.diagnostics)
+    );
+    assert_eq!(ran.diagnostics[0].id, "SFR-E0013");
+    let fix = ran.diagnostics[0].suggested_fix.as_deref().unwrap_or("");
+    assert!(fix.contains("sarfar test test.sfr"), "{fix}");
+    assert_eq!(ran.stdout, "");
+}
+
+#[test]
+fn a_file_with_neither_tests_nor_main_still_needs_main() {
+    for checked in [check_source("test.sfr", LIB), run_source("test.sfr", LIB)] {
+        assert_eq!(checked.diagnostics.len(), 1);
+        let d = &checked.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0013");
+        assert!(!d
+            .suggested_fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("sarfar test"));
+    }
+}
+
+#[test]
+fn a_test_file_still_has_its_tests_and_code_checked() {
+    // Accepting a test file skips only the `main` rule.
+    let src = "test \"t\" {\n    x: int := \"no\"\n}\n";
+    let checked = check_source("test.sfr", src);
+    let ids: Vec<&str> = checked.diagnostics.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["SFR-E0008"]);
+}
+
+#[test]
+fn tests_in_an_imported_file_do_not_make_the_importer_a_test_file() {
+    let dir = std::env::temp_dir().join(format!("sarfar-test-file-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("lib.sfr"),
+        "add(a: int, b: int) -> int {\n    return a + b\n}\n\ntest \"adds\" {\n    assert_eq(add(1, 1), 2)\n}\n",
+    )
+    .unwrap();
+    // The library is a test file itself.
+    let lib = dir.join("lib.sfr");
+    let lib_src = fs::read_to_string(&lib).unwrap();
+    assert!(check_source(lib.to_str().unwrap(), &lib_src).ok);
+    // A file that only imports it is not.
+    let main = dir.join("main.sfr");
+    let checked = check_source(main.to_str().unwrap(), "import \"lib.sfr\"\n");
+    let ids: Vec<&str> = checked.diagnostics.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["SFR-E0013"]);
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

@@ -1134,3 +1134,80 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
     assert_eq!(first_diagnostic(&result)["id"], "SFR-E0071");
     server.finish();
 }
+
+#[test]
+fn a_refused_file_call_names_the_tool_argument_not_the_cli_flag() {
+    // v0.47: `--allow-read` means nothing to an MCP client; the call's
+    // `allow_read` and `allow_write` arguments are what grant files here.
+    let dir = temp_dir("refusal");
+    fs::write(dir.join("data.txt"), "hello").unwrap();
+    let data = lit(&dir.join("data.txt"));
+    let out = lit(&dir.join("out.txt"));
+    let mut server = Server::ready();
+
+    // As a value: the error text the program sees.
+    let source = format!(
+        "main {{\n    echo(read_file(\"{data}\"))\n    echo(write_file(\"{out}\", \"x\"))\n}}\n"
+    );
+    let result = server.call("sarfar_run", json!({"source": source}));
+    let stdout = structured(&result)["stdout"].as_str().unwrap().to_string();
+    assert!(stdout.contains("`allow_read`"), "{stdout}");
+    assert!(stdout.contains("`allow_write`"), "{stdout}");
+    assert!(!stdout.contains("--allow"), "{stdout}");
+    assert!(!stdout.contains("sarfar run"), "{stdout}");
+
+    // Through `?` in `main`: the same diagnostic id, with the MCP wording.
+    let source = format!("main {{\n    text := read_file(\"{data}\")?\n    echo(text)\n}}\n");
+    let result = server.call("sarfar_run", json!({"source": source}));
+    assert_eq!(result["isError"], true, "{result}");
+    let diagnostic = first_diagnostic(&result);
+    assert_eq!(diagnostic["id"], "SFR-E0050", "{result}");
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(message.contains("permission denied"), "{message}");
+    assert!(message.contains("`allow_read`"), "{message}");
+    assert!(!message.contains("--allow-read"), "{message}");
+
+    // In a test too.
+    let tests =
+        format!("test \"reads\" {{\n    text := read_file(\"{data}\")?\n    echo(text)\n}}\n");
+    let result = server.call("sarfar_test", json!({"source": tests}));
+    let text = structured(&result)["tests"][0]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.contains("`allow_read`"), "{result}");
+    server.finish();
+
+    // The CLI still names its flags.
+    let main = dir.join("main.sfr");
+    fs::write(&main, &source).unwrap();
+    let cli = cli_json(&["run", main.to_str().unwrap(), "--output", "json"]);
+    let message = cli["diagnostics"][0]["message"].as_str().unwrap();
+    assert_eq!(cli["diagnostics"][0]["id"], "SFR-E0050", "{cli}");
+    assert!(message.contains("`--allow-read`"), "{message}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_test_file_checks_and_running_it_points_at_the_test_tool() {
+    // v0.47: a file with `test` blocks and no `main` is a test file.
+    let source = "add(a: int, b: int) -> int {\n    return a + b\n}\n\ntest \"adds\" {\n    assert_eq(add(1, 2), 3)\n}\n";
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": source}));
+    assert_eq!(structured(&result)["ok"], true, "{result}");
+    let result = server.call("sarfar_test", json!({"source": source}));
+    assert_eq!(structured(&result)["passed"], 1, "{result}");
+    let result = server.call("sarfar_run", json!({"source": source}));
+    let diagnostic = first_diagnostic(&result);
+    assert_eq!(diagnostic["id"], "SFR-E0013", "{result}");
+    let fix = diagnostic["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("`sarfar_test` tool"), "{fix}");
+    assert!(!fix.contains("sarfar test"), "{fix}");
+    // Neither tests nor `main`: still SFR-E0013.
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": "add(a: int) -> int {\n    return a\n}\n"}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0013", "{result}");
+    server.finish();
+}

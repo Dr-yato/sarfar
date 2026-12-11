@@ -10,8 +10,8 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, a failed test under `sarfar test`, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.24 (`build`). |
-| 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. |
+| 2 | Usage error, or a command that is not implemented in v0.24 (`build`). Since v0.47 also an argument that is not valid UTF-8 where no path is expected: a command, an option or its value (`--filter`, `--skip`, `--output`, `--timeout-steps`), or a program argument after `--`. |
+| 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
 
 ## JSON shape
 
@@ -51,8 +51,8 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, or `ownership`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
-| `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. |
-| `snippet` | The source line that contains `span.start`, without the trailing newline. |
+| `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. Lines end at `\n`, `\r\n`, or a lone `\r`, as the lexer reads them (v0.47 fixed snippets, the formatter, and the language server for lone `\r`). |
+| `snippet` | The source line that contains `span.start`, without its line break. |
 | `expected_type` | A type such as `int` or `[string]`, or a short expectation such as `int or string`. `null` when the diagnostic is not about types. |
 | `actual_type` | The type that was found, or a short description. `null` when it does not apply. |
 | `suggested_fix` | A concrete edit, or `null`. |
@@ -129,6 +129,8 @@ Category `assignment`. `=` updates a binding that was not declared with `mut`. B
 
 Category `structure`. The file parsed, and it has no `main { ... }` block.
 
+Since v0.47 a file that declares `test` blocks itself and has no `main` is a test file: `sarfar check`, the language server, and the `sarfar_check` tool of `sarfar mcp` accept it, and `sarfar test` runs it. Tests in a file it imports do not make it one. `sarfar run` (and the `sarfar_run` tool) still reports this error for a test file, with a fix that says to run it with `sarfar test FILE` (in `sarfar mcp`, the `sarfar_test` tool). A file with neither `test` blocks nor `main` is this error everywhere.
+
 <a id="sfr-e0014"></a>
 ### SFR-E0014 — duplicate main
 
@@ -183,6 +185,8 @@ Category `runtime`. The interpreter refuses to nest more calls than its heap-fra
 ### SFR-E0024 — cannot read source file
 
 Category `io`. The CLI could not read the path as UTF-8. The process exits 3. Under `sarfar test <dir>` (v0.40) it is also reported for a directory under it that cannot be listed and for a test file whose path is not valid UTF-8; the other files still run.
+
+Since v0.47 a path given on the command line that is not valid UTF-8 is this error too, never a crash: the file or directory of `run`, `check`, `test`, or `fmt`, or the `DIR` of `--allow-read=DIR` or `--allow-write=DIR`. The message shows the path with `U+FFFD` for the bytes that are not UTF-8, as in ``cannot read `caf�.sfr`: the path is not valid UTF-8``; JSON output (`--output json`) is the usual report. Nothing is read. Any other argument that is not UTF-8 is a usage error (exit 2).
 
 <a id="sfr-e0025"></a>
 ### SFR-E0025 — interpreter invariant failed
@@ -321,12 +325,12 @@ Category `type`. `x?` was used on something that is not an `Option` or a `Result
 <a id="sfr-e0050"></a>
 ### SFR-E0050 — unhandled `None` or error
 
-Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopped. The message includes the error value. Output written before it is kept. Handle the failure with `match` or `unwrap_or`, or move the code into a function that returns `Option` or `Result`.
+Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopped. The message includes the error value, such as the `permission denied` error of a `read_file` without a grant, which names the grant to ask for: `--allow-read` under the CLI, the `allow_read` argument of the tool call under `sarfar mcp` (v0.47). Output written before it is kept. Handle the failure with `match` or `unwrap_or`, or move the code into a function that returns `Option` or `Result`.
 
 <a id="sfr-e0051"></a>
 ### SFR-E0051 — import problem
 
-Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. Source given to `sarfar mcp` as text (v0.44) has no directory of its own: its imports are resolved against the call's `root` and must stay inside it, and without a `root` every import is refused, with the message ``cannot import `lib.sfr`: this program has no directory to import from``, and nothing is read. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items.
+Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. Source given to `sarfar mcp` as text (v0.44) has no directory of its own: its imports are resolved against the call's `root` and must stay inside it, and without a `root` every import is refused, with the message ``cannot import `lib.sfr`: this program has no directory to import from``, and nothing is read. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items. In the language server (v0.47) a file open in the editor is imported from its text, saved or not, so a new file that is open but was never saved is not this error; `sarfar run`, `check`, and `test`, and `sarfar mcp`, read the disk only.
 
 <a id="sfr-e0052"></a>
 ### SFR-E0052 — no value from an `if` or `match` branch

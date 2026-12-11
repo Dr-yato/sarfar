@@ -9,19 +9,29 @@ mod lsp;
 mod mcp;
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use sarfarc::{
     check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
-    run_source_with, test_directory, test_files, test_source_opts, Access, Imports, Input, Report,
-    RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport, VERSION,
+    run_source_with, test_directory, test_files, test_source_opts, Access, Imports, Input,
+    Interface, Report, RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport, VERSION,
 };
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    match dispatch(&args) {
+    // `env::args` panics on an argument that is not UTF-8 (v0.47 fix).
+    let raw: Vec<OsString> = env::args_os().skip(1).collect();
+    let args: Vec<String> = raw
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let outcome = match raw.iter().position(|arg| arg.to_str().is_none()) {
+        Some(bad) => not_utf8(&args, bad),
+        None => dispatch(&args),
+    };
+    match outcome {
         Ok(code) => ExitCode::from(code as u8),
         Err(usage) => {
             eprintln!("error: {usage}");
@@ -29,6 +39,57 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// An argument that is not valid UTF-8 (v0.47), shown with `U+FFFD` in
+/// place of the bytes that are not. SARFAR takes paths and program
+/// arguments as UTF-8 text, so it cannot use it. Where a command reads a
+/// path (the file or directory of `run`, `check`, `test`, and `fmt`, or the
+/// `DIR` of `--allow-read=DIR` and `--allow-write=DIR`), it is `SFR-E0024`,
+/// exit 3, as for any path that cannot be read, in the format `--output`
+/// asks for. Anything else (a command, an option, an option's value, a
+/// program argument after `--`) is a usage error, exit 2.
+fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
+    let arg = &args[bad];
+    let usage = |what: &str| Err(format!("{what} `{arg}` is not valid UTF-8"));
+    let command = args[0].as_str();
+    if bad == 0 {
+        return usage("the command");
+    }
+    if !matches!(command, "run" | "check" | "test" | "fmt") {
+        return usage("the argument");
+    }
+    // Everything after `--` belongs to the program, whose `args()` are
+    // strings.
+    let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    if command == "run" && bad > split {
+        return usage("the program argument");
+    }
+    let previous = args[bad - 1].as_str();
+    for flag in ["--output", "--filter", "--skip", "--timeout-steps"] {
+        if previous == flag || arg.starts_with(&format!("{flag}=")) {
+            return usage(&format!("the value of `{flag}`"));
+        }
+    }
+    let path = match arg
+        .strip_prefix("--allow-read=")
+        .or_else(|| arg.strip_prefix("--allow-write="))
+    {
+        Some(dir) => dir,
+        None if arg.starts_with('-') => return usage("the option"),
+        None => arg.as_str(),
+    };
+    let own = &args[1..split];
+    let json = command != "fmt"
+        && (own.windows(2).any(|w| w == ["--output", "json"])
+            || own.iter().any(|a| a == "--output=json"));
+    let mut diagnostic = io_diagnostic(path, "the path is not valid UTF-8");
+    diagnostic.suggested_fix = Some(
+        "SARFAR reads paths as UTF-8 text. Rename the file or directory to a UTF-8 name."
+            .to_string(),
+    );
+    let output = if json { Output::Json } else { Output::Human };
+    Ok(emit(&Report::failure("", vec![diagnostic]), output))
 }
 
 fn dispatch(args: &[String]) -> Result<i32, String> {
@@ -89,7 +150,7 @@ COMMANDS:
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain (docs/mcp.md)
-    build                                Not implemented in v0.46
+    build                                Not implemented in v0.47
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -98,7 +159,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.46
+    2    usage error, or a command that is not implemented in v0.47
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -107,9 +168,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.46");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.47");
     eprintln!(
-        "note: v0.46 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.47 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -152,6 +213,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // `sarfar run` has no step limit.
         max_steps: None,
         imports: Imports::FileDir,
+        interface: Interface::Cli,
     };
     Ok(emit(&run_source_with(&file, &source, &options), output))
 }

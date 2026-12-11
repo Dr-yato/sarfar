@@ -8,12 +8,13 @@
 //! share a span (types and rewrites are keyed by span). [`SourceMap::fix`]
 //! turns a diagnostic's line back into the file and line it came from.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 
 use crate::ast::{ImportDecl, Item, Program};
-use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::diagnostics::{snippet_line, Diagnostic, ErrorId};
 use crate::lexer::lex_at;
+use crate::lines::lines;
 use crate::parser::parse;
 use crate::prelude::in_prelude;
 use crate::run_options::Imports;
@@ -32,6 +33,12 @@ pub fn local_line(line: u32) -> u32 {
     } else {
         line % LINES_PER_FILE
     }
+}
+
+/// True for a line of the main file, the one being checked or run, not of
+/// a file it imports or of the prelude (v0.47).
+pub fn in_main_file(line: u32) -> bool {
+    line < LINES_PER_FILE
 }
 
 /// Every file of one program, in load order. The first is the main file.
@@ -59,11 +66,7 @@ impl SourceMap {
         if diag.span.end.line >= base {
             diag.span.end.line -= base;
         }
-        diag.snippet = source
-            .lines()
-            .nth(diag.span.start.line.saturating_sub(1) as usize)
-            .unwrap_or("")
-            .to_string();
+        diag.snippet = snippet_line(source, diag.span);
         diag
     }
 
@@ -106,7 +109,10 @@ pub fn load(path: &str, source: &str) -> (Result<Program, Vec<Diagnostic>>, Sour
 /// Like [`load`], with imports read as `imports` says (v0.44), and an
 /// imported file for which `open` has text (an editor's unsaved buffer,
 /// v0.43) read from there, not from disk. `open` gets the file's resolved
-/// path. The file must still exist on disk, inside the allowed directory.
+/// path ([`resolve`]). Since v0.47 such a file need not exist on disk (a
+/// new file the editor has not saved yet), but it must still be inside the
+/// allowed directory. `sarfar run`, `check`, and `mcp` pass no buffers, so
+/// they read the disk only.
 pub fn load_with(
     path: &str,
     source: &str,
@@ -237,15 +243,19 @@ fn queue(
             "The source was given as text, without a directory for its imports, so none are read. Give that directory (for `sarfar mcp`, the `root` argument), or put the declarations in this source.",
         ));
     };
-    let target = match importer.dir.join(&import.path).canonicalize() {
-        Ok(target) => target,
-        Err(_) => {
-            return Err(fail(
-                format!("cannot import `{}`: no such file", import.path),
-                "Paths are relative to the importing file's directory. Check the name and that the file exists.",
-            ))
-        }
-    };
+    let joined = importer.dir.join(&import.path);
+    let on_disk = joined.canonicalize();
+    let target = on_disk
+        .as_ref()
+        .map_or_else(|_| resolve(&joined), Clone::clone);
+    // An editor's buffer first (v0.47): it may not be on disk yet.
+    let buffer = open(&target);
+    if buffer.is_none() && on_disk.is_err() {
+        return Err(fail(
+            format!("cannot import `{}`: no such file", import.path),
+            "Paths are relative to the importing file's directory. Check the name and that the file exists.",
+        ));
+    }
     if !target.starts_with(root) {
         return Err(fail(
             format!(
@@ -264,7 +274,7 @@ fn queue(
             "Combine some files.",
         ));
     }
-    let text = match open(&target) {
+    let text = match buffer {
         Some(text) => text,
         None => std::fs::read_to_string(&target).map_err(|_| {
             fail(
@@ -273,7 +283,7 @@ fn queue(
             )
         })?,
     };
-    if text.lines().count() >= LINES_PER_FILE as usize {
+    if lines(&text).count() >= LINES_PER_FILE as usize {
         return Err(fail(
             format!(
                 "cannot import `{}`: a file may have at most {} lines",
@@ -289,5 +299,59 @@ fn queue(
 
 /// The identity of a file: its resolved path when it exists.
 fn key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    resolve(path)
+}
+
+/// A path with `..` and symbolic links resolved, as far as it exists, and
+/// the rest appended (v0.47): the path a file will have once it is saved,
+/// so an editor's unsaved buffer and the import that names it agree.
+/// Relative paths are taken from the working directory. This is the key
+/// to compare files by: a file reached through a symbolic link (on macOS,
+/// `/var` is a link to `/private/var`) is the same file.
+pub fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    let absolute = std::env::current_dir()
+        .map(|dir| dir.join(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    let parts: Vec<Component<'_>> = absolute.components().collect();
+    for split in (1..parts.len()).rev() {
+        let prefix: PathBuf = parts[..split].iter().collect();
+        let Ok(mut out) = prefix.canonicalize() else {
+            continue;
+        };
+        // What is left does not exist, so it holds no link: `..` there
+        // only removes the name before it.
+        for part in &parts[split..] {
+            match part {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::Normal(name) => out.push(name),
+                _ => {}
+            }
+        }
+        return out;
+    }
+    absolute
+}
+
+/// The editor's open files by resolved path (v0.47), as `open` for
+/// [`load_with`].
+pub(crate) struct Buffers(HashMap<PathBuf, String>);
+
+impl Buffers {
+    pub(crate) fn new(open: &[(String, String)]) -> Buffers {
+        Buffers(
+            open.iter()
+                .map(|(path, text)| (resolve(Path::new(path)), text.clone()))
+                .collect(),
+        )
+    }
+
+    /// The text of the open file at `path`, a resolved path.
+    pub(crate) fn text(&self, path: &Path) -> Option<String> {
+        self.0.get(path).cloned()
+    }
 }

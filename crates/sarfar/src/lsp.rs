@@ -2,11 +2,15 @@
 //! stdout, so editors show SARFAR errors as you type, format documents, and
 //! show the type under the cursor. Since v0.39 it also goes to definitions,
 //! completes names and members, and lists a document's symbols; since v0.43
-//! it finds references and renames.
+//! it finds references and renames. Since v0.47 an imported file that is
+//! open is read from the editor's text, saved or not, and files are
+//! compared by resolved path but named by the URIs the editor uses.
 //!
 //! Positions: SARFAR spans are 1-based with columns in Unicode scalars; LSP
-//! positions are 0-based with columns in UTF-16 code units. `utf16_column`
-//! and `scalar_column` convert between them using the text of the line.
+//! positions are 0-based with columns in UTF-16 code units.
+//! [`LineIndex`] converts between them using the text of the line, with
+//! `\n`, `\r\n`, and a lone `\r` as line breaks, as LSP and the lexer
+//! have them (v0.47).
 //!
 //! The server never stops on bad input: a malformed message gets a parse
 //! error (-32700) and the server reads the next one.
@@ -15,10 +19,12 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+use sarfarc::lines::LineIndex;
+use sarfarc::sources::resolve;
 use sarfarc::{
-    check_source, completions_at, definition_at, document_symbols, format_source,
-    prepare_rename_at, references_at, rename_at, type_at, CompletionKind, Diagnostic, Pos, Span,
-    Symbol, SymbolKind,
+    check_source_open, completions_at_open, definition_at_open, document_symbols, format_source,
+    prepare_rename_at_open, references_at, rename_at, type_at_open, CompletionKind, Diagnostic,
+    Pos, Span, Symbol, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -55,9 +61,18 @@ struct Server {
     shutting_down: bool,
     /// Open documents by URI.
     docs: HashMap<String, String>,
+    /// The resolved path of each open document (v0.47), the key files are
+    /// compared by, so a file reached through a symbolic link is still the
+    /// open one. Answers keep the URI the editor opened it by.
+    keys: HashMap<String, PathBuf>,
     /// Other files that had diagnostics after checking each open document, so
     /// they can be cleared once fixed or closed.
     published: HashMap<String, HashSet<String>>,
+    /// For each open document, the files of its program at its last check,
+    /// by resolved path, and whether an import failed (v0.47). Opening,
+    /// changing, or closing one of those files, or any file when an import
+    /// failed, checks the document again.
+    loaded: HashMap<String, (HashSet<PathBuf>, bool)>,
 }
 
 impl Server {
@@ -129,10 +144,16 @@ impl Server {
             "textDocument/didClose" => {
                 if let Some(uri) = params["textDocument"]["uri"].as_str() {
                     self.docs.remove(uri);
+                    let key = self.keys.remove(uri);
+                    self.loaded.remove(uri);
                     for other in self.published.remove(uri).unwrap_or_default() {
                         publish(&other, Vec::new());
                     }
                     publish(uri, Vec::new());
+                    // Its importers read it from disk again, if it is there.
+                    if let Some(key) = key {
+                        self.check_importers(uri, &key);
+                    }
                 }
             }
             _ => {}
@@ -144,30 +165,66 @@ impl Server {
             return;
         };
         self.docs.insert(uri.to_string(), text.to_string());
+        let key = resolve(Path::new(&uri_to_path(uri)));
+        self.keys.insert(uri.to_string(), key.clone());
         self.check(uri);
+        self.check_importers(uri, &key);
+    }
+
+    /// Check again each other open document whose program read the file
+    /// `key`, or could not read an import (v0.47): what the editor holds
+    /// for an open file is what the files that import it see.
+    fn check_importers(&mut self, uri: &str, key: &Path) {
+        let mut others: Vec<String> = self
+            .loaded
+            .iter()
+            .filter(|(other, (files, failed))| *other != uri && (*failed || files.contains(key)))
+            .map(|(other, _)| other.clone())
+            .collect();
+        others.sort();
+        for other in others {
+            self.check(&other);
+        }
     }
 
     /// Check a document and publish diagnostics for it and for any imported
-    /// file they point into.
+    /// file they point into that is not open: an open file shows the
+    /// diagnostics of its own check (v0.47).
     fn check(&mut self, uri: &str) {
         let Some(text) = self.docs.get(uri) else {
             return;
         };
         let path = uri_to_path(uri);
-        let report = check_source(&path, text);
+        let (report, files) = check_source_open(&path, text, &self.others(uri));
+        let failed = report.diagnostics.iter().any(|d| d.id == "SFR-E0051");
+        let files = files.iter().map(|f| resolve(Path::new(f))).collect();
         let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
         by_file.insert(uri.to_string(), Vec::new());
+        let mut disk: HashMap<String, Option<String>> = HashMap::new();
         for diag in &report.diagnostics {
-            let (target, doc) = if diag.file == path {
-                (uri.to_string(), Some(text.as_str()))
-            } else {
-                (path_to_uri(&diag.file), None)
-            };
-            by_file.entry(target).or_default().push(to_lsp(diag, doc));
+            if diag.file == path {
+                by_file
+                    .entry(uri.to_string())
+                    .or_default()
+                    .push(to_lsp(diag, Some(text)));
+                continue;
+            }
+            let (target, open) = self.locate(&diag.file, &path);
+            if open.is_some() {
+                continue;
+            }
+            let on_disk = disk
+                .entry(diag.file.clone())
+                .or_insert_with(|| std::fs::read_to_string(&diag.file).ok());
+            by_file
+                .entry(target)
+                .or_default()
+                .push(to_lsp(diag, on_disk.as_deref()));
         }
         let now: HashSet<String> = by_file.keys().filter(|u| *u != uri).cloned().collect();
         for stale in self.published.get(uri).cloned().unwrap_or_default() {
-            if !now.contains(&stale) {
+            // A file opened since shows its own check's diagnostics.
+            if !now.contains(&stale) && !self.docs.contains_key(&stale) {
                 publish(&stale, Vec::new());
             }
         }
@@ -175,16 +232,38 @@ impl Server {
             publish(&target, diags);
         }
         self.published.insert(uri.to_string(), now);
+        self.loaded.insert(uri.to_string(), (files, failed));
+    }
+
+    /// The URI of the file at `path` and, when it is open, its text
+    /// (v0.47). An open file is found by its resolved path and answered
+    /// with the URI the editor opened it by. Another file inside the
+    /// directory of `home`, the document whose program it is in, is spelled
+    /// from that directory as the editor spelled it, so a workspace reached
+    /// through a symbolic link keeps the linked path.
+    fn locate(&self, path: &str, home: &str) -> (String, Option<&String>) {
+        let key = resolve(Path::new(path));
+        if let Some((uri, _)) = self.keys.iter().find(|(_, k)| **k == key) {
+            if let Some(text) = self.docs.get(uri) {
+                return (uri.clone(), Some(text));
+            }
+        }
+        let spelled = Path::new(home)
+            .parent()
+            .and_then(|dir| {
+                let rest = key.strip_prefix(resolve(dir)).ok()?;
+                Some(dir.join(rest).display().to_string())
+            })
+            .unwrap_or_else(|| path.to_string());
+        (path_to_uri(&spelled), None)
     }
 
     fn hover(&self, params: &Value) -> Value {
-        let Some((uri, text, line, character)) = self.position(params) else {
+        let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
-        let line_text = text.lines().nth(line).unwrap_or_default();
-        let column = scalar_column(line_text, character);
         let path = uri_to_path(uri);
-        match type_at(&path, text, line as u32 + 1, column + 1) {
+        match type_at_open(&path, text, pos.line, pos.column, &self.others(uri)) {
             Some((_, ty)) => json!({
                 "contents": {"kind": "markdown", "value": format!("```sarfar\n{ty}\n```")}
             }),
@@ -195,42 +274,48 @@ impl Server {
     /// The declaration of the name under the cursor, in this file or in a
     /// file it imports (v0.39).
     fn definition(&self, params: &Value) -> Value {
-        let Some((uri, text, line, character)) = self.position(params) else {
+        let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
-        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
         let path = uri_to_path(uri);
-        let Some(found) = definition_at(&path, text, line as u32 + 1, column + 1) else {
+        let open = self.others(uri);
+        let Some(found) = definition_at_open(&path, text, pos.line, pos.column, &open) else {
             return Value::Null;
         };
-        // An imported file is read from disk, as the definition was found
-        // there: its text gives the UTF-16 columns.
+        // An imported file is read from the editor's text when it is open,
+        // as the definition was found there, else from disk: its text gives
+        // the UTF-16 columns.
         let (target, target_text) = if found.file == path {
             (uri.to_string(), text.to_string())
         } else {
-            let on_disk = std::fs::read_to_string(&found.file).unwrap_or_default();
-            (path_to_uri(&found.file), on_disk)
+            match self.locate(&found.file, &path) {
+                (target, Some(open)) => (target, open.clone()),
+                (target, None) => (
+                    target,
+                    std::fs::read_to_string(&found.file).unwrap_or_default(),
+                ),
+            }
         };
         json!({"uri": target, "range": Lines::new(&target_text).range(found.span)})
     }
 
     /// Names that fit at the cursor, or members after a `.` (v0.39).
     fn completion(&self, params: &Value) -> Value {
-        let Some((uri, text, line, character)) = self.position(params) else {
+        let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
-        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
-        let items: Vec<Value> =
-            completions_at(&uri_to_path(uri), text, line as u32 + 1, column + 1)
-                .into_iter()
-                .map(|item| {
-                    let mut out = json!({"label": item.label, "kind": completion_kind(item.kind)});
-                    if !item.detail.is_empty() {
-                        out["detail"] = json!(item.detail);
-                    }
-                    out
-                })
-                .collect();
+        let open = self.others(uri);
+        let path = uri_to_path(uri);
+        let items: Vec<Value> = completions_at_open(&path, text, pos.line, pos.column, &open)
+            .into_iter()
+            .map(|item| {
+                let mut out = json!({"label": item.label, "kind": completion_kind(item.kind)});
+                if !item.detail.is_empty() {
+                    out["detail"] = json!(item.detail);
+                }
+                out
+            })
+            .collect();
         json!(items)
     }
 
@@ -259,22 +344,21 @@ impl Server {
     /// files it imports, and the open files whose programs hold the
     /// declaration's file.
     fn references(&self, params: &Value) -> Value {
-        let Some((uri, text, line, character)) = self.position(params) else {
+        let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
-        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
         let include = params["context"]["includeDeclaration"]
             .as_bool()
             .unwrap_or(false);
         let found = references_at(
             &uri_to_path(uri),
             text,
-            line as u32 + 1,
-            column + 1,
+            pos.line,
+            pos.column,
             include,
             &self.others(uri),
         );
-        let texts = self.texts(found.iter().map(|loc| loc.file.as_str()));
+        let texts = self.texts(&uri_to_path(uri), found.iter().map(|loc| loc.file.as_str()));
         let files = by_file(&texts);
         json!(found
             .iter()
@@ -288,11 +372,11 @@ impl Server {
     /// The name under the cursor and its range, or `null` where nothing
     /// can be renamed (v0.43).
     fn prepare_rename(&self, params: &Value) -> Value {
-        let Some((uri, text, line, character)) = self.position(params) else {
+        let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
-        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
-        match prepare_rename_at(&uri_to_path(uri), text, line as u32 + 1, column + 1) {
+        let open = self.others(uri);
+        match prepare_rename_at_open(&uri_to_path(uri), text, pos.line, pos.column, &open) {
             Ok((span, name)) => json!({
                 "range": Lines::new(text).range(span),
                 "placeholder": name
@@ -304,20 +388,22 @@ impl Server {
     /// A `WorkspaceEdit` that renames the symbol under the cursor in every
     /// file that uses it (v0.43), or why it cannot be renamed.
     fn rename(&self, params: &Value) -> Result<Value, String> {
-        let (uri, text, line, character) = self
+        let (uri, text, pos) = self
             .position(params)
             .ok_or("no open document at that position")?;
         let new_name = params["newName"].as_str().ok_or("no new name")?;
-        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
         let edits = rename_at(
             &uri_to_path(uri),
             text,
-            line as u32 + 1,
-            column + 1,
+            pos.line,
+            pos.column,
             new_name,
             &self.others(uri),
         )?;
-        let texts = self.texts(edits.iter().map(|edit| edit.file.as_str()));
+        let texts = self.texts(
+            &uri_to_path(uri),
+            edits.iter().map(|edit| edit.file.as_str()),
+        );
         let files = by_file(&texts);
         let mut changes = serde_json::Map::new();
         for edit in &edits {
@@ -342,24 +428,21 @@ impl Server {
     }
 
     /// The URI and the text of each file: an open document's own text, or
-    /// what is on disk, for UTF-16 columns.
-    fn texts<'a>(&self, paths: impl Iterator<Item = &'a str>) -> HashMap<String, (String, String)> {
-        let open: HashMap<PathBuf, (&String, &String)> = self
-            .docs
-            .iter()
-            .map(|(uri, text)| (resolved(&uri_to_path(uri)), (uri, text)))
-            .collect();
+    /// what is on disk, for UTF-16 columns. `home` is the path of the
+    /// document asked about, for [`Server::locate`].
+    fn texts<'a>(
+        &self,
+        home: &str,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> HashMap<String, (String, String)> {
         let mut out = HashMap::new();
         for path in paths {
             if out.contains_key(path) {
                 continue;
             }
-            let (uri, text) = match open.get(&resolved(path)) {
-                Some((uri, text)) => ((*uri).clone(), (*text).clone()),
-                None => (
-                    path_to_uri(path),
-                    std::fs::read_to_string(path).unwrap_or_default(),
-                ),
+            let (uri, text) = match self.locate(path, home) {
+                (uri, Some(text)) => (uri, text.clone()),
+                (uri, None) => (uri, std::fs::read_to_string(path).unwrap_or_default()),
             };
             out.insert(path.to_string(), (uri, text));
         }
@@ -384,15 +467,18 @@ impl Server {
         }
     }
 
-    fn position<'a>(&'a self, params: &Value) -> Option<(&'a str, &'a str, usize, u32)> {
+    /// The open document a request is about, and its position as a
+    /// 1-based line and scalar column, by the lexer's line breaks.
+    fn position<'a>(&'a self, params: &Value) -> Option<(&'a str, &'a str, Pos)> {
         let uri = params["textDocument"]["uri"].as_str()?;
         let (uri, text) = self.docs.get_key_value(uri)?;
         // Below `u32::MAX`, so the 1-based line SARFAR uses fits in a `u32`.
         let line = u32::try_from(params["position"]["line"].as_u64()?)
             .ok()
-            .filter(|line| *line < u32::MAX)? as usize;
+            .filter(|line| *line < u32::MAX)?;
         let character = u32::try_from(params["position"]["character"].as_u64()?).ok()?;
-        Some((uri.as_str(), text.as_str(), line, character))
+        let pos = LineIndex::new(text).from_utf16(line, character);
+        Some((uri.as_str(), text.as_str(), pos))
     }
 }
 
@@ -428,36 +514,34 @@ fn by_file(texts: &HashMap<String, (String, String)>) -> HashMap<&str, (&str, Li
         .collect()
 }
 
-fn resolved(path: &str) -> PathBuf {
-    Path::new(path)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(path))
-}
-
 /// The position just after the last character of `text`.
 fn end_of(text: &str) -> Value {
-    let last = text.split('\n').count() - 1;
-    let line = text.rsplit('\n').next().unwrap_or_default();
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    let width: usize = line.chars().map(char::len_utf16).sum();
-    json!({"line": last, "character": width})
+    let lines = LineIndex::new(text);
+    let last = lines.len() as u32;
+    let width = lines.line(last).unwrap_or_default().chars().count() as u32;
+    utf16(&lines, Pos::new(last, width + 1))
 }
 
-/// A SARFAR diagnostic as an LSP diagnostic. `doc` is the document's text
-/// when the diagnostic is in it, for exact columns on any line.
-fn to_lsp(diag: &Diagnostic, doc: Option<&str>) -> Value {
-    let start_line = diag.span.start.line.saturating_sub(1);
-    let end_line = diag.span.end.line.saturating_sub(1);
-    let line_text = |line: u32| -> Option<&str> {
-        if line == start_line {
-            return Some(diag.snippet.as_str());
+/// A SARFAR diagnostic as an LSP diagnostic. `text` is the text of the
+/// diagnostic's file when the server has it, for exact columns on any line;
+/// without it, the snippet gives the first line's.
+fn to_lsp(diag: &Diagnostic, text: Option<&str>) -> Value {
+    let snippet = LineIndex::new(&diag.snippet);
+    let range = match text {
+        Some(text) => Lines::new(text).range(diag.span),
+        None => {
+            let (start, end) = (diag.span.start, diag.span.end);
+            let on_snippet = |pos: Pos| {
+                let (_, character) = snippet.to_utf16(Pos::new(1, pos.column));
+                json!({"line": pos.line.saturating_sub(1), "character": character})
+            };
+            let end = if end.line == start.line {
+                on_snippet(end)
+            } else {
+                json!({"line": end.line.saturating_sub(1), "character": end.column.saturating_sub(1)})
+            };
+            json!({"start": on_snippet(start), "end": end})
         }
-        doc?.lines().nth(line as usize)
-    };
-    let start = utf16_column(line_text(start_line).unwrap_or(""), diag.span.start.column);
-    let end = match line_text(end_line) {
-        Some(text) => utf16_column(text, diag.span.end.column),
-        None => diag.span.end.column.saturating_sub(1),
     };
     let mut message = diag.message.clone();
     if let Some(fix) = &diag.suggested_fix {
@@ -465,10 +549,7 @@ fn to_lsp(diag: &Diagnostic, doc: Option<&str>) -> Value {
         message.push_str(fix);
     }
     json!({
-        "range": {
-            "start": {"line": start_line, "character": start},
-            "end": {"line": end_line, "character": end}
-        },
+        "range": range,
         "severity": 1,
         "code": diag.id,
         "source": "sarfar",
@@ -477,22 +558,26 @@ fn to_lsp(diag: &Diagnostic, doc: Option<&str>) -> Value {
 }
 
 /// The lines of a text, to turn spans into LSP ranges.
-struct Lines<'a>(Vec<&'a str>);
+struct Lines<'a>(LineIndex<'a>);
 
 impl<'a> Lines<'a> {
     fn new(text: &'a str) -> Lines<'a> {
-        Lines(text.lines().collect())
+        Lines(LineIndex::new(text))
     }
 
     fn position(&self, pos: Pos) -> Value {
-        let line = pos.line.saturating_sub(1);
-        let text = self.0.get(line as usize).copied().unwrap_or_default();
-        json!({"line": line, "character": utf16_column(text, pos.column)})
+        utf16(&self.0, pos)
     }
 
     fn range(&self, span: Span) -> Value {
         json!({"start": self.position(span.start), "end": self.position(span.end)})
     }
+}
+
+/// `pos` as an LSP position, in UTF-16 units.
+fn utf16(lines: &LineIndex<'_>, pos: Pos) -> Value {
+    let (line, character) = lines.to_utf16(pos);
+    json!({"line": line, "character": character})
 }
 
 /// An LSP `CompletionItemKind`.
@@ -544,29 +629,6 @@ fn symbol_json(symbol: &Symbol, lines: &Lines<'_>) -> Value {
         out["detail"] = json!(detail);
     }
     out
-}
-
-/// UTF-16 offset of the 1-based scalar column `column` in `line`.
-fn utf16_column(line: &str, column: u32) -> u32 {
-    let scalars = column.saturating_sub(1) as usize;
-    let before: usize = line.chars().take(scalars).map(char::len_utf16).sum();
-    // Past the end of the line (an end column after the last character).
-    let extra = scalars.saturating_sub(line.chars().count());
-    u32::try_from(before + extra).unwrap_or(u32::MAX)
-}
-
-/// 0-based scalar column of the UTF-16 offset `units` in `line`.
-fn scalar_column(line: &str, units: u32) -> u32 {
-    let mut seen = 0u32;
-    let mut column = 0u32;
-    for ch in line.chars() {
-        if seen >= units {
-            break;
-        }
-        seen += ch.len_utf16() as u32;
-        column += 1;
-    }
-    column
 }
 
 fn uri_to_path(uri: &str) -> String {
@@ -679,16 +741,6 @@ fn read_message(input: &mut impl BufRead) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn columns_convert_between_scalars_and_utf16() {
-        let line = "a😀b";
-        assert_eq!(utf16_column(line, 1), 0);
-        assert_eq!(utf16_column(line, 3), 3);
-        assert_eq!(utf16_column(line, 4), 4);
-        assert_eq!(scalar_column(line, 3), 2);
-        assert_eq!(scalar_column(line, 0), 0);
-    }
 
     #[test]
     fn uris_round_trip_and_bad_escapes_are_kept() {

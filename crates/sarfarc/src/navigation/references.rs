@@ -53,6 +53,7 @@ use crate::ast::{Item, Pattern};
 use crate::builtins::Builtin;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::lexer::{lex, lex_at, StringPiece, Token, TokenKind};
+use crate::lines::LineIndex;
 use crate::prelude::in_prelude;
 use crate::run_options::Imports;
 use crate::sources;
@@ -97,8 +98,21 @@ pub fn prepare_rename_at(
     line: u32,
     column: u32,
 ) -> Result<(Span, String), String> {
+    prepare_rename_at_open(path, source, line, column, &[])
+}
+
+/// [`prepare_rename_at`] with the editor's other open files (v0.47), as
+/// for [`references_at`]: an imported file is read from its buffer, saved
+/// or not.
+pub fn prepare_rename_at_open(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Result<(Span, String), String> {
     crate::on_compiler_stack(|| {
-        let search = Search::start(path, source, line, column, &[])?;
+        let search = Search::start(path, source, line, column, open)?;
         search.renamable()?;
         Ok((search.word_span(), search.word.text.clone()))
     })
@@ -172,10 +186,9 @@ struct Files {
     open: HashMap<PathBuf, (String, String)>,
 }
 
+/// The key a file is known by, also when it is not on disk (v0.47).
 fn resolved(path: &str) -> PathBuf {
-    Path::new(path)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(path))
+    sources::resolve(Path::new(path))
 }
 
 impl Files {
@@ -808,21 +821,10 @@ fn apply(text: &str, edits: &[&Edit], old: &str, new: &str) -> String {
     out
 }
 
-/// The byte offset of a 1-based line and scalar column.
+/// The byte offset of a 1-based line and scalar column, by the lexer's
+/// line breaks (v0.47).
 fn offset(text: &str, pos: Pos) -> Option<usize> {
-    let mut start = 0;
-    for _ in 1..pos.line {
-        start += text[start..].find('\n')? + 1;
-    }
-    let line = &text[start..];
-    let index = pos.column.checked_sub(1)? as usize;
-    Some(
-        start
-            + line
-                .char_indices()
-                .nth(index)
-                .map_or(line.len(), |(i, _)| i),
-    )
+    LineIndex::new(text).offset(pos)
 }
 
 /// A diagnostic `after` has more of than `before`, by id: preferably one

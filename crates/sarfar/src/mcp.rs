@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use sarfarc::{
     check_source_with, format_source, report_exit_code, run_source_with, test_source_with, Access,
-    Imports, Input, RunOptions, DEFAULT_MCP_STEPS, VERSION,
+    Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -576,6 +576,9 @@ impl Args {
                 write: access(arguments, "allow_write")?,
                 max_steps: Some(max_steps),
                 imports,
+                // Advice names `allow_read` and `sarfar_test`, not the
+                // CLI's `--allow-read` and `sarfar test` (v0.47).
+                interface: Interface::Mcp,
             },
         })
     }

@@ -88,6 +88,33 @@ impl Client {
         }
     }
 
+    /// Every `publishDiagnostics` the server sends before it answers one
+    /// more request, by URI, the last one for each URI winning. The server
+    /// handles messages in order, so these are all it sent for what came
+    /// before (v0.47).
+    fn settle(&mut self) -> std::collections::HashMap<String, Vec<Value>> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(
+            json!({"jsonrpc": "2.0", "id": id, "method": "textDocument/documentSymbol",
+            "params": {"textDocument": {"uri": "file:///settle"}}}),
+        );
+        let mut out = std::collections::HashMap::new();
+        loop {
+            let message = self.read();
+            if message["id"] == json!(id) {
+                return out;
+            }
+            if message["method"] == "textDocument/publishDiagnostics" {
+                let params = &message["params"];
+                out.insert(
+                    params["uri"].as_str().unwrap().to_string(),
+                    params["diagnostics"].as_array().unwrap().clone(),
+                );
+            }
+        }
+    }
+
     fn finish(mut self) {
         let reply = self.request("shutdown", Value::Null);
         assert!(reply.get("error").is_none(), "{reply}");
@@ -1346,4 +1373,335 @@ fn references_and_rename_cover_every_alternative_of_an_or_pattern() {
     );
     assert_eq!(reply["error"]["code"], json!(-32803), "{reply}");
     client.finish();
+}
+
+/// `lf` with its lines ended in each way LSP allows: `\n`, `\r\n`, a lone
+/// `\r`, and all three mixed.
+fn line_endings(lf: &str) -> Vec<(&'static str, String)> {
+    let mut mixed = String::new();
+    for (i, line) in lf.split_inclusive('\n').enumerate() {
+        mixed.push_str(line.strip_suffix('\n').unwrap_or(line));
+        if line.ends_with('\n') {
+            mixed.push_str(["\r", "\r\n", "\n"][i % 3]);
+        }
+    }
+    vec![
+        ("lf", lf.to_string()),
+        ("crlf", lf.replace('\n', "\r\n")),
+        ("cr", lf.replace('\n', "\r")),
+        ("mixed", mixed),
+    ]
+}
+
+#[test]
+fn every_line_ending_keeps_positions_in_every_request() {
+    // v0.47: a lone `\r` ends a line, as the lexer and LSP say. Positions
+    // are the same in all four files, in UTF-16 units after the emoji.
+    let lf = "struct P {\n    v: int\n}\n\nmain {\n    x := P(v: 1)\n    t := (\"😀\", x.v)\n    echo(t.1 + \"😀\")\n}\n";
+    let mut client = initialized();
+    for (name, text) in line_endings(lf) {
+        let uri = format!("file:///tmp/sarfar-lsp-demo/endings-{name}.sfr");
+        let at = |needle: &str, offset: usize| -> Value {
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(lf, needle, 0, offset)})
+        };
+        open(&mut client, &uri, &text);
+        let diags = client.diagnostics_for(&uri);
+        assert_eq!(diags.len(), 1, "{name}: {diags:?}");
+        assert_eq!(
+            diags[0]["range"],
+            json!({"start": lsp_pos(lf, "\"😀\")", 0, 0), "end": lsp_pos(lf, "\"😀\")", 0, 3)}),
+            "{name}"
+        );
+        let reply = client.request("textDocument/definition", at("x.v", 2));
+        assert_eq!(
+            reply["result"]["range"],
+            json!({"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 5}}),
+            "{name}: {reply}"
+        );
+        let reply = client.request("textDocument/hover", at("t.1", 0));
+        let hover = reply["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(hover.contains("(string, int)"), "{name}: {reply}");
+        let reply = client.request("textDocument/completion", at("x.v", 2));
+        assert_eq!(reply["result"][0]["label"], "v", "{name}: {reply}");
+        let mut request = at("x.v", 2);
+        request["context"] = json!({"includeDeclaration": true});
+        let reply = client.request("textDocument/references", request);
+        let mut want: Vec<(String, Value)> = [("v: int", 0), ("v: 1", 0), ("x.v", 2)]
+            .iter()
+            .map(|(needle, offset)| (uri.clone(), lsp_pos(lf, needle, 0, *offset)))
+            .collect();
+        want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+        assert_eq!(location_starts(&reply["result"]), want, "{name}: {reply}");
+        let mut request = at("x.v", 2);
+        request["newName"] = json!("value");
+        let reply = client.request("textDocument/rename", request);
+        let edits = reply["result"]["changes"][&uri]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: {reply}"));
+        let mut got: Vec<Value> = edits.iter().map(|e| e["range"].clone()).collect();
+        got.sort_by_key(Value::to_string);
+        let mut want: Vec<Value> = [("v: int", 0), ("v: 1", 0), ("x.v", 2)]
+            .iter()
+            .map(|(needle, offset)| {
+                json!({"start": lsp_pos(lf, needle, 0, *offset), "end": lsp_pos(lf, needle, 0, offset + 1)})
+            })
+            .collect();
+        want.sort_by_key(Value::to_string);
+        assert_eq!(got, want, "{name}: {reply}");
+        // Formatting replaces the whole document, to its last position.
+        let reply = client.request(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+        );
+        if name == "lf" {
+            assert_eq!(reply["result"], json!([]), "{reply}");
+        } else {
+            assert_eq!(
+                reply["result"][0]["range"]["end"],
+                json!({"line": 9, "character": 0}),
+                "{name}: {reply}"
+            );
+        }
+    }
+    client.finish();
+}
+
+#[test]
+fn hover_on_a_closure_that_spans_lines_shows_its_own_type() {
+    // v0.47: not the type of the call the closure is passed to.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/long-closure.sfr";
+    let text = "main {\n    nums := [1]\n    out := map(&nums, fn(x) {\n        x > 0\n    })\n    echo(out)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    for (needle, offset, want) in [
+        ("fn(x)", 0, "fn(int) -> bool"),
+        ("fn(x)", 2, "fn(int) -> bool"),
+        ("fn(x)", 3, "int"),
+        ("map(", 0, "[bool]"),
+    ] {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        let hover = reply["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert_eq!(
+            hover,
+            format!("```sarfar\n{want}\n```"),
+            "{needle} +{offset}"
+        );
+    }
+    client.finish();
+}
+
+#[test]
+fn a_test_file_has_no_missing_main_diagnostic() {
+    // v0.47: `test` blocks and no `main` make a test file, as for `check`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/tests-only.sfr";
+    let text = "add(a: int, b: int) -> int {\n    return a + b\n}\n\ntest \"adds\" {\n    assert_eq(add(1, 2), 3)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Without the test, the file needs `main` again.
+    let lib = "add(a: int, b: int) -> int {\n    return a + b\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": lib}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0013");
+    client.finish();
+}
+
+#[test]
+fn an_unsaved_import_open_in_the_editor_is_used_everywhere() {
+    // v0.47: the server reads an imported file from the editor's text, also
+    // when it was never saved. `sarfar check` still reads the disk only.
+    let dir = temp_dir("unsaved");
+    let main = dir.join("main.sfr");
+    let text = "import \"util.sfr\"\n\nmain {\n    echo(\"😀\" + to_string(double(2)))\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let util_uri = file_uri(&dir.join("util.sfr"));
+    let util = "double(n: int) -> int {\n    return n * 2\n}\n\ntest \"doubles\" {\n    assert_eq(double(2), 4)\n}\n";
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let diags = client.diagnostics_for(&uri);
+    assert_eq!(diags[0]["code"], "SFR-E0051", "{diags:?}");
+    // Opening the new file clears the importer's error.
+    open(&mut client, &util_uri, util);
+    let published = client.settle();
+    assert!(published[&util_uri].is_empty(), "{published:?}");
+    assert!(published[&uri].is_empty(), "{published:?}");
+    let at = |needle: &str, offset: usize| json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)});
+    let reply = client.request("textDocument/definition", at("double(2)", 0));
+    assert_eq!(reply["result"]["uri"], util_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 6}}),
+        "{reply}"
+    );
+    let reply = client.request("textDocument/hover", at("(2)", 0));
+    assert!(
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .contains("int"),
+        "{reply}"
+    );
+    let reply = client.request("textDocument/completion", at("double(2)", 3));
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["double"], "{reply}");
+    let mut request = at("double(2)", 0);
+    request["context"] = json!({"includeDeclaration": true});
+    let reply = client.request("textDocument/references", request);
+    let mut want = vec![
+        (util_uri.clone(), json!({"line": 0, "character": 0})),
+        (util_uri.clone(), lsp_pos(util, "double(2)", 0, 0)),
+        (uri.clone(), lsp_pos(text, "double(2)", 0, 0)),
+    ];
+    want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    assert_eq!(location_starts(&reply["result"]), want, "{reply}");
+    let mut request = at("double(2)", 0);
+    request["newName"] = json!("twice");
+    let reply = client.request("textDocument/rename", request);
+    assert_eq!(
+        reply["result"]["changes"][&util_uri]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "{reply}"
+    );
+    assert_eq!(
+        reply["result"]["changes"][&uri].as_array().map(Vec::len),
+        Some(1),
+        "{reply}"
+    );
+    let reply = client.request("textDocument/prepareRename", at("double(2)", 0));
+    assert_eq!(reply["result"]["placeholder"], "double", "{reply}");
+    // An error typed into the new file is shown there, by its own check,
+    // in UTF-16 columns of its text; the importer checks again.
+    let broken = "double(n: int) -> int {\n    return \"😀\" + 1\n}\n\ntest \"doubles\" {\n    assert_eq(double(2), 4)\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": util_uri, "version": 2}, "contentChanges": [{"text": broken}]}),
+    );
+    let published = client.settle();
+    let diags = &published[&util_uri];
+    assert_eq!(diags.len(), 1, "{published:?}");
+    assert_eq!(
+        diags[0]["range"]["start"],
+        lsp_pos(broken, "1\n", 0, 0),
+        "{diags:?}"
+    );
+    assert!(published.contains_key(&uri), "{published:?}");
+    // `sarfar check` reads the disk, where the file is not.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .arg("check")
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SFR-E0051"));
+    // Closing the never-saved file takes it away again.
+    client.notify(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": util_uri}}),
+    );
+    let published = client.settle();
+    assert_eq!(published[&uri][0]["code"], "SFR-E0051", "{published:?}");
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workspace_behind_a_symbolic_link_keeps_the_editors_uris() {
+    // v0.47: on macOS `/var` is a link to `/private/var`. The editor opens
+    // files by the linked path; the server compares files by their real
+    // path but answers with the URIs the editor uses.
+    let real = temp_dir("real").canonicalize().unwrap();
+    let link = real.with_file_name(format!(
+        "{}-link",
+        real.file_name().unwrap().to_str().unwrap()
+    ));
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let lib_text = "struct Disk {\n    r: int\n}\n\nbroken() -> int {\n    return \"x\"\n}\n";
+    std::fs::write(real.join("lib.sfr"), lib_text).unwrap();
+    let text = "import \"lib.sfr\"\n\nmain {\n    d := Disk(r: 2)\n    echo(d.r)\n}\n";
+    std::fs::write(real.join("main.sfr"), text).unwrap();
+    let uri = file_uri(&link.join("main.sfr"));
+    let lib_uri = file_uri(&link.join("lib.sfr"));
+    let real_prefix = file_uri(&real);
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let published = client.settle();
+    assert!(
+        published
+            .keys()
+            .all(|u| !u.starts_with(&format!("{real_prefix}/"))),
+        "{published:?}"
+    );
+    // The error in the imported file is shown under the linked URI.
+    assert_eq!(published[&lib_uri][0]["code"], "SFR-E0008", "{published:?}");
+    let at = |needle: &str, offset: usize| json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)});
+    let reply = client.request("textDocument/definition", at("Disk(", 0));
+    assert_eq!(reply["result"]["uri"], lib_uri, "{reply}");
+    // With the library open under the linked path, unsaved, its text is
+    // what is read: the declaration moved down a line.
+    let edited = format!("// unsaved\n{lib_text}");
+    open(&mut client, &lib_uri, &edited);
+    let published = client.settle();
+    assert!(
+        published
+            .keys()
+            .all(|u| !u.starts_with(&format!("{real_prefix}/"))),
+        "{published:?}"
+    );
+    // Its own check is what it shows: checking the importer again does not
+    // clear it.
+    let codes: Vec<&Value> = published[&lib_uri].iter().map(|d| &d["code"]).collect();
+    assert!(codes.contains(&&json!("SFR-E0008")), "{published:?}");
+    let reply = client.request("textDocument/definition", at("Disk(", 0));
+    assert_eq!(reply["result"]["uri"], lib_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        json!({"line": 1, "character": 7}),
+        "{reply}"
+    );
+    let mut request = at("d.r", 2);
+    request["context"] = json!({"includeDeclaration": true});
+    let reply = client.request("textDocument/references", request);
+    let mut want = vec![
+        (lib_uri.clone(), lsp_pos(&edited, "r: int", 0, 0)),
+        (uri.clone(), lsp_pos(text, "r: 2", 0, 0)),
+        (uri.clone(), lsp_pos(text, "d.r", 0, 2)),
+    ];
+    want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    assert_eq!(location_starts(&reply["result"]), want, "{reply}");
+    // From the library: the open importer is found by its real path too.
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": lib_uri},
+            "position": lsp_pos(&edited, "Disk {", 0, 0),
+            "context": {"includeDeclaration": false}
+        }),
+    );
+    assert_eq!(
+        location_starts(&reply["result"]),
+        [(uri.clone(), lsp_pos(text, "Disk(", 0, 0))],
+        "{reply}"
+    );
+    client.finish();
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(real);
 }

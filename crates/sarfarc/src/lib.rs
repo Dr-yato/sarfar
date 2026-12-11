@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.46.
+//! SARFAR compiler library (`sarfarc`) v0.47.
 //!
 //! Pipeline implemented here:
 //!
@@ -20,6 +20,7 @@ pub mod decimal;
 pub mod diagnostics;
 pub mod interpreter;
 pub mod lexer;
+pub mod lines;
 pub mod money;
 pub mod navigation;
 pub mod ownership;
@@ -37,10 +38,11 @@ pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
 pub use navigation::{
-    completions_at, definition_at, document_symbols, prepare_rename_at, references_at, rename_at,
-    Completion, CompletionKind, Location, Symbol, SymbolKind, TextEdit,
+    completions_at, completions_at_open, definition_at, definition_at_open, document_symbols,
+    prepare_rename_at, prepare_rename_at_open, references_at, rename_at, Completion,
+    CompletionKind, Location, Symbol, SymbolKind, TextEdit,
 };
-pub use run_options::{Access, Imports, Input, RunOptions, DEFAULT_MCP_STEPS};
+pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
 pub use span::{Pos, Span};
 pub use testing::{
     FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, DEFAULT_TEST_STEPS,
@@ -93,10 +95,37 @@ pub fn check_source_with(path: &str, source: &str, options: &RunOptions) -> Repo
 }
 
 fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
-    match compile_as(path, source, Mode::Program, imports).0 {
+    match compile_as(path, source, Mode::Check, imports, &|_| None).0 {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
     }
+}
+
+/// [`check_source`] for an editor (v0.47). `open` holds the files the
+/// editor has open, as (path, text): an imported file that is open is read
+/// from that text, saved or not, even when it is not on disk yet. Imports
+/// still resolve against the importing file and stay inside the main
+/// file's directory. Also returns every file of the program, in load
+/// order: `path` first, then each imported file by its resolved path
+/// ([`sources::resolve`]), so an editor knows whose checks a change to an
+/// open file affects.
+pub fn check_source_open(
+    path: &str,
+    source: &str,
+    open: &[(String, String)],
+) -> (Report, Vec<String>) {
+    on_compiler_stack(|| {
+        let buffers = sources::Buffers::new(open);
+        let (compiled, map) = compile_as(path, source, Mode::Check, &Imports::FileDir, &|p| {
+            buffers.text(p)
+        });
+        let files = map.files().map(|(file, _, _)| file.to_string()).collect();
+        let report = match compiled {
+            Ok(_) => Report::success(""),
+            Err(diagnostics) => Report::failure("", diagnostics),
+        };
+        (report, files)
+    })
 }
 
 /// Lex, parse, typecheck, move-check, and interpret `source`.
@@ -116,7 +145,8 @@ pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report
 }
 
 fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
-    let (compiled, map) = compile_as(path, source, Mode::Program, &options.imports);
+    let mode = Mode::Run(options.interface);
+    let (compiled, map) = compile_as(path, source, mode, &options.imports, &|_| None);
     let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics),
@@ -163,7 +193,7 @@ pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> Test
 }
 
 fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
-    let (compiled, map) = compile_as(path, source, Mode::Tests, &options.run.imports);
+    let (compiled, map) = compile_as(path, source, Mode::Tests, &options.run.imports, &|_| None);
     let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return TestReport::not_run(diagnostics),
@@ -233,7 +263,7 @@ pub fn declares_tests(path: &str, source: &str) -> bool {
                     .any(|item| matches!(item, ast::Item::Test(_)));
             }
         }
-        source.lines().any(|line| line.starts_with("test \""))
+        lines::lines(source).any(|line| line.starts_with("test \""))
     })
 }
 
@@ -377,9 +407,27 @@ fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnos
 /// columns in Unicode scalars) in the file at `path`, with that expression's
 /// span. For editors (v0.21). `None` when there is no typed expression there
 /// or the file does not parse.
+///
+/// Innermost: of the expressions whose span holds the position, the one
+/// that spans the fewest lines (v0.21), then the one that starts last, then
+/// the one that ends first (v0.47), so a closure that spans several lines
+/// wins over the call it is passed to, which spans as many.
 pub fn type_at(path: &str, source: &str, line: u32, column: u32) -> Option<(Span, String)> {
+    type_at_open(path, source, line, column, &[])
+}
+
+/// [`type_at`] with the files the editor has open, as for
+/// [`check_source_open`] (v0.47).
+pub fn type_at_open(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Option<(Span, String)> {
     on_compiler_stack(|| {
-        let (loaded, _) = sources::load(path, source);
+        let buffers = sources::Buffers::new(open);
+        let (loaded, _) = sources::load_with(path, source, &Imports::FileDir, &|p| buffers.text(p));
         let program = prelude::with_prelude(loaded.ok()?);
         let typed = typecheck(path, source, &program);
         let at = (line, column);
@@ -394,7 +442,8 @@ pub fn type_at(path: &str, source: &str, line: u32, column: u32) -> Option<(Span
             .min_by_key(|(span, _)| {
                 (
                     span.end.line - span.start.line,
-                    span.end.column.abs_diff(span.start.column),
+                    std::cmp::Reverse((span.start.line, span.start.column)),
+                    (span.end.line, span.end.column),
                 )
             })
             .map(|(span, ty)| (*span, ty.to_string()))
@@ -412,28 +461,34 @@ type Compiled = Result<(Program, std::collections::HashMap<Span, Type>), Vec<Dia
 /// What a program is compiled for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// `check` and `run`: `main` is required.
-    Program,
+    /// `check`: `main` is required, unless the file declares tests (v0.47).
+    Check,
+    /// `run`: `main` is required. The fix for a test file names how to
+    /// test it through this interface.
+    Run(Interface),
     /// `sarfar test` (v0.24): `main` is optional and never runs.
     Tests,
 }
 
-/// Load the program and its imports (v0.20), read as `imports` says (v0.44),
-/// then type- and move-check it. Diagnostics point at the file they belong
-/// to; the map does the same for run-time diagnostics later.
+/// Load the program and its imports (v0.20), read as `imports` says (v0.44)
+/// and from an editor's buffers when `open` has them (v0.47), then type-
+/// and move-check it. Diagnostics point at the file they belong to; the map
+/// does the same for run-time diagnostics later.
 fn compile_as(
     path: &str,
     source: &str,
     mode: Mode,
     imports: &Imports,
+    open: &dyn Fn(&std::path::Path) -> Option<String>,
 ) -> (Compiled, sources::SourceMap) {
-    let (loaded, map) = sources::load_with(path, source, imports, &|_| None);
+    let (loaded, map) = sources::load_with(path, source, imports, open);
     let program = match loaded {
         Ok(program) => prelude::with_prelude(program),
         Err(diagnostics) => return (Err(diagnostics), map),
     };
     let typed = match mode {
-        Mode::Program => types::typecheck(path, source, &program),
+        Mode::Check => types::typecheck(path, source, &program),
+        Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
         Mode::Tests => types::typecheck_tests(path, source, &program),
     };
     if !typed.diagnostics.is_empty() {

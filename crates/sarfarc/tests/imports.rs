@@ -376,3 +376,143 @@ fn imports_can_be_resolved_against_a_chosen_directory() {
         escape.diagnostics[0].message
     );
 }
+
+// ------------------------------------------------- editor buffers (v0.47)
+
+const UNSAVED_MAIN: &str = "import \"util.sfr\"\n\nmain {\n    echo(double(2))\n}\n";
+const UNSAVED_UTIL: &str =
+    "double(n: int) -> int {\n    return n * 2\n}\n\ntest \"doubles\" {\n    assert_eq(double(2), 4)\n}\n";
+
+#[test]
+fn an_editor_buffer_is_imported_even_when_it_is_not_on_disk() {
+    // v0.47: the language server's loader prefers the editor's text, also
+    // for a file that was never saved. `check` and `run` read the disk only.
+    let dir = project("unsaved", &[("main.sfr", UNSAVED_MAIN)]);
+    let main = dir.join("main.sfr");
+    let main_path = main.to_str().unwrap();
+    let util = dir.join("util.sfr").to_str().unwrap().to_string();
+    let open = vec![(util.clone(), UNSAVED_UTIL.to_string())];
+    let (report, files) = sarfarc::check_source_open(main_path, UNSAVED_MAIN, &open);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(files[0], main_path);
+    assert!(files[1].ends_with("util.sfr"), "{files:?}");
+    for report in [
+        check_source(main_path, UNSAVED_MAIN),
+        run_source(main_path, UNSAVED_MAIN),
+    ] {
+        assert_eq!(report.diagnostics[0].id, "SFR-E0051");
+        assert!(report.diagnostics[0].message.contains("no such file"));
+    }
+    // An error in the buffer points at the buffer's own lines.
+    let broken = vec![(
+        util.clone(),
+        "\n\ndouble(n: int) -> int {\n    return \"no\"\n}\n".to_string(),
+    )];
+    let (report, _) = sarfarc::check_source_open(main_path, UNSAVED_MAIN, &broken);
+    let d = &report.diagnostics[0];
+    assert_eq!(
+        (d.id.as_str(), d.span.start.line),
+        ("SFR-E0008", 4),
+        "{d:?}"
+    );
+    assert!(d.file.ends_with("util.sfr"), "{d:?}");
+    assert_eq!(d.snippet, "    return \"no\"");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_buffer_takes_the_place_of_the_file_on_disk() {
+    let dir = project(
+        "buffer-wins",
+        &[
+            ("main.sfr", UNSAVED_MAIN),
+            (
+                "util.sfr",
+                "double(n: int) -> int {\n    return \"old\"\n}\n",
+            ),
+        ],
+    );
+    let main = dir.join("main.sfr");
+    let main_path = main.to_str().unwrap();
+    assert!(!check_source(main_path, UNSAVED_MAIN).ok);
+    let open = vec![(
+        dir.join("util.sfr").to_str().unwrap().to_string(),
+        UNSAVED_UTIL.to_string(),
+    )];
+    assert!(
+        sarfarc::check_source_open(main_path, UNSAVED_MAIN, &open)
+            .0
+            .ok
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_buffer_outside_the_program_directory_is_still_refused() {
+    // The directory rule is the same for buffers: an unsaved file outside
+    // the main file's directory is not imported.
+    let dir = project(
+        "buffer-outside",
+        &[(
+            "app/main.sfr",
+            "import \"../util.sfr\"\n\nmain {\n    echo(double(2))\n}\n",
+        )],
+    );
+    let main = dir.join("app/main.sfr");
+    let source = fs::read_to_string(&main).unwrap();
+    let open = vec![(
+        dir.join("util.sfr").to_str().unwrap().to_string(),
+        UNSAVED_UTIL.to_string(),
+    )];
+    let (report, _) = sarfarc::check_source_open(main.to_str().unwrap(), &source, &open);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0051");
+    assert!(
+        report.diagnostics[0].message.contains("outside"),
+        "{report:?}"
+    );
+    // A buffer that is not imported changes nothing.
+    let (report, _) = sarfarc::check_source_open(
+        dir.join("app/other.sfr").to_str().unwrap(),
+        "main {\n    echo(1)\n}\n",
+        &open,
+    );
+    assert!(report.ok);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn navigation_reads_unsaved_imports_from_their_buffers() {
+    let dir = project("unsaved-nav", &[("main.sfr", UNSAVED_MAIN)]);
+    let main = dir.join("main.sfr");
+    let main_path = main.to_str().unwrap();
+    let util = dir.join("util.sfr").to_str().unwrap().to_string();
+    let open = vec![(util.clone(), UNSAVED_UTIL.to_string())];
+    // `double` in `echo(double(2))`: line 4, column 10.
+    let found = sarfarc::definition_at_open(main_path, UNSAVED_MAIN, 4, 10, &open)
+        .expect("a definition in the buffer");
+    assert!(found.file.ends_with("util.sfr"), "{found:?}");
+    assert_eq!((found.span.start.line, found.span.start.column), (1, 1));
+    assert!(sarfarc::definition_at(main_path, UNSAVED_MAIN, 4, 10).is_none());
+    let (_, ty) = sarfarc::type_at_open(main_path, UNSAVED_MAIN, 4, 16, &open).expect("a type");
+    assert_eq!(ty, "int");
+    let labels: Vec<String> = sarfarc::completions_at_open(main_path, UNSAVED_MAIN, 4, 13, &open)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(labels.contains(&"double".to_string()), "{labels:?}");
+    let (_, name) =
+        sarfarc::prepare_rename_at_open(main_path, UNSAVED_MAIN, 4, 10, &open).expect("renamable");
+    assert_eq!(name, "double");
+    let found = sarfarc::references_at(main_path, UNSAVED_MAIN, 4, 10, true, &open);
+    let mut files: Vec<bool> = found.iter().map(|loc| loc.file == util).collect();
+    files.sort_unstable();
+    assert_eq!(files, [false, true, true], "{found:?}");
+    let edits = sarfarc::rename_at(main_path, UNSAVED_MAIN, 4, 10, "twice", &open).unwrap();
+    assert_eq!(
+        edits.iter().filter(|e| e.file == util).count(),
+        2,
+        "{edits:?}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}

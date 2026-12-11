@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
-use crate::run_options::{Access, Input, RunOptions};
+use crate::run_options::{Access, Input, Interface, RunOptions};
 use crate::span::Span;
 
 pub(super) struct Io<'a> {
@@ -54,6 +54,32 @@ impl Need {
         match self {
             Need::Read => "--allow-read",
             Need::Write => "--allow-write",
+        }
+    }
+
+    /// The `sarfar mcp` tool argument that grants it (v0.47).
+    fn argument(self) -> &'static str {
+        match self {
+            Need::Read => "allow_read",
+            Need::Write => "allow_write",
+        }
+    }
+
+    /// Why a file call was refused, in the words of whoever runs the
+    /// program: the CLI's flag, or a tool argument of `sarfar mcp` (v0.47).
+    fn refusal(self, path: &str, interface: Interface) -> String {
+        match interface {
+            Interface::Cli => format!(
+                "permission denied: {} `{path}` needs `{}` (for example `sarfar run {}=DIR ...`)",
+                self.verb(),
+                self.flag(),
+                self.flag()
+            ),
+            Interface::Mcp => format!(
+                "permission denied: {} `{path}` needs the `{}` argument of the tool call (`true`, or a list of directories such as `[\"DIR\"]`)",
+                self.verb(),
+                self.argument()
+            ),
         }
     }
 
@@ -137,14 +163,7 @@ impl Vm<'_> {
             Need::Read => &self.io.options.read,
             Need::Write => &self.io.options.write,
         };
-        let denied = || {
-            format!(
-                "permission denied: {} `{path}` needs `{}` (for example `sarfar run {}=DIR ...`)",
-                need.verb(),
-                need.flag(),
-                need.flag()
-            )
-        };
+        let denied = || need.refusal(path, self.io.options.interface);
         let roots = match access {
             Access::Denied => return Err(denied()),
             Access::Everywhere => return Ok(PathBuf::from(path)),
