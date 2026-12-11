@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.31.
+//! Interpreter for SARFAR v0.32.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -427,6 +427,30 @@ impl Vm<'_> {
                 }
                 self.stack.push(Value::Map(map));
             }
+            // A tuple is a struct with an unnamed shape whose fields are
+            // `0`, `1`, ..., so `t.0`, `t.0 = v`, and `&t.0` work as for
+            // fields (v0.32).
+            Op::MakeTuple(count) => {
+                let mut items = Vec::with_capacity(count);
+                for _ in 0..count {
+                    items.push(self.pop(Span::point(1, 1))?);
+                }
+                items.reverse();
+                let shape = Rc::new(Shape {
+                    name: String::new(),
+                    fields: (0..count).map(|i| i.to_string()).collect(),
+                });
+                self.stack.push(Value::Struct {
+                    shape,
+                    fields: Fields(items),
+                });
+            }
+            Op::Untuple { count, span } => match self.pop(span)? {
+                Value::Struct { mut fields, .. } if fields.len() == count => {
+                    self.stack.append(&mut fields.0);
+                }
+                _ => return Err(self.internal(span, "took apart a value that is not a tuple")),
+            },
             Op::MakeArray(count) => {
                 let mut items = Vec::with_capacity(count);
                 for _ in 0..count {

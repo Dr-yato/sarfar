@@ -112,7 +112,7 @@ impl Parser<'_> {
         if self.at(Tk::Echo) {
             return self.parse_echo();
         }
-        if self.at(Tk::Mut) || self.looks_like_let() {
+        if self.at(Tk::Mut) || self.looks_like_let() || self.tuple_let_follows() {
             return self.parse_let();
         }
         let start = self.peek().span.start;
@@ -135,9 +135,71 @@ impl Parser<'_> {
         yes
     }
 
+    /// `(a, b) :=` starts a destructuring binding (v0.32).
+    fn tuple_let_follows(&mut self) -> bool {
+        if !self.at(Tk::LParen) {
+            return false;
+        }
+        let mark = self.mark();
+        self.bump();
+        let mut ok = false;
+        while self.at(Tk::Ident) {
+            self.bump();
+            if self.eat(Tk::RParen) {
+                ok = self.at(Tk::ColonEq);
+                break;
+            }
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        self.reset(mark);
+        ok
+    }
+
+    /// `(a, b) := init` after an optional `mut` (v0.32).
+    fn parse_let_tuple(&mut self, start: Pos, mutable: bool) -> Stmt {
+        let open = self.bump().span;
+        let mut names = Vec::new();
+        loop {
+            let (name, span) = self.expect_ident();
+            if name.is_empty() {
+                break;
+            }
+            names.push((name, span));
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        self.expect(Tk::RParen, "`)`");
+        if names.len() < 2 {
+            self.error(
+                open.merge(self.prev_span),
+                "taking a tuple apart needs at least two names, such as `(a, b) := pair`",
+                Some("Bind the whole value with `name := ...` instead.".into()),
+            );
+        }
+        if !self.eat(Tk::ColonEq) {
+            self.error_here(
+                "expected `:=` after `(a, b)`",
+                Some("Write `(a, b) := tuple`.".into()),
+            );
+        }
+        let init = self.parse_expr();
+        Stmt::LetTuple {
+            mutable,
+            names,
+            init,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
     pub(super) fn parse_let(&mut self) -> Stmt {
         let start = self.peek().span.start;
         let mutable = self.eat(Tk::Mut);
+        if self.at(Tk::LParen) {
+            return self.parse_let_tuple(start, mutable);
+        }
         let (name, name_span) = self.expect_ident();
         let ty = if self.eat(Tk::Colon) {
             Some(self.parse_type())

@@ -77,6 +77,9 @@ struct Lexer<'a> {
     /// The previous token ends an expression or opens a block's header, so a
     /// following `{` starts a block and not a map literal.
     block_may_follow: bool,
+    /// The previous token was `.`: a number now is a tuple position, so
+    /// `t.0.1` is two of them, not `t` and the float `0.1` (v0.32).
+    after_dot: bool,
     /// Depth of `{...}` string interpolations currently being lexed.
     interp: u32,
     /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
@@ -97,6 +100,7 @@ impl<'a> Lexer<'a> {
             group: 0,
             brace_groups: Vec::new(),
             block_may_follow: false,
+            after_dot: false,
             interp: 0,
             aborted: false,
         }
@@ -104,6 +108,7 @@ impl<'a> Lexer<'a> {
 
     fn next_token(&mut self) -> Token {
         let token = self.next_token_raw();
+        self.after_dot = matches!(token.kind, TokenKind::Dot);
         self.block_may_follow = matches!(
             token.kind,
             TokenKind::Ident(_)
@@ -261,6 +266,13 @@ impl<'a> Lexer<'a> {
     fn lex_number(&mut self, start: Pos) -> Token {
         let mut text = String::new();
         self.take_digits(&mut text);
+        if self.after_dot {
+            // `t.0`: digits only (v0.32).
+            return match text.parse::<i128>() {
+                Ok(n) => self.finish(TokenKind::Int(n), start),
+                Err(_) => self.finish(TokenKind::Error, start),
+            };
+        }
         // `1.5` and `2e10` are floats (v0.26). A dot needs a digit after it,
         // and an exponent needs digits, so `1.` and `1e` stay an integer
         // followed by something else.

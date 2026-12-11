@@ -52,6 +52,16 @@ impl Checker {
             Type::Ref(inner) => wrap(self.resolve_type_with(inner, span, report), Type::Ref),
             Type::RefMut(inner) => wrap(self.resolve_type_with(inner, span, report), Type::RefMut),
             Type::Fn(params, ret) => self.resolve_fn_type(params, ret, span, report),
+            Type::Tuple(elems) => {
+                let mut resolved = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    match self.resolve_type_with(elem, span, report) {
+                        Type::Error => return Type::Error,
+                        ty => resolved.push(ty),
+                    }
+                }
+                Type::Tuple(resolved)
+            }
             other => other.clone(),
         }
     }
@@ -320,6 +330,7 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
         ),
+        Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| substitute(e, subst)).collect()),
         other => other.clone(),
     }
 }
@@ -342,6 +353,9 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
         (Type::Map(pk, pv), Type::Map(ak, av)) => super::maps::unify_map((pk, pv), (ak, av), subst),
         (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
             pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
+        }
+        (Type::Tuple(pe), Type::Tuple(ae)) => {
+            pe.len() == ae.len() && pe.iter().zip(ae).all(|(p, a)| unify(p, a, subst))
         }
         (Type::Fn(pp, pr), Type::Fn(ap, ar)) => {
             pp.len() == ap.len()
@@ -379,6 +393,11 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
                 collect_vars(param, out);
             }
             collect_vars(ret, out);
+        }
+        Type::Tuple(elems) => {
+            for elem in elems {
+                collect_vars(elem, out);
+            }
         }
         _ => {}
     }

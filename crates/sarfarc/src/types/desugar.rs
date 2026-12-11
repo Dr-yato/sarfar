@@ -172,6 +172,17 @@ impl<'a> Rewriter<'a> {
                 value: self.expr(value),
                 span: *span,
             },
+            Stmt::LetTuple {
+                mutable,
+                names,
+                init,
+                span,
+            } => Stmt::LetTuple {
+                mutable: *mutable,
+                names: names.clone(),
+                init: self.expr(init),
+                span: *span,
+            },
             Stmt::Echo { value, span } => Stmt::Echo {
                 value: self.expr(value),
                 span: *span,
@@ -349,6 +360,10 @@ impl<'a> Rewriter<'a> {
                 span: *span,
             },
             Expr::Array { elems, span } => Expr::Array {
+                elems: elems.iter().map(|e| self.expr(e)).collect(),
+                span: *span,
+            },
+            Expr::Tuple { elems, span } => Expr::Tuple {
                 elems: elems.iter().map(|e| self.expr(e)).collect(),
                 span: *span,
             },

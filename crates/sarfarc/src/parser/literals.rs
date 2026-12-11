@@ -157,6 +157,21 @@ impl Parser<'_> {
             },
             TokenKind::LParen => {
                 let expr = self.parse_expr();
+                // `(a, b)` (v0.32); `(a)` only groups.
+                if self.eat(Tk::Comma) {
+                    let mut elems = vec![expr];
+                    loop {
+                        elems.push(self.parse_expr());
+                        if !self.eat(Tk::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tk::RParen, "`)`");
+                    return Expr::Tuple {
+                        elems,
+                        span: Span::new(tok.span.start, self.prev_span.end),
+                    };
+                }
                 self.expect(Tk::RParen, "`)`");
                 expr
             }

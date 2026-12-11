@@ -200,6 +200,9 @@ pub enum Type {
     /// `fn(int, &[string]) -> bool` (v0.25): a function value. A parameter
     /// may be a whole borrow; the result never is.
     Fn(Vec<Type>, Box<Type>),
+    /// `(int, string)` (v0.32): two or more values of any types. Moved,
+    /// like a struct.
+    Tuple(Vec<Type>),
     Error,
 }
 
@@ -236,6 +239,7 @@ impl Type {
                 args.iter().any(Type::contains_ref)
             }
             Type::Map(key, value) => key.contains_ref() || value.contains_ref(),
+            Type::Tuple(elems) => elems.iter().any(Type::contains_ref),
             _ => false,
         }
     }
@@ -265,6 +269,10 @@ impl std::fmt::Display for Type {
             Type::Fn(params, ret) => {
                 let shown: Vec<String> = params.iter().map(Type::to_string).collect();
                 write!(f, "fn({}) -> {ret}", shown.join(", "))
+            }
+            Type::Tuple(elems) => {
+                let shown: Vec<String> = elems.iter().map(Type::to_string).collect();
+                write!(f, "({})", shown.join(", "))
             }
             Type::Error => write!(f, "<error>"),
         }
@@ -353,6 +361,14 @@ pub enum Stmt {
     },
     /// `continue`: start the next iteration of the innermost loop (v0.11).
     Continue {
+        span: Span,
+    },
+    /// `(a, b) := tuple` (v0.32): one immutable binding per element, or
+    /// mutable ones with `mut (a, b) := ...`.
+    LetTuple {
+        mutable: bool,
+        names: Vec<(String, Span)>,
+        init: Expr,
         span: Span,
     },
     /// `match subject { Variant(field) { ... } ... else { ... } }` (v0.13).
@@ -449,6 +465,7 @@ impl Stmt {
             | Stmt::While { span, .. }
             | Stmt::Break { span }
             | Stmt::Continue { span }
+            | Stmt::LetTuple { span, .. }
             | Stmt::Match { span, .. } => *span,
         }
     }
@@ -520,6 +537,11 @@ pub enum Expr {
         span: Span,
     },
     Array {
+        elems: Vec<Expr>,
+        span: Span,
+    },
+    /// `(a, b, ...)` with two or more elements (v0.32). Read with `t.0`.
+    Tuple {
         elems: Vec<Expr>,
         span: Span,
     },
@@ -651,6 +673,7 @@ impl Expr {
             | Expr::MapLit { span, .. }
             | Expr::Struct { span, .. }
             | Expr::Array { span, .. }
+            | Expr::Tuple { span, .. }
             | Expr::Clone { span, .. }
             | Expr::Borrow { span, .. }
             | Expr::If { span, .. }

@@ -641,6 +641,23 @@ impl Checker {
                 expected,
             ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
+            // `(a, b)` (v0.32): each element against the expected one, if any.
+            Expr::Tuple { elems, .. } => {
+                let wanted: Option<Vec<Type>> = match expected {
+                    Some(Type::Tuple(tys)) if tys.len() == elems.len() => Some(tys.clone()),
+                    _ => None,
+                };
+                let mut tys = Vec::with_capacity(elems.len());
+                for (i, elem) in elems.iter().enumerate() {
+                    let want = wanted.as_ref().map(|w| &w[i]);
+                    tys.push(self.check_expr(elem, want));
+                }
+                if tys.contains(&Type::Error) {
+                    Type::Error
+                } else {
+                    Type::Tuple(tys)
+                }
+            }
             Expr::If {
                 cond,
                 then_branch,

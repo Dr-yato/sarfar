@@ -270,7 +270,7 @@ Category `name`. A type position (a parameter, a return type, a local's annotati
 <a id="sfr-e0040"></a>
 ### SFR-E0040 — no such field
 
-Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. So is calling a method on a type parameter that none of its bounds declares (v0.23), or one that two of its bounds both declare. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. So is calling a method on a type parameter that none of its bounds declares (v0.23), or one that two of its bounds both declare, and `t.2` on a tuple of two elements (v0.32). The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
 
 <a id="sfr-e0041"></a>
 ### SFR-E0041 — invalid struct literal

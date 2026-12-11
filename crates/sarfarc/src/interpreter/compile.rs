@@ -179,6 +179,25 @@ impl Compiler<'_> {
                     mutable: *mutable,
                 });
             }
+            // `(a, b) := t` (v0.32): the elements land in order, last on top.
+            Stmt::LetTuple {
+                mutable,
+                names,
+                init,
+                span,
+            } => {
+                self.expr(init, Use::Move);
+                self.code.push(Op::Untuple {
+                    count: names.len(),
+                    span: *span,
+                });
+                for (name, _) in names.iter().rev() {
+                    self.code.push(Op::Bind {
+                        name: name.clone(),
+                        mutable: *mutable,
+                    });
+                }
+            }
             Stmt::Assign {
                 name, value, span, ..
             } => {
@@ -829,6 +848,12 @@ impl Compiler<'_> {
                     self.expr(elem, Use::Move);
                 }
                 self.code.push(Op::MakeArray(elems.len()));
+            }
+            Expr::Tuple { elems, .. } => {
+                for elem in elems {
+                    self.expr(elem, Use::Move);
+                }
+                self.code.push(Op::MakeTuple(elems.len()));
             }
             Expr::Struct {
                 enum_name,
