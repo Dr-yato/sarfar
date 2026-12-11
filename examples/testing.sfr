@@ -1,0 +1,69 @@
+// Tests (v0.24): `test "name" { ... }` blocks next to the code they check.
+//
+//     sarfar test examples/testing.sfr
+//     sarfar run examples/testing.sfr
+
+struct Stack {
+    items: [int]
+}
+
+impl Stack {
+    new() -> Stack {
+        return Stack(items: [])
+    }
+
+    push(self: &mut Stack, n: int) -> int {
+        return push(&mut self.items, n)
+    }
+
+    pop(self: &mut Stack) -> Option[int] {
+        if len(self.items) == 0 {
+            return Option.None
+        }
+        return Option.Some(value: pop(&mut self.items))
+    }
+}
+
+// Reverse Polish notation: "3 4 + 2 *" is (3 + 4) * 2.
+rpn(text: string) -> Result[int, string] {
+    mut stack := Stack.new()
+    for word in split(text, " ") {
+        if word == "+" || word == "*" {
+            b := stack.pop().unwrap_or(0)
+            a := stack.pop().unwrap_or(0)
+            if word == "+" {
+                stack.push(a + b)
+            } else {
+                stack.push(a * b)
+            }
+        } else {
+            stack.push(parse_int(word)?)
+        }
+    }
+    return match stack.pop() {
+        Some(value) { Result.Ok(value: value) }
+        None { Result.Err(error: "empty input") }
+    }
+}
+
+test "a stack pops what was pushed last" {
+    mut s := Stack.new()
+    s.push(1)
+    s.push(2)
+    assert_eq(s.pop(), Option.Some(value: 2))
+    assert_eq(s.pop(), Option.Some(value: 1))
+    assert(s.pop().is_none())
+}
+
+test "rpn adds and multiplies" {
+    assert_eq(rpn("3 4 + 2 *"), Result.Ok(value: 14))
+    assert_eq(rpn("5")?, 5)
+}
+
+test "rpn rejects words that are not numbers" {
+    assert(rpn("3 four +").is_err())
+}
+
+main {
+    echo(rpn("1 2 + 3 4 + *"))
+}

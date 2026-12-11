@@ -77,6 +77,7 @@ pub enum ErrorId {
     TraitMismatch,
     UnsatisfiedBound,
     TooManyInstances,
+    AssertFailed,
 }
 
 impl ErrorId {
@@ -139,6 +140,7 @@ impl ErrorId {
         ErrorId::TraitMismatch,
         ErrorId::UnsatisfiedBound,
         ErrorId::TooManyInstances,
+        ErrorId::AssertFailed,
     ];
 
     pub fn code(self) -> &'static str {
@@ -201,6 +203,7 @@ impl ErrorId {
             ErrorId::TraitMismatch => "SFR-E0056",
             ErrorId::UnsatisfiedBound => "SFR-E0057",
             ErrorId::TooManyInstances => "SFR-E0058",
+            ErrorId::AssertFailed => "SFR-E0059",
         }
     }
 
@@ -264,6 +267,7 @@ impl ErrorId {
             ErrorId::TraitMismatch => "sfr-e0056",
             ErrorId::UnsatisfiedBound => "sfr-e0057",
             ErrorId::TooManyInstances => "sfr-e0058",
+            ErrorId::AssertFailed => "sfr-e0059",
         }
     }
 
@@ -322,6 +326,7 @@ impl ErrorId {
             | ErrorId::EmptyPop
             | ErrorId::InvalidArgument
             | ErrorId::Unhandled
+            | ErrorId::AssertFailed
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -564,7 +569,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 58);
+        assert_eq!(seen.len(), 59);
     }
 
     #[test]

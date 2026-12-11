@@ -51,6 +51,10 @@ pub(super) fn rewrite_program(program: &Program, calls: &HashMap<Span, Expr>) ->
                 span: main.span,
                 body: rw.block(&main.body),
             })),
+            Item::Test(test) => items.push(Item::Test(TestDecl {
+                body: rw.block(&test.body),
+                ..test.clone()
+            })),
             other => items.push(other.clone()),
         }
     }

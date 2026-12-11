@@ -556,6 +556,10 @@ impl Compiler<'_> {
                 let Some(which) = builtin_target(callee, self.user_fns) else {
                     return;
                 };
+                if matches!(which, Builtin::Assert | Builtin::AssertEq) {
+                    self.assert(which, args, *span);
+                    return;
+                }
                 // `push` moves its value in; `pop` and `push` get a `&mut` loan.
                 let mode = if which.reads_only() {
                     Use::Read
@@ -647,6 +651,33 @@ impl Compiler<'_> {
                 });
             }
         }
+    }
+
+    /// `assert` / `assert_eq` (v0.24). The arguments are read, never moved,
+    /// and the op carries their source text for the failure message.
+    fn assert(&mut self, which: Builtin, args: &[Expr], span: Span) {
+        for arg in args {
+            self.expr(arg, Use::Read);
+        }
+        let (eq, text) = match args {
+            [left, right] if which == Builtin::AssertEq => (
+                true,
+                format!(
+                    "{} == {}",
+                    crate::pretty::operand_text(left),
+                    crate::pretty::operand_text(right)
+                ),
+            ),
+            [cond] => (false, crate::pretty::expr_text(cond)),
+            _ => {
+                self.code.push(Op::Fail {
+                    span,
+                    message: "assert with the wrong number of arguments",
+                });
+                return;
+            }
+        };
+        self.code.push(Op::Assert { eq, text, span });
     }
 
     fn emit(&mut self, op: Op) -> usize {

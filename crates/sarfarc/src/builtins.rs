@@ -60,6 +60,12 @@ pub enum Builtin {
     /// `write_file(path, text) -> Result[int, string]`: bytes written (v0.18).
     /// Needs write access.
     WriteFile,
+    /// `assert(cond) -> bool`: stop with `SFR-E0059` unless `cond` holds
+    /// (v0.24). Returns `true`.
+    Assert,
+    /// `assert_eq(left, right) -> bool`: stop with `SFR-E0059`, showing both
+    /// values, unless they are equal (v0.24). Returns `true`.
+    AssertEq,
     /// Map methods (v0.19), named `Map.name`, which no program can write, so
     /// they are only reached through `m.name(...)`.
     MapInsert,
@@ -101,6 +107,8 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Print, "print", 1, true),
     (Builtin::ReadFile, "read_file", 1, true),
     (Builtin::WriteFile, "write_file", 2, true),
+    (Builtin::Assert, "assert", 1, true),
+    (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
     (Builtin::MapRemove, "Map.remove", 2, false),
     (Builtin::MapGet, "Map.get", 2, true),

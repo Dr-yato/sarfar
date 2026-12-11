@@ -122,9 +122,11 @@ A reproducible suite against optimized Rust. Publish a result only after the sui
 
 **v0.20:** the first step: `import "file.sfr"` builds one program from several files, each loaded once, with errors reported against the file they are in. Namespaces, visibility, packages, and lockfiles remain.
 
-Packages, lockfiles, and checksums. `sarfar test` is reserved for running a package's tests, which is separate from `cargo test` on this compiler.
+Packages, lockfiles, and checksums. `sarfar test` runs a program's tests, which is separate from `cargo test` on this compiler.
 
 **v0.1:** not started. `sarfar test` exits 2 and says so.
+
+**v0.24:** `test "name" { ... }` blocks, the `assert` and `assert_eq` built-ins, and `sarfar test <file>`, which checks the program without requiring `main` and runs each test in a fresh interpreter, in the main file and every file it imports, with `--filter`, the file permissions of `run`, and a JSON report. New id `SFR-E0059`. Running a whole package's tests, fixtures, and benchmarks remain.
 
 ### 14. 1.0
 

@@ -52,6 +52,16 @@ pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnos
 }
 
 pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
+    typecheck_with(file, source, program, true)
+}
+
+/// [`typecheck`] for `sarfar test` (v0.24), where a program made only of
+/// declarations and `test` blocks needs no `main`.
+pub fn typecheck_tests(file: &str, source: &str, program: &Program) -> TypeCheck {
+    typecheck_with(file, source, program, false)
+}
+
+fn typecheck_with(file: &str, source: &str, program: &Program, require_main: bool) -> TypeCheck {
     let mut cx = Checker {
         file: file.to_string(),
         source: source.to_string(),
@@ -79,6 +89,7 @@ pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
         value_depth: 0,
         tail_ok: false,
         diverged_tail: false,
+        require_main,
     };
     cx.register(program);
     cx.check_items(program);
@@ -170,6 +181,8 @@ struct Checker {
     tail_ok: bool,
     /// Set by a tail `if` / `match` whose every branch leaves the function.
     diverged_tail: bool,
+    /// `SFR-E0013` when there is no `main`; off for `sarfar test` (v0.24).
+    require_main: bool,
 }
 
 impl Checker {
@@ -178,8 +191,30 @@ impl Checker {
         self.register_traits(program);
         let mut mains = 0u32;
         let mut first_main: Option<Span> = None;
+        let mut test_names: HashMap<&str, Span> = HashMap::new();
         for item in &program.items {
             match item {
+                Item::Test(test) => {
+                    if let Some(first) = test_names.get(test.name.as_str()) {
+                        let line = crate::sources::local_line(first.start.line);
+                        self.emit(
+                            ErrorId::DuplicateDef,
+                            test.name_span,
+                            format!(
+                                "a test named \"{}\" already exists (line {line})",
+                                test.name
+                            ),
+                            Some(
+                                "Give each test its own name, so a failure says which one it was."
+                                    .into(),
+                            ),
+                            None,
+                            None,
+                        );
+                    } else {
+                        test_names.insert(&test.name, test.name_span);
+                    }
+                }
                 Item::Main(main) => {
                     mains += 1;
                     if mains == 1 {
@@ -252,7 +287,7 @@ impl Checker {
             }
         }
         self.register_impls(program);
-        if mains == 0 {
+        if mains == 0 && self.require_main {
             self.emit(
                 ErrorId::MissingMain,
                 Span::point(1, 1),
@@ -272,6 +307,10 @@ impl Checker {
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
                     let _ = self.check_block(&main.body, None, Vec::new());
+                }
+                // A test body follows `main`'s rules (v0.24).
+                Item::Test(test) => {
+                    let _ = self.check_block(&test.body, None, Vec::new());
                 }
             }
         }

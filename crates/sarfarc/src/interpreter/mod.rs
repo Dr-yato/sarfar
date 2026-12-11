@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.23.
+//! Interpreter for SARFAR v0.24.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -31,7 +31,7 @@ mod value;
 
 use compile::{compile_block, compile_function};
 use ops::{Loop, Op};
-use value::{display_value, values_equal, Fields, MapKey, Shape, Value};
+use value::{debug_value, display_value, values_equal, Fields, MapKey, Shape, Value};
 
 /// Default number of nested SARFAR calls the interpreter will run.
 /// `main` does not count. Depth 10000 is well under this.
@@ -64,37 +64,8 @@ pub fn execute(
     types: &HashMap<Span, Type>,
     options: &RunOptions,
 ) -> ExecOutput {
-    let mut functions = Vec::new();
-    let mut main_index = None;
-    let user_fns = user_functions(program);
-    for item in &program.items {
-        match item {
-            Item::Function(func) => {
-                functions.push(compile_function(func, types, &user_fns));
-            }
-            Item::Main(main) => {
-                main_index = Some(functions.len());
-                functions.push(CompiledFn {
-                    name: "<main>".to_string(),
-                    params: Vec::new(),
-                    code: compile_block(&main.body, types, &user_fns, true),
-                });
-            }
-            // `impl` blocks were rewritten into functions by the type checker.
-            Item::Struct(_) | Item::Enum(_) | Item::Impl(_) | Item::Trait(_) | Item::Import(_) => {}
-        }
-    }
-    let shapes = struct_fields(program)
-        .into_iter()
-        .map(|(name, fields)| {
-            let shape = Rc::new(Shape {
-                name: name.clone(),
-                fields,
-            });
-            (name, shape)
-        })
-        .collect();
-    let Some(main_index) = main_index else {
+    let prepared = Prepared::new(program, types);
+    let Some(main_index) = prepared.main else {
         return ExecOutput {
             stdout: String::new(),
             diagnostics: vec![internal(
@@ -105,40 +76,145 @@ pub fn execute(
             )],
         };
     };
-    let mut names = HashMap::new();
-    for (index, func) in functions.iter().enumerate() {
-        if func.name != "<main>" {
-            names.insert(func.name.clone(), index);
+    prepared.run(file, source, main_index, options)
+}
+
+/// One `test` block's run (v0.24).
+#[derive(Debug)]
+pub struct TestRun {
+    pub name: String,
+    pub output: ExecOutput,
+}
+
+/// Run every `test` block whose name contains `filter` (all of them without
+/// one), in program order, each in a fresh interpreter: nothing a test does
+/// is visible to the next (v0.24). Also returns how many were filtered out.
+pub fn execute_tests(
+    file: &str,
+    source: &str,
+    program: &Program,
+    types: &HashMap<Span, Type>,
+    options: &RunOptions,
+    filter: Option<&str>,
+) -> (Vec<TestRun>, usize) {
+    let prepared = Prepared::new(program, types);
+    let mut runs = Vec::new();
+    let mut skipped = 0;
+    for (name, index) in &prepared.tests {
+        if filter.is_some_and(|f| !name.contains(f)) {
+            skipped += 1;
+            continue;
+        }
+        runs.push(TestRun {
+            name: name.clone(),
+            output: prepared.run(file, source, *index, options),
+        });
+    }
+    (runs, skipped)
+}
+
+/// A program compiled to ops once, ready to run from `main` or from any test.
+struct Prepared {
+    funcs: Vec<CompiledFn>,
+    names: HashMap<String, usize>,
+    shapes: HashMap<String, Rc<Shape>>,
+    main: Option<usize>,
+    /// Each `test` block's name and the index of its compiled body.
+    tests: Vec<(String, usize)>,
+}
+
+impl Prepared {
+    fn new(program: &Program, types: &HashMap<Span, Type>) -> Prepared {
+        let mut funcs = Vec::new();
+        let mut main = None;
+        let mut tests = Vec::new();
+        let user_fns = user_functions(program);
+        for item in &program.items {
+            match item {
+                Item::Function(func) => {
+                    funcs.push(compile_function(func, types, &user_fns));
+                }
+                Item::Main(body) => {
+                    main = Some(funcs.len());
+                    funcs.push(CompiledFn {
+                        name: "<main>".to_string(),
+                        params: Vec::new(),
+                        code: compile_block(&body.body, types, &user_fns, true),
+                    });
+                }
+                // A test runs like `main`: `?` stops it, `return` is not allowed.
+                Item::Test(test) => {
+                    tests.push((test.name.clone(), funcs.len()));
+                    funcs.push(CompiledFn {
+                        name: format!("<test {}>", test.name),
+                        params: Vec::new(),
+                        code: compile_block(&test.body, types, &user_fns, true),
+                    });
+                }
+                // `impl` blocks were rewritten into functions by the type checker.
+                Item::Struct(_)
+                | Item::Enum(_)
+                | Item::Impl(_)
+                | Item::Trait(_)
+                | Item::Import(_) => {}
+            }
+        }
+        let shapes = struct_fields(program)
+            .into_iter()
+            .map(|(name, fields)| {
+                let shape = Rc::new(Shape {
+                    name: name.clone(),
+                    fields,
+                });
+                (name, shape)
+            })
+            .collect();
+        let mut names = HashMap::new();
+        for (index, func) in funcs.iter().enumerate() {
+            if !func.name.starts_with('<') {
+                names.insert(func.name.clone(), index);
+            }
+        }
+        Prepared {
+            funcs,
+            names,
+            shapes,
+            main,
+            tests,
         }
     }
-    let mut vm = Vm {
-        file,
-        source,
-        funcs: functions,
-        names,
-        shapes,
-        frames: vec![Frame {
-            func: main_index,
-            ip: 0,
-            scope_base: 0,
-            stack_base: 0,
-            loops: Vec::new(),
-        }],
-        scopes: Vec::new(),
-        stack: Vec::new(),
-        stdout: String::new(),
-        limit: recursion_limit(),
-        io: io::Io::new(options),
-    };
-    match vm.run() {
-        Ok(()) => ExecOutput {
-            stdout: vm.stdout,
-            diagnostics: Vec::new(),
-        },
-        Err(diag) => ExecOutput {
-            stdout: vm.stdout,
-            diagnostics: vec![*diag],
-        },
+
+    /// Run the compiled body at `entry` in a fresh interpreter.
+    fn run(&self, file: &str, source: &str, entry: usize, options: &RunOptions) -> ExecOutput {
+        let mut vm = Vm {
+            file,
+            source,
+            funcs: &self.funcs,
+            names: &self.names,
+            shapes: &self.shapes,
+            frames: vec![Frame {
+                func: entry,
+                ip: 0,
+                scope_base: 0,
+                stack_base: 0,
+                loops: Vec::new(),
+            }],
+            scopes: Vec::new(),
+            stack: Vec::new(),
+            stdout: String::new(),
+            limit: recursion_limit(),
+            io: io::Io::new(options),
+        };
+        match vm.run() {
+            Ok(()) => ExecOutput {
+                stdout: vm.stdout,
+                diagnostics: Vec::new(),
+            },
+            Err(diag) => ExecOutput {
+                stdout: vm.stdout,
+                diagnostics: vec![*diag],
+            },
+        }
     }
 }
 
@@ -169,9 +245,9 @@ type Rt<T> = Result<T, Box<Diagnostic>>;
 struct Vm<'a> {
     file: &'a str,
     source: &'a str,
-    funcs: Vec<CompiledFn>,
-    names: HashMap<String, usize>,
-    shapes: HashMap<String, Rc<Shape>>,
+    funcs: &'a [CompiledFn],
+    names: &'a HashMap<String, usize>,
+    shapes: &'a HashMap<String, Rc<Shape>>,
     frames: Vec<Frame>,
     scopes: Vec<HashMap<String, Slot>>,
     stack: Vec<Value>,
@@ -510,6 +586,7 @@ impl Vm<'_> {
                 };
                 self.bind(&name, item, false);
             }
+            Op::Assert { eq, text, span } => self.assert(eq, &text, span)?,
             Op::Fail { span, message } => return Err(self.internal(span, message)),
         }
         Ok(())
@@ -604,6 +681,39 @@ impl Vm<'_> {
                 self.ret(span)
             }
             _ => Err(self.internal(span, "`?` on an enum that is not Option or Result")),
+        }
+    }
+
+    /// `assert` / `assert_eq` (v0.24).
+    fn assert(&mut self, eq: bool, text: &str, span: Span) -> Rt<()> {
+        let message = if eq {
+            let right = self.pop(span)?;
+            let left = self.pop(span)?;
+            if self.values_equal(&left, &right, span)? {
+                None
+            } else {
+                Some(format!(
+                    "assertion failed: `{text}` (left: {}, right: {})",
+                    debug_value(&left),
+                    debug_value(&right)
+                ))
+            }
+        } else if self.pop_bool(span)? {
+            None
+        } else {
+            Some(format!("assertion failed: `{text}`"))
+        };
+        match message {
+            None => {
+                self.stack.push(Value::Bool(true));
+                Ok(())
+            }
+            Some(message) => Err(self.diag(
+                ErrorId::AssertFailed,
+                span,
+                message,
+                Some("The program checked something that did not hold here. Fix the code under test, or the expectation if that is what is wrong.".into()),
+            )),
         }
     }
 

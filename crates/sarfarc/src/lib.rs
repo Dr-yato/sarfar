@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.23.
+//! SARFAR compiler library (`sarfarc`) v0.24.
 //!
 //! Pipeline implemented here:
 //!
@@ -26,6 +26,7 @@ pub mod pretty;
 pub mod run_options;
 pub mod sources;
 pub mod span;
+pub mod testing;
 pub mod types;
 
 pub use diagnostics::MAX_NESTING;
@@ -34,10 +35,11 @@ pub use diagnostics::{
 };
 pub use run_options::{Access, Input, RunOptions};
 pub use span::{Pos, Span};
+pub use testing::{TestOutcome, TestReport};
 
 use ast::Program;
 use ast::Type;
-use interpreter::execute;
+use interpreter::{execute, execute_tests};
 use lexer::lex;
 use ownership::check_moves;
 use parser::parse;
@@ -109,6 +111,53 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     } else {
         Report::failure(exec.stdout, map.fix_all(exec.diagnostics))
     }
+}
+
+/// Check `source` like [`check_source`], without requiring `main`, then run
+/// each of its `test` blocks on its own (v0.24). Nothing runs when a check
+/// fails; the report then carries the static diagnostics.
+pub fn test_source(path: &str, source: &str) -> TestReport {
+    test_source_with(path, source, &RunOptions::default(), None)
+}
+
+/// Like [`test_source`], with file permissions from `options` and only the
+/// tests whose name contains `filter`. Test output is always collected per
+/// test, never streamed.
+pub fn test_source_with(
+    path: &str,
+    source: &str,
+    options: &RunOptions,
+    filter: Option<&str>,
+) -> TestReport {
+    on_compiler_stack(|| test_source_here(path, source, options, filter))
+}
+
+fn test_source_here(
+    path: &str,
+    source: &str,
+    options: &RunOptions,
+    filter: Option<&str>,
+) -> TestReport {
+    let (compiled, map) = compile_as(path, source, Mode::Tests);
+    let (program, types) = match compiled {
+        Ok(compiled) => compiled,
+        Err(diagnostics) => return TestReport::not_run(diagnostics),
+    };
+    let options = RunOptions {
+        stream: false,
+        ..options.clone()
+    };
+    let (runs, filtered_out) = execute_tests(path, source, &program, &types, &options, filter);
+    let tests = runs
+        .into_iter()
+        .map(|run| TestOutcome {
+            ok: run.output.diagnostics.is_empty(),
+            name: run.name,
+            stdout: run.output.stdout,
+            diagnostics: map.fix_all(run.output.diagnostics),
+        })
+        .collect();
+    TestReport::from_outcomes(tests, filtered_out)
 }
 
 /// Parse `source` and pretty-print it.
@@ -186,16 +235,32 @@ pub struct Analysis {
 
 type Compiled = Result<(Program, std::collections::HashMap<Span, Type>), Vec<Diagnostic>>;
 
+/// What a program is compiled for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// `check` and `run`: `main` is required.
+    Program,
+    /// `sarfar test` (v0.24): `main` is optional and never runs.
+    Tests,
+}
+
+fn compile(path: &str, source: &str) -> (Compiled, sources::SourceMap) {
+    compile_as(path, source, Mode::Program)
+}
+
 /// Load the program and its imports (v0.20), then type- and move-check it.
 /// Diagnostics point at the file they belong to; the map does the same for
 /// run-time diagnostics later.
-fn compile(path: &str, source: &str) -> (Compiled, sources::SourceMap) {
+fn compile_as(path: &str, source: &str, mode: Mode) -> (Compiled, sources::SourceMap) {
     let (loaded, map) = sources::load(path, source);
     let program = match loaded {
         Ok(program) => prelude::with_prelude(program),
         Err(diagnostics) => return (Err(diagnostics), map),
     };
-    let typed = types::typecheck(path, source, &program);
+    let typed = match mode {
+        Mode::Program => types::typecheck(path, source, &program),
+        Mode::Tests => types::typecheck_tests(path, source, &program),
+    };
     if !typed.diagnostics.is_empty() {
         return (Err(map.fix_all(typed.diagnostics)), map);
     }
