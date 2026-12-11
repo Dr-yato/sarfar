@@ -17,9 +17,22 @@ $ sarfar run --allow-read --allow-write=out t.sfr  # read anywhere; write under 
 - **Failures are values.** A missing file, a denied path, or an OS error is a `Result.Err` with a message. It does not crash the program.
 - **The person running it decides.** Permissions are flags on `sarfar run`, not declarations inside the program, so a program cannot grant itself access. Declaring the access a program expects in its source, with `@allow(...)`, which the checker would compare against the grant, is still planned.
 
-Imports (v0.20) are read by the compiler, not by the program, so they need no grant. They are confined to the directory of the file being run, after resolving `..` and symbolic links. An untrusted program therefore cannot use `import "/etc/hosts"` to make the checker read, and echo in its error output, a file outside the project.
+Imports (v0.20) are read by the compiler, not by the program, so they need no grant. They are confined to the directory of the file being run, after resolving `..` and symbolic links. An untrusted program therefore cannot use `import "/etc/hosts"` to make the checker read, and echo in its error output, a file outside the project. (Before v0.44, a file named without a directory, as in `sarfar run main.sfr`, was not confined; that is fixed and tested.)
 
 There is still no network, process, or environment access, so a program cannot reach those even with a grant.
+
+## `sarfar mcp` (v0.44)
+
+`sarfar mcp` lets an AI agent check, run, and test code it wrote (see `mcp.md`). The agent is not the person who started the server, so the server gives a program less than `sarfar run` does, and every widening is an argument of the call, visible where the client asks for approval:
+
+- **Source as text, no files read.** The tools take the program as a string. `path` is only a name for diagnostics and is never opened.
+- **Imports only under `root`.** Without the call's `root` argument every `import` is refused (`SFR-E0051`) and nothing is read. With it, imports are resolved against that directory and confined to it, after resolving `..` and symbolic links, as for `sarfar run`.
+- **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above.
+- **No input, no arguments, no streaming.** `read_line()` returns `None` at once, so a program cannot read the protocol stream, and `args()` is empty. Output is collected, never written to the server's stdout, and returned cut at 64 KiB.
+- **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds, and memory is not limited.
+- **No network listener.** The server reads stdin and writes stdout and stderr, nothing else.
+
+It is still not an OS sandbox. The server runs with the permissions of the user who started it, and a grant reaches whatever those permissions reach under the granted directories.
 
 ## What v0.1 actually enforces
 
@@ -27,7 +40,7 @@ SARFAR v0.1 programs have no filesystem, network, or process operations. They ca
 
 Integer overflow, division by zero, and out-of-bounds indexes are reported as diagnostics. They do not wrap and they do not abort with a host backtrace. That is defined arithmetic, not a sandbox.
 
-The interpreter refuses more nested calls than its heap-frame cap (default 100000, override with `SARFAR_RECURSION_LIMIT`). There is no timeout, no memory quota, and no CPU quota beyond that. `repeat` of a huge count will run for a long time.
+The interpreter refuses more nested calls than its heap-frame cap (default 100000, override with `SARFAR_RECURSION_LIMIT`). There is no timeout, no memory quota, and no CPU quota beyond that, except the step limit `sarfar test` sets for each test (v0.40) and `sarfar mcp` for the programs and tests it runs (v0.44). Under `sarfar run`, `repeat` of a huge count will run for a long time.
 
 ## What is not enforced
 

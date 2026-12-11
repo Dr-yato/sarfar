@@ -6,6 +6,8 @@ An agent must not need to scrape human diagnostic text. `sarfar check <file> --o
 
 Also implemented and tested: `sarfar fmt`, which parses and pretty-prints the supported subset. It is idempotent. It keeps comments and collapses blank lines to at most one.
 
+Since v0.44 an agent can also reach these through MCP: `sarfar mcp` is a Model Context Protocol server over stdio (see `mcp.md`). Its tools take the program as text and return JSON with schemas: `sarfar_check` (the diagnostics of `sarfar check --output json`), `sarfar_run` (output, exit code, and diagnostics, under a step limit and with no file access unless the call grants it), `sarfar_test` (the report of `sarfar test --output json`), `sarfar_fmt`, and `sarfar_explain` (the registry entry for an `SFR-E` id).
+
 ## SARFAR Agent Protocol (planned)
 
 Not implemented. The protocol is the stable tool surface an agent calls instead of reading prose:
@@ -16,15 +18,15 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Symbol discovery | Functions, bindings, their spans |
 | Type info | Type of an expression or binding |
 | Dependencies | Lockfile, checksums, direct and transitive packages |
-| Format | The canonical printer, already available as `sarfar fmt` |
-| Static analysis | Name, type, and capability diagnostics. Move errors `SFR-E0028` through `SFR-E0030` are already CLI JSON; this tool is still the planned wrapper |
-| Tests | Run the package tests, not `cargo test` of this compiler |
+| Format | The canonical printer, already available as `sarfar fmt` and the MCP tool `sarfar_fmt` |
+| Static analysis | Name, type, and capability diagnostics. Today's diagnostics are CLI JSON and the MCP tool `sarfar_check`; capability diagnostics are still planned |
+| Tests | Run the package tests, not `cargo test` of this compiler. One file's tests (with its imports) run with `sarfar test` and the MCP tool `sarfar_test`; packages do not exist yet |
 | Compile | Native build, which v0.1 does not do |
 | Profiling | Measurements from a real run |
 | Security analysis | Capability use and sandbox results |
-| Tool schemas | Machine-readable descriptions of these tools |
+| Tool schemas | Machine-readable descriptions of these tools. The MCP tools have JSON Schemas for their input and output (v0.44) |
 
-LSP and MCP are the integration options under investigation for exposing that protocol. Neither is implemented. Until they exist, the CLI JSON is the agent interface. Human output remains the default for people.
+LSP and MCP are the ways that protocol is exposed. `sarfar lsp` (v0.21) serves editors. `sarfar mcp` (v0.44) serves agents with the check, run, test, format, and explain tools; project inspection, symbols, types, dependencies, compile, profiling, and security analysis are not tools yet. The CLI JSON remains an agent interface too. Human output remains the default for people.
 
 ## Fast agent loop (planned)
 
@@ -36,7 +38,7 @@ Around that loop: incremental compilation, an artifact cache, selective tests, a
 
 ## AI agent security (planned)
 
-Not implemented, except the interpreter recursion cap (default 100000 heap frames), which is a runaway guard and not a security policy.
+Mostly not implemented. What exists: the interpreter recursion cap (default 100000 heap frames), a runaway guard; file access only by explicit grant (v0.18); a step limit for each test of `sarfar test` (v0.40); and, for `sarfar mcp` (v0.44), source passed as text, imports only under a `root` the call names, no standard input, and a step limit on every run and test. See `security.md`. None of this is an OS sandbox.
 
 The design requires:
 
@@ -56,7 +58,7 @@ Not implemented, and not part of `sarfarc`. The framework would sit beside the l
 
 - LLM providers and local models
 - Tool calling
-- MCP client and server
+- MCP client and server for SARFAR programs (`sarfar mcp` serves the toolchain itself, not a program)
 - Agent workflows and multi-agent coordination
 - Structured responses
 - Memory and retrieval

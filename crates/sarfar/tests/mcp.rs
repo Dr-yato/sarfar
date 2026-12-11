@@ -1,0 +1,1081 @@
+//! v0.44: `sarfar mcp`, a Model Context Protocol server over stdio. These
+//! tests drive the real binary with newline-delimited JSON-RPC on stdin and
+//! read its stdout line by line. Every line the server writes, in every
+//! test, is checked to be a JSON-RPC 2.0 response, and every test ends by
+//! closing stdin and checking that the server exits cleanly on its own.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+/// The newest revision with the `initialize` handshake.
+const LATEST_LEGACY: &str = "2025-11-25";
+/// The current revision, which has no handshake.
+const MODERN: &str = "2026-07-28";
+const TOOLS: [&str; 5] = [
+    "sarfar_check",
+    "sarfar_run",
+    "sarfar_test",
+    "sarfar_fmt",
+    "sarfar_explain",
+];
+
+struct Server {
+    child: Child,
+    out: BufReader<ChildStdout>,
+    next_id: i64,
+}
+
+impl Server {
+    fn start() -> Server {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Server {
+            child,
+            out,
+            next_id: 1,
+        }
+    }
+
+    /// A server after the `initialize` handshake.
+    fn ready() -> Server {
+        let mut server = Server::start();
+        let reply = server.request(
+            "initialize",
+            json!({
+                "protocolVersion": LATEST_LEGACY,
+                "capabilities": {},
+                "clientInfo": {"name": "sarfar-tests", "version": "1"}
+            }),
+        );
+        assert_eq!(reply["result"]["protocolVersion"], LATEST_LEGACY, "{reply}");
+        server.notify("notifications/initialized", json!({}));
+        server
+    }
+
+    fn send_line(&mut self, line: &str) {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        stdin.write_all(line.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn send(&mut self, message: &Value) {
+        self.send_line(&message.to_string());
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    /// Send a request and return the response, which must carry its id.
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let reply = self.read();
+        assert_eq!(reply["id"], json!(id), "{reply}");
+        reply
+    }
+
+    /// The next line from the server, which must be one JSON-RPC message.
+    fn read(&mut self) -> Value {
+        let mut line = String::new();
+        let read = self.out.read_line(&mut line).unwrap();
+        assert!(read > 0, "the server closed stdout");
+        assert!(
+            line.ends_with('\n'),
+            "a message must end its line: {line:?}"
+        );
+        jsonrpc_line(&line)
+    }
+
+    /// `tools/call` through the handshake session. The result must be a
+    /// result, not a JSON-RPC error, with text content, and when it has
+    /// structured content, the text is that content serialized.
+    fn call(&mut self, tool: &str, arguments: Value) -> Value {
+        let reply = self.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        assert!(reply.get("error").is_none(), "{reply}");
+        let result = reply["result"].clone();
+        assert!(result["isError"].is_boolean(), "{result}");
+        let content = result["content"].as_array().expect("content");
+        assert_eq!(content[0]["type"], "text", "{result}");
+        if let Some(structured) = result.get("structuredContent") {
+            let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap())
+                .expect("the text content is the structured content as JSON");
+            assert_eq!(&text, structured);
+        }
+        result
+    }
+
+    /// Close stdin, as a client does to shut the server down. The server
+    /// must exit by itself, with status 0, having written nothing but
+    /// JSON-RPC lines. Returns what it wrote to stderr.
+    fn finish(mut self) -> String {
+        drop(self.child.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = self.child.kill();
+                panic!("the server did not exit after its input ended");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let mut rest = String::new();
+        self.out.read_to_string(&mut rest).unwrap();
+        for line in rest.lines() {
+            jsonrpc_line(line);
+        }
+        assert!(status.success(), "{status:?}");
+        let mut stderr = String::new();
+        self.child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
+        stderr
+    }
+}
+
+/// Parse one line of server output: a JSON-RPC 2.0 response, or a batch of
+/// them. The server sends no requests and no notifications.
+fn jsonrpc_line(line: &str) -> Value {
+    let value: Value = serde_json::from_str(line.trim_end_matches('\n'))
+        .unwrap_or_else(|err| panic!("not JSON-RPC on stdout: {line:?} ({err})"));
+    let messages = match &value {
+        Value::Array(items) => items.clone(),
+        other => vec![other.clone()],
+    };
+    for message in messages {
+        assert_eq!(message["jsonrpc"], "2.0", "{line}");
+        assert!(message.get("id").is_some(), "{line}");
+        assert!(
+            message.get("result").is_some() != message.get("error").is_some(),
+            "{line}"
+        );
+    }
+    value
+}
+
+fn error_code(reply: &Value) -> i64 {
+    reply["error"]["code"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("expected an error: {reply}"))
+}
+
+fn modern_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": "sarfar-tests", "version": "1"}
+    })
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "sarfar-mcp-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&path).unwrap();
+    path.canonicalize().unwrap()
+}
+
+fn cli_json(args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .args(args)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn structured(result: &Value) -> &Value {
+    result
+        .get("structuredContent")
+        .unwrap_or_else(|| panic!("no structured content: {result}"))
+}
+
+fn first_diagnostic(result: &Value) -> &Value {
+    &structured(result)["diagnostics"][0]
+}
+
+/// The text of a tool error that has no structured content: a bad argument.
+fn argument_error(result: &Value) -> String {
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(result.get("structuredContent").is_none(), "{result}");
+    result["content"][0]["text"].as_str().unwrap().to_string()
+}
+
+fn lit(path: &Path) -> String {
+    path.display().to_string()
+}
+
+#[test]
+fn the_handshake_answers_with_the_latest_revision_that_has_one() {
+    let mut server = Server::start();
+    let reply = server.request(
+        "initialize",
+        json!({"protocolVersion": LATEST_LEGACY, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+    );
+    let result = &reply["result"];
+    assert_eq!(result["protocolVersion"], LATEST_LEGACY);
+    assert!(result["capabilities"]["tools"].is_object(), "{reply}");
+    assert_eq!(result["serverInfo"]["name"], "sarfar");
+    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    let instructions = result["instructions"].as_str().unwrap();
+    assert!(instructions.contains("sarfar_run"), "{instructions}");
+    // The notification gets no reply: the next line answers the ping.
+    server.notify("notifications/initialized", json!({}));
+    let pong = server.request("ping", json!({}));
+    assert_eq!(pong["result"], json!({}));
+    let stderr = server.finish();
+    assert!(stderr.contains("sarfar mcp"), "{stderr}");
+}
+
+#[test]
+fn an_older_revision_is_kept_and_an_unknown_one_gets_the_latest() {
+    for (asked, answered) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("1999-01-01", LATEST_LEGACY),
+        ("2099-12-31", LATEST_LEGACY),
+        // The current revision has no handshake, so `initialize` cannot
+        // agree to it.
+        (MODERN, LATEST_LEGACY),
+    ] {
+        let mut server = Server::start();
+        let reply = server.request(
+            "initialize",
+            json!({"protocolVersion": asked, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+        );
+        assert_eq!(
+            reply["result"]["protocolVersion"], answered,
+            "{asked}: {reply}"
+        );
+        // The session works in the agreed revision.
+        server.notify("notifications/initialized", json!({}));
+        let list = server.request("tools/list", json!({}));
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+        server.finish();
+    }
+    let mut server = Server::start();
+    let reply = server.request("initialize", json!({"capabilities": {}}));
+    assert_eq!(error_code(&reply), -32602, "{reply}");
+    server.finish();
+}
+
+#[test]
+fn modern_requests_carry_their_version_and_need_no_handshake() {
+    let mut server = Server::start();
+    let reply = server.request("server/discover", json!({"_meta": modern_meta()}));
+    let result = &reply["result"];
+    assert_eq!(result["resultType"], "complete", "{reply}");
+    assert_eq!(
+        result["supportedVersions"],
+        json!([
+            MODERN,
+            "2025-11-25",
+            "2025-06-18",
+            "2025-03-26",
+            "2024-11-05"
+        ])
+    );
+    assert!(result["capabilities"]["tools"].is_object());
+    assert!(result["ttlMs"].as_u64().is_some(), "{reply}");
+    assert_eq!(result["cacheScope"], "public");
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "sarfar"
+    );
+
+    let list = server.request("tools/list", json!({"_meta": modern_meta()}));
+    assert_eq!(list["result"]["resultType"], "complete");
+    assert!(list["result"]["ttlMs"].as_u64().is_some(), "{list}");
+    assert_eq!(list["result"]["cacheScope"], "public");
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+
+    let call = server.request(
+        "tools/call",
+        json!({
+            "_meta": modern_meta(),
+            "name": "sarfar_run",
+            "arguments": {"source": "main {\n    echo(\"hi\")\n}\n"}
+        }),
+    );
+    assert_eq!(call["result"]["resultType"], "complete", "{call}");
+    assert_eq!(call["result"]["isError"], false);
+    assert_eq!(call["result"]["structuredContent"]["stdout"], "hi\n");
+
+    // A version the server does not speak: the modern error, which lists
+    // the ones it does.
+    let mut meta = modern_meta();
+    meta["io.modelcontextprotocol/protocolVersion"] = json!("2099-01-01");
+    let reply = server.request("tools/list", json!({"_meta": meta}));
+    assert_eq!(error_code(&reply), -32022, "{reply}");
+    assert_eq!(reply["error"]["data"]["requested"], "2099-01-01");
+    assert_eq!(reply["error"]["data"]["supported"][0], MODERN);
+
+    // Client capabilities are required on every modern request.
+    let mut meta = modern_meta();
+    meta.as_object_mut()
+        .unwrap()
+        .remove("io.modelcontextprotocol/clientCapabilities");
+    let reply = server.request("tools/list", json!({"_meta": meta}));
+    assert_eq!(error_code(&reply), -32602, "{reply}");
+    server.finish();
+}
+
+#[test]
+fn requests_without_a_version_wait_for_the_handshake() {
+    let mut server = Server::start();
+    // `ping` is allowed at any time.
+    assert_eq!(server.request("ping", json!({}))["result"], json!({}));
+    for method in ["tools/list", "tools/call", "server/discover"] {
+        let reply = server.request(method, json!({}));
+        assert_eq!(error_code(&reply), -32602, "{method}: {reply}");
+    }
+    server.finish();
+}
+
+#[test]
+fn tools_list_gives_every_tool_its_schemas() {
+    let mut server = Server::ready();
+    let reply = server.request("tools/list", json!({}));
+    let tools = reply["result"]["tools"].as_array().unwrap().clone();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, TOOLS);
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(tool["description"].as_str().unwrap().len() > 40, "{name}");
+        assert!(tool["title"].is_string(), "{name}");
+        let input = &tool["inputSchema"];
+        assert_eq!(input["type"], "object", "{name}");
+        assert_eq!(input["additionalProperties"], false, "{name}");
+        let props = input["properties"].as_object().unwrap();
+        let output = &tool["outputSchema"];
+        assert_eq!(output["type"], "object", "{name}");
+        assert!(!output["required"].as_array().unwrap().is_empty(), "{name}");
+        assert_eq!(tool["annotations"]["openWorldHint"], false, "{name}");
+        if name == "sarfar_explain" {
+            assert_eq!(input["required"], json!(["id"]));
+            assert_eq!(tool["annotations"]["readOnlyHint"], true);
+            continue;
+        }
+        assert_eq!(input["required"], json!(["source"]), "{name}");
+        for key in ["source", "path", "root"] {
+            assert_eq!(props[key]["type"], "string", "{name}.{key}");
+        }
+        let runs = name == "sarfar_run" || name == "sarfar_test";
+        for key in ["max_steps", "allow_read", "allow_write"] {
+            assert_eq!(props.contains_key(key), runs, "{name}.{key}");
+        }
+        if runs {
+            assert_eq!(props["max_steps"]["type"], "integer");
+            assert_eq!(props["max_steps"]["default"], 10_000_000);
+            assert_eq!(props["max_steps"]["minimum"], 1);
+            assert!(props["allow_read"]["anyOf"].is_array());
+            assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        } else {
+            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+        }
+        assert_eq!(props.contains_key("filter"), name == "sarfar_test");
+    }
+    // No cursor was ever handed out, so any cursor is invalid.
+    let reply = server.request("tools/list", json!({"cursor": "next"}));
+    assert_eq!(error_code(&reply), -32602, "{reply}");
+    server.finish();
+}
+
+#[test]
+fn check_reports_what_sarfar_check_reports() {
+    let dir = temp_dir("check");
+    let file = dir.join("broken.sfr");
+    let source = "main {\n    x: int := \"no\"\n    echo(x)\n}\n";
+    fs::write(&file, source).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": source, "path": lit(&file)}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0008");
+
+    // Without `path`, diagnostics name the source `<source>`.
+    let result = server.call("sarfar_check", json!({"source": source}));
+    assert_eq!(first_diagnostic(&result)["file"], "<source>");
+
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": "main {\n    echo(1)\n}\n"}),
+    );
+    assert_eq!(result["isError"], false);
+    assert_eq!(
+        structured(&result),
+        &json!({"ok": true, "stdout": "", "diagnostics": []})
+    );
+    server.finish();
+}
+
+#[test]
+fn run_returns_the_output_exit_status_and_diagnostics() {
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": "main {\n    echo(\"hello\")\n    print(42)\n}\n"}),
+    );
+    assert_eq!(result["isError"], false);
+    assert_eq!(
+        structured(&result),
+        &json!({"ok": true, "exit_code": 0, "stdout": "hello\n42", "diagnostics": []})
+    );
+
+    // A run-time error keeps the output written before it.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": "main {\n    echo(\"before\")\n    zero := 0\n    echo(1 / zero)\n}\n", "path": "div.sfr"}),
+    );
+    assert_eq!(result["isError"], true);
+    let out = structured(&result);
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["exit_code"], 1);
+    assert_eq!(out["stdout"], "before\n");
+    assert_eq!(out["diagnostics"][0]["id"], "SFR-E0019");
+    assert_eq!(out["diagnostics"][0]["file"], "div.sfr");
+
+    // A static error: the program never starts.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": "main {\n    echo(\"never\")\n    echo(nope)\n}\n"}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result)["stdout"], "");
+    assert_eq!(structured(&result)["exit_code"], 1);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0006");
+    server.finish();
+}
+
+#[test]
+fn program_output_never_reaches_the_protocol_stream() {
+    let mut server = Server::ready();
+    // About 45 KB of output in 1500 lines that look like JSON-RPC.
+    let source = "main {\n    for i in 0..1500 {\n        echo(\"\\{\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": {i}\\}\")\n    }\n    print(\"no newline at the end\")\n}\n";
+    let result = server.call("sarfar_run", json!({"source": source}));
+    assert_eq!(result["isError"], false, "{result}");
+    let stdout = structured(&result)["stdout"].as_str().unwrap();
+    assert_eq!(stdout.lines().count(), 1501);
+    assert!(
+        stdout.starts_with("{\"jsonrpc\": \"2.0\", \"id\": 0}\n"),
+        "{}",
+        &stdout[..80]
+    );
+    assert!(stdout.ends_with("no newline at the end"));
+    // Still in step: the next reply is the next answer.
+    assert_eq!(server.request("ping", json!({}))["result"], json!({}));
+
+    // Past 64 KiB the returned output is cut, and says so.
+    let source = "main {\n    line := repeated(\"x\", 99)\n    for i in 0..2000 {\n        echo(line)\n    }\n}\n";
+    let result = server.call("sarfar_run", json!({"source": source}));
+    assert_eq!(result["isError"], false);
+    let stdout = structured(&result)["stdout"].as_str().unwrap();
+    assert!(stdout.starts_with(&"x".repeat(99)));
+    assert!(
+        stdout.ends_with("\n[sarfar mcp: output cut after 65536 of 200000 bytes]\n"),
+        "{}",
+        &stdout[stdout.len() - 80..]
+    );
+    assert!(stdout.len() < 65536 + 100);
+    server.finish();
+}
+
+#[test]
+fn programs_get_no_standard_input() {
+    let mut server = Server::ready();
+    let source = "main {\n    match read_line() {\n        Some(value: line) { echo(\"got {line}\") }\n        None { echo(\"no input\") }\n    }\n    echo(len(args()))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": source}));
+    assert_eq!(structured(&result)["stdout"], "no input\n0\n", "{result}");
+    // The protocol stream was not read by the program.
+    assert_eq!(server.request("ping", json!({}))["result"], json!({}));
+    server.finish();
+}
+
+#[test]
+fn file_access_is_denied_unless_the_call_grants_it() {
+    let dir = temp_dir("files");
+    let other = temp_dir("other");
+    fs::write(dir.join("data.txt"), "hello").unwrap();
+    let source = format!(
+        "main {{\n    echo(read_file(\"{}\"))\n    echo(write_file(\"{}\", \"x\"))\n}}\n",
+        lit(&dir.join("data.txt")),
+        lit(&dir.join("out.txt"))
+    );
+    let mut server = Server::ready();
+
+    let result = server.call("sarfar_run", json!({"source": source}));
+    // The program ran; its file calls failed as values.
+    assert_eq!(result["isError"], false);
+    let stdout = structured(&result)["stdout"].as_str().unwrap().to_string();
+    assert_eq!(stdout.matches("permission denied").count(), 2, "{stdout}");
+    assert!(!dir.join("out.txt").exists());
+
+    for grants in [
+        json!({"allow_read": [lit(&dir)], "allow_write": [lit(&dir)]}),
+        json!({"allow_read": true, "allow_write": [lit(&other), lit(&dir)]}),
+    ] {
+        let mut arguments = grants.clone();
+        arguments["source"] = json!(source);
+        let result = server.call("sarfar_run", arguments);
+        assert_eq!(
+            structured(&result)["stdout"],
+            "Result.Ok(value: \"hello\")\nResult.Ok(value: 1)\n",
+            "{grants}"
+        );
+        assert_eq!(fs::read_to_string(dir.join("out.txt")).unwrap(), "x");
+        fs::remove_file(dir.join("out.txt")).unwrap();
+    }
+
+    // A grant for another directory, or `false`, is no grant here.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": source, "allow_read": [lit(&other)], "allow_write": false}),
+    );
+    let stdout = structured(&result)["stdout"].as_str().unwrap().to_string();
+    assert_eq!(stdout.matches("permission denied").count(), 2, "{stdout}");
+    assert!(!dir.join("out.txt").exists());
+
+    // Tests get the same rules.
+    let tests = format!(
+        "test \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
+        lit(&dir.join("data.txt"))
+    );
+    let denied = server.call("sarfar_test", json!({"source": tests}));
+    assert_eq!(structured(&denied)["failed"], 1, "{denied}");
+    let granted = server.call(
+        "sarfar_test",
+        json!({"source": tests, "allow_read": [lit(&dir)]}),
+    );
+    assert_eq!(structured(&granted)["passed"], 1, "{granted}");
+
+    for bad in [json!("yes"), json!([1]), json!([""]), json!({"dir": "x"})] {
+        let result = server.call("sarfar_run", json!({"source": source, "allow_read": bad}));
+        let text = argument_error(&result);
+        assert!(text.contains("allow_read"), "{text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn imports_need_a_root_and_stay_inside_it() {
+    let dir = temp_dir("imports");
+    fs::write(
+        dir.join("util.sfr"),
+        "double(n: int) -> int {\n    return n * 2\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    let source = "import \"util.sfr\"\n\nmain {\n    echo(double(21))\n}\n";
+    let mut server = Server::ready();
+
+    // Without `root`, the import is refused, even though the file exists.
+    let result = server.call("sarfar_run", json!({"source": source}));
+    assert_eq!(result["isError"], true);
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0051");
+    assert_eq!(diag["file"], "<source>");
+    assert!(
+        diag["suggested_fix"].as_str().unwrap().contains("root"),
+        "{diag}"
+    );
+
+    let result = server.call("sarfar_run", json!({"source": source, "root": lit(&dir)}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "42\n");
+    let result = server.call("sarfar_check", json!({"source": source, "root": lit(&dir)}));
+    assert_eq!(result["isError"], false, "{result}");
+    let tests = "import \"util.sfr\"\n\ntest \"doubles\" {\n    assert_eq(double(2), 4)\n}\n";
+    let result = server.call("sarfar_test", json!({"source": tests, "root": lit(&dir)}));
+    assert_eq!(structured(&result)["passed"], 1, "{result}");
+
+    // Imports cannot leave the root.
+    let escape = "import \"../util.sfr\"\n\nmain {\n    echo(double(1))\n}\n";
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": escape, "root": lit(&dir.join("app"))}),
+    );
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0051");
+    assert!(
+        diag["message"].as_str().unwrap().contains("outside"),
+        "{diag}"
+    );
+
+    // A root that is not a directory is a bad argument.
+    for root in [lit(&dir.join("util.sfr")), lit(&dir.join("missing"))] {
+        let result = server.call("sarfar_check", json!({"source": source, "root": root}));
+        let text = argument_error(&result);
+        assert!(text.contains("root"), "{text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn the_step_limit_stops_endless_programs() {
+    let endless = "main {\n    echo(\"spinning\")\n    mut i := 0\n    while true {\n        i = i + 1\n    }\n}\n";
+    let mut server = Server::ready();
+    let result = server.call("sarfar_run", json!({"source": endless, "max_steps": 1000}));
+    assert_eq!(result["isError"], true);
+    let out = structured(&result);
+    assert_eq!(out["stdout"], "spinning\n");
+    assert_eq!(out["exit_code"], 1);
+    let diag = &out["diagnostics"][0];
+    assert_eq!(diag["id"], "SFR-E0064");
+    assert_eq!(
+        diag["message"],
+        "stopped after 1000 interpreter steps; this loop or call may never end"
+    );
+
+    // The default leaves room for real work.
+    let busy = "main {\n    mut total := 0\n    for i in 0..10000 {\n        total = total + i\n    }\n    echo(total)\n}\n";
+    let result = server.call("sarfar_run", json!({"source": busy}));
+    assert_eq!(structured(&result)["stdout"], "49995000\n", "{result}");
+    // ... and a limit can be too small for it.
+    let result = server.call("sarfar_run", json!({"source": busy, "max_steps": 100}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0064");
+
+    // The limit is per test.
+    let tests = "test \"fine\" {\n    assert_eq(1 + 1, 2)\n}\n\ntest \"endless\" {\n    while true {\n    }\n}\n";
+    let result = server.call("sarfar_test", json!({"source": tests, "max_steps": 1000}));
+    let report = structured(&result);
+    assert_eq!(report["passed"], 1, "{report}");
+    assert_eq!(report["failed"], 1);
+    assert_eq!(report["tests"][1]["diagnostics"][0]["id"], "SFR-E0064");
+
+    for bad in [
+        json!(0),
+        json!(-5),
+        json!(1.5),
+        json!("100"),
+        json!(1_000_000_001u64),
+    ] {
+        let result = server.call("sarfar_run", json!({"source": busy, "max_steps": bad}));
+        let text = argument_error(&result);
+        assert!(text.contains("max_steps"), "{text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn fmt_formats_like_sarfar_fmt() {
+    let dir = temp_dir("fmt");
+    let file = dir.join("messy.sfr");
+    let messy = "main {\n  x:=1\n\n\n   echo( x )\n}\n";
+    fs::write(&file, messy).unwrap();
+    let cli = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .arg("fmt")
+        .arg(&file)
+        .output()
+        .unwrap();
+    let expected = String::from_utf8(cli.stdout).unwrap();
+
+    let mut server = Server::ready();
+    let result = server.call("sarfar_fmt", json!({"source": messy}));
+    assert_eq!(result["isError"], false);
+    assert_eq!(
+        structured(&result),
+        &json!({"ok": true, "formatted": expected, "changed": true, "diagnostics": []})
+    );
+    let again = server.call("sarfar_fmt", json!({"source": expected}));
+    assert_eq!(structured(&again)["changed"], false);
+
+    let result = server.call(
+        "sarfar_fmt",
+        json!({"source": "main {\n    echo(\n}\n", "path": "bad.sfr"}),
+    );
+    assert_eq!(result["isError"], true);
+    let out = structured(&result);
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["formatted"], Value::Null);
+    assert_eq!(out["diagnostics"][0]["id"], "SFR-E0005");
+    assert_eq!(out["diagnostics"][0]["file"], "bad.sfr");
+    server.finish();
+}
+
+const TESTED: &str = "\
+add(a: int, b: int) -> int {
+    return a + b
+}
+
+test \"adds\" {
+    assert_eq(add(2, 2), 4)
+}
+
+test \"adds wrongly\" {
+    echo(\"checking\")
+    assert_eq(add(2, 2), 5)
+}
+";
+
+#[test]
+fn test_returns_the_report_of_sarfar_test() {
+    let dir = temp_dir("test");
+    let file = dir.join("tested.sfr");
+    fs::write(&file, TESTED).unwrap();
+    let cli = cli_json(&["test", &lit(&file), "--output", "json"]);
+
+    let mut server = Server::ready();
+    let result = server.call("sarfar_test", json!({"source": TESTED, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    assert_eq!(cli["passed"], 1);
+    assert_eq!(cli["tests"][1]["stdout"], "checking\n");
+
+    let cli = cli_json(&[
+        "test",
+        &lit(&file),
+        "--filter",
+        "wrongly",
+        "--output",
+        "json",
+    ]);
+    let result = server.call(
+        "sarfar_test",
+        json!({"source": TESTED, "path": lit(&file), "filter": "wrongly"}),
+    );
+    assert_eq!(structured(&result), &cli);
+    assert_eq!(cli["filtered_out"], 1);
+
+    let result = server.call("sarfar_test", json!({"source": TESTED, "filter": "adds\""}));
+    assert_eq!(structured(&result)["tests"], json!([]));
+    let result = server.call("sarfar_test", json!({"source": TESTED, "filter": "s"}));
+    assert_eq!(structured(&result)["failed"], 1);
+    let only_passing = server.call(
+        "sarfar_test",
+        json!({"source": TESTED.replace(", 5)", ", 4)")}),
+    );
+    assert_eq!(only_passing["isError"], false);
+
+    // A program that does not check runs no tests.
+    let result = server.call(
+        "sarfar_test",
+        json!({"source": "test \"t\" {\n    nope()\n}\n"}),
+    );
+    assert_eq!(result["isError"], true);
+    let report = structured(&result);
+    assert_eq!(report["tests"], json!([]));
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0006");
+    server.finish();
+}
+
+#[test]
+fn explain_returns_the_registry_entry() {
+    let mut server = Server::ready();
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0008"}));
+    assert_eq!(result["isError"], false);
+    let out = structured(&result);
+    assert_eq!(out["id"], "SFR-E0008");
+    assert_eq!(out["title"], "type mismatch");
+    assert_eq!(out["docs"], "docs/diagnostics.md#sfr-e0008");
+    let markdown = out["markdown"].as_str().unwrap();
+    assert!(
+        markdown.starts_with("### SFR-E0008 — type mismatch\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("Category `type`"), "{markdown}");
+    assert!(!markdown.contains("<a id="), "{markdown}");
+    assert!(!markdown.contains("SFR-E0009 —"), "{markdown}");
+
+    // Case does not matter; the answer uses the registry's spelling.
+    let result = server.call("sarfar_explain", json!({"id": " sfr-e0064 "}));
+    assert_eq!(structured(&result)["id"], "SFR-E0064");
+    assert_eq!(structured(&result)["title"], "step limit reached");
+
+    // The last entry stops before the next section of the page.
+    let markdown = structured(&result)["markdown"].as_str().unwrap();
+    assert!(markdown.ends_with("raise the limit."), "{markdown}");
+    assert!(!markdown.contains("\n## "), "{markdown}");
+
+    for bad in ["SFR-E9999", "E0008", "hello", ""] {
+        let result = server.call("sarfar_explain", json!({"id": bad}));
+        let text = argument_error(&result);
+        assert!(text.contains("SFR-E"), "{bad}: {text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn bad_arguments_are_tool_errors_the_model_can_fix() {
+    let mut server = Server::ready();
+    for (tool, arguments, mentions) in [
+        ("sarfar_check", json!({}), "source"),
+        ("sarfar_run", json!({"source": 5}), "source"),
+        (
+            "sarfar_run",
+            json!({"source": "main {\n}\n", "path": false}),
+            "path",
+        ),
+        ("sarfar_test", json!({"source": "", "filter": 3}), "filter"),
+        (
+            "sarfar_fmt",
+            json!({"source": "", "allowRead": true}),
+            "allowRead",
+        ),
+        (
+            "sarfar_check",
+            json!({"source": "", "max_steps": 10}),
+            "max_steps",
+        ),
+        ("sarfar_explain", json!({}), "id"),
+    ] {
+        let result = server.call(tool, arguments.clone());
+        let text = argument_error(&result);
+        assert!(text.contains(mentions), "{tool} {arguments}: {text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn protocol_mistakes_are_json_rpc_errors() {
+    let mut server = Server::ready();
+    let reply = server.request(
+        "tools/call",
+        json!({"name": "sarfar_compile", "arguments": {}}),
+    );
+    assert_eq!(error_code(&reply), -32602);
+    assert!(reply["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("sarfar_compile"));
+    let reply = server.request("tools/call", json!({"arguments": {}}));
+    assert_eq!(error_code(&reply), -32602);
+    let reply = server.request(
+        "tools/call",
+        json!({"name": "sarfar_run", "arguments": "main {}"}),
+    );
+    assert_eq!(error_code(&reply), -32602);
+    let reply = server.request("resources/list", json!({}));
+    assert_eq!(error_code(&reply), -32601);
+    assert!(reply["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("resources/list"));
+    // Params must be an object.
+    let reply = server.request("tools/list", json!([1, 2]));
+    assert_eq!(error_code(&reply), -32602);
+    // A notification gets no reply, even an unknown one: the next line is
+    // the answer to the ping.
+    server.notify("notifications/whatever", json!({}));
+    server.notify("notifications/cancelled", json!({"requestId": 1}));
+    assert_eq!(server.request("ping", json!({}))["result"], json!({}));
+    server.finish();
+}
+
+#[test]
+fn malformed_input_gets_an_error_and_the_server_goes_on() {
+    let mut server = Server::ready();
+    server.send_line("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": ");
+    let reply = server.read();
+    assert_eq!(error_code(&reply), -32700);
+    assert_eq!(reply["id"], Value::Null);
+
+    server.send_line("\u{0}\u{1}not json at all");
+    assert_eq!(error_code(&server.read()), -32700);
+
+    // A blank line is not a message.
+    server.send_line("");
+    server.send_line("42");
+    let reply = server.read();
+    assert_eq!(error_code(&reply), -32600);
+    assert_eq!(reply["id"], Value::Null);
+
+    server.send_line("{\"jsonrpc\": \"1.0\", \"id\": 5, \"method\": \"ping\"}");
+    let reply = server.read();
+    assert_eq!(error_code(&reply), -32600);
+    assert_eq!(reply["id"], 5);
+    server.send_line("{\"jsonrpc\": \"2.0\", \"id\": 6}");
+    assert_eq!(error_code(&server.read()), -32600);
+    server.send_line("{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": 7}");
+    assert_eq!(error_code(&server.read()), -32600);
+    // MCP request ids may not be null.
+    server.send_line("{\"jsonrpc\": \"2.0\", \"id\": null, \"method\": \"ping\"}");
+    let reply = server.read();
+    assert_eq!(error_code(&reply), -32600);
+    assert_eq!(reply["id"], Value::Null);
+
+    // A JSON-RPC batch (in the 2025-03-26 revision) gets a batch back,
+    // without the notifications; an empty one is invalid.
+    server.send_line(
+        "[{\"jsonrpc\": \"2.0\", \"id\": \"a\", \"method\": \"ping\"}, {\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}, {\"jsonrpc\": \"2.0\", \"id\": \"b\", \"method\": \"nope\"}]",
+    );
+    let batch = server.read();
+    assert_eq!(batch[0]["id"], "a");
+    assert_eq!(batch[0]["result"], json!({}));
+    assert_eq!(batch[1]["id"], "b");
+    assert_eq!(error_code(&batch[1]), -32601);
+    assert_eq!(batch.as_array().unwrap().len(), 2);
+    server.send_line("[]");
+    assert_eq!(error_code(&server.read()), -32600);
+
+    // Still serving.
+    let result = server.call("sarfar_run", json!({"source": "main {\n    echo(1)\n}\n"}));
+    assert_eq!(structured(&result)["stdout"], "1\n");
+    server.finish();
+}
+
+#[test]
+fn the_server_stops_when_its_input_ends() {
+    // Right away, before any message.
+    let server = Server::start();
+    let stderr = server.finish();
+    assert!(stderr.contains("sarfar mcp"), "{stderr}");
+    // In the middle of a session.
+    let mut server = Server::ready();
+    server.call("sarfar_check", json!({"source": "main {\n}\n"}));
+    server.finish();
+}
+
+#[test]
+fn mcp_takes_no_arguments_and_is_in_the_help() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .args(["mcp", "--port", "8080"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let help = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("mcp "), "{text}");
+    assert!(text.contains("Model Context Protocol"), "{text}");
+}
+
+// ---------------------------------------------------------------- with v0.37 to v0.43
+
+#[test]
+fn the_test_report_has_the_fields_of_sarfar_test_and_its_schema() {
+    // v0.40 added `skipped` to the report of `sarfar test`; v0.42 patterns
+    // and v0.38 sets run the same through the server.
+    let src = "\
+test \"or-patterns\" {
+    tags := {\"red\", \"blue\"}
+    match (tags.len(), tags.has(\"red\")) {
+        (1 | 2, true) { echo(\"small with red\") }
+        (_, _) { echo(\"other\") }
+    }
+}
+
+test \"ranges\" {
+    n := 15
+    match n {
+        whole @ 10..=19 { assert_eq(whole, 16) }
+        _ { assert(false) }
+    }
+}
+";
+    let dir = temp_dir("test-v040");
+    let file = dir.join("v040.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["test", &lit(&file), "--output", "json"]);
+    let mut server = Server::ready();
+    let result = server.call("sarfar_test", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(structured(&result), &cli);
+    assert_eq!(cli["skipped"], 0);
+    assert_eq!(cli["tests"][0]["stdout"], "small with red\n");
+    assert_eq!(cli["tests"][1]["diagnostics"][0]["id"], "SFR-E0059");
+    let reply = server.request("tools/list", json!({}));
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    let tool = tools.iter().find(|t| t["name"] == "sarfar_test").unwrap();
+    let mut listed: Vec<&String> = tool["outputSchema"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    let mut given: Vec<&String> = structured(&result).as_object().unwrap().keys().collect();
+    listed.sort();
+    given.sort();
+    assert_eq!(listed, given);
+    server.finish();
+}
+
+#[test]
+fn the_step_limit_counts_what_a_run_copies() {
+    // v0.40's step limit charges the size of a copy, so a loop of big
+    // copies stops long before as many cheap steps would.
+    let src = "\
+main {
+    xs := chars(repeated(\"ab\", 5000))
+    mut n := 0
+    while n < 100 {
+        copy := clone(xs)
+        n = n + 1
+    }
+    echo(n)
+}
+";
+    let mut server = Server::ready();
+    let result = server.call("sarfar_run", json!({"source": src, "max_steps": 100_000}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0064");
+    assert_eq!(d["span"]["start"]["line"], 4);
+    let fix = d["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("`max_steps`"), "{fix}");
+    assert!(fix.contains("--timeout-steps"), "{fix}");
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(result["isError"], false);
+    assert_eq!(structured(&result)["stdout"], "100\n");
+    server.finish();
+}
+
+#[test]
+fn check_and_explain_know_the_ids_of_v0_40_and_v0_42() {
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": "enum Shape {\n    Circle(r: int),\n    Square(side: int)\n}\n\nmain {\n    s := Shape.Circle(r: 1)\n    match s {\n        Circle(r) | Square(side) { echo(r) }\n    }\n}\n"}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0065");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0065"}));
+    let out = structured(&result);
+    assert_eq!(
+        out["title"],
+        "the alternatives of an or-pattern bind different names"
+    );
+    assert!(out["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("(x, 0) | (0, x)"));
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0064"}));
+    let markdown = structured(&result)["markdown"].as_str().unwrap();
+    for both in ["--timeout-steps", "max_steps", "set value"] {
+        assert!(markdown.contains(both), "{both}: {markdown}");
+    }
+    // v0.40's id is one entry, not two.
+    assert_eq!(DIAGNOSTICS_MD.matches("### SFR-E0064").count(), 1);
+    server.finish();
+}
+
+const DIAGNOSTICS_MD: &str = include_str!("../../../docs/diagnostics.md");

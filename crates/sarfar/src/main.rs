@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod lsp;
+mod mcp;
 
 use std::env;
 use std::fs;
@@ -14,7 +15,7 @@ use std::process::ExitCode;
 
 use sarfarc::{
     check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
-    run_source_with, test_directory, test_files, test_source_opts, Access, Input, Report,
+    run_source_with, test_directory, test_files, test_source_opts, Access, Imports, Input, Report,
     RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport, VERSION,
 };
 
@@ -48,6 +49,12 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "fmt" => cmd_fmt(&args[1..]),
         "new" => cmd_new(&args[1..]),
         "lsp" => Ok(lsp::serve()),
+        "mcp" => match args.get(1) {
+            None => Ok(mcp::serve()),
+            Some(arg) => Err(format!(
+                "unexpected argument `{arg}` (`sarfar mcp` takes none; see docs/mcp.md)"
+            )),
+        },
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
@@ -80,7 +87,9 @@ COMMANDS:
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
     lsp                                  Language server over stdin/stdout for editors
-    build                                Not implemented in v0.43
+    mcp                                  Model Context Protocol server over stdin/stdout for AI
+                                         agents: check, run, test, fmt, explain (docs/mcp.md)
+    build                                Not implemented in v0.44
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -89,7 +98,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.43
+    2    usage error, or a command that is not implemented in v0.44
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -98,9 +107,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.43");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.44");
     eprintln!(
-        "note: v0.43 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.44 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -140,7 +149,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         stream: output == Output::Human,
         read,
         write,
+        // `sarfar run` has no step limit.
         max_steps: None,
+        imports: Imports::FileDir,
     };
     Ok(emit(&run_source_with(&file, &source, &options), output))
 }

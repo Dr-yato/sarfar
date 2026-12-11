@@ -183,12 +183,14 @@ These are libraries and tools on top of the language, not secret compiler featur
 
 Specified in `ai-native.md`. v0.1 ships the pieces an agent can already use: a formal grammar, stable diagnostic ids, JSON diagnostics, and a canonical formatter. The rest of that document is design, not code.
 
+**v0.44:** `sarfar mcp`, a Model Context Protocol server over stdio (`mcp.md`). It speaks the current revision, 2026-07-28, where each request carries its version in `_meta`, and the `initialize` handshake of 2024-11-05 to 2025-11-25. Five tools take source as text: `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain`, with input and output schemas and the same JSON as the CLI. Runs get no input, file access only through `allow_read` / `allow_write` (the `--allow-read[=DIR]` model), imports only under `root`, output cut at 64 KiB, and a step limit, 10,000,000 by default, through `RunOptions::max_steps` and the runtime id `SFR-E0064`: the test step limit of v0.40, which also charges the size of what is copied. `sarfar run` stays unlimited. Also fixed: imports of a file named without a directory (`sarfar run main.sfr`) were not confined to its directory. Resources, prompts, progress notifications, cancelling a running call, and tools for symbols, types, and dependencies remain.
+
 | Piece | v0.1 |
 | --- | --- |
-| SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Not started, except JSON diagnostics and `fmt` |
-| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover; v0.39: go to definition, completion, and document symbols; v0.43: find references and rename (see `editors.md`). MCP not started |
+| SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Partly: JSON diagnostics, `fmt`, and, since v0.44, MCP tools with schemas for analysis, running, tests, formatting, and diagnostic lookup. Inspect, symbols, types, deps, compile, profile, and security not started |
+| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover; v0.39: go to definition, completion, and document symbols; v0.43: find references and rename (see `editors.md`). v0.44: `sarfar mcp`, an MCP server over stdio with check, run, test, fmt, and explain tools (see `mcp.md`) |
 | Fast agent loop, incremental compilation, artifact cache, selective tests, deterministic native builds | Not started |
-| Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Not started, beyond the interpreter's recursion cap |
+| Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Partly: the recursion cap, file grants (v0.18), a step limit for each test of `sarfar test` (v0.40), and for `sarfar mcp` (v0.44) a step limit, no input, and imports and files only where the call grants them. No OS sandbox, memory limit, timeout, secret isolation, audit log, or approvals |
 | SARFAR AI framework (models, tools, MCP, workflows, memory, RAG, human-in-the-loop), kept out of the compiler | Not started |
 | Enterprise AI libraries for ERP, CRM, and accounting | Not started |
 | Agent-productivity benchmark versus Rust, Go, Python, TypeScript, Java, and C# | Method only. No results |

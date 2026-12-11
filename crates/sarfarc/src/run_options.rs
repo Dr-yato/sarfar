@@ -1,13 +1,15 @@
 //! What a running program may reach outside itself (v0.18): its arguments,
 //! its standard input, where its output goes, and which files it may read or
 //! write. File access is denied unless the caller grants it, the way
-//! `sarfar run --allow-read` does.
+//! `sarfar run --allow-read` does. Also how long it may run (v0.40), and
+//! where the compiler may read its imports from (v0.44).
 
 use std::path::PathBuf;
 
 /// Options for [`crate::run_source_with`]. The default grants nothing: no
 /// arguments, empty standard input, output collected in the report, and no
-/// file access.
+/// file access. It sets no step limit, and imports come from the directory
+/// of the file being run, as for `sarfar run`.
 #[derive(Debug, Clone, Default)]
 pub struct RunOptions {
     /// What `args()` returns.
@@ -24,8 +26,34 @@ pub struct RunOptions {
     /// Interpreter steps the program may take (v0.40). Past them, the next
     /// loop turn or call stops it with `SFR-E0064`. `None`: no limit, as
     /// for `sarfar run`. `sarfar test` gives each test
-    /// [`crate::DEFAULT_TEST_STEPS`] unless told otherwise.
+    /// [`crate::DEFAULT_TEST_STEPS`] unless told otherwise, and `sarfar mcp`
+    /// gives a run or each test [`DEFAULT_MCP_STEPS`] (v0.44).
     pub max_steps: Option<u64>,
+    /// Where `import`s are read from (v0.44). Also used by
+    /// [`crate::check_source_with`].
+    pub imports: Imports,
+}
+
+/// The steps `sarfar mcp` gives a run, or each test, when the call sets no
+/// `max_steps` (v0.44).
+pub const DEFAULT_MCP_STEPS: u64 = 10_000_000;
+
+/// Where the compiler may read a program's imports from (v0.44). Imports
+/// are always confined to one directory, after resolving `..` and symbolic
+/// links.
+#[derive(Debug, Clone, Default)]
+pub enum Imports {
+    /// Relative to the importing file, inside the directory of the main
+    /// file's path. The CLI and the language server use this.
+    #[default]
+    FileDir,
+    /// The main file is not on disk, so its path is only a name to show:
+    /// its imports are resolved against this directory, and every import
+    /// must stay inside it. `sarfar mcp` with a `root`.
+    Under(PathBuf),
+    /// Every `import` is `SFR-E0051` and nothing is read. `sarfar mcp`
+    /// without a `root`.
+    Denied,
 }
 
 /// Standard input for a run.

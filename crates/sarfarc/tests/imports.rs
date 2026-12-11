@@ -3,7 +3,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sarfarc::{check_source, format_source, render_human, run_source};
+use sarfarc::{
+    check_source, check_source_with, format_source, render_human, run_source, run_source_with,
+    test_source_with, Imports, RunOptions,
+};
 
 fn project(label: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -282,4 +285,94 @@ fn imports_stay_inside_the_program_s_directory() {
         .unwrap_or_else(|| panic!("{}", render_human(&report.diagnostics)));
     assert!(diag.file.ends_with("shared/b.sfr"), "{}", diag.file);
     assert!(!diag.file.contains(".."), "{}", diag.file);
+}
+
+fn imports(imports: Imports) -> RunOptions {
+    RunOptions {
+        imports,
+        ..RunOptions::default()
+    }
+}
+
+#[test]
+fn imports_can_be_refused_for_source_that_is_not_a_file() {
+    // v0.44: `sarfar mcp` gets source as text. Without a directory to
+    // import from, every import is refused, and nothing is read, even when
+    // the named file exists next to the process.
+    let dir = project("refused", &[("geo.sfr", GEO)]);
+    let src = format!(
+        "import \"{}\"\nimport \"geo.sfr\"\n\nmain {{\n    echo(origin().dist2())\n}}\n",
+        dir.join("geo.sfr").display()
+    );
+    let refused = imports(Imports::Denied);
+    for report in [
+        check_source_with("<source>", &src, &refused),
+        run_source_with("<source>", &src, &refused),
+    ] {
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(
+            report.diagnostics.len(),
+            2,
+            "{}",
+            render_human(&report.diagnostics)
+        );
+        for (diag, line) in report.diagnostics.iter().zip([1, 2]) {
+            assert_eq!(diag.id, "SFR-E0051");
+            assert_eq!(diag.file, "<source>");
+            assert_eq!(diag.span.start.line, line);
+            assert!(
+                diag.message.contains("no directory to import from"),
+                "{}",
+                diag.message
+            );
+        }
+    }
+    let tested = test_source_with("<source>", &src, &refused, None);
+    assert_eq!(tested.diagnostics[0].id, "SFR-E0051");
+}
+
+#[test]
+fn imports_can_be_resolved_against_a_chosen_directory() {
+    // The main file's path is then only a name to show; its imports come
+    // from the directory, and must stay inside it.
+    let dir = project(
+        "under",
+        &[
+            ("geo.sfr", GEO),
+            (
+                "lib/twice.sfr",
+                "import \"../geo.sfr\"\ntwice(n: int) -> int {\n    return n * 2\n}\n",
+            ),
+        ],
+    );
+    let under = imports(Imports::Under(dir.clone()));
+    let src = "import \"geo.sfr\"\nimport \"lib/twice.sfr\"\n\nmain {\n    p := Point(x: 3, y: 4)\n    echo(twice(p.dist2()))\n}\n";
+    let report = run_source_with("shown/elsewhere.sfr", src, &under);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert_eq!(report.stdout, "50\n");
+
+    let bad = "import \"geo.sfr\"\n\nmain {\n    x: int := \"no\"\n}\n";
+    let report = check_source_with("shown.sfr", bad, &under);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0008");
+    assert_eq!(report.diagnostics[0].file, "shown.sfr");
+    assert_eq!(report.diagnostics[0].snippet, "    x: int := \"no\"");
+
+    let tests = "import \"geo.sfr\"\n\ntest \"origin\" {\n    assert_eq(origin().dist2(), 0)\n}\n";
+    let report = test_source_with("t.sfr", tests, &under, None);
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.passed, 1);
+
+    let app = dir.join("lib");
+    let escape = check_source_with(
+        "main.sfr",
+        "import \"../geo.sfr\"\nmain {\n}\n",
+        &imports(Imports::Under(app)),
+    );
+    assert_eq!(escape.diagnostics[0].id, "SFR-E0051");
+    assert!(
+        escape.diagnostics[0].message.contains("outside"),
+        "{}",
+        escape.diagnostics[0].message
+    );
 }
