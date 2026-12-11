@@ -1,0 +1,40 @@
+// More string built-ins (v0.34): read a small config, then print a report
+// in aligned columns.
+
+parse_entry(line: string) -> Option[(string, string)] {
+    text := trim(line)
+    if len(text) == 0 || starts_with(text, "#") {
+        return Option.None
+    }
+    at := find(text, "=").unwrap_or(-1)
+    if at < 0 {
+        return Option.None
+    }
+    key := trim(slice(text, 0, at))
+    value := trim(slice(text, at + 1, len(text)))
+    return Option.Some(value: (key, value))
+}
+
+main {
+    config := "# settings\nname = SARFAR\r\nversion = v0.34\n\nmotto = fast  safe   simple\n"
+    for line in lines(config) {
+        match parse_entry(line) {
+            Some(value: entry) {
+                (key, value) := entry
+                shown := strip_prefix(value, "v").unwrap_or(value)
+                echo(pad_end(key, 8, ".") + " " + pad_start(shown, 6, " "))
+            }
+            None {
+            }
+        }
+    }
+    motto := "fast  safe   simple"
+    echo(words(motto))
+    echo(repeated("=-", 5))
+    echo(last_find("a/b/c.txt", "/"))
+    code := char_code("S")
+    echo("{code} {from_char_code(code + 1)}")
+    for token in ["42", "abc", " ", "x1"] {
+        echo("{token}: digit={is_digit(token)} alpha={is_alpha(token)} space={is_space(token)}")
+    }
+}

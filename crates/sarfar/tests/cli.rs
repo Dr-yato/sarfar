@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.33.0"
+        "sarfar 0.34.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.33"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.34"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -458,6 +458,24 @@ fn run_leaderboard_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "1. ada 7\n2. lin 7\n3. bob 1\n2\nOption.Some(value: 2)\n"
+    );
+}
+
+#[test]
+fn run_textkit_example_with_string_built_ins() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/textkit.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "name.... SARFAR\nversion.   0.34\nmotto... fast  safe   simple\n[\"fast\", \"safe\", \"simple\"]\n=-=-=-=-=-\nOption.Some(value: 3)\n83 T\n42: digit=true alpha=false space=false\nabc: digit=false alpha=true space=false\n : digit=false alpha=false space=true\nx1: digit=false alpha=false space=false\n"
     );
 }
 
