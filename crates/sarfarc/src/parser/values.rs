@@ -46,7 +46,8 @@ impl Parser<'_> {
     }
 
     /// `fn(params) -> type { ... }` (v0.25). The body is a value block, so
-    /// a trailing `if` or `match` is its value, as in a branch.
+    /// a trailing `if` or `match` is its value, as in a branch. Parameter
+    /// types and `-> type` may be left out (v0.45): `fn(x) { x * 2 }`.
     pub(super) fn parse_lambda(&mut self) -> Expr {
         if !self.enter() {
             self.leave();
@@ -56,8 +57,22 @@ impl Parser<'_> {
         }
         let start = self.peek().span.start;
         self.bump();
-        let params = self.parse_params();
-        let ret = self.parse_return_type();
+        let params = self.parse_closure_params();
+        let ret = if self.eat(Tk::Arrow) {
+            Some(self.parse_type())
+        } else if self.at(Tk::LBrace) {
+            None
+        } else {
+            self.error_here(
+                "expected `->` and a result type, or `{` to start the closure's body",
+                Some(
+                    "Write `fn(x) { x * 2 }`, or with the result type, `fn(x) -> int { x * 2 }`."
+                        .into(),
+                ),
+            );
+            // Read what follows as a result type written without `->`.
+            Some(self.parse_type())
+        };
         let body = value_block(self.parse_block());
         self.leave();
         Expr::Lambda {
@@ -67,6 +82,42 @@ impl Parser<'_> {
             captures: Vec::new(),
             span: Span::new(start, self.prev_span.end),
         }
+    }
+
+    /// `(a, b: int)`: a closure's parameters, each a name with an optional
+    /// `: type` (v0.45).
+    fn parse_closure_params(&mut self) -> Vec<ClosureParam> {
+        self.expect(Tk::LParen, "`(`");
+        let mut params = Vec::new();
+        if !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            loop {
+                let param_start = self.peek().span.start;
+                let (name, name_span) = self.expect_ident();
+                let ty = if self.eat(Tk::Colon) {
+                    Some(self.parse_type())
+                } else {
+                    None
+                };
+                params.push(ClosureParam {
+                    name,
+                    name_span,
+                    ty,
+                    span: Span::new(param_start, self.prev_span.end),
+                });
+                if !self.eat(Tk::Comma) {
+                    break;
+                }
+                if self.at(Tk::RParen) {
+                    self.error_here(
+                        "trailing commas are not allowed",
+                        Some("Remove the comma after the last parameter.".into()),
+                    );
+                    break;
+                }
+            }
+        }
+        self.expect(Tk::RParen, "`)`");
+        params
     }
 
     pub(super) fn parse_match_expr(&mut self) -> Expr {

@@ -1079,3 +1079,26 @@ fn check_and_explain_know_the_ids_of_v0_40_and_v0_42() {
 }
 
 const DIAGNOSTICS_MD: &str = include_str!("../../../docs/diagnostics.md");
+
+#[test]
+fn check_reports_a_closure_parameter_nothing_types() {
+    // v0.45 through `sarfar mcp`: the same JSON as `sarfar check`.
+    let src = "main {\n    bump := fn(n) { n + 1 }\n    echo(bump(1))\n}\n";
+    let dir = temp_dir("closure");
+    let file = dir.join("bump.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0069");
+    assert_eq!(d["span"]["start"], json!({"line": 2, "column": 16}));
+    assert!(d["suggested_fix"].as_str().unwrap().contains("fn(n: "));
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0069"}));
+    assert_eq!(result["isError"], false);
+    let markdown = structured(&result)["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("### SFR-E0069 — "), "{markdown}");
+    server.finish();
+}

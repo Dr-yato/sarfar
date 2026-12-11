@@ -124,7 +124,7 @@ A closure owns copies of what it captures. When the closure is made, each captur
 
 The body is checked like a separate function, whose locals are the captures and the parameters. Every call binds a fresh deep copy of the captured values, so the body may move a capture out (return it, pass it on) and the next call has it again. Assigning a capture, or lending it as `&mut`, is rejected by the type pass because the change would be lost (`SFR-E0012`, `SFR-E0033`).
 
-A closure never holds a loan. Capturing a borrow is `SFR-E0060`, and a function type's result cannot be a borrow (`SFR-E0031`), so a function value can be stored anywhere and outlive any block. Borrow parameters of a function value are loans for one call, checked at that call like those of any function. Function values themselves are immutable and copied; copies share the captured values, which no one can change.
+A closure never holds a loan. Capturing a borrow is `SFR-E0060`, and a function type's result cannot be a borrow (`SFR-E0031`), so a function value can be stored anywhere and outlive any block. Borrow parameters of a function value are loans for one call, checked at that call like those of any function. A closure parameter whose type is inferred from such a function type (v0.45), `fn(v) { len(v) }` for `fn(&[int]) -> int`, is a borrow parameter like a written one: it cannot be moved out of (`SFR-E0034`), captured (`SFR-E0060`), or lent as `&mut` unless it is `&mut` (`SFR-E0033`). Function values themselves are immutable and copied; copies share the captured values, which no one can change.
 
 ## Borrows
 

@@ -12,9 +12,23 @@
 //! The checker records each closure with its captures, each call of a
 //! function value as [`Expr::Apply`], and each function used as a value as
 //! [`Expr::FuncRef`], in `rewrites`, so later passes see them directly.
+//!
+//! A closure may leave out its parameter types and its result type (v0.45).
+//! A left-out parameter type comes from the function type expected where
+//! the closure is written ([`LambdaWant`]): a declared type, a parameter of
+//! a called function, a field, a returned value. For a generic function,
+//! what the other arguments have fixed so far is used, and a closure that
+//! needs a type parameter nothing has fixed yet waits for the rest of the
+//! arguments. A left-out result type is the expected one when that is
+//! known, and otherwise inferred from the body: the first `return` value or
+//! the body's value sets it, and every other one must agree. A parameter
+//! type nothing gives is `SFR-E0069`. The rewrite of the closure carries
+//! every type, so later passes see the inferred ones.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::generics::{substitute, unify, vars_of, Subst};
+use super::results::Failure;
 use super::Checker;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -25,6 +39,68 @@ use crate::span::Span;
 pub(super) struct LambdaCx {
     pub(super) floor: usize,
     pub(super) captures: Vec<(Capture, bool)>,
+    /// `Some` while the result type is inferred from the body (v0.45):
+    /// `Some(None)` until a `return` or the body's value sets it.
+    pub(super) infer: Option<Option<Type>>,
+    /// `?` operators met before the result type was known (v0.45).
+    pub(super) tries: Vec<(Span, Failure)>,
+    /// What the expected type knows of an inferred result type, with
+    /// unknown type parameters as `Error` (v0.45).
+    pub(super) hint: Option<Type>,
+}
+
+/// The function type a closure with a type left out is expected to have
+/// (v0.45), as far as it is known.
+pub(super) enum LambdaWant {
+    /// No expected type: nothing gives a left-out parameter type.
+    Nothing,
+    /// A function type. A parameter or the result is `None` while it names
+    /// a type parameter that is not known yet.
+    Fn(FnWant),
+    /// A type parameter not known yet, by name.
+    Unknown(String),
+    /// After a diagnostic: left-out types are the poison `Error`.
+    Poison,
+}
+
+pub(super) struct FnWant {
+    pub(super) params: Vec<Option<Type>>,
+    pub(super) ret: Option<Type>,
+    /// While `ret` is unknown: the parts of it that are known, with the
+    /// type parameters that are not as `Error`, such as `Result[Error,
+    /// string]` for `Result[U, E]` once `E` is known. `None` when nothing
+    /// of it is known.
+    pub(super) hint: Option<Type>,
+    /// The expected type as shown in messages, such as `fn(int) -> U`.
+    pub(super) shown: String,
+}
+
+/// `ty` with the type arguments `subst` knows, when it knows all of them.
+fn known(ty: &Type, subst: &Subst) -> Option<Type> {
+    vars_of(ty)
+        .iter()
+        .all(|v| subst.contains_key(v))
+        .then(|| substitute(ty, subst))
+}
+
+/// `ty` with what `subst` knows and every other type parameter as `Error`,
+/// when some part of it is known and some is not.
+fn partly_known(ty: &Type, subst: &Subst) -> Option<Type> {
+    let vars = vars_of(ty);
+    if vars.iter().all(|v| subst.contains_key(v)) {
+        return None;
+    }
+    let mut holes = subst.clone();
+    for var in vars {
+        holes.entry(var).or_insert(Type::Error);
+    }
+    Some(substitute(ty, &holes)).filter(|hint| *hint != Type::Error)
+}
+
+/// True for a closure with a parameter type or its result type left out.
+pub(super) fn infers(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lambda { params, ret, .. }
+        if ret.is_none() || params.iter().any(|p| p.ty.is_none()))
 }
 
 impl Checker {
@@ -63,34 +139,104 @@ impl Checker {
             .is_some_and(|depth| depth < floor)
     }
 
-    /// `fn(params) -> ret { body }`.
+    /// `fn(params) -> ret { body }`. A parameter type or the result type
+    /// left out (v0.45) comes from `want`, the function type the closure is
+    /// expected to have; a result type nothing gives is inferred from the
+    /// body. A closure with every type written ignores `want`: the caller
+    /// compares the whole type, as before v0.45.
     pub(super) fn synth_lambda(
         &mut self,
-        params: &[Param],
-        ret: &Type,
+        params: &[ClosureParam],
+        ret: &Option<Type>,
         body: &Block,
         span: Span,
+        want: LambdaWant,
     ) -> Type {
-        let mut param_tys = Vec::with_capacity(params.len());
-        for param in params {
-            let nested = if param.ty.is_ref() {
-                param.ty.referent().contains_ref()
-            } else {
-                param.ty.contains_ref()
-            };
-            if nested {
-                self.ref_outside_param(param.span, &param.ty, "inside another type");
+        let mut want = want;
+        if let LambdaWant::Fn(fw) = &want {
+            if fw.params.len() != params.len() {
+                self.closure_arity(params.len(), fw, span);
+                want = LambdaWant::Poison;
             }
-            param_tys.push(self.resolve_type(&param.ty, param.span));
         }
-        if ret.contains_ref() {
-            self.ref_outside_param(span, ret, "as the result of a closure");
+        let mut conflict = false;
+        let mut missing: Vec<&ClosureParam> = Vec::new();
+        let mut param_tys = Vec::with_capacity(params.len());
+        for (i, param) in params.iter().enumerate() {
+            let expected = match &want {
+                LambdaWant::Fn(fw) => fw.params[i].clone(),
+                LambdaWant::Poison => Some(Type::Error),
+                LambdaWant::Nothing | LambdaWant::Unknown(_) => None,
+            };
+            let ty = match &param.ty {
+                Some(written) => {
+                    let nested = if written.is_ref() {
+                        written.referent().contains_ref()
+                    } else {
+                        written.contains_ref()
+                    };
+                    if nested {
+                        self.ref_outside_param(param.span, written, "inside another type");
+                    }
+                    let ty = self.resolve_type(written, param.span);
+                    if let (LambdaWant::Fn(fw), Some(exp)) = (&want, &expected) {
+                        if *exp != Type::Error && ty != Type::Error && ty != *exp {
+                            self.param_conflict(param, &ty, exp, &fw.shown);
+                            conflict = true;
+                        }
+                    }
+                    ty
+                }
+                None => expected.unwrap_or_else(|| {
+                    missing.push(param);
+                    Type::Error
+                }),
+            };
+            param_tys.push(ty);
         }
-        let ret_ty = self.resolve_type(ret, span);
+        if !missing.is_empty() {
+            self.closure_param_unknown(params, &missing, &want);
+        }
+        // The result type: written, given by `want`, or inferred below.
+        let known_ret = match ret {
+            Some(written) => {
+                if written.contains_ref() {
+                    self.ref_outside_param(span, written, "as the result of a closure");
+                }
+                let ty = self.resolve_type(written, span);
+                if let LambdaWant::Fn(FnWant {
+                    ret: Some(exp),
+                    shown,
+                    ..
+                }) = &want
+                {
+                    if *exp != Type::Error && ty != Type::Error && ty != *exp {
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            span,
+                            format!("this closure's result is written `{ty}`, but the expected `{shown}` returns `{exp}`"),
+                            Some(format!("Write `-> {exp}`, or leave the result type out to take it from `{shown}`.")),
+                            Some(exp.to_string()),
+                            Some(ty.to_string()),
+                        );
+                        conflict = true;
+                    }
+                }
+                Some(ty)
+            }
+            None => match &want {
+                LambdaWant::Fn(fw) => fw.ret.clone(),
+                LambdaWant::Poison => Some(Type::Error),
+                LambdaWant::Nothing | LambdaWant::Unknown(_) => None,
+            },
+        };
 
         // The body is its own function: `return` and `?` leave the closure,
-        // and `break` / `continue` cannot reach a loop outside it.
-        let outer_ret = self.current_ret.replace(ret_ty.clone());
+        // and `break` / `continue` cannot reach a loop outside it. While the
+        // result type is inferred, `current_ret` holds a placeholder that
+        // `return` and `?` never read: they ask the closure (v0.45).
+        let placeholder = known_ret.clone().unwrap_or(Type::Error);
+        let outer_ret = self.current_ret.replace(placeholder.clone());
         let outer_params = self.param_scope.take();
         let outer_loops = std::mem::take(&mut self.loops);
         let outer_values = std::mem::take(&mut self.value_depth);
@@ -99,13 +245,28 @@ impl Checker {
         self.lambdas.borrow_mut().push(LambdaCx {
             floor,
             captures: Vec::new(),
+            infer: known_ret.is_none().then_some(None),
+            tries: Vec::new(),
+            hint: match &want {
+                LambdaWant::Fn(fw) if known_ret.is_none() => fw.hint.clone(),
+                _ => None,
+            },
         });
         for (param, ty) in params.iter().zip(&param_tys) {
             self.define(&param.name, ty.clone(), false, param.name_span);
+            // Hover shows a parameter's type, inferred or written.
+            if *ty != Type::Error {
+                self.types_by_span.insert(param.name_span, ty.clone());
+            }
         }
         self.param_scope = Some(floor);
         self.lambda_top = true;
-        let _ = self.check_block_impl(body, Some(&ret_ty), Vec::new(), Some(Some(&ret_ty)));
+        let _ = self.check_block_impl(
+            body,
+            Some(&placeholder),
+            Vec::new(),
+            Some(known_ret.as_ref()),
+        );
         self.lambda_top = false;
         let cx = self.lambdas.borrow_mut().pop();
         self.scopes.pop();
@@ -114,8 +275,19 @@ impl Checker {
         self.value_depth = outer_values;
         self.current_ret = outer_ret;
 
+        let (captured, inferred, tries) = match cx {
+            Some(cx) => (cx.captures, cx.infer.flatten(), cx.tries),
+            None => (Vec::new(), None, Vec::new()),
+        };
+        let ret_ty = known_ret.or(inferred).unwrap_or(Type::Error);
+        // `?` inside a closure whose result type was still unknown there.
+        if ret_ty != Type::Error {
+            for (at, failure) in &tries {
+                self.check_try_fit(*at, failure, &ret_ty);
+            }
+        }
         let mut captures = Vec::new();
-        for (capture, is_ref) in cx.map(|cx| cx.captures).unwrap_or_default() {
+        for (capture, is_ref) in captured {
             if is_ref {
                 self.emit(
                     ErrorId::InvalidCapture,
@@ -134,20 +306,342 @@ impl Checker {
             }
             captures.push(capture);
         }
+        // Later passes see every type: written ones as written, inferred
+        // ones as the checker found them (v0.45).
+        let filled: Vec<ClosureParam> = params
+            .iter()
+            .zip(&param_tys)
+            .map(|(param, ty)| ClosureParam {
+                ty: Some(param.ty.clone().unwrap_or_else(|| ty.clone())),
+                ..param.clone()
+            })
+            .collect();
         self.rewrites.insert(
             span,
             Expr::Lambda {
-                params: params.to_vec(),
-                ret: ret.clone(),
+                params: filled,
+                ret: Some(ret.clone().unwrap_or_else(|| ret_ty.clone())),
                 body: body.clone(),
                 captures,
                 span,
             },
         );
-        if param_tys.contains(&Type::Error) || ret_ty == Type::Error {
+        if conflict || param_tys.contains(&Type::Error) || ret_ty == Type::Error {
             return Type::Error;
         }
         Type::Fn(param_tys, Box::new(ret_ty))
+    }
+
+    /// What a closure with a type left out is expected to be, from the
+    /// expected type of the place it is in (v0.45). A type that is not a
+    /// function type is `SFR-E0008` here, since the closure's own type is
+    /// not known yet to compare.
+    pub(super) fn lambda_want(&mut self, expected: Option<&Type>, span: Span) -> LambdaWant {
+        match expected.map(Type::referent) {
+            None => LambdaWant::Nothing,
+            Some(Type::Error) => LambdaWant::Poison,
+            Some(Type::Fn(params, ret)) => LambdaWant::Fn(FnWant {
+                params: params.iter().cloned().map(Some).collect(),
+                ret: Some((**ret).clone()),
+                hint: None,
+                shown: Type::Fn(params.clone(), ret.clone()).to_string(),
+            }),
+            Some(other) => {
+                let other = other.clone();
+                self.emit(
+                    ErrorId::TypeMismatch,
+                    span,
+                    format!("type mismatch: expected `{other}`, found a closure"),
+                    Some(format!(
+                        "A closure is a function value. Use a value of type `{other}` here."
+                    )),
+                    Some(other.to_string()),
+                    Some("closure".into()),
+                );
+                LambdaWant::Poison
+            }
+        }
+    }
+
+    /// A closure with a type left out, checked against `pattern`, a
+    /// parameter type of a generic function or struct that may still name
+    /// type parameters `subst` does not know (v0.45). Written parameter and
+    /// result types are learned first, so `fn(a: int, b)` against
+    /// `fn(T, T) -> bool` gives `b` the type `int`. A result type that
+    /// names an unknown type parameter is inferred from the body, then
+    /// learned. Returns false after a mismatch, which has been reported.
+    pub(super) fn check_lambda_against(
+        &mut self,
+        value: &Expr,
+        pattern: &Type,
+        subst: &mut Subst,
+    ) -> bool {
+        let Expr::Lambda {
+            params,
+            ret,
+            body,
+            span,
+            ..
+        } = value
+        else {
+            return false;
+        };
+        // `synth` would have consumed these; this path does not go through it.
+        self.allow_borrow = false;
+        self.tail_ok = false;
+        let before: HashSet<String> = subst.keys().cloned().collect();
+        if let Type::Fn(pattern_params, pattern_ret) = pattern {
+            if pattern_params.len() == params.len() {
+                for (param, p) in params.iter().zip(pattern_params) {
+                    if let Some(written) = &param.ty {
+                        self.learn_from_annotation(p, written, subst);
+                    }
+                }
+            }
+            if let Some(written) = ret {
+                self.learn_from_annotation(pattern_ret, written, subst);
+            }
+        }
+        let want = match pattern {
+            Type::Fn(pattern_params, pattern_ret) => LambdaWant::Fn(FnWant {
+                params: pattern_params.iter().map(|p| known(p, subst)).collect(),
+                ret: known(pattern_ret, subst),
+                hint: partly_known(pattern_ret, subst),
+                shown: substitute(pattern, subst).to_string(),
+            }),
+            Type::Param(name) => match subst.get(name) {
+                Some(ty) => {
+                    let ty = ty.clone();
+                    self.lambda_want(Some(&ty), *span)
+                }
+                None => LambdaWant::Unknown(name.clone()),
+            },
+            other => {
+                let shown = substitute(other, subst);
+                self.lambda_want(Some(&shown), *span)
+            }
+        };
+        let actual = self.synth_lambda(params, ret, body, *span, want);
+        if actual == Type::Error {
+            self.record_type(value, &actual);
+            return true;
+        }
+        if unify(pattern, &actual, subst) {
+            self.record_type(value, &actual);
+            return self.no_borrow_arguments(value, subst, &before);
+        }
+        let shown = substitute(pattern, subst);
+        self.type_mismatch(*span, &shown, &actual);
+        self.record_type(value, &Type::Error);
+        false
+    }
+
+    /// Learn type parameters from a written closure parameter or result
+    /// type, when the part of the pattern it stands for still names some.
+    /// A written type that does not fit learns nothing; the check of the
+    /// whole closure reports it.
+    fn learn_from_annotation(&mut self, pattern: &Type, written: &Type, subst: &mut Subst) {
+        if vars_of(pattern).iter().all(|v| subst.contains_key(v)) {
+            return;
+        }
+        let ty = self.resolve_type_quiet(written);
+        if ty == Type::Error {
+            return;
+        }
+        let mut trial = subst.clone();
+        if unify(pattern, &ty, &mut trial) {
+            *subst = trial;
+        }
+    }
+
+    /// True when `arg` is a closure with a parameter type left out that
+    /// `pattern` cannot give yet, because it names a type parameter no
+    /// argument so far has fixed. Such a closure is checked after the other
+    /// arguments (v0.45).
+    pub(super) fn lambda_waits(&self, arg: &Expr, pattern: &Type, subst: &Subst) -> bool {
+        let Expr::Lambda { params, .. } = arg else {
+            return false;
+        };
+        match pattern {
+            Type::Fn(pattern_params, _) => {
+                pattern_params.len() == params.len()
+                    && params
+                        .iter()
+                        .zip(pattern_params)
+                        .any(|(param, p)| param.ty.is_none() && known(p, subst).is_none())
+            }
+            Type::Param(name) => {
+                !subst.contains_key(name) && params.iter().any(|param| param.ty.is_none())
+            }
+            _ => false,
+        }
+    }
+
+    /// Check the closures that waited for the other arguments or fields
+    /// (v0.45): each as soon as `subst` fixes the parameter types it needs,
+    /// since one closure's inferred result can fix another's parameters,
+    /// and then any still waiting in the order written, which reports them.
+    pub(super) fn check_waiting(&mut self, mut waiting: Vec<(&Expr, Type)>, subst: &mut Subst) {
+        while !waiting.is_empty() {
+            let next = waiting
+                .iter()
+                .position(|(arg, pattern)| !self.lambda_waits(arg, pattern, subst))
+                .unwrap_or(0);
+            let (arg, pattern) = waiting.remove(next);
+            let _ = self.check_against(arg, &pattern, subst);
+        }
+    }
+
+    /// The result type learned so far when the innermost closure infers its
+    /// own (v0.45); `None` anywhere else.
+    pub(super) fn inferring(&self) -> Option<Option<Type>> {
+        self.lambdas.borrow().last().and_then(|cx| cx.infer.clone())
+    }
+
+    /// `ty`, the value of a `return` or of the body, as the inferred result
+    /// type of the innermost closure: the first one sets it, and a later one
+    /// must agree (`SFR-E0008`).
+    pub(super) fn learn_result(&mut self, ty: &Type, span: Span) {
+        if *ty == Type::Error {
+            return;
+        }
+        let earlier = {
+            let mut lambdas = self.lambdas.borrow_mut();
+            match lambdas.last_mut().map(|cx| &mut cx.infer) {
+                Some(Some(Some(known))) => Some(known.clone()),
+                Some(Some(slot)) => {
+                    *slot = Some(ty.clone());
+                    None
+                }
+                _ => None,
+            }
+        };
+        if let Some(earlier) = earlier {
+            if earlier != *ty {
+                self.type_mismatch(span, &earlier, ty);
+            }
+        }
+    }
+
+    /// `return value` inside a closure whose result type is inferred.
+    pub(super) fn infer_return(&mut self, value: &Expr, learned: Option<Type>) {
+        match learned {
+            Some(ty) => {
+                let _ = self.check_expr(value, Some(&ty));
+            }
+            None => {
+                self.result_hint = self.closure_hint();
+                let ty = self.check_expr(value, None);
+                self.learn_result(&ty, value.span());
+            }
+        }
+    }
+
+    /// The result hint of the innermost closure, if it has one.
+    pub(super) fn closure_hint(&self) -> Option<Type> {
+        self.lambdas.borrow().last().and_then(|cx| cx.hint.clone())
+    }
+
+    /// `?` inside a closure whose result type is not known yet: checked
+    /// once the body has given it.
+    pub(super) fn defer_try(&mut self, span: Span, failure: Failure) {
+        if let Some(cx) = self.lambdas.borrow_mut().last_mut() {
+            cx.tries.push((span, failure));
+        }
+    }
+
+    /// `SFR-E0009`: the closure's parameters are not one per parameter of
+    /// the function type expected there.
+    fn closure_arity(&mut self, count: usize, want: &FnWant, span: Span) {
+        let wanted = want.params.len();
+        self.emit(
+            ErrorId::Arity,
+            span,
+            format!(
+                "this closure takes {count} parameter(s), but the expected `{}` takes {wanted}",
+                want.shown
+            ),
+            Some(format!(
+                "Give the closure {wanted} parameter(s), one for each in `{}`.",
+                want.shown
+            )),
+            None,
+            None,
+        );
+    }
+
+    /// `SFR-E0008`: a written parameter type that is not the one the
+    /// expected function type gives.
+    fn param_conflict(
+        &mut self,
+        param: &ClosureParam,
+        written: &Type,
+        expected: &Type,
+        shown: &str,
+    ) {
+        self.emit(
+            ErrorId::TypeMismatch,
+            param.span,
+            format!(
+                "closure parameter `{}` is written `{written}`, but the expected `{shown}` gives it `{expected}`",
+                param.name
+            ),
+            Some(format!(
+                "Write `{}: {expected}`, or leave the type out to take it from `{shown}`.",
+                param.name
+            )),
+            Some(expected.to_string()),
+            Some(written.to_string()),
+        );
+    }
+
+    /// `SFR-E0069`: parameter types left out that nothing gives.
+    fn closure_param_unknown(
+        &mut self,
+        params: &[ClosureParam],
+        missing: &[&ClosureParam],
+        want: &LambdaWant,
+    ) {
+        let names: Vec<String> = missing.iter().map(|p| format!("`{}`", p.name)).collect();
+        let what = if names.len() == 1 {
+            format!("the type of closure parameter {}", names[0])
+        } else {
+            format!("the types of closure parameters {}", names.join(", "))
+        };
+        let example: Vec<String> = params
+            .iter()
+            .map(|p| match &p.ty {
+                Some(ty) => format!("{}: {ty}", p.name),
+                None => format!("{}: int", p.name),
+            })
+            .collect();
+        let example = format!("fn({})", example.join(", "));
+        let (message, fix, expected) = match want {
+            LambdaWant::Fn(fw) => (
+                format!("cannot infer {what}: the expected `{}` does not fix it here", fw.shown),
+                format!("Write the type, for example `{example}`, with the type you mean, or pass an argument that fixes the type parameter."),
+                Some(fw.shown.clone()),
+            ),
+            LambdaWant::Unknown(shown) => (
+                format!("cannot infer {what}: the expected type `{shown}` is not known here"),
+                format!("Write the type, for example `{example}`, with the type you mean."),
+                Some(shown.clone()),
+            ),
+            _ => (
+                format!("cannot infer {what}: no function type is expected here"),
+                format!("Write the type, for example `{example}`, with the type you mean, or give the binding a function type, as in `f: fn(int) -> int := fn(x) {{ ... }}`."),
+                None,
+            ),
+        };
+        let span = missing.first().map_or(Span::point(1, 1), |p| p.name_span);
+        self.emit(
+            ErrorId::ClosureInference,
+            span,
+            message,
+            Some(fix),
+            expected,
+            None,
+        );
     }
 
     /// A call of a function value: `f(x)` for a local `f`, `make()(x)`,
@@ -193,7 +687,14 @@ impl Checker {
         }
         for (i, arg) in args.iter().enumerate() {
             self.allow_borrow = true;
-            let _ = self.check_expr(arg, params.get(i));
+            match params.get(i) {
+                Some(param) => {
+                    let _ = self.check_expr(arg, Some(param));
+                }
+                None => {
+                    let _ = self.check_loose(arg);
+                }
+            }
             self.allow_borrow = false;
         }
         self.rewrites.insert(
@@ -275,8 +776,16 @@ impl Checker {
     fn check_args_loose(&mut self, args: &[Expr]) {
         for arg in args {
             self.allow_borrow = true;
-            let _ = self.check_expr(arg, None);
+            let _ = self.check_loose(arg);
             self.allow_borrow = false;
         }
+    }
+
+    /// An argument whose parameter type is unknown after a diagnostic. A
+    /// closure with a type left out gets the poison type for it instead of
+    /// a second error (v0.45).
+    pub(super) fn check_loose(&mut self, arg: &Expr) -> Type {
+        let poison = infers(arg).then_some(Type::Error);
+        self.check_expr(arg, poison.as_ref())
     }
 }

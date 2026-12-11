@@ -1087,7 +1087,7 @@ impl Compiler<'_> {
     /// Compile a closure body as a function of its own and return its number.
     fn lambda(
         &mut self,
-        params: &[Param],
+        params: &[ClosureParam],
         body: &Block,
         captures: &[Capture],
         span: Span,

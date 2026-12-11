@@ -914,8 +914,11 @@ impl Scope<'_> {
         }
         match expr {
             Expr::Lambda { params, body, .. } => {
+                // A type the closure leaves out (v0.45) is the one the type
+                // pass inferred for the parameter.
                 for p in params {
-                    self.push(&p.name, p.name_span, Some(p.ty.clone()));
+                    let ty = p.ty.clone().or_else(|| self.type_at(p.name_span));
+                    self.push(&p.name, p.name_span, ty);
                 }
                 self.nested(body);
             }

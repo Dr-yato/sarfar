@@ -397,7 +397,7 @@ impl Checker {
             );
         }
         for arg in args {
-            let _ = self.check_expr(arg, None);
+            let _ = self.check_loose(arg);
         }
         Type::Error
     }
@@ -423,7 +423,7 @@ impl Checker {
         };
         let Some((label, fields, ty)) = target else {
             for init in inits {
-                let _ = self.check_expr(&init.value, None);
+                let _ = self.check_loose(&init.value);
             }
             if let Some(base) = base {
                 let _ = self.check_expr(base, None);
@@ -455,6 +455,9 @@ impl Checker {
         } else {
             defaults.iter().map(|(f, _)| f.as_str()).collect()
         };
+        // A closure's partly known result (v0.45) leaves the arguments it
+        // does not know to the fields.
+        subst.retain(|_, ty| !ty.contains_error());
         self.check_field_inits(&label, &fields, inits, span, &mut subst, &optional);
         let params = self
             .type_params
@@ -572,6 +575,9 @@ impl Checker {
         optional: &[&str],
     ) {
         let mut seen: Vec<&str> = Vec::new();
+        // As for call arguments, a closure that needs a type parameter no
+        // field before it has fixed waits for the others (v0.45).
+        let mut waiting: Vec<(&Expr, Type)> = Vec::new();
         for init in inits {
             let declared = fields.iter().find(|(field, _)| *field == init.name);
             if seen.contains(&init.name.as_str()) {
@@ -601,15 +607,19 @@ impl Checker {
             }
             seen.push(&init.name);
             match declared {
+                Some((_, ty)) if self.lambda_waits(&init.value, ty, subst) => {
+                    waiting.push((&init.value, ty.clone()));
+                }
                 Some((_, ty)) => {
                     let ty = ty.clone();
                     let _ = self.check_against(&init.value, &ty, subst);
                 }
                 None => {
-                    let _ = self.check_expr(&init.value, None);
+                    let _ = self.check_loose(&init.value);
                 }
             }
         }
+        self.check_waiting(waiting, subst);
         let missing: Vec<&str> = fields
             .iter()
             .map(|(field, _)| field.as_str())
@@ -807,7 +817,7 @@ impl Checker {
             None,
         );
         for arg in args {
-            let _ = self.check_expr(arg, None);
+            let _ = self.check_loose(arg);
         }
         Type::Error
     }

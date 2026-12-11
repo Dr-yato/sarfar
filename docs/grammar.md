@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.44)
+# SARFAR grammar (v0.45)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -148,7 +148,9 @@ primary      = int | float | decimal | string | "true" | "false" | ident
              | map | set
              | if expr | match expr                        (* v0.22 *)
              | closure ;                                   (* v0.25 *)
-closure      = "fn", "(", [ param list ], ")", "->", type, block ;
+closure      = "fn", "(", [ closure param, { ",", closure param } ], ")",
+               [ "->", type ], block ;                    (* types optional: v0.45 *)
+closure param = ident, [ ":", type ] ;
 if expr      = "if", expr, block, "else", ( if expr | block ) ;
 match expr   = "match", expr, "{", { newline },
                { arm, { newline } }, [ "else", block, { newline } ], "}" ;
@@ -597,7 +599,7 @@ main {
 
 `fn(A, B) -> R` is the type of a function value. A parameter of a function type may be a whole borrow, `fn(&[int]) -> int`, as for a declared function; the result may not hold one (`SFR-E0031`). Function values can be passed, returned, bound, and stored in arrays, maps, structs, and enums. They are copied, like `int`, never moved.
 
-A **closure** is written `fn(params) -> type { body }`. Its parameter and return types are written out, as for a declared function. The body is a block like a branch of an `if` used as a value: its last expression is the result, statements may come before it, and a trailing `if` or `match` is an expression. The body may instead `return` on every path. A body with neither is `SFR-E0015`. Inside the body, `return` and `?` leave the closure, not the function around it, and `break` and `continue` cannot reach a loop outside it (`SFR-E0038`).
+A **closure** is written `fn(params) -> type { body }`, with its parameter and result types written out as for a declared function, or, since v0.45, with some or all of them left out (see "Closures with inferred signatures (v0.45)" below). The body is a block like a branch of an `if` used as a value: its last expression is the result, statements may come before it, and a trailing `if` or `match` is an expression. The body may instead `return` on every path. A body with neither is `SFR-E0015`. Inside the body, `return` and `?` leave the closure, not the function around it, and `break` and `continue` cannot reach a loop outside it (`SFR-E0038`).
 
 A closure may use the locals and parameters around it: its **captures**. Each capture is copied into the closure (for `int`, `bool`, and function values) or moved into it (anything else) when the closure is made, so a captured `string` is gone from the outer code afterwards (`SFR-E0028`; capture a `clone` to keep it), and capturing an outer value inside a loop is `SFR-E0030`. Every call starts from a fresh copy of the captures, so the body may read or move them, but it cannot assign them (`SFR-E0012`) or lend them as `&mut` (`SFR-E0033`): the change would be lost. A closure cannot capture a borrow, such as a `&T` parameter, `self` in a method, a borrow local, or the variable of `for v in &xs` (`SFR-E0060`); copy what it needs into a local first.
 
@@ -620,6 +622,36 @@ The prelude (v0.25) adds functions over arrays, written in SARFAR. Each borrows 
 | `sort_by(&mut xs, before: fn(T, T) -> bool)` | `int`: sorts in place so that no element comes after one it is `before`, keeping equal elements in order (a stable merge sort), and returns the length (v0.33) |
 
 A program that declares a function, type, or trait with one of these names uses its own instead, and the prelude itself always calls the built-ins, so redefining `push` does not change `map`.
+
+### Closures with inferred signatures (v0.45)
+
+```sfr
+struct Person {
+    name: string,
+    age: int
+}
+
+adder(n: int) -> fn(int) -> int {
+    return fn(x) { x + n }                     (* x: int, from the return type *)
+}
+
+main {
+    nums := [1, 2, 3]
+    echo(map(&nums, fn(x) { x * 2 }))          (* [2, 4, 6] *)
+    echo(fold(&nums, 0, fn(sum, n) { sum + n }))   (* 6 *)
+    mut people := [Person(name: "Ada", age: 36), Person(name: "Bo", age: 9)]
+    sort_by(&mut people, fn(a, b) { a.age < b.age })
+    echo(Option.Some(value: 41).map(fn(n) { n + 1 }))   (* Option.Some(value: 42) *)
+    double: fn(int) -> int := fn(x) { x * 2 }
+    triple := fn(x: int) { x * 3 }            (* fn(int) -> int: the result from the body *)
+}
+```
+
+A closure may leave out the type of any parameter, `fn(x) { ... }`, and its result type, by leaving out `-> type`. Only the annotations are optional; the closure is otherwise written as before, and a closure with every type written means what it always did. Some parameters may be written and others not: `fn(total: int, w) { total + len(w) }`.
+
+A left-out parameter type comes from the function type the closure is expected to have where it is written: the parameter type of the function or method it is passed to (`map(&xs, fn(x) { ... })`, `opt.map(fn(n) { ... })`), a `:=` with a declared function type, the variable it is assigned to, the return type of the function it is returned from, a struct field of function type, or an element of a typed array or map. When the function called is generic, its type parameters come from the other arguments, as described in `types.md`. A written parameter type must be the one the expected type gives (`SFR-E0008`), and a closure with a type left out must have one parameter per parameter of the expected type (`SFR-E0009`). Where no function type is expected, as for `f := fn(x) { x }` or a closure called where it is written, or where the expected type leaves a parameter's type undetermined, the closure is `SFR-E0069`; write the type.
+
+A left-out result type is the expected one when that is known, and the body must have it. Otherwise it is inferred from the body, as for the branches of an `if` or `match` used as a value: the first `return` value or the body's value sets it, and every other one must agree (`SFR-E0008`). So `fn(x: int) { x * 3 }` needs no expected type at all. The formatter prints a closure as it is written, without the inferred types.
 
 ## Tests (v0.24)
 
@@ -991,6 +1023,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.44 leaves out
+## What v0.45 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

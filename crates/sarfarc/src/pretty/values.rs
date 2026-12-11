@@ -125,10 +125,14 @@ fn push_block(out: &mut String, branch: &Branch, one_line: bool) {
 
 /// A closure (v0.25): `fn(n: int) -> int { n * 2 }` when its body is one
 /// short value, otherwise one statement per line, like a branch.
-pub(super) fn fmt_lambda(params: &str, ret: &Type, body: &Block) -> String {
+/// A closure, with `-> type` only when it was written (v0.45).
+pub(super) fn fmt_lambda(params: &str, ret: Option<&Type>, body: &Block) -> String {
     let body = branch(body);
     let one_line = matches!(body, Branch::Inline(_));
-    let mut out = format!("fn({params}) -> {ret}");
+    let mut out = match ret {
+        Some(ret) => format!("fn({params}) -> {ret}"),
+        None => format!("fn({params})"),
+    };
     push_block(&mut out, &body, one_line);
     out
 }

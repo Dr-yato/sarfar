@@ -31,6 +31,7 @@ impl Checker {
     ) -> (bool, Option<Type>) {
         let lambda_top = std::mem::take(&mut self.lambda_top);
         let guard = self.arm_guard.take();
+        let branch_hint = self.branch_hint.take();
         self.scopes.push(HashMap::new());
         for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
@@ -59,7 +60,28 @@ impl Checker {
                 (value, i + 1 == block.stmts.len(), stmt)
             {
                 has_tail = true;
-                let (ty, diverged) = self.check_tail(expr, expected);
+                // The value of a closure body whose result type is inferred
+                // (v0.45): it must agree with any `return` before it, or it
+                // sets the type.
+                let inferring = if lambda_top { self.inferring() } else { None };
+                let (ty, diverged) = match inferring {
+                    Some(learned) => {
+                        if learned.is_none() {
+                            self.result_hint = self.closure_hint();
+                        }
+                        let (ty, diverged) = self.check_tail(expr, learned.as_ref());
+                        if !diverged && learned.is_none() {
+                            self.learn_result(&ty, expr.span());
+                        }
+                        (ty, diverged)
+                    }
+                    None => {
+                        if expected.is_none() {
+                            self.result_hint = branch_hint.clone();
+                        }
+                        self.check_tail(expr, expected)
+                    }
+                };
                 always |= diverged;
                 tail = (!diverged).then_some(ty);
                 continue;
@@ -85,13 +107,17 @@ impl Checker {
     /// A closure body (v0.25) that neither ends in a value nor returns.
     fn closure_without_value(&mut self, block: &Block, ret: Option<&Type>) {
         let span = block.stmts.last().map_or(block.span, Stmt::span);
-        let ret = ret.map(Type::to_string).unwrap_or_default();
+        // A result type left out and not yet inferred (v0.45) has no name.
+        let fix = match ret {
+            Some(ret) => format!("End the body with the value it returns, of type `{ret}`, or `return` on every path."),
+            None => "End the body with the value it returns, or `return` on every path.".to_string(),
+        };
         self.emit(
             ErrorId::MissingReturn,
             span,
             "this closure may finish without a value",
-            Some(format!("End the body with the value it returns, of type `{ret}`, or `return` on every path.")),
-            Some(ret),
+            Some(fix),
+            ret.map(Type::to_string),
             None,
         );
     }
@@ -203,6 +229,11 @@ impl Checker {
                 false
             }
             Stmt::Return { value, span, .. } => {
+                // Inside a closure whose result type is inferred (v0.45).
+                if let Some(learned) = self.inferring() {
+                    self.infer_return(value, learned);
+                    return true;
+                }
                 match ret {
                     None => {
                         self.emit(

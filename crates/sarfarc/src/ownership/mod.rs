@@ -647,7 +647,7 @@ impl Checker<'_> {
     /// captures are used where the closure is written. The body is checked
     /// like a function's, on its own: its captures and parameters are owned
     /// locals, since each call gets its own copy of the captures.
-    fn lambda(&mut self, params: &[Param], body: &Block, captures: &[Capture], span: Span) {
+    fn lambda(&mut self, params: &[ClosureParam], body: &Block, captures: &[Capture], span: Span) {
         for capture in captures {
             self.use_name(&capture.name, span, Mode::Move);
         }
@@ -659,8 +659,10 @@ impl Checker<'_> {
         for capture in captures {
             self.define(&capture.name, capture.ty.clone());
         }
+        // The type checker's rewrite gives every parameter its type, the
+        // inferred ones included (v0.45), so a borrow parameter is one here.
         for param in params {
-            self.define(&param.name, param.ty.clone());
+            self.define(&param.name, param.ty.clone().unwrap_or(Type::Error));
         }
         self.scopes.push(HashMap::new());
         self.stmts_mode(&body.stmts, Some(Mode::Move));

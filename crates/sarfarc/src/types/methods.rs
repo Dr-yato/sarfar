@@ -476,7 +476,7 @@ impl Checker {
 
     fn check_args_untyped(&mut self, args: &[Expr]) {
         for arg in args {
-            let _ = self.check_expr(arg, None);
+            let _ = self.check_loose(arg);
         }
     }
 }

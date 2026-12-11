@@ -1,0 +1,52 @@
+// Closures with inferred signatures (v0.45): where a function type is
+// expected, a closure may leave out its parameter types and its result type.
+
+struct Order {
+    id: int,
+    customer: string,
+    total: int
+}
+
+struct Rule {
+    name: string,
+    applies: fn(Order) -> bool
+}
+
+discount(percent: int) -> fn(int) -> int {
+    return fn(total) { total - total * percent / 100 }
+}
+
+main {
+    mut orders := [Order(id: 1, customer: "ada", total: 120), Order(id: 2, customer: "bo", total: 40), Order(id: 3, customer: "cy", total: 75)]
+
+    // The prelude's `fn(T, T) -> bool`, `fn(T) -> U`, and `fn(A, T) -> A`.
+    sort_by(&mut orders, fn(a, b) { a.total > b.total })
+    echo(map(&orders, fn(o) { o.id }))
+    big := filter(&orders, fn(o) { o.total >= 75 })
+    echo(fold(&big, 0, fn(sum, o) { sum + o.total }))
+
+    // A struct field of function type.
+    rules := [Rule(name: "large", applies: fn(o) { o.total > 100 }), Rule(name: "small", applies: fn(o) { o.total < 50 })]
+    for order in &orders {
+        who := clone(order.customer)
+        current := clone(order)
+        matched := filter(&rules, fn(r) { r.applies(clone(current)) })
+        names := map(&matched, fn(r) { clone(r.name) })
+        tags := if len(names) == 0 { "none" } else { join(names, ", ") }
+        echo("{who}: {tags}")
+    }
+
+    // A returned closure, a declared type, and a result from the body.
+    ten_off := discount(10)
+    echo(map(&orders, fn(o) { ten_off(o.total) }))
+    label: fn(Order) -> string := fn(o) { "#{o.id} {o.customer}" }
+    echo(label(clone(orders[0])))
+    cents := fn(amount: int) { amount * 100 }
+    echo(cents(3))
+
+    // Option and Result combinators.
+    found := position(&orders, fn(o) { o.customer == "bo" })
+    echo(found.map(fn(i) { "bo is at {i}" }).unwrap_or("no bo"))
+    echo(parse_int("12").map(fn(n) { n * 2 }).unwrap_or_else(fn(e) { 0 }))
+    echo(parse_int("250").and_then(fn(n) { if n <= 100 { Result.Ok(value: n) } else { Result.Err(error: "over 100") } }))
+}
