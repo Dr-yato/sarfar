@@ -56,6 +56,99 @@ pub(super) fn compile_function(
     }
 }
 
+/// The code that computes every constant (v0.36), each after the constants
+/// it uses, binding each to its slot in the outermost scope.
+pub(super) fn compile_constants(
+    consts: &[&ConstDecl],
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+    lambdas: &RefCell<Vec<CompiledFn>>,
+) -> Vec<Op> {
+    fn visit<'a>(
+        decl: &'a ConstDecl,
+        by_slot: &HashMap<String, &'a ConstDecl>,
+        seen: &mut HashSet<String>,
+        order: &mut Vec<&'a ConstDecl>,
+    ) {
+        if !seen.insert(const_slot(&decl.name)) {
+            return;
+        }
+        let mut deps = Vec::new();
+        const_refs(&decl.init, &mut deps);
+        for dep in deps {
+            if let Some(next) = by_slot.get(&dep) {
+                visit(next, by_slot, seen, order);
+            }
+        }
+        order.push(decl);
+    }
+    let by_slot: HashMap<String, &ConstDecl> =
+        consts.iter().map(|c| (const_slot(&c.name), *c)).collect();
+    let mut order: Vec<&ConstDecl> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for decl in consts {
+        visit(decl, &by_slot, &mut seen, &mut order);
+    }
+    let mut compiler = Compiler {
+        code: Vec::new(),
+        types,
+        user_fns,
+        in_main: true,
+        depth: 0,
+        loops: Vec::new(),
+        lambdas,
+    };
+    for decl in order {
+        compiler.expr(&decl.init, Use::Move);
+        compiler.code.push(Op::Bind {
+            name: const_slot(&decl.name),
+            mutable: false,
+        });
+    }
+    compiler.code
+}
+
+/// The slots of the constants an initializer reads.
+fn const_refs(expr: &Expr, out: &mut Vec<String>) {
+    match expr {
+        Expr::ConstRef { slot, .. } => out.push(slot.clone()),
+        Expr::Str { parts, .. } => {
+            for part in parts {
+                if let StrPart::Expr(e) = part {
+                    const_refs(e, out);
+                }
+            }
+        }
+        Expr::Unary { expr, .. } | Expr::Field { recv: expr, .. } => const_refs(expr, out),
+        Expr::Binary { left, right, .. }
+        | Expr::Index {
+            recv: left,
+            index: right,
+            ..
+        } => {
+            const_refs(left, out);
+            const_refs(right, out);
+        }
+        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
+            for e in elems {
+                const_refs(e, out);
+            }
+        }
+        Expr::MapLit { entries, .. } => {
+            for (k, v) in entries {
+                const_refs(k, out);
+                const_refs(v, out);
+            }
+        }
+        Expr::Struct { fields, .. } => {
+            for f in fields {
+                const_refs(&f.value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn compile_block(
     block: &Block,
     types: &HashMap<Span, Type>,
@@ -569,8 +662,10 @@ impl Compiler<'_> {
         let Some((root, root_span, steps)) = place_parts(expr) else {
             return false;
         };
-        // `Enum.Variant` has a type, not a variable, as its root.
-        if !self.types.contains_key(&root_span) || root.starts_with('$') {
+        // `Enum.Variant` has a type, not a variable, as its root. A constant
+        // (v0.36) is read in place like a variable.
+        let hidden = root.starts_with('$') && !root.starts_with(CONST_PREFIX);
+        if !self.types.contains_key(&root_span) || hidden {
             return false;
         }
         steps.iter().all(|step| match step {
@@ -627,6 +722,12 @@ impl Compiler<'_> {
             Expr::Range { span, .. } => self.code.push(Op::Fail {
                 span: *span,
                 message: "a range outside a `for` loop",
+            }),
+            // A constant (v0.36): a copy of the value computed at start.
+            Expr::ConstRef { slot, span } => self.code.push(Op::Load {
+                name: slot.clone(),
+                span: *span,
+                take: false,
             }),
             Expr::FuncRef { name, span } => self.code.push(Op::FuncRef {
                 name: name.clone(),
@@ -1009,7 +1110,7 @@ impl Compiler<'_> {
 /// it cannot change a variable.
 fn no_effects(expr: &Expr) -> bool {
     match expr {
-        Expr::Int { .. } | Expr::Bool { .. } | Expr::Name { .. } => true,
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Name { .. } | Expr::ConstRef { .. } => true,
         Expr::Unary { expr, .. } => no_effects(expr),
         Expr::Binary { left, right, .. } => no_effects(left) && no_effects(right),
         Expr::Index { recv, index, .. } => no_effects(recv) && no_effects(index),

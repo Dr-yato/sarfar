@@ -56,6 +56,11 @@ pub(super) fn rewrite_program(
                 span: main.span,
                 body: rw.block(&main.body),
             })),
+            // A constant's value may name other constants (v0.36).
+            Item::Const(decl) => items.push(Item::Const(ConstDecl {
+                init: rw.expr(&decl.init),
+                ..decl.clone()
+            })),
             Item::Test(test) => items.push(Item::Test(TestDecl {
                 body: rw.block(&test.body),
                 ..test.clone()
@@ -460,6 +465,7 @@ impl<'a> Rewriter<'a> {
             | Expr::Bool { .. }
             | Expr::Name { .. }
             | Expr::FuncRef { .. }
+            | Expr::ConstRef { .. }
             | Expr::Error { .. } => expr.clone(),
         }
     }

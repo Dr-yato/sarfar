@@ -13,6 +13,7 @@ use crate::ast::*;
 mod builtins;
 mod calls;
 mod closures;
+mod constants;
 mod desugar;
 mod generics;
 mod lower;
@@ -97,6 +98,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         generic_fns: HashSet::new(),
         arm_guard: None,
         unit_patterns: HashSet::new(),
+        consts: HashMap::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -207,6 +209,8 @@ struct Checker {
     /// Names after `field:` in a pattern that are unit variants of the
     /// field's enum, by span (v0.31). Desugaring turns them into patterns.
     unit_patterns: HashSet<Span>,
+    /// Top-level constants and their types (v0.36).
+    consts: HashMap<String, Type>,
 }
 
 impl Checker {
@@ -218,6 +222,8 @@ impl Checker {
         let mut test_names: HashMap<&str, Span> = HashMap::new();
         for item in &program.items {
             match item {
+                // Checked after functions, below (v0.36).
+                Item::Const(_) => {}
                 Item::Test(test) => {
                     if let Some(first) = test_names.get(test.name.as_str()) {
                         let line = crate::sources::local_line(first.start.line);
@@ -314,6 +320,7 @@ impl Checker {
             }
         }
         self.register_impls(program);
+        self.register_constants(program);
         if mains == 0 && self.require_main {
             self.emit(
                 ErrorId::MissingMain,
@@ -329,7 +336,11 @@ impl Checker {
     fn check_items(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Import(_) => {}
+                Item::Struct(_)
+                | Item::Enum(_)
+                | Item::Trait(_)
+                | Item::Import(_)
+                | Item::Const(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
@@ -461,6 +472,17 @@ impl Checker {
                     // A borrow reads as the value it points at.
                     return binding.ty.referent().clone();
                 }
+                // A constant (v0.36): a fresh copy of its value.
+                if let Some(ty) = self.consts.get(name).cloned() {
+                    self.rewrites.insert(
+                        *span,
+                        Expr::ConstRef {
+                            slot: const_slot(name),
+                            span: *span,
+                        },
+                    );
+                    return ty;
+                }
                 // A declared function is a value of a `fn` type (v0.25).
                 if self.functions.contains_key(name) {
                     return self.synth_func_ref(name, *span);
@@ -512,6 +534,8 @@ impl Checker {
                 Type::Error
             }
             Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
+            // Only the rewrite of a constant's use creates it.
+            Expr::ConstRef { .. } => Type::Error,
             Expr::Unary { op, expr, .. } => match op {
                 // `-x` negates an `int`, a `float` (v0.26), or a `decimal` (v0.30).
                 UnaryOp::Neg => match self.check_expr(expr, None) {

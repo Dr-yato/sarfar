@@ -46,6 +46,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.2:** a dedicated pass in `crates/sarfarc/src/types.rs` types every expression before `check` or `run` will execute. Locals are inferred. Function signatures stay explicit. Rules are in `docs/types.md`. This is not a general inference engine, and a failed check does not run the program.
 
+**v0.36:** top-level constants, `const NAME := value` and `const NAME: type := value`, in any file of the program. A constant's value is a constant expression (literals, other constants, operators, interpolation, and array, tuple, map, struct, and variant literals built from them), computed once before `main` or a test starts and copied fresh at every use, so a constant never moves and never changes. A value that is not a constant expression, or a cycle between constants, is `SFR-E0062`. Calls in constants and constants folded at compile time in a native build remain. New id `SFR-E0062`.
+
 **v0.35:** combinator methods on `Option` (`map`, `and_then`, `filter`, `ok_or`, `unwrap_or_else`, `expect`) and `Result` (`map`, `map_err`, `and_then`, `unwrap_or_else`, `expect`), written in SARFAR in the prelude, and the built-in `panic(message)`, which stops the program with `SFR-E0061` and has the type its place expects. A stop inside the prelude is reported at the program's call. New id `SFR-E0061`.
 
 **v0.33:** loops over maps, `for key in &m` and `for key, value in &m`; the prelude's `count`, `position`, and stable `sort_by`; and, in the interpreter, reading `xs[i]` or `p.f` from a variable now copies only that element instead of the whole value. Looping over `&mut m` remains.

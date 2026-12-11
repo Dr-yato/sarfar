@@ -95,7 +95,7 @@ Category `name`. The name is not a local binding or a top-level function.
 <a id="sfr-e0007"></a>
 ### SFR-E0007 — duplicate definition
 
-Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error.
+Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error. Constants (v0.36) share the namespace of functions, structs, enums, and traits, so `const go := 1` beside a function `go`, or two constants named `A`, is this error.
 
 <a id="sfr-e0008"></a>
 ### SFR-E0008 — type mismatch
@@ -110,7 +110,7 @@ Category `type`. The call does not pass one argument per parameter. Type fields 
 <a id="sfr-e0010"></a>
 ### SFR-E0010 — not a function
 
-Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a generic function and a built-in are not: `f := first` for `first[T]`, or `f := len`, is this error. Wrap them in a closure instead. `actual_type` describes what was found.
+Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a generic function and a built-in are not: `f := first` for `first[T]`, or `f := len`, is this error. Wrap them in a closure instead. Calling a constant (v0.36), `X(2)` for `const X := 1`, is this error too, and so is calling a built-in whose name a constant took, `max(1, 2)` beside `const max := 10`. `actual_type` describes what was found.
 
 <a id="sfr-e0011"></a>
 ### SFR-E0011 — value is not an array
@@ -120,7 +120,7 @@ Category `type`. Indexing or `for` was applied to a non-array. `expected_type` i
 <a id="sfr-e0012"></a>
 ### SFR-E0012 — assignment to an immutable binding
 
-Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`. Inside a closure (v0.25), a captured binding cannot be assigned even if it was declared `mut`: the closure has its own copy, and the change would be lost.
+Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`. Inside a closure (v0.25), a captured binding cannot be assigned even if it was declared `mut`: the closure has its own copy, and the change would be lost. A constant (v0.36), or an element or field of one, can never be assigned: copy it into a local with `mut copy := NAME` and change that.
 
 <a id="sfr-e0013"></a>
 ### SFR-E0013 — missing main
@@ -225,7 +225,7 @@ Category `ownership`. `&expr` or `&mut expr` appeared somewhere other than direc
 <a id="sfr-e0033"></a>
 ### SFR-E0033 — borrow does not allow mutation
 
-Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a parameter that is only `&T`), or code assigned through a shared borrow (`s = ...` or `s[i] = ...` where `s: &T`). `expected_type` is the borrow that would allow it (`&mut` or `mut binding`) and `actual_type` is what was found. Declare the owner with `mut`, or take the parameter as `&mut T` and pass `&mut x`.
+Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a parameter that is only `&T`), or code assigned through a shared borrow (`s = ...` or `s[i] = ...` where `s: &T`). `expected_type` is the borrow that would allow it (`&mut` or `mut binding`) and `actual_type` is what was found. Declare the owner with `mut`, or take the parameter as `&mut T` and pass `&mut x`. A constant (v0.36) is lent only as `&`: `&mut NAME`, or calling a `self: &mut` method on it, is this error.
 
 <a id="sfr-e0034"></a>
 ### SFR-E0034 — move out of a borrow
@@ -375,6 +375,11 @@ Category `ownership`. A closure (`fn(...) -> ... { ... }`, v0.25) uses a name fr
 ### SFR-E0061 — the program stopped itself
 
 Category `runtime`. `panic(message)` ran, or `expect(message)` (v0.35) found `None` or an `Err`. The message is `stopped: ` followed by the message, and for a `Result` also `: ` and the error. When the stop happens inside the prelude, as for `expect`, the diagnostic points at the program's own call, not into the prelude. Under `sarfar test` only that test stops. Handle the case instead, with `match`, `unwrap_or`, or `?`, if it can really happen.
+
+<a id="sfr-e0062"></a>
+### SFR-E0062 — a constant's value is not known before the program runs
+
+Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value, a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Compute such values in a function instead, and pass them where they are needed.
 
 ## `sarfar test` report
 

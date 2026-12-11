@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.35 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.36 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 687 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 714 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.35.0.
+All of the output shown in this README comes from actually running `sarfar` 0.36.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.35 |
+| Command | What it does in v0.36 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.35.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.36.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.35. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.36. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -1154,7 +1154,12 @@ $ sarfar run examples/defaults.sfr
 +---+
 |#42|
 +---+
-...
++---+
+|TEA|
++---+
+[ invoice 7: 19.50 ]
+#1 / #2 / #3
+ZEBRA
 ```
 
 An impl may leave out a method that has a default, or replace it. A default is checked once, where it is written, and can only use the trait's own methods on `self`.
@@ -1281,6 +1286,71 @@ true
 ```
 
 `decimal` is exact base-10 arithmetic: a literal ends in `d` (`19.99d`, `5d`), `0.1d + 0.2d == 0.3d`, and a value keeps the places it was written with, so `3.40d * 3d` prints `10.20`. `/` rounds to 18 places, and `round_to(d, places)` rounds half away from zero. Overflow and division by zero stop the program, as for `int`. A `decimal` never mixes with `int` or `float`: `to_decimal(n)`, `to_int(d)`, and `to_float(d)` convert, and there is deliberately no conversion from `float`.
+
+### Constants
+
+[`examples/constants.sfr`](examples/constants.sfr):
+
+```sfr
+// Constants (v0.36): named values known before the program runs. Each use
+// is a fresh copy, so a constant can be read anywhere and never moves.
+
+const APP := "shop"
+const VERSION := 3
+const BANNER := "{APP} v{VERSION}"
+const TAX_RATE := 0.08d
+const FREE_SHIPPING_FROM := 50.00d
+const SIZES := ["S", "M", "L"]
+const ORIGIN := (0, 0)
+
+shipping(subtotal: decimal) -> decimal {
+    if subtotal >= FREE_SHIPPING_FROM {
+        return 0.00d
+    }
+    return 4.99d
+}
+
+total(subtotal: decimal) -> decimal {
+    return subtotal + round_to(subtotal * TAX_RATE, 2) + shipping(subtotal)
+}
+
+main {
+    echo(BANNER)
+    for size in SIZES {
+        echo("size {size}")
+    }
+    echo(total(20.00d))
+    echo(total(80.00d))
+    echo(ORIGIN)
+    echo(len(SIZES))
+}
+```
+
+```console
+$ sarfar run examples/constants.sfr
+shop v3
+size S
+size M
+size L
+26.59
+86.40
+(0, 0)
+3
+```
+
+v0.36 adds top-level constants: `const NAME := value`, or `const NAME: type := value` with the type written out, in any file of the program and in any order. A constant's value must be known before the program runs: literals, other constants, operators, interpolation, and arrays, tuples, maps, structs, and enum variants built from them, plus an element or field of those (`SIZES[0]`, `ORIGIN.0`). Every constant is computed once before `main` or a test starts, and each use is a fresh copy, so `for size in SIZES` does not move `SIZES`. A constant never changes: assigning it is `SFR-E0012` and `&mut SIZES` is `SFR-E0033`, while `mut copy := SIZES` gives a local that can. `const` inside a block is a parse error (`SFR-E0005`). A call, even of a built-in, a function, a closure, `if`, `match`, or `?` in a constant's value is `SFR-E0062`, and so is a cycle between constants:
+
+```console
+$ sarfar check examples/errors/not-constant.sfr
+error[SFR-E0062]: the value of constant `COUNT` must be known before the program runs: a call runs only when the program does
+  --> examples/errors/not-constant.sfr:2:16
+  |
+2 | const COUNT := len(NAMES)
+  |                ^^^^^^^^^^
+   |
+   = suggested fix: Build a constant from literals, other constants, operators, and array, tuple, map, struct, or variant literals. Compute anything else in a function.
+   = docs: docs/diagnostics.md#sfr-e0062
+```
 
 ### Closures and function values
 
@@ -1495,6 +1565,13 @@ $ printf 'alpha\nbeta gamma\nalphabet\n' | sarfar run examples/grep.sfr -- alpha
 matches: 2
 $ sarfar run examples/grep.sfr -- echo examples/hello.sfr
 error[SFR-E0050]: unhandled error: permission denied: reading `examples/hello.sfr` needs `--allow-read` (for example `sarfar run --allow-read=DIR ...`)
+  --> examples/grep.sfr:32:21
+   |
+32 |         for line in lines_of(&argv)? {
+   |                     ^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Handle the failure with `match` or `unwrap_or` before using the value, or move this code into a function that returns `Option` or `Result`.
+   = docs: docs/diagnostics.md#sfr-e0050
 $ sarfar run --allow-read=examples examples/grep.sfr -- echo examples/hello.sfr
 1:     echo("Hello from {name}")
 2:     echo(number + 50)
@@ -1725,12 +1802,33 @@ Integers never wrap silently. Overflow, division by zero, and out-of-bounds inde
 ```console
 $ sarfar run overflow.sfr        # echo(9223372036854775807 + 1)
 error[SFR-E0020]: integer overflow evaluating `+`
+  --> overflow.sfr:2:10
+  |
+2 |     echo(9223372036854775807 + 1)
+  |          ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: SARFAR integers are signed 64-bit and checked. They do not wrap. Use a smaller magnitude or split the computation.
+   = docs: docs/diagnostics.md#sfr-e0020
 
 $ sarfar run examples/errors/div-zero.sfr
 error[SFR-E0019]: division by zero
+  --> examples/errors/div-zero.sfr:2:10
+  |
+2 |     echo(1 / 0)
+  |          ^^^^^
+   |
+   = suggested fix: Guard the right-hand side so it cannot be zero.
+   = docs: docs/diagnostics.md#sfr-e0019
 
 $ sarfar run bounds.sfr          # scores := [95, 80, 60]; echo(scores[5])
 error[SFR-E0021]: index 5 is out of bounds for an array of length 3
+  --> bounds.sfr:3:10
+  |
+3 |     echo(scores[5])
+  |          ^^^^^^^^^
+   |
+   = suggested fix: Use an index from 0 up to the array length minus one.
+   = docs: docs/diagnostics.md#sfr-e0021
 ```
 
 Division truncates toward zero, and the remainder takes the sign of the dividend.
@@ -1815,7 +1913,7 @@ Ada
 ["Ada", "Linus"]
 ```
 
-Borrows are **second-class**: `&T` is only a parameter type, and `&x` is only a call argument or a `for` source. SARFAR has no globals, so a loan can never outlive the call or loop that made it, and you never write a lifetime. The checker also keeps a `&mut` loan exclusive:
+Borrows are **second-class**: `&T` is only a parameter type, and `&x` is only a call argument or a `for` source. SARFAR has no global variables (a constant is copied fresh at each use), so a loan can never outlive the call or loop that made it, and you never write a lifetime. The checker also keeps a `&mut` loan exclusive:
 
 ```console
 $ sarfar check examples/errors/borrow-conflict.sfr
@@ -1824,6 +1922,10 @@ error[SFR-E0035]: `xs` is lent as `&mut xs` and used again in the same call
   |
 8 |     copy_first(&mut xs, &xs)
   |                          ^^
+   |
+   = actual type: borrowed
+   = suggested fix: A `&mut` borrow must be the only use of `xs` in a call. Copy what you need into a local first, for example `first := xs[0]`.
+   = docs: docs/diagnostics.md#sfr-e0035
 ```
 
 You can also lend one element, and loop with write access. [`examples/grid.sfr`](examples/grid.sfr):
@@ -1938,8 +2040,14 @@ $ sarfar check examples/errors/add-string.sfr --output json
       "message": "type mismatch: expected `int`, found `string`",
       "file": "examples/errors/add-string.sfr",
       "span": {
-        "start": { "line": 2, "column": 14 },
-        "end": { "line": 2, "column": 17 }
+        "start": {
+          "line": 2,
+          "column": 14
+        },
+        "end": {
+          "line": 2,
+          "column": 17
+        }
       },
       "snippet": "    echo(1 + \"a\")",
       "expected_type": "int",
@@ -1971,7 +2079,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs
@@ -1979,7 +2087,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1997,6 +2105,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Lexer, parser, AST, formal grammar | ✅ Implemented and tested |
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
+| Top-level constants: `const NAME := value` and `const NAME: type := value`, in any file and any order, computed once before the program starts and copied at each use; `SFR-E0062` for a value that is not constant (v0.36) | ✅ Implemented and tested (no calls in constants, and no constants inside blocks) |
 | Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested |
 | Tuples: `(int, string)`, `t.0`, `(a, b) := t` (v0.32) | ✅ Implemented and tested (no tuple patterns yet) |
 | Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27, nested patterns since v0.31) |
@@ -2051,7 +2160,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), and [v0.35](docs/v0.35-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), and [v0.36](docs/v0.36-verification.md).
 
 ## Documentation
 

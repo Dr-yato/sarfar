@@ -38,6 +38,7 @@ pub fn with_prelude(program: Program) -> Program {
             Item::Struct(s) => Some(s.name.as_str()),
             Item::Enum(e) => Some(e.name.as_str()),
             Item::Trait(t) => Some(t.name.as_str()),
+            Item::Const(c) => Some(c.name.as_str()),
             _ => None,
         })
         .collect();

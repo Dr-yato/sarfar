@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.35.
+//! Interpreter for SARFAR v0.36.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -32,7 +32,7 @@ mod ops;
 mod text;
 mod value;
 
-use compile::{compile_block, compile_function};
+use compile::{compile_block, compile_constants, compile_function};
 use ops::{Loop, Op};
 use value::{debug_value, display_value, values_equal, Closure, Fields, MapKey, Shape, Value};
 
@@ -126,6 +126,8 @@ struct Prepared {
     tests: Vec<(String, usize)>,
     /// Index in `funcs` of the first closure body (v0.25).
     lambda_base: usize,
+    /// Index in `funcs` of the code that computes the constants (v0.36).
+    constants: Option<usize>,
 }
 
 impl Prepared {
@@ -135,6 +137,14 @@ impl Prepared {
         let mut tests = Vec::new();
         let user_fns = user_functions(program);
         let lambdas = std::cell::RefCell::new(Vec::new());
+        let consts: Vec<&ConstDecl> = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Const(decl) => Some(decl),
+                _ => None,
+            })
+            .collect();
         for item in &program.items {
             match item {
                 Item::Function(func) => {
@@ -162,9 +172,18 @@ impl Prepared {
                 | Item::Enum(_)
                 | Item::Impl(_)
                 | Item::Trait(_)
-                | Item::Import(_) => {}
+                | Item::Import(_)
+                | Item::Const(_) => {}
             }
         }
+        let constants = (!consts.is_empty()).then(|| {
+            funcs.push(CompiledFn {
+                name: "<constants>".to_string(),
+                params: Vec::new(),
+                code: compile_constants(&consts, types, &user_fns, &lambdas),
+            });
+            funcs.len() - 1
+        });
         let shapes = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
@@ -190,6 +209,7 @@ impl Prepared {
             main,
             tests,
             lambda_base,
+            constants,
         }
     }
 
@@ -216,6 +236,26 @@ impl Prepared {
             limit: recursion_limit(),
             io: io::Io::new(options),
         };
+        // The constants are computed first, into an outermost scope that
+        // stays for the whole run (v0.36).
+        if let Some(init) = self.constants {
+            vm.scopes.push(HashMap::new());
+            vm.frames[0].func = init;
+            if let Err(diag) = vm.run() {
+                return ExecOutput {
+                    stdout: vm.stdout,
+                    diagnostics: vec![*diag],
+                };
+            }
+            vm.frames = vec![Frame {
+                func: entry,
+                ip: 0,
+                scope_base: vm.scopes.len(),
+                stack_base: 0,
+                loops: Vec::new(),
+                call_span: None,
+            }];
+        }
         match vm.run() {
             Ok(()) => ExecOutput {
                 stdout: vm.stdout,

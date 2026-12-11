@@ -50,6 +50,8 @@ flag: bool := true
 xs: [int] := []
 ```
 
+A top-level constant (v0.36) is typed the same way: `const LIMIT := 10` is an `int`, and `const NONE: Option[int] := Option.None` checks its value against the written type.
+
 Function parameters and the return type are written by the programmer. They are not inferred. The body is checked against that signature. `return` on every path must have the declared return type (`SFR-E0008` when a returned expression has the wrong type, `SFR-E0015` when a path does not return). `repeat` and `for` are not treated as always returning.
 
 `main` has no parameters and no return type. `return` in `main` is `SFR-E0016`.

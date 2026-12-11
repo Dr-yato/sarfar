@@ -112,6 +112,25 @@ impl Parser<'_> {
         if self.at(Tk::Echo) {
             return self.parse_echo();
         }
+        // `const NAME := value` inside a block (v0.36): one error, then read
+        // the rest as the local it most likely means.
+        if self.at(Tk::Const) {
+            let mark = self.mark();
+            self.bump();
+            if self.looks_like_let() {
+                self.reset(mark);
+                self.error_here(
+                    "a constant is declared at the top level, outside `main` and functions",
+                    Some(
+                        "Move it to the top level, or drop `const` for a local: `NAME := value`."
+                            .into(),
+                    ),
+                );
+                self.bump();
+                return self.parse_let();
+            }
+            self.reset(mark);
+        }
         if self.at(Tk::Mut) || self.looks_like_let() || self.tuple_let_follows() {
             return self.parse_let();
         }

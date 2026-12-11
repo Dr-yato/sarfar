@@ -368,6 +368,7 @@ impl<'a> Lexer<'a> {
             "trait" => TokenKind::Trait,
             "import" => TokenKind::Import,
             "fn" => TokenKind::Fn,
+            "const" => TokenKind::Const,
             "for" => TokenKind::For,
             "in" => TokenKind::In,
             "return" => TokenKind::Return,
