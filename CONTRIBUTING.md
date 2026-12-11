@@ -65,6 +65,19 @@ v0.24 is a lexer, parser, dedicated type checker, move and borrow checker, inter
 
 If a change would drop the Rust implementation or alter a core form in `docs/grammar.md` (`main`, `:=`, `mut` with `=`, function syntax, `echo`, interpolation), stop and write the decision down. Do not take it silently.
 
+## Benchmarks
+
+`bench/` holds the benchmark suite (v0.49). Each `bench/<name>.sfr` takes its size as an argument and prints one line, a checksum; `bench/rust/<name>.rs` does the same work in idiomatic Rust and prints the same line; `bench/suite.json` records the sizes and the checksums. Run the suite from the repository root, with nothing else busy on the machine:
+
+```sh
+cargo run --release -p sarfar-bench
+```
+
+It builds `target/release/sarfar` and the Rust programs (`rustc -C opt-level=3 -C codegen-units=1`), checks every checksum at two sizes in both languages, then makes 2 untimed warmup runs and 10 timed runs of each program in each language, checking each one again. A wrong or failed run stops it, and it writes nothing. Otherwise it writes `bench/results/<date>-<commit>.json` and a markdown table beside it. `--check` builds and checks without timing; `--render FILE` prints the table of a results file. The timed suite is not part of `cargo test`; a smoke test there runs each program at its tiny size. CI (`scripts/ci.sh`) runs those smoke tests and `sarfar-bench`'s own tests, and builds the runner with the minimum Rust version, but it never times the suite.
+
+- Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
+- A program, its size, or its checksum is part of the suite: change the SARFAR and Rust versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
+
 ## Rules that keep the tree honest
 
 - A behavior described as implemented needs a test.

@@ -1,0 +1,20 @@
+// Benchmark: recursion. The naive doubly recursive Fibonacci number, so
+// almost all the time is spent in calls and returns.
+//
+//     sarfar run bench/fib.sfr -- 29
+
+fib(n: int) -> int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+main {
+    argv := args()
+    mut n := 29
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    echo(fib(n))
+}

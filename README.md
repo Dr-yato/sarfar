@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/Dr-yato/sarfar/actions/workflows/ci.yml/badge.svg)](https://github.com/Dr-yato/sarfar/actions/workflows/ci.yml)
 
-**A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
+**A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.48 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.49 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1159 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1187 tests passing
 
 ---
 
@@ -14,7 +14,7 @@
 
 These are the project's long-term goals. Most of them are **not built yet**; the [implemented vs. planned](#implemented-vs-planned) table shows where each one stands.
 
-- **Fast:** compile to native code through LLVM, and only publish speed comparisons (including against Rust) after reproducible benchmarks have actually been run.
+- **Fast:** compile to native code through LLVM, and only publish speed comparisons (including against Rust) after reproducible benchmarks have actually been run. Since v0.49 a reproducible suite exists, and so far it measures the interpreter prototype, which is far slower than optimized Rust (see [Benchmarks](#benchmarks)). There is no native code to measure yet.
 - **Safe:** memory safety through ownership, borrowing, and regions, with no mandatory garbage collector. Arithmetic is checked, arrays are bounds-checked, and unsafe code is kept behind explicit boundaries.
 - **Simple:** one obvious way to write each thing, no semicolons, inferred local types, and very little boilerplate.
 - **AI-native:** a formal grammar, stable diagnostic IDs, machine-readable JSON errors, and a canonical formatter, so coding agents never have to scrape terminal output. See [docs/ai-native.md](docs/ai-native.md).
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.48.0.
+All of the output shown in this README comes from actually running `sarfar` 0.49.0.
 
 ## Install and build from source
 
@@ -109,7 +109,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.48 |
+| Command | What it does in v0.49 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47) |
@@ -118,7 +118,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.48.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.49.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -136,7 +136,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.48. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.49. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -2793,8 +2793,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.48.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.48.0"}}}
+sarfar mcp 0.49.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.49.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -2808,18 +2808,50 @@ The first line is the server's log on stderr. Programs run with these limits:
 
 The client and protocol revisions it speaks, the schemas, and the limits are in [docs/mcp.md](docs/mcp.md). A recorded session is in [docs/v0.44-verification.md](docs/v0.44-verification.md).
 
+## Benchmarks
+
+Since v0.49, `bench/` holds a reproducible benchmark suite: eight small programs, each written in SARFAR and in idiomatic Rust, that print the same checksum. `sarfar-bench` builds the release `sarfar` binary and the Rust programs (`rustc -C opt-level=3`), checks every checksum, then times 10 runs of each program in each language after 2 warmups:
+
+```sh
+cargo run --release -p sarfar-bench            # time the suite; writes bench/results/<date>-<commit>.json
+cargo run --release -p sarfar-bench -- --check # build and check every checksum, time nothing
+```
+
+The first and only results so far, from [`bench/results/2026-12-11-35413bc.json`](bench/results/2026-12-11-35413bc.json), measured **v0.46.0** (commit 35413bc) on one shared 12-CPU VPS. They have not been rerun for later versions. Wall time per run, start-up included; the full table, the machine, and the caveats are in [docs/benchmarks.md](docs/benchmarks.md):
+
+| Program | Exercises | Size | SARFAR median (min to max) | Rust median (min to max) | SARFAR / Rust |
+| --- | --- | ---: | ---: | ---: | ---: |
+| loops | integer loops and arithmetic (Collatz steps) | 10,000 | 874 ms (816 to 955) | 1.77 ms (1.48 to 2.14) | 495x |
+| fib | recursion (naive Fibonacci) | 29 | 1165 ms (1074 to 1282) | 2.05 ms (1.75 to 3.05) | 569x |
+| sort | array building, `sort`, and the prelude's `sort_by` | 20,000 | 1237 ms (1159 to 1327) | 2.54 ms (2.13 to 3.40) | 487x |
+| strings | string building, `join`, `split`, and `parse_int` | 300,000 | 1073 ms (1004 to 1153) | 42.4 ms (39.3 to 59.4) | 25x |
+| maps | `Map[int, int]`, `Map[string, int]`, and `Set[int]` | 100,000 | 890 ms (818 to 1241) | 30.5 ms (29.2 to 34.1) | 29x |
+| match | `match` over enums with guards, nested, or-, and range patterns | 150,000 | 921 ms (888 to 961) | 2.80 ms (2.61 to 3.27) | 329x |
+| closures | closures with `map`, `filter`, `fold`, and `count` | 20,000 | 916 ms (873 to 988) | 2.19 ms (1.71 to 3.03) | 419x |
+| money | `decimal` and `money` arithmetic, rounding, `allocate`, `split` | 200,000 | 808 ms (760 to 901) | 3.05 ms (2.94 to 3.68) | 265x |
+
+What these numbers are, and are not:
+
+- They compare SARFAR's **tree-walking interpreter prototype** with **native code** from `rustc -C opt-level=3`. SARFAR has no native compiler yet, so they say nothing about how fast a native SARFAR build would be.
+- On these eight programs the interpreter took 25 to 569 times as long as Rust. There is no single factor, and no average is given.
+- It is one run on one shared machine whose load varied (the 1-minute load average was 0.86 at the start and 1.55 at the end), with no confidence intervals. Six of the Rust programs take 1.5 to 3.7 ms per run, and every time includes starting the process, so those six ratios are the least precise.
+- The two sides do not do identical work: SARFAR checks every `int` operation for overflow, and its `split` copies strings where the Rust version borrows slices.
+- The programs are small and written for the suite. They measure neither memory, nor compile time, nor real applications.
+
 ## Project structure
 
 ```
 .
 ├── .github/workflows/ci.yml   continuous integration: each job runs a step of scripts/ci.sh (v0.48)
 ├── Cargo.toml                 workspace
+├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49)
 ├── crates
 │   ├── sarfar                 CLI binary `sarfar`
 │   │   ├── src/main.rs
 │   │   ├── src/lsp.rs         `sarfar lsp`, the language server
 │   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
 │   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs
+│   ├── sarfar-bench           `cargo run --release -p sarfar-bench`, the benchmark runner (v0.49); tests/runner.rs, tests/smoke.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
 │       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret (or run the tests)
@@ -2910,7 +2942,7 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47) | ✅ Implemented and tested (no workspace symbols or signature help yet; references and rename reach only open files and their imports) |
 | MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
 | Agent protocol beyond MCP (inspect, symbols, types, dependencies) | 🗓️ Planned |
-| Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
+| Benchmark suite: eight programs in SARFAR and in Rust with matching checksums, the `sarfar-bench` runner, results in `bench/results/` and [docs/benchmarks.md](docs/benchmarks.md) (v0.49) | ✅ Implemented (one run so far, of the v0.46.0 interpreter on one shared machine; no native SARFAR code to measure yet) |
 
 ## Roadmap
 
@@ -2919,10 +2951,10 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5), returned borrows (v0.6), borrow locals (v0.7), last-use loans (v0.9), field borrows (v0.12) done; stored references and regions next
 4. 🗓️ Native code generation through LLVM, then measured optimization passes
 5. 🗓️ Standard library, concurrency, capability security
-6. 🗓️ Reproducible benchmarks, package manager, then 1.0
+6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), and [v0.48](docs/v0.48-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), and [v0.49](docs/v0.49-verification.md).
 
 ## Documentation
 
@@ -2934,6 +2966,7 @@ The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification trans
 | [docs/security.md](docs/security.md) | Security design and current limits |
 | [docs/ai-native.md](docs/ai-native.md) | AI-agent design: protocol, sandboxing, benchmarks (design, not code) |
 | [docs/diagnostics.md](docs/diagnostics.md) | Diagnostic ID registry and JSON schema |
+| [docs/benchmarks.md](docs/benchmarks.md) | The benchmark suite, how it was run, its results, and what they do not mean |
 | [docs/roadmap.md](docs/roadmap.md) | Phase-by-phase roadmap |
 
 ## Contributing

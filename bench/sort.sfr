@@ -1,0 +1,33 @@
+// Benchmark: array building and sorting. Builds n pseudo-random numbers with
+// `push`, sorts one copy with the built-in `sort` and another with the
+// prelude's stable `sort_by` (a merge sort written in SARFAR) by the last
+// three digits, then walks both arrays for a checksum.
+//
+//     sarfar run bench/sort.sfr -- 20000
+
+const MODULUS := 1000000007
+
+main {
+    argv := args()
+    mut n := 20000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut xs: [int] := []
+    mut seed := 42
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        push(&mut xs, seed % 1000000)
+    }
+    mut by_digits := clone(xs)
+    sort(&mut xs)
+    sort_by(&mut by_digits, fn(a, b) { a % 1000 < b % 1000 })
+    mut check := 0
+    for x in &xs {
+        check = (check * 31 + x) % MODULUS
+    }
+    for i, x in &by_digits {
+        check = (check * 31 + x + i) % MODULUS
+    }
+    echo("{xs[0]} {xs[n - 1]} {check}")
+}

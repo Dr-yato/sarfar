@@ -1,0 +1,405 @@
+{
+  "format": 1,
+  "date": "2026-12-11T23:08:33Z",
+  "git": {
+    "commit": "35413bc554eda76564518df0b682540cef5b0682",
+    "dirty": true,
+    "changed": [
+      "CONTRIBUTING.md",
+      "Cargo.lock",
+      "Cargo.toml",
+      "docs/roadmap.md",
+      "bench/closures.sfr",
+      "bench/fib.sfr",
+      "bench/loops.sfr",
+      "bench/maps.sfr",
+      "bench/match.sfr",
+      "bench/money.sfr",
+      "bench/rust/closures.rs",
+      "bench/rust/fib.rs",
+      "bench/rust/loops.rs",
+      "bench/rust/maps.rs",
+      "bench/rust/match.rs",
+      "bench/rust/money.rs",
+      "bench/rust/sort.rs",
+      "bench/rust/strings.rs",
+      "bench/sort.sfr",
+      "bench/strings.sfr",
+      "bench/suite.json",
+      "crates/sarfar-bench/Cargo.toml",
+      "crates/sarfar-bench/src/lib.rs",
+      "crates/sarfar-bench/src/machine.rs",
+      "crates/sarfar-bench/src/main.rs",
+      "crates/sarfar-bench/src/options.rs",
+      "crates/sarfar-bench/src/report.rs",
+      "crates/sarfar-bench/src/runner.rs",
+      "crates/sarfar-bench/src/suite.rs",
+      "crates/sarfar-bench/tests/runner.rs",
+      "crates/sarfar-bench/tests/smoke.rs",
+      "docs/benchmarks.md"
+    ]
+  },
+  "machine": {
+    "cpu": "AMD EPYC Processor (with IBPB)",
+    "logical_cpus": 12,
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "Linux 6.8.0-151-generic"
+  },
+  "load_average_start": [
+    0.86,
+    1.35,
+    1.4
+  ],
+  "load_average_end": [
+    1.55,
+    1.44,
+    1.42
+  ],
+  "toolchain": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "sarfar": "sarfar 0.46.0",
+    "sarfar_build": "cargo build --release -p sarfar",
+    "rust_flags": [
+      "--edition",
+      "2021",
+      "-C",
+      "opt-level=3",
+      "-C",
+      "codegen-units=1"
+    ]
+  },
+  "settings": {
+    "warmups": 2,
+    "runs": 10
+  },
+  "programs": [
+    {
+      "name": "loops",
+      "exercises": "integer loops and arithmetic (Collatz steps)",
+      "size": 10000,
+      "checksum": "849666 261",
+      "sarfar": {
+        "median_ms": 874.3766694999999,
+        "min_ms": 816.2534529999999,
+        "max_ms": 955.448303,
+        "samples_ms": [
+          836.8834459999999,
+          872.305919,
+          903.74602,
+          955.448303,
+          910.0582499999999,
+          876.44742,
+          827.198301,
+          886.6207,
+          845.189632,
+          816.2534529999999
+        ]
+      },
+      "rust": {
+        "median_ms": 1.7655910000000001,
+        "min_ms": 1.4847700000000001,
+        "max_ms": 2.142137,
+        "samples_ms": [
+          1.8445,
+          1.694034,
+          2.042858,
+          1.79796,
+          1.8200740000000002,
+          1.686212,
+          1.733222,
+          1.604229,
+          1.4847700000000001,
+          2.142137
+        ]
+      },
+      "ratio": 495.23172099314047
+    },
+    {
+      "name": "fib",
+      "exercises": "recursion (naive Fibonacci)",
+      "size": 29,
+      "checksum": "514229",
+      "sarfar": {
+        "median_ms": 1164.781058,
+        "min_ms": 1073.700632,
+        "max_ms": 1282.4990010000001,
+        "samples_ms": [
+          1139.035899,
+          1175.8966719999999,
+          1245.986593,
+          1274.62753,
+          1282.4990010000001,
+          1212.618497,
+          1108.152637,
+          1073.700632,
+          1153.665444,
+          1105.283868
+        ]
+      },
+      "rust": {
+        "median_ms": 2.046188,
+        "min_ms": 1.75142,
+        "max_ms": 3.051143,
+        "samples_ms": [
+          2.498523,
+          3.051143,
+          2.0076959999999997,
+          2.040864,
+          2.0515120000000002,
+          1.938412,
+          1.881575,
+          2.542049,
+          1.75142,
+          2.854137
+        ]
+      },
+      "ratio": 569.2443988528913
+    },
+    {
+      "name": "sort",
+      "exercises": "array building, `sort`, and the prelude's `sort_by`",
+      "size": 20000,
+      "checksum": "67 999990 603333710",
+      "sarfar": {
+        "median_ms": 1236.9396785,
+        "min_ms": 1158.5260269999999,
+        "max_ms": 1327.351971,
+        "samples_ms": [
+          1308.673286,
+          1259.968816,
+          1309.562101,
+          1327.351971,
+          1197.9744839999998,
+          1200.620389,
+          1158.5260269999999,
+          1213.910541,
+          1280.9566989999998,
+          1213.588377
+        ]
+      },
+      "rust": {
+        "median_ms": 2.5383265,
+        "min_ms": 2.125943,
+        "max_ms": 3.3994250000000004,
+        "samples_ms": [
+          2.5808150000000003,
+          3.078434,
+          2.495838,
+          2.15725,
+          2.381737,
+          2.125943,
+          2.277039,
+          3.3994250000000004,
+          3.275731,
+          2.844161
+        ]
+      },
+      "ratio": 487.30519044732813
+    },
+    {
+      "name": "strings",
+      "exercises": "string building, `join`, `split`, and `parse_int`",
+      "size": 300000,
+      "checksum": "4655822 1500902616 122853 ITEM100000",
+      "sarfar": {
+        "median_ms": 1072.912448,
+        "min_ms": 1004.3181290000001,
+        "max_ms": 1152.517595,
+        "samples_ms": [
+          1082.6570980000001,
+          1053.501268,
+          1030.117887,
+          1079.263672,
+          1102.2932110000002,
+          1041.948247,
+          1004.3181290000001,
+          1152.517595,
+          1148.9000119999998,
+          1066.561224
+        ]
+      },
+      "rust": {
+        "median_ms": 42.4013745,
+        "min_ms": 39.292424,
+        "max_ms": 59.449428999999995,
+        "samples_ms": [
+          39.292424,
+          41.143574,
+          52.934405,
+          43.311571,
+          54.696781,
+          41.491178,
+          47.63878,
+          39.437714,
+          59.449428999999995,
+          40.542872
+        ]
+      },
+      "ratio": 25.303718585820842
+    },
+    {
+      "name": "maps",
+      "exercises": "`Map[int, int]`, `Map[string, int]`, and `Set[int]`",
+      "size": 100000,
+      "checksum": "5003 997 19888 175095 665814970",
+      "sarfar": {
+        "median_ms": 890.3071085,
+        "min_ms": 818.098411,
+        "max_ms": 1240.795293,
+        "samples_ms": [
+          1240.795293,
+          990.093626,
+          846.080318,
+          848.9155860000001,
+          872.476923,
+          869.335616,
+          908.137294,
+          818.098411,
+          916.274606,
+          932.755227
+        ]
+      },
+      "rust": {
+        "median_ms": 30.5083165,
+        "min_ms": 29.165895,
+        "max_ms": 34.107587,
+        "samples_ms": [
+          29.165895,
+          30.855313,
+          31.794762999999996,
+          34.107587,
+          29.720598000000003,
+          33.061236,
+          29.389810999999998,
+          30.716344,
+          29.956061,
+          30.300289
+        ]
+      },
+      "ratio": 29.182439761958022
+    },
+    {
+      "name": "match",
+      "exercises": "`match` over enums with guards, nested, or-, and range patterns",
+      "size": 150000,
+      "checksum": "19234738 46608 38230 true",
+      "sarfar": {
+        "median_ms": 921.3497985000001,
+        "min_ms": 888.008953,
+        "max_ms": 960.881593,
+        "samples_ms": [
+          909.164678,
+          888.008953,
+          911.904713,
+          925.4806920000001,
+          943.266146,
+          917.2189050000001,
+          953.726376,
+          953.423862,
+          960.881593,
+          907.416022
+        ]
+      },
+      "rust": {
+        "median_ms": 2.799189,
+        "min_ms": 2.61011,
+        "max_ms": 3.273436,
+        "samples_ms": [
+          2.820086,
+          3.10248,
+          2.792303,
+          2.785744,
+          2.6368709999999997,
+          2.61011,
+          3.273436,
+          2.922389,
+          2.611752,
+          2.806075
+        ]
+      },
+      "ratio": 329.1488350733016
+    },
+    {
+      "name": "closures",
+      "exercises": "closures with `map`, `filter`, `fold`, and `count`",
+      "size": 20000,
+      "checksum": "502233251",
+      "sarfar": {
+        "median_ms": 916.2258055,
+        "min_ms": 872.6911389999999,
+        "max_ms": 988.016269,
+        "samples_ms": [
+          889.5651409999999,
+          988.016269,
+          952.553116,
+          887.241021,
+          898.553752,
+          872.6911389999999,
+          924.970949,
+          963.755251,
+          907.4806619999999,
+          932.523283
+        ]
+      },
+      "rust": {
+        "median_ms": 2.1863085,
+        "min_ms": 1.7062519999999999,
+        "max_ms": 3.0274669999999997,
+        "samples_ms": [
+          3.0274669999999997,
+          2.772835,
+          1.89104,
+          1.811652,
+          2.138011,
+          2.2346060000000003,
+          1.747205,
+          2.284041,
+          2.379944,
+          1.7062519999999999
+        ]
+      },
+      "ratio": 419.074346323952
+    },
+    {
+      "name": "money",
+      "exercises": "`decimal` and `money` arithmetic, rounding, `allocate`, `split`",
+      "size": 200000,
+      "checksum": "USD 340022254.08 USD 60004029.61 USD 28051837.06 USD 368074091.14 USD 184037045.57 USD 110422227.34 USD 73614818.23 USD 52582013.02 USD 52582013.02",
+      "sarfar": {
+        "median_ms": 807.8665375,
+        "min_ms": 760.076099,
+        "max_ms": 901.455161,
+        "samples_ms": [
+          766.828199,
+          801.947537,
+          760.076099,
+          789.3687729999999,
+          844.393328,
+          808.38753,
+          901.455161,
+          830.0192400000001,
+          823.8802079999999,
+          807.345545
+        ]
+      },
+      "rust": {
+        "median_ms": 3.0502005,
+        "min_ms": 2.942369,
+        "max_ms": 3.682551,
+        "samples_ms": [
+          3.051933,
+          3.682551,
+          2.942369,
+          3.177372,
+          3.0484679999999997,
+          3.1662359999999996,
+          2.971403,
+          2.983491,
+          3.054218,
+          3.004223
+        ]
+      },
+      "ratio": 264.85686350782515
+    }
+  ]
+}

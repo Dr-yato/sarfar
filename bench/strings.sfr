@@ -1,0 +1,32 @@
+// Benchmark: string building and splitting. Builds n `name:value` records
+// with interpolation, joins them into one text, then splits it apart again,
+// parses the numbers, and counts the records whose name holds a `7`.
+//
+//     sarfar run bench/strings.sfr -- 300000
+
+main {
+    argv := args()
+    mut n := 300000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut records: [string] := []
+    for i in 0..n {
+        push(&mut records, "item{i}:{i * 7919 % 10007}")
+    }
+    text := join(records, ",")
+    mut total := 0
+    mut sevens := 0
+    mut longest := ""
+    for record in split(text, ",") {
+        parts := split(record, ":")
+        total = total + parse_int(parts[1])?
+        if contains(parts[0], "7") {
+            sevens = sevens + 1
+        }
+        if len(parts[0]) > len(longest) {
+            longest = upper(parts[0])
+        }
+    }
+    echo("{len(text)} {total} {sevens} {longest}")
+}

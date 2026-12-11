@@ -1,0 +1,33 @@
+// Benchmark: decimal and money arithmetic. Prices n invoice lines in USD:
+// a `decimal` price from whole cents, `money * int` for the line, a discount
+// rounded with `round_to` (half away from zero), tax with `money * decimal`
+// (half to even), and sums; then `allocate` and `split` of the total.
+//
+//     sarfar run bench/money.sfr -- 200000
+
+main {
+    argv := args()
+    mut n := 200000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    rate := 0.0825d
+    mut subtotal := money(0d, "USD")
+    mut discounts := money(0d, "USD")
+    mut tax := money(0d, "USD")
+    mut seed := 11
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        price := money(to_decimal(seed % 100000) * 0.01d, "USD")
+        line := price * (seed / 100000 % 7 + 1)
+        discount := money(round_to(amount(line) * 0.15d, 2), "USD")
+        net := line - discount
+        subtotal = subtotal + net
+        discounts = discounts + discount
+        tax = tax + net * rate
+    }
+    total := subtotal + tax
+    shares := allocate(total, [5, 3, 2])
+    guests := split(total, 7)
+    echo("{subtotal} {discounts} {tax} {total} {shares[0]} {shares[1]} {shares[2]} {guests[0]} {guests[6]}")
+}

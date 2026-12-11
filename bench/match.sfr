@@ -1,0 +1,86 @@
+// Benchmark: pattern matching over enums. Makes n pseudo-random account
+// events and applies each with a `match`: variant arms with guards, nested
+// patterns on a field, an or-pattern, and a range pattern.
+//
+//     sarfar run bench/match.sfr -- 150000
+
+enum Channel {
+    Cash,
+    Card,
+    Wire
+}
+
+enum Event {
+    Deposit(amount: int, channel: Channel),
+    Withdraw(amount: int),
+    Fee(amount: int),
+    Interest(rate: int),
+    Freeze,
+    Thaw
+}
+
+channel_of(seed: int) -> Channel {
+    return match seed % 3 {
+        0 { Channel.Cash }
+        1 { Channel.Card }
+        _ { Channel.Wire }
+    }
+}
+
+event_of(seed: int) -> Event {
+    amount := seed / 7 % 1000
+    return match seed % 13 {
+        0..=3 { Event.Deposit(amount: amount, channel: channel_of(seed / 11)) }
+        4..=7 { Event.Withdraw(amount: amount) }
+        8 | 9 { Event.Fee(amount: amount % 50) }
+        10 { Event.Interest(rate: amount % 40) }
+        11 { Event.Freeze }
+        _ { Event.Thaw }
+    }
+}
+
+main {
+    argv := args()
+    mut n := 150000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut balance := 0
+    mut frozen := false
+    mut rejected := 0
+    mut wire_fees := 0
+    mut seed := 1
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        match event_of(seed) {
+            Deposit(amount, channel: Wire) if !frozen {
+                balance = balance + amount - 5
+                wire_fees = wire_fees + 5
+            }
+            Deposit(amount, channel: Cash | Card) if !frozen {
+                balance = balance + amount
+            }
+            Withdraw(amount) if !frozen && amount <= balance {
+                balance = balance - amount
+            }
+            Deposit(amount, channel: _) | Withdraw(amount) {
+                rejected = rejected + 1
+            }
+            Fee(amount: 0) {
+            }
+            Fee(amount) {
+                balance = balance - min(amount, balance)
+            }
+            Interest(rate) {
+                balance = balance + min(balance, 1000000) * rate / 10000
+            }
+            Freeze {
+                frozen = true
+            }
+            Thaw {
+                frozen = false
+            }
+        }
+    }
+    echo("{balance} {rejected} {wire_fees} {frozen}")
+}

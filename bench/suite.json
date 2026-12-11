@@ -1,0 +1,68 @@
+{
+  "programs": [
+    {
+      "name": "loops",
+      "exercises": "integer loops and arithmetic (Collatz steps)",
+      "size": 10000,
+      "checksum": "849666 261",
+      "smoke_size": 50,
+      "smoke_checksum": "1066 111"
+    },
+    {
+      "name": "fib",
+      "exercises": "recursion (naive Fibonacci)",
+      "size": 29,
+      "checksum": "514229",
+      "smoke_size": 10,
+      "smoke_checksum": "55"
+    },
+    {
+      "name": "sort",
+      "exercises": "array building, `sort`, and the prelude's `sort_by`",
+      "size": 20000,
+      "checksum": "67 999990 603333710",
+      "smoke_size": 50,
+      "smoke_checksum": "45436 995559 459586079"
+    },
+    {
+      "name": "strings",
+      "exercises": "string building, `join`, `split`, and `parse_int`",
+      "size": 300000,
+      "checksum": "4655822 1500902616 122853 ITEM100000",
+      "smoke_size": 50,
+      "smoke_checksum": "582 254167 5 ITEM10"
+    },
+    {
+      "name": "maps",
+      "exercises": "`Map[int, int]`, `Map[string, int]`, and `Set[int]`",
+      "size": 100000,
+      "checksum": "5003 997 19888 175095 665814970",
+      "smoke_size": 50,
+      "smoke_checksum": "50 49 50 0 367778183"
+    },
+    {
+      "name": "match",
+      "exercises": "`match` over enums with guards, nested, or-, and range patterns",
+      "size": 150000,
+      "checksum": "19234738 46608 38230 true",
+      "smoke_size": 50,
+      "smoke_checksum": "131 23 15 true"
+    },
+    {
+      "name": "closures",
+      "exercises": "closures with `map`, `filter`, `fold`, and `count`",
+      "size": 20000,
+      "checksum": "502233251",
+      "smoke_size": 50,
+      "smoke_checksum": "89967"
+    },
+    {
+      "name": "money",
+      "exercises": "`decimal` and `money` arithmetic, rounding, `allocate`, `split`",
+      "size": 200000,
+      "checksum": "USD 340022254.08 USD 60004029.61 USD 28051837.06 USD 368074091.14 USD 184037045.57 USD 110422227.34 USD 73614818.23 USD 52582013.02 USD 52582013.02",
+      "smoke_size": 50,
+      "smoke_checksum": "USD 79577.70 USD 14043.17 USD 6565.15 USD 86142.85 USD 43071.43 USD 25842.85 USD 17228.57 USD 12306.13 USD 12306.12"
+    }
+  ]
+}

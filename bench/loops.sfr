@@ -1,0 +1,30 @@
+// Benchmark: integer loops and arithmetic. The total number of Collatz steps
+// for every start from 1 to n: a `for` over a range, a `while`, `%`, `/`,
+// `*`, and `+` on `int`, all checked for overflow.
+//
+//     sarfar run bench/loops.sfr -- 10000
+
+main {
+    argv := args()
+    mut n := 10000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut total := 0
+    mut longest := 0
+    for start in 1..=n {
+        mut x := start
+        mut steps := 0
+        while x != 1 {
+            if x % 2 == 0 {
+                x = x / 2
+            } else {
+                x = 3 * x + 1
+            }
+            steps = steps + 1
+        }
+        total = total + steps
+        longest = max(longest, steps)
+    }
+    echo("{total} {longest}")
+}
