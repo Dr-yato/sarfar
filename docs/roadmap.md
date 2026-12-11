@@ -180,9 +180,11 @@ Specified in `ai-native.md`. v0.1 ships the pieces an agent can already use: a f
 | Piece | v0.1 |
 | --- | --- |
 | SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Not started, except JSON diagnostics and `fmt` |
-| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover (see `editors.md`). MCP not started |
+| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover; v0.39: go to definition, completion, and document symbols (see `editors.md`). MCP not started |
 | Fast agent loop, incremental compilation, artifact cache, selective tests, deterministic native builds | Not started |
 | Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Not started, beyond the interpreter's recursion cap |
 | SARFAR AI framework (models, tools, MCP, workflows, memory, RAG, human-in-the-loop), kept out of the compiler | Not started |
 | Enterprise AI libraries for ERP, CRM, and accounting | Not started |
 | Agent-productivity benchmark versus Rust, Go, Python, TypeScript, Java, and C# | Method only. No results |
+
+**v0.39:** editor navigation in `sarfar lsp`: go to definition (`textDocument/definition`) for functions, types, traits, constants, variants, fields (also in assignments and `match` patterns), methods (default trait methods, built-in types' trait methods, and through a bound), locals (also the names tuple patterns bind), and parameters, following scopes and shadowing, into imported files; completion (`textDocument/completion`) of the names in scope, constants with their types, built-ins, and keywords, and after `.` of fields, methods (also of maps and sets), variants, and associated functions; and nested document symbols (`textDocument/documentSymbol`), constants included. Positions are UTF-16, as LSP requires, with `\n` or `\r\n` line ends; a request without a usable position gets `null`, and a declaration's own name is its definition. The library calls are `sarfarc::definition_at`, `completions_at`, and `document_symbols`. Rename, find references, workspace symbols, signature help, and going into the prelude remain. No new ids.

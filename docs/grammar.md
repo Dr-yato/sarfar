@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.38)
+# SARFAR grammar (v0.39)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -895,6 +895,6 @@ echo(tags.union(&more))                 (* {"blue", "green", "red"} *)
 
 `for x in &s` and `for x in s` loop over the values in order, and `for i, x in &s` adds each value's position, as for an array. A set cannot be looped over as `&mut s` (`SFR-E0011`), and cannot change while a loop borrows it (`SFR-E0035`). A set moves like a map, `==` compares sets, `clone` copies one, and `echo` prints `{1, 2}` (strings quoted). A set literal built from constant values is a constant expression, so `const PRIMES := {2, 3, 5}` and `const NONE: Set[int] := {}` are constants (v0.36), and a constant set cannot be changed with `insert` or `remove` (`SFR-E0033`). `Set` is a built-in name (`SFR-E0007`), including for a constant, and `Set[T]` takes one type argument (`SFR-E0048`).
 
-## What v0.38 leaves out
+## What v0.39 leaves out
 
 The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no struct or variant patterns in `for` or `:=` (only tuple patterns, v0.37), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges or constants in patterns, no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
