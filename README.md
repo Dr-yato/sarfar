@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.42 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.43 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 972 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1005 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.42.0.
+All of the output shown in this README comes from actually running `sarfar` 0.43.0.
 
 ## Install and build from source
 
@@ -98,22 +98,22 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.42 |
+| Command | What it does in v0.43 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar test <file\|dir> [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.42.0`) or usage |
+| `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43). Setup: [docs/editors.md](docs/editors.md) |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.43.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.42. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.43. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -2502,13 +2502,15 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 
 ## Editor support
 
-`sarfar lsp` is a language server, so any editor with an LSP client can use it; [docs/editors.md](docs/editors.md) has the setup for Neovim, Helix, VS Code, and others. It publishes errors as you type, formats, and shows the type under the cursor (v0.21). Since v0.39 it also navigates:
+`sarfar lsp` is a language server, so any editor with an LSP client can use it; [docs/editors.md](docs/editors.md) has the setup for Neovim, Helix, VS Code, and others. It publishes errors as you type, formats, and shows the type under the cursor (v0.21). Since v0.39 it also navigates, and since v0.43 it finds references and renames:
 
 - **Go to definition** on functions, types, traits, constants, variants, fields, methods (through a trait bound, too), locals, parameters, and the names a pattern binds, `for (fruit, count) in &stock` included, following scopes and shadowing, and into imported files. A declaration's own name goes to itself.
 - **Completion** of the names in scope, the program's items, built-ins, and keywords, and after `.` of a value's fields and methods (a map's or set's methods, a tuple's `0`, `1`, ...) or a type's variants and associated functions.
 - **Document symbols**: an outline of the file, with each type's fields, variants, and methods.
+- **Find references** (v0.43): exactly the places whose definition is the declaration under the cursor, in the open file, the files it imports, and the open files that import the declaring file. Interpolations count; comments and the text of strings do not. A name bound in every alternative of an or-pattern is one local, so its bindings in each alternative are references.
+- **Rename** (v0.43): the declaration and every reference. `Circle(r)` becomes `Circle(radius: r)` when the field is renamed and `Circle(r: radius)` when the local is, in every alternative that binds it; a trait's method is renamed in every `impl` of the trait. A rename is refused, with the reason, when the new name is not a name or is a keyword, when the name is a built-in or in the prelude, or when the renamed program would declare a name twice, change what a name means, or have a new type error. That is checked by renaming in memory and comparing.
 
-Positions are UTF-16, as LSP requires. The prelude has no file, so there is no definition to go to for `Option` or `map`. Rename, find references, workspace symbols, and signature help are not implemented yet. A recorded exchange with the server is in [docs/v0.39-verification.md](docs/v0.39-verification.md).
+Positions are UTF-16, as LSP requires. The prelude has no file, so there is no definition to go to for `Option` or `map`. Workspace symbols and signature help are not implemented yet, and a rename reaches only the files the editor has open and the files they import. Recorded exchanges with the server are in [docs/v0.39-verification.md](docs/v0.39-verification.md) and [docs/v0.43-verification.md](docs/v0.43-verification.md).
 
 ## Project structure
 
@@ -2535,9 +2537,10 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
+│       │   ├── navigation/    references.rs: find references and rename (v0.43)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2599,7 +2602,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 | Package manager, lockfiles | 🗓️ Planned |
 | Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no currencies or arbitrary precision yet) |
 | Money type with currencies, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
-| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39) | ✅ Implemented and tested (no rename, find references, workspace symbols, or signature help yet) |
+| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43) | ✅ Implemented and tested (no workspace symbols or signature help yet; references and rename reach only open files and their imports) |
 | Agent protocol, MCP integration (beyond JSON diagnostics, `fmt`, and the LSP) | 🗓️ Planned |
 | Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
 
@@ -2613,7 +2616,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), and [v0.42](docs/v0.42-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), and [v0.43](docs/v0.43-verification.md).
 
 ## Documentation
 

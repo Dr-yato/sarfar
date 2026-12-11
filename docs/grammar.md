@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.42)
+# SARFAR grammar (v0.43)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -991,6 +991,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.42 leaves out
+## What v0.43 leaves out
 
 The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

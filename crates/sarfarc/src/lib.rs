@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.42.
+//! SARFAR compiler library (`sarfarc`) v0.43.
 //!
 //! Pipeline implemented here:
 //!
@@ -36,8 +36,8 @@ pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
 pub use navigation::{
-    completions_at, definition_at, document_symbols, Completion, CompletionKind, Location, Symbol,
-    SymbolKind,
+    completions_at, definition_at, document_symbols, prepare_rename_at, references_at, rename_at,
+    Completion, CompletionKind, Location, Symbol, SymbolKind, TextEdit,
 };
 pub use run_options::{Access, Input, RunOptions};
 pub use span::{Pos, Span};

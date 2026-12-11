@@ -1,7 +1,8 @@
 //! `sarfar lsp` (v0.21): a Language Server Protocol server over stdin and
 //! stdout, so editors show SARFAR errors as you type, format documents, and
 //! show the type under the cursor. Since v0.39 it also goes to definitions,
-//! completes names and members, and lists a document's symbols.
+//! completes names and members, and lists a document's symbols; since v0.43
+//! it finds references and renames.
 //!
 //! Positions: SARFAR spans are 1-based with columns in Unicode scalars; LSP
 //! positions are 0-based with columns in UTF-16 code units. `utf16_column`
@@ -12,10 +13,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 
 use sarfarc::{
-    check_source, completions_at, definition_at, document_symbols, format_source, type_at,
-    CompletionKind, Diagnostic, Pos, Span, Symbol, SymbolKind,
+    check_source, completions_at, definition_at, document_symbols, format_source,
+    prepare_rename_at, references_at, rename_at, type_at, CompletionKind, Diagnostic, Pos, Span,
+    Symbol, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -24,6 +27,8 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
+/// A valid request that could not be carried out, such as a refused rename.
+const REQUEST_FAILED: i64 = -32803;
 
 /// Serve until the client sends `exit`, or input ends. Returns the process
 /// exit code: 0 if `shutdown` came first, as the protocol asks, else 1.
@@ -77,7 +82,7 @@ impl Server {
     fn request(&mut self, id: Value, method: &str, params: &Value) {
         if method == "initialize" {
             self.initialized = true;
-            return reply(id, initialize_result());
+            return reply(id, initialize_result(params));
         }
         if !self.initialized {
             return send_error(id, SERVER_NOT_INITIALIZED, "initialize first");
@@ -95,6 +100,12 @@ impl Server {
             "textDocument/definition" => reply(id, self.definition(params)),
             "textDocument/completion" => reply(id, self.completion(params)),
             "textDocument/documentSymbol" => reply(id, self.symbols(params)),
+            "textDocument/references" => reply(id, self.references(params)),
+            "textDocument/prepareRename" => reply(id, self.prepare_rename(params)),
+            "textDocument/rename" => match self.rename(params) {
+                Ok(edit) => reply(id, edit),
+                Err(why) => send_error(id, REQUEST_FAILED, &why),
+            },
             _ => send_error(id, METHOD_NOT_FOUND, &format!("method not found: {method}")),
         }
     }
@@ -244,6 +255,117 @@ impl Server {
         }
     }
 
+    /// Every use of the symbol under the cursor (v0.43), in this file, the
+    /// files it imports, and the open files whose programs hold the
+    /// declaration's file.
+    fn references(&self, params: &Value) -> Value {
+        let Some((uri, text, line, character)) = self.position(params) else {
+            return Value::Null;
+        };
+        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
+        let include = params["context"]["includeDeclaration"]
+            .as_bool()
+            .unwrap_or(false);
+        let found = references_at(
+            &uri_to_path(uri),
+            text,
+            line as u32 + 1,
+            column + 1,
+            include,
+            &self.others(uri),
+        );
+        let texts = self.texts(found.iter().map(|loc| loc.file.as_str()));
+        let files = by_file(&texts);
+        json!(found
+            .iter()
+            .map(|loc| {
+                let (uri, lines) = &files[loc.file.as_str()];
+                json!({"uri": uri, "range": lines.range(loc.span)})
+            })
+            .collect::<Vec<_>>())
+    }
+
+    /// The name under the cursor and its range, or `null` where nothing
+    /// can be renamed (v0.43).
+    fn prepare_rename(&self, params: &Value) -> Value {
+        let Some((uri, text, line, character)) = self.position(params) else {
+            return Value::Null;
+        };
+        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
+        match prepare_rename_at(&uri_to_path(uri), text, line as u32 + 1, column + 1) {
+            Ok((span, name)) => json!({
+                "range": Lines::new(text).range(span),
+                "placeholder": name
+            }),
+            Err(_) => Value::Null,
+        }
+    }
+
+    /// A `WorkspaceEdit` that renames the symbol under the cursor in every
+    /// file that uses it (v0.43), or why it cannot be renamed.
+    fn rename(&self, params: &Value) -> Result<Value, String> {
+        let (uri, text, line, character) = self
+            .position(params)
+            .ok_or("no open document at that position")?;
+        let new_name = params["newName"].as_str().ok_or("no new name")?;
+        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
+        let edits = rename_at(
+            &uri_to_path(uri),
+            text,
+            line as u32 + 1,
+            column + 1,
+            new_name,
+            &self.others(uri),
+        )?;
+        let texts = self.texts(edits.iter().map(|edit| edit.file.as_str()));
+        let files = by_file(&texts);
+        let mut changes = serde_json::Map::new();
+        for edit in &edits {
+            let (target, lines) = &files[edit.file.as_str()];
+            let list = changes
+                .entry(target.to_string())
+                .or_insert_with(|| json!([]));
+            if let Some(list) = list.as_array_mut() {
+                list.push(json!({"range": lines.range(edit.span), "newText": edit.new_text}));
+            }
+        }
+        Ok(json!({"changes": changes}))
+    }
+
+    /// The open documents other than `uri`, as paths and texts.
+    fn others(&self, uri: &str) -> Vec<(String, String)> {
+        self.docs
+            .iter()
+            .filter(|(other, _)| *other != uri)
+            .map(|(other, text)| (uri_to_path(other), text.clone()))
+            .collect()
+    }
+
+    /// The URI and the text of each file: an open document's own text, or
+    /// what is on disk, for UTF-16 columns.
+    fn texts<'a>(&self, paths: impl Iterator<Item = &'a str>) -> HashMap<String, (String, String)> {
+        let open: HashMap<PathBuf, (&String, &String)> = self
+            .docs
+            .iter()
+            .map(|(uri, text)| (resolved(&uri_to_path(uri)), (uri, text)))
+            .collect();
+        let mut out = HashMap::new();
+        for path in paths {
+            if out.contains_key(path) {
+                continue;
+            }
+            let (uri, text) = match open.get(&resolved(path)) {
+                Some((uri, text)) => ((*uri).clone(), (*text).clone()),
+                None => (
+                    path_to_uri(path),
+                    std::fs::read_to_string(path).unwrap_or_default(),
+                ),
+            };
+            out.insert(path.to_string(), (uri, text));
+        }
+        out
+    }
+
     fn format(&self, params: &Value) -> Value {
         let Some(uri) = params["textDocument"]["uri"].as_str() else {
             return Value::Null;
@@ -274,7 +396,15 @@ impl Server {
     }
 }
 
-fn initialize_result() -> Value {
+/// The server's capabilities. Rename offers `prepareRename` only to a
+/// client that says it supports it, as the protocol asks.
+fn initialize_result(params: &Value) -> Value {
+    let prepare = params["capabilities"]["textDocument"]["rename"]["prepareSupport"] == true;
+    let rename = if prepare {
+        json!({"prepareProvider": true})
+    } else {
+        json!(true)
+    };
     json!({
         "capabilities": {
             "textDocumentSync": 1,
@@ -282,10 +412,26 @@ fn initialize_result() -> Value {
             "documentFormattingProvider": true,
             "definitionProvider": true,
             "completionProvider": {"triggerCharacters": ["."]},
-            "documentSymbolProvider": true
+            "documentSymbolProvider": true,
+            "referencesProvider": true,
+            "renameProvider": rename
         },
         "serverInfo": {"name": "sarfar", "version": sarfarc::VERSION}
     })
+}
+
+/// The URI and the lines of each file in `texts`, by path.
+fn by_file(texts: &HashMap<String, (String, String)>) -> HashMap<&str, (&str, Lines<'_>)> {
+    texts
+        .iter()
+        .map(|(path, (uri, text))| (path.as_str(), (uri.as_str(), Lines::new(text))))
+        .collect()
+}
+
+fn resolved(path: &str) -> PathBuf {
+    Path::new(path)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(path))
 }
 
 /// The position just after the last character of `text`.

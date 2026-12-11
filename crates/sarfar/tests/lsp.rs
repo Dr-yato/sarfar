@@ -1,5 +1,6 @@
 //! v0.21: `sarfar lsp`, a Language Server Protocol server over stdio.
 //! v0.39: go to definition, completion, and document symbols.
+//! v0.43: find references and rename.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -119,6 +120,9 @@ fn initialized() -> Client {
         json!(["."])
     );
     assert_eq!(caps["documentSymbolProvider"], json!(true));
+    assert_eq!(caps["referencesProvider"], json!(true));
+    // Without `prepareSupport`, rename is announced without prepare.
+    assert_eq!(caps["renameProvider"], json!(true));
     client.notify("initialized", json!({}));
     client
 }
@@ -734,6 +738,8 @@ fn malformed_navigation_requests_get_null_and_the_server_goes_on() {
         "textDocument/definition",
         "textDocument/completion",
         "textDocument/hover",
+        "textDocument/references",
+        "textDocument/prepareRename",
     ] {
         for params in [
             json!({"textDocument": doc, "position": {"line": 4294967295u64, "character": 2}}),
@@ -1001,5 +1007,302 @@ fn navigation_understands_or_patterns_and_at_bindings() {
         definition(&mut client, "0, x)", 3),
         lsp_pos(text, "x, 0)", 0, 0)
     );
+    client.finish();
+}
+
+/// The `uri` of each location with its range's start, sorted.
+fn location_starts(locations: &Value) -> Vec<(String, Value)> {
+    let mut out: Vec<(String, Value)> = locations
+        .as_array()
+        .expect("a list of locations")
+        .iter()
+        .map(|loc| {
+            (
+                loc["uri"].as_str().unwrap().to_string(),
+                loc["range"]["start"].clone(),
+            )
+        })
+        .collect();
+    out.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    out
+}
+
+#[test]
+fn references_and_rename_reach_imported_files_in_utf16_columns() {
+    let dir = temp_dir("refs");
+    // An emoji before the use in each file: two UTF-16 units, one scalar.
+    let geo_text =
+        "struct Disk {\n    r: int\n}\n\nlabel(d: &Disk) -> string {\n    return \"😀 {d.r}\"\n}\n";
+    std::fs::write(dir.join("geo.sfr"), geo_text).unwrap();
+    let main = dir.join("main.sfr");
+    let text = "import \"geo.sfr\"\n\nmain {\n    d := Disk(r: 2)\n    echo(\"😀\" + label(&d) + \"{d.r}\")\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = format!("file://{}", main.display());
+    let geo_uri = format!("file://{}", dir.join("geo.sfr").display());
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let _ = client.diagnostics_for(&uri);
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "d.r}", 0, 2),
+            "context": {"includeDeclaration": true}
+        }),
+    );
+    let mut want = vec![
+        (geo_uri.clone(), lsp_pos(geo_text, "r: int", 0, 0)),
+        (geo_uri.clone(), lsp_pos(geo_text, "d.r}", 0, 2)),
+        (uri.clone(), lsp_pos(text, "r: 2", 0, 0)),
+        (uri.clone(), lsp_pos(text, "d.r}", 0, 2)),
+    ];
+    want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    assert_eq!(location_starts(&reply["result"]), want, "{reply}");
+    // `r` of `{d.r}` after the emoji: 17 scalars into the line, 18 UTF-16 units.
+    assert_eq!(
+        lsp_pos(geo_text, "d.r}", 0, 2),
+        json!({"line": 5, "character": 18})
+    );
+    // Without the declaration.
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "d.r}", 0, 2),
+            "context": {"includeDeclaration": false}
+        }),
+    );
+    assert_eq!(reply["result"].as_array().unwrap().len(), 3, "{reply}");
+    // Rename: one edit list per file, by URI.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "r: 2", 0, 0),
+            "newName": "radius"
+        }),
+    );
+    let changes = &reply["result"]["changes"];
+    let edits = |u: &str| -> Vec<(Value, Value)> {
+        let mut out: Vec<(Value, Value)> = changes[u]
+            .as_array()
+            .unwrap_or_else(|| panic!("edits for {u} in {reply}"))
+            .iter()
+            .map(|e| (e["range"].clone(), e["newText"].clone()))
+            .collect();
+        out.sort_by_key(|(range, _)| range.to_string());
+        out
+    };
+    let range = |t: &str, needle: &str, offset: usize| -> Value {
+        json!({"start": lsp_pos(t, needle, 0, offset), "end": lsp_pos(t, needle, 0, offset + 1)})
+    };
+    let mut want = vec![
+        (range(geo_text, "r: int", 0), json!("radius")),
+        (range(geo_text, "d.r}", 2), json!("radius")),
+    ];
+    want.sort_by_key(|(range, _)| range.to_string());
+    assert_eq!(edits(&geo_uri), want);
+    let mut want = vec![
+        (range(text, "r: 2", 0), json!("radius")),
+        (range(text, "d.r}", 2), json!("radius")),
+    ];
+    want.sort_by_key(|(range, _)| range.to_string());
+    assert_eq!(edits(&uri), want);
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn references_from_an_imported_file_include_the_open_files_that_import_it() {
+    let dir = temp_dir("importers");
+    let geo_text = "double(n: int) -> int {\n    return n * 2\n}\n";
+    std::fs::write(dir.join("geo.sfr"), geo_text).unwrap();
+    let main = dir.join("main.sfr");
+    let text = "import \"geo.sfr\"\n\nmain {\n    echo(double(1))\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = format!("file://{}", main.display());
+    let geo_uri = format!("file://{}", dir.join("geo.sfr").display());
+    let mut client = initialized();
+    open(&mut client, &geo_uri, geo_text);
+    let _ = client.diagnostics_for(&geo_uri);
+    let request = json!({
+        "textDocument": {"uri": geo_uri},
+        "position": {"line": 0, "character": 1},
+        "context": {"includeDeclaration": false}
+    });
+    // Only the open file knows nothing of `main.sfr` until it is open too.
+    let reply = client.request("textDocument/references", request.clone());
+    assert_eq!(reply["result"], json!([]), "{reply}");
+    // Unsaved text of the importer is what is searched.
+    let unsaved = format!("// not saved yet\n{text}");
+    open(&mut client, &uri, &unsaved);
+    let _ = client.diagnostics_for(&uri);
+    let reply = client.request("textDocument/references", request);
+    assert_eq!(
+        location_starts(&reply["result"]),
+        [(uri.clone(), lsp_pos(&unsaved, "double(1)", 0, 0))],
+        "{reply}"
+    );
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn prepare_rename_and_refused_renames() {
+    let mut client = Client::start();
+    let reply = client.request(
+        "initialize",
+        json!({"processId": null, "rootUri": null, "capabilities": {
+            "textDocument": {"rename": {"prepareSupport": true}}
+        }}),
+    );
+    assert_eq!(
+        reply["result"]["capabilities"]["renameProvider"],
+        json!({"prepareProvider": true}),
+        "{reply}"
+    );
+    client.notify("initialized", json!({}));
+    let uri = "file:///tmp/sarfar-lsp-demo/rename.sfr";
+    let text = "main {\n    count := 2\n    // count stays\n    echo(\"😀 count {count}\")\n    echo(len([count]))\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let prepare = |client: &mut Client, needle: &str, offset: usize| -> Value {
+        client.request(
+            "textDocument/prepareRename",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        )
+    };
+    let reply = prepare(&mut client, "{count}", 3);
+    assert_eq!(
+        reply["result"],
+        json!({
+            "range": {"start": lsp_pos(text, "{count}", 0, 1), "end": lsp_pos(text, "{count}", 0, 6)},
+            "placeholder": "count"
+        }),
+        "{reply}"
+    );
+    // A keyword, a comment, the text of a string, and a built-in.
+    for (needle, offset) in [
+        ("echo(\"", 1),
+        ("count stays", 1),
+        ("count {", 1),
+        ("len(", 1),
+    ] {
+        let reply = prepare(&mut client, needle, offset);
+        assert_eq!(reply["result"], Value::Null, "{needle}: {reply}");
+    }
+    let rename = |client: &mut Client, new_name: &str| -> Value {
+        client.request(
+            "textDocument/rename",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": lsp_pos(text, "count := 2", 0, 0),
+                "newName": new_name
+            }),
+        )
+    };
+    let reply = rename(&mut client, "total");
+    let mut got: Vec<Value> = reply["result"]["changes"][uri]
+        .as_array()
+        .expect("edits")
+        .iter()
+        .map(|e| e["range"]["start"].clone())
+        .collect();
+    got.sort_by_key(Value::to_string);
+    let mut want = vec![
+        lsp_pos(text, "count := 2", 0, 0),
+        lsp_pos(text, "{count}", 0, 1),
+        lsp_pos(text, "[count]", 0, 1),
+    ];
+    want.sort_by_key(Value::to_string);
+    assert_eq!(got, want, "{reply}");
+    // A refused rename is an error with the reason (RequestFailed).
+    for (new_name, reason) in [("while", "keyword"), ("2x", "not a valid name")] {
+        let reply = rename(&mut client, new_name);
+        assert_eq!(reply["error"]["code"], json!(-32803), "{reply}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{message}");
+    }
+    client.finish();
+}
+
+#[test]
+fn references_and_rename_cover_every_alternative_of_an_or_pattern() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/or-rename.sfr";
+    let text = "enum Shape {\n    Circle(r: int),\n    Ring(r: int, inner: int),\n    Square(side: int)\n}\n\nsize(s: &Shape) -> int {\n    return match s {\n        Circle(r) | Ring(r) { r }\n        whole @ Square(side) { side }\n    }\n}\n\nmain {\n    s := Shape.Ring(r: 3, inner: 1)\n    echo(size(&s))\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // The local `r`: `Circle(r)` declares it, `Ring(r)` binds it too.
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "{ r }", 0, 2),
+            "context": {"includeDeclaration": true}
+        }),
+    );
+    let mut want: Vec<(String, Value)> = [("Circle(r)", 7), ("Ring(r)", 5), ("{ r }", 2)]
+        .iter()
+        .map(|(needle, offset)| (uri.to_string(), lsp_pos(text, needle, 0, *offset)))
+        .collect();
+    want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    assert_eq!(location_starts(&reply["result"]), want, "{reply}");
+    // From `Ring(r)` the cursor is on `Ring`'s field: only it is renamed,
+    // and `Ring(size: r)` still binds `r`.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "Ring(r)", 0, 5),
+            "newName": "size"
+        }),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    let mut got: Vec<(Value, String)> = edits
+        .iter()
+        .map(|e| {
+            (
+                e["range"]["start"].clone(),
+                e["newText"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    got.sort_by_key(|(start, _)| start.to_string());
+    let mut want = vec![
+        (lsp_pos(text, "r: int, inner", 0, 0), "size".to_string()),
+        (lsp_pos(text, "Ring(r)", 0, 5), "size: r".to_string()),
+        (lsp_pos(text, "r: 3", 0, 0), "size".to_string()),
+    ];
+    want.sort_by_key(|(start, _)| start.to_string());
+    assert_eq!(got, want, "{reply}");
+    // Renaming the local keeps each alternative's field and binds the new
+    // name in both.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "{ r }", 0, 2),
+            "newName": "radius"
+        }),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    let mut got: Vec<String> = edits
+        .iter()
+        .map(|e| e["newText"].as_str().unwrap().to_string())
+        .collect();
+    got.sort();
+    assert_eq!(got, ["r: radius", "r: radius", "radius"], "{reply}");
+    // `whole` cannot take the name of the other binding of its arm.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "whole @", 0, 0),
+            "newName": "side"
+        }),
+    );
+    assert_eq!(reply["error"]["code"], json!(-32803), "{reply}");
     client.finish();
 }

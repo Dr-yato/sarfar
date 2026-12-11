@@ -1,4 +1,4 @@
-# Editor support (v0.21, navigation since v0.39)
+# Editor support (v0.21, navigation since v0.39, references and rename since v0.43)
 
 `sarfar lsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server. It reads and writes LSP messages on stdin and stdout. Any editor with an LSP client can use it.
 
@@ -13,8 +13,10 @@ What it does:
 | Go to the declaration of the name under the cursor, also in an imported file (v0.39) | `textDocument/definition` |
 | Complete names, and fields and methods after `.` (v0.39) | `textDocument/completion` |
 | An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39) | `textDocument/documentSymbol` |
+| Find every use of the name under the cursor, across the program's files (v0.43) | `textDocument/references` |
+| Rename the name under the cursor everywhere it is used, or say why it cannot be renamed (v0.43) | `textDocument/rename`, `textDocument/prepareRename` |
 
-The server syncs whole documents and checks the open file on every change. Imported files are read from disk, so save an imported file before its changes show up in the files that import it. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n` or `\r\n`. A request about a document that is not open, or without a usable position, gets `null`. Rename, find references, workspace symbols, and signature help are not implemented yet.
+The server syncs whole documents and checks the open file on every change. Imported files are read from disk, so save an imported file before its changes show up in the files that import it. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n` or `\r\n`. A request about a document that is not open, or without a usable position, gets `null`. Workspace symbols and signature help are not implemented yet.
 
 ## Navigation (v0.39)
 
@@ -35,6 +37,32 @@ A declaration in an imported file opens that file. The prelude (`Option`, `Resul
 **Document symbols** list the open file's declarations: structs with their fields, enums with their variants, traits and `impl` blocks with their methods, functions, constants (with their type when it is written), `main`, and tests.
 
 Definition and completion read the program with its imports and run the type checker, so they work in a program with type errors, but every file must parse. A line that ends in a `.` is completed even though it does not parse yet. Document symbols need only the open file to parse. When it does not, the server answers with nothing rather than a guess.
+
+## References and rename (v0.43)
+
+**Find references** lists exactly the places whose definition (as go to definition finds it) is the declaration under the cursor, with the declaration itself when the editor asks for it (`includeDeclaration`). So it covers everything go to definition does: functions, structs, enums, traits, constants, variants, fields, methods (per type: two structs' `x` fields, or two types' `norm` methods, are different symbols; through a bound, the bound trait's method), locals, and parameters, following scopes and shadowing. Uses in interpolations (`"{name}"`) count; names in comments and in the text of strings never do. A trait's method and the method of an `impl` of that trait are different declarations, as they are for go to definition: a call through a bound or inside a default method uses the trait's, a call on a value of a known type uses that type's. The uses of a prelude item (`Option`, `Some`, `map`, ...) are listed, never its declaration, which has no file.
+
+In patterns (v0.42), a name bound in every alternative of an or-pattern, `Circle(r: n) | Square(side: n)`, is one local, declared where the first alternative binds it: its references are its bindings in every alternative and its uses. `name @` names are locals like any other. The one place that is a reference without going there is a field alone in a later alternative: in `Circle(r) | Ring(r)`, the `r` of `Ring(r)` goes to `Ring`'s field `r`, and it also binds the local `r` that `Circle(r)` declares, so it is a reference of both.
+
+**Which files are searched:**
+
+1. the open file, and every file it imports, directly or not;
+2. unless the symbol is a local or a parameter, the program of each other file open in the editor whose program contains the file that declares the symbol (for a prelude item, the open file): that file and every file it imports. This is how the files that import the open file are found: the server only knows the files the editor has open, so open the file that imports this one to have its uses found and renamed.
+
+Open files are read from the editor's text, saved or not; other files from disk. A file that is neither open nor imported by an open file is not searched, and neither is a program that does not parse.
+
+**Rename** changes the declaration and every reference, in every searched file, and leaves comments and the text of strings alone. Where one name plays two parts, both stay right: in a pattern, `Circle(r)` binds a local named like the field, so renaming the field gives `Circle(radius: r)` and renaming the local gives `Circle(r: radius)`; in a literal, `Point(x: x)` renames the field or the value, whichever was asked. Renaming a name an or-pattern binds renames it in every alternative: `Circle(r) | Ring(r) { r }` becomes `Circle(r: size) | Ring(r: size) { size }`. Fields are renamed in struct literals that leave out fields with defaults or take the rest from `..base` (v0.41), and constants in field defaults. Renaming a trait's method also renames that method in every `impl` of the trait (and renaming it in an `impl` renames the trait's and the other impls'), so the impls keep matching the trait.
+
+A rename is refused, with the reason, when:
+
+- the cursor is not on a name in code (a keyword, a comment, the text of a string), or on `self`, a built-in function, or a name declared in the prelude, or on a name the program does not declare (a type parameter, for example);
+- the new name is not a name (ASCII letters, digits, and `_`, not starting with a digit), is a keyword, or is `self` or `Self`;
+- an open program that would have to be searched does not parse;
+- the renamed program would declare a name twice in one scope or namespace, as the type checker reports it (`SFR-E0007`): two items (functions, structs, enums, traits, and constants share one namespace); two fields of one struct; two methods, or a variant and a method, of one type; two locals of one block;
+- a use of the old or the new name would then mean a different declaration: a use of the renamed symbol that a declaration of the new name in scope there would capture, a use of an existing name that the renamed symbol would capture, or a call of a built-in that a function or constant of the same name would take over;
+- or the renamed program would have a type error it does not have now.
+
+The last three are checked by renaming in memory, reading the renamed program again, and comparing. `textDocument/prepareRename` (offered to clients that support it) answers with the name's range and the name, or with `null` where a rename is refused before a new name is known; a refused `textDocument/rename` is an error response (`RequestFailed`) whose message is the reason. The library calls are `sarfarc::references_at`, `prepare_rename_at`, and `rename_at`.
 
 Install `sarfar` first, so the editor can find it on `PATH`:
 
