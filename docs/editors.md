@@ -9,7 +9,7 @@ What it does:
 | Errors as you type, with their `SFR-E....` code and the suggested fix | `textDocument/publishDiagnostics` |
 | Errors inside imported files, shown in those files | `textDocument/publishDiagnostics` |
 | Format document (the same output as `sarfar fmt`) | `textDocument/formatting` |
-| The type of the expression under the cursor | `textDocument/hover` |
+| The type of the expression under the cursor, or of a name a pattern binds, such as `age` in `for (name, age) in &people` | `textDocument/hover` |
 
 The server syncs whole documents and checks the open file on every change. Imported files are read from disk, so save an imported file before its changes show up in the files that import it. Go-to-definition, completion, and rename are not implemented yet.
 

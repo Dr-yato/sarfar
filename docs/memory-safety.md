@@ -85,7 +85,7 @@ Inside a generic item a value of type `T` is treated as non-copy: it moves, and 
 
 ## Control flow
 
-`match` (v0.13) reads its subject, as `if` reads its condition: the subject is copied for the match and stays usable. The arm bindings are owned copies of the fields, so they may be moved. Each arm starts from the state before the `match`. Afterwards a binding is live only if it is live at the end of every arm, the same rule as `if` / `else`.
+`match` (v0.13) reads its subject, as `if` reads its condition: the subject is copied for the match and stays usable. A tuple written as the subject, `match (a, b)` (v0.37), reads each of its parts the same way, so `a` and `b` stay usable, and either may be a loop borrow. The arm bindings are owned copies of the fields, so they may be moved. Each arm starts from the state before the `match`. Afterwards a binding is live only if it is live at the end of every arm, the same rule as `if` / `else`.
 
 After `if` / `else`, a binding is still live only when it is live on both paths. A move on one side only makes the name moved after the `if`, including when there is no `else`. That rejects some programs a run would have survived. It does not accept a use that might be a use after move.
 
@@ -170,7 +170,7 @@ Inside the callee, a borrowed parameter reads like the value it points at: `p + 
 2. **Nothing moves out of a borrow.** A borrowed `string` or array cannot be passed by value, bound with `:=`, returned, or looped over with `for v in p` (`SFR-E0034`). Use `clone(p)`, pass `&p`, or loop over `&p`. Borrowed `int` and `bool` values are copied as usual.
 3. **`&mut` is exclusive within a call.** If one argument is `&mut x`, no other argument of that call may mention `x` at all, not even to read it (`SFR-E0035`). Two `&x` loans in one call are fine.
 4. **A shared loan is not moved in the same call.** `f(&s, take(s))` is rejected (`SFR-E0035`). Arguments run left to right, so `f(take(s), &s)` is a use after move (`SFR-E0028`).
-5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. A name that shadows `xs` inside the body is a different binding and is not frozen.
+5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. With a tuple pattern, `for (a, b) in &xs` (v0.37), the names are owned copies of the element's parts instead, which the body may move; `xs` is still frozen. A name that shadows `xs` inside the body is a different binding and is not frozen.
 6. **A moved value cannot be borrowed** (`SFR-E0028`), and borrowing is not a move, so borrowing an outer value inside a loop is fine (no `SFR-E0030`).
 
 ### Element borrows and `&mut` loops (v0.5)

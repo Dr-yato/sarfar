@@ -635,16 +635,21 @@ impl Checker {
                 let scalar = scalar.clone();
                 return self.check_value_match(subject, &scalar, arms, else_arm, ret, value);
             }
+            // Tuples (v0.37): tuple arms, name arms, and guards.
+            tuple @ Type::Tuple(_) => {
+                let tuple = tuple.clone();
+                return self.check_tuple_match(subject, &tuple, arms, else_arm, ret, value);
+            }
             Type::Error => (None, Vec::new()),
             other => {
                 self.emit(
                     ErrorId::MatchPattern,
                     subject.span(),
                     format!(
-                        "`match` needs an enum, `int`, `string`, or `bool` value, found `{other}`"
+                        "`match` needs an enum, `int`, `string`, `bool`, or tuple value, found `{other}`"
                     ),
                     Some("For other values, use `if` / `else if`.".into()),
-                    Some("enum, int, string, or bool".into()),
+                    Some("enum, int, string, bool, or tuple".into()),
                     Some(other.to_string()),
                 );
                 (None, Vec::new())
@@ -675,6 +680,20 @@ impl Checker {
         let mut all_return = true;
         for arm in arms {
             let seeds = match &arm.literal {
+                // `(a, b) { ... }` on an enum (v0.37).
+                None if arm.tuple.is_some() => {
+                    if let Some(name) = &enum_name {
+                        self.emit(
+                            ErrorId::MatchPattern,
+                            arm.variant_span,
+                            format!("a `match` on `{name}` takes variants, not tuple patterns"),
+                            Some("Name a variant, such as `Some(value: (a, b)) { ... }`; tuple patterns match tuples.".into()),
+                            Some("variant".into()),
+                            None,
+                        );
+                    }
+                    error_seeds(&arm.bindings)
+                }
                 Some(literal) => {
                     if let Some(name) = &enum_name {
                         self.emit(
@@ -800,6 +819,17 @@ impl Checker {
                         seen.push(key);
                     }
                 }
+            } else if arm.tuple.is_some() {
+                // `(a, b) { ... }` on a value (v0.37).
+                self.emit(
+                    ErrorId::MatchPattern,
+                    arm.variant_span,
+                    format!("a `match` on `{scalar}` takes values, not tuple patterns"),
+                    Some(format!("Write a value such as `0`, a name that binds the `{scalar}`, such as `n`, or `else`.")),
+                    None,
+                    None,
+                );
+                seeds = error_seeds(&arm.bindings);
             } else if !arm.bindings.is_empty() {
                 self.emit(
                     ErrorId::MatchPattern,
@@ -810,9 +840,12 @@ impl Checker {
                     Some(arm.variant.clone()),
                 );
             } else {
-                // `n { ... }`: the value itself, as an immutable copy.
-                self.types_by_span.insert(arm.variant_span, scalar.clone());
-                seeds.push(seed(&arm.variant, scalar.clone(), arm.variant_span));
+                // `n { ... }`: the value itself, as an immutable copy. `_`
+                // matches it too, but binds nothing (v0.37).
+                if arm.variant != "_" {
+                    self.types_by_span.insert(arm.variant_span, scalar.clone());
+                    seeds.push(seed(&arm.variant, scalar.clone(), arm.variant_span));
+                }
                 if arm.guard.is_none() {
                     catch_all = Some((arm.variant.clone(), arm.span));
                 }
@@ -848,7 +881,7 @@ impl Checker {
         all_return
     }
 
-    fn unreachable_arm(&mut self, span: Span, name: &str, at: Span) {
+    pub(super) fn unreachable_arm(&mut self, span: Span, name: &str, at: Span) {
         let line = crate::sources::local_line(at.start.line);
         self.emit(
             ErrorId::MatchPattern,
@@ -875,11 +908,7 @@ impl Checker {
     ) -> (Vec<Seed>, super::patterns::Shape) {
         use super::patterns::Shape;
         let Some(enum_name) = enum_name else {
-            let seeds = pattern_binds(&arm.bindings)
-                .into_iter()
-                .map(|(name, span)| seed(name, Type::Error, span))
-                .collect();
-            return (seeds, Shape::Bad);
+            return (error_seeds(&arm.bindings), Shape::Bad);
         };
         let Some(fields) = variants.get(&arm.variant) else {
             let mut names: Vec<&str> = variants.keys().map(String::as_str).collect();
@@ -888,15 +917,16 @@ impl Checker {
                 ErrorId::MatchPattern,
                 arm.variant_span,
                 format!("enum `{enum_name}` has no variant `{}`", arm.variant),
-                Some(format!("Its variants are: {}.", names.join(", "))),
+                Some(if arm.variant == "_" {
+                    "To match every variant without an arm, end the `match` with `else { ... }`."
+                        .to_string()
+                } else {
+                    format!("Its variants are: {}.", names.join(", "))
+                }),
                 None,
                 Some(arm.variant.clone()),
             );
-            let seeds = pattern_binds(&arm.bindings)
-                .into_iter()
-                .map(|(name, span)| seed(name, Type::Error, span))
-                .collect();
-            return (seeds, Shape::Bad);
+            return (error_seeds(&arm.bindings), Shape::Bad);
         };
         if covered.contains(&arm.variant.as_str()) {
             self.emit(
@@ -925,6 +955,15 @@ fn seed(name: &str, ty: Type, span: Span) -> Seed {
         mutable: false,
         span,
     }
+}
+
+/// Every name a pattern that did not check binds, typed as an error so its
+/// uses report nothing more.
+fn error_seeds(bindings: &[PatBinding]) -> Vec<Seed> {
+    pattern_binds(bindings)
+        .into_iter()
+        .map(|(name, span)| seed(name, Type::Error, span))
+        .collect()
 }
 
 fn buildable(ty: &Type, built: &HashSet<String>) -> bool {

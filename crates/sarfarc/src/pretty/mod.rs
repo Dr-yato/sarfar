@@ -17,6 +17,7 @@ use crate::span::Span;
 
 mod values;
 
+pub(crate) use values::pattern_text;
 use values::{fmt_if_value, fmt_lambda, fmt_match_value};
 
 const UNARY_PREC: u8 = 7;
@@ -319,16 +320,15 @@ impl Printer {
                 line.push_str(&self.fmt(init));
                 self.simple(*span, &line);
             }
-            // `(a, b) := t` (v0.32).
+            // `(a, b) := t` (v0.32), `(a, (b, _)) := t` (v0.37).
             Stmt::LetTuple {
                 mutable,
-                names,
+                pattern,
                 init,
                 span,
             } => {
-                let names: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
                 let prefix = if *mutable { "mut " } else { "" };
-                let line = format!("{prefix}({}) := {}", names.join(", "), self.fmt(init));
+                let line = format!("{prefix}{} := {}", pattern_text(pattern), self.fmt(init));
                 self.simple(*span, &line);
             }
             Stmt::Assign {
@@ -417,6 +417,7 @@ impl Printer {
             Stmt::For {
                 name,
                 index,
+                pattern,
                 iter,
                 body,
                 ..
@@ -426,9 +427,14 @@ impl Printer {
                     self.lift_trailing(iter.span().start.line);
                 }
                 self.write_indent();
-                let names = match index {
-                    Some((index, _)) => format!("{index}, {name}"),
+                // `for (a, b) in ...` (v0.37): the pattern, not its hidden name.
+                let element = match pattern {
+                    Some(pattern) => pattern_text(pattern),
                     None => name.clone(),
+                };
+                let names = match index {
+                    Some((index, _)) => format!("{index}, {element}"),
+                    None => element,
                 };
                 self.out
                     .push_str(&format!("for {names} in {}", self.fmt(iter)));

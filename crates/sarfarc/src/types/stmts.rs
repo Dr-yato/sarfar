@@ -164,42 +164,18 @@ impl Checker {
                 self.define(name, bound, *mutable, *name_span);
                 false
             }
-            // `(a, b) := t` (v0.32).
+            // `(a, b) := t` (v0.32), `(a, (b, _)) := t` (v0.37).
             Stmt::LetTuple {
                 mutable,
-                names,
+                pattern,
                 init,
                 ..
             } => {
                 let ty = self.check_expr(init, None);
-                let elems = match &ty {
-                    Type::Tuple(elems) if elems.len() == names.len() => elems.clone(),
-                    Type::Error => vec![Type::Error; names.len()],
-                    other => {
-                        let shape = vec!["_"; names.len()].join(", ");
-                        self.emit(
-                            ErrorId::TypeMismatch,
-                            init.span(),
-                            format!(
-                                "`({})` takes apart a tuple of {} elements, found `{other}`",
-                                names
-                                    .iter()
-                                    .map(|(n, _)| n.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                                names.len()
-                            ),
-                            Some("Name one binding per element of the tuple.".into()),
-                            Some(format!("({shape})")),
-                            Some(other.to_string()),
-                        );
-                        vec![Type::Error; names.len()]
-                    }
-                };
-                for ((name, span), ty) in names.iter().zip(elems) {
-                    // The move checker reads the element types from here.
-                    self.types_by_span.insert(*span, ty.clone());
-                    self.define(name, ty, *mutable, *span);
+                let mut seeds = Vec::new();
+                self.check_destructure(pattern, &ty, *mutable, &mut seeds);
+                for seed in seeds {
+                    self.define(&seed.name, seed.ty, seed.mutable, seed.span);
                 }
                 false
             }
@@ -287,23 +263,25 @@ impl Checker {
             Stmt::For {
                 name,
                 name_span,
+                pattern,
                 iter: Expr::Range { start, end, .. },
                 body,
                 ..
             } => {
                 let _ = self.check_expr(start, Some(&Type::Int));
                 let _ = self.check_expr(end, Some(&Type::Int));
+                let mut seeds = vec![Seed {
+                    name: name.clone(),
+                    ty: Type::Int,
+                    mutable: false,
+                    span: *name_span,
+                }];
+                // `for (a, b) in 0..n` (v0.37): an `int` is not a tuple.
+                if let Some(pattern) = pattern {
+                    self.check_destructure(pattern, &Type::Int, false, &mut seeds);
+                }
                 self.loops += 1;
-                let _ = self.check_block(
-                    body,
-                    ret,
-                    vec![Seed {
-                        name: name.clone(),
-                        ty: Type::Int,
-                        mutable: false,
-                        span: *name_span,
-                    }],
-                );
+                let _ = self.check_block(body, ret, seeds);
                 self.loops -= 1;
                 false
             }
@@ -311,6 +289,7 @@ impl Checker {
                 name,
                 name_span,
                 index,
+                pattern,
                 iter,
                 body,
                 ..
@@ -382,10 +361,46 @@ impl Checker {
                 self.types_by_span.insert(*name_span, elem.clone());
                 seeds.push(Seed {
                     name: name.clone(),
-                    ty: elem,
+                    ty: elem.clone(),
                     mutable: false,
                     span: *name_span,
                 });
+                // `for (a, b) in xs` (v0.37): the names are copies of the
+                // element's parts, also when the loop borrows `xs`, so they
+                // cannot write through a `&mut` loop.
+                if let Some(pattern) = pattern {
+                    if borrowed == Some(true) {
+                        self.emit(
+                            ErrorId::MatchPattern,
+                            pattern.span(),
+                            "a `for` loop over `&mut` cannot take its elements apart",
+                            Some("Name the element, `for p in &mut xs`, and write its parts with `p.0 = ...`; or loop over `&xs` to read copies of them.".into()),
+                            None,
+                            None,
+                        );
+                    }
+                    // `for (k, v) in &m` loops over keys: entries are
+                    // `for k, v in &m` (v0.33).
+                    let map_keys = matches!(iter_ty.referent(), Type::Map(..)) && index.is_none();
+                    if map_keys && !matches!(elem, Type::Tuple(_) | Type::Error) {
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            pattern.span(),
+                            format!("`for` over a map gives its keys, of type `{elem}`, which are not tuples"),
+                            Some("To loop over the entries, write two names without parentheses: `for key, value in &m`.".into()),
+                            Some("a tuple".into()),
+                            Some(elem.to_string()),
+                        );
+                        seeds.extend(pattern_names(pattern).into_iter().map(|(name, span)| Seed {
+                            name: name.to_string(),
+                            ty: Type::Error,
+                            mutable: false,
+                            span,
+                        }));
+                    } else {
+                        self.check_destructure(pattern, elem.referent(), false, &mut seeds);
+                    }
+                }
                 self.loops += 1;
                 let _ = self.check_block(body, ret, seeds);
                 self.loops -= 1;

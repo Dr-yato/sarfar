@@ -272,24 +272,15 @@ impl Compiler<'_> {
                     mutable: *mutable,
                 });
             }
-            // `(a, b) := t` (v0.32): the elements land in order, last on top.
+            // `(a, b) := t` (v0.32), `(a, (b, _)) := t` (v0.37).
             Stmt::LetTuple {
                 mutable,
-                names,
+                pattern,
                 init,
                 span,
             } => {
                 self.expr(init, Use::Move);
-                self.code.push(Op::Untuple {
-                    count: names.len(),
-                    span: *span,
-                });
-                for (name, _) in names.iter().rev() {
-                    self.code.push(Op::Bind {
-                        name: name.clone(),
-                        mutable: *mutable,
-                    });
-                }
+                self.untuple(pattern, *mutable, *span);
             }
             Stmt::Assign {
                 name, value, span, ..
@@ -417,6 +408,7 @@ impl Compiler<'_> {
             Stmt::For {
                 name,
                 index,
+                pattern,
                 iter,
                 body,
                 span,
@@ -442,6 +434,15 @@ impl Compiler<'_> {
                 self.open_loop(true);
                 self.enter();
                 self.code.push(Op::BindIter { span: *span });
+                // `for (a, b) in xs` (v0.37): take the element apart.
+                if let Some(pattern) = pattern {
+                    self.code.push(Op::Load {
+                        name: name.clone(),
+                        span: *span,
+                        take: true,
+                    });
+                    self.untuple(pattern, false, *span);
+                }
                 for stmt in &body.stmts {
                     self.stmt(stmt);
                 }
@@ -505,7 +506,7 @@ impl Compiler<'_> {
             Some(Type::Enum(name, _)) => Some(name.clone()),
             _ => None,
         };
-        self.expr(subject, Use::Read);
+        self.match_subject(subject);
         self.enter();
         self.code.push(Op::Bind {
             name: MATCH_SLOT.to_string(),
@@ -581,6 +582,44 @@ impl Compiler<'_> {
         self.exit();
     }
 
+    /// Take apart the tuple on top of the stack with a pattern of names,
+    /// `_`, and tuples (v0.37). The elements land in order, last on top, so
+    /// they are bound from the last one back.
+    fn untuple(&mut self, pattern: &Pattern, mutable: bool, span: Span) {
+        let Pattern::Tuple { elems, .. } = pattern else {
+            self.code.push(Op::Pop);
+            return;
+        };
+        self.code.push(Op::Untuple {
+            count: elems.len(),
+            span,
+        });
+        for elem in elems.iter().rev() {
+            match &elem.sub {
+                None => self.code.push(Op::Bind {
+                    name: elem.name.clone(),
+                    mutable,
+                }),
+                Some(sub) => self.untuple(sub, mutable, span),
+            }
+        }
+    }
+
+    /// A `match` subject, read. A tuple written in place is built from
+    /// copies of its parts, so `match (a, b)` leaves `a` and `b` whole
+    /// (v0.37).
+    fn match_subject(&mut self, subject: &Expr) {
+        match subject {
+            Expr::Tuple { elems, .. } => {
+                for elem in elems {
+                    self.match_subject(elem);
+                }
+                self.code.push(Op::MakeTuple(elems.len()));
+            }
+            _ => self.expr(subject, Use::Read),
+        }
+    }
+
     /// The part of the `match` subject at `path`, a list of field names.
     fn load_match_path(&mut self, path: &[String], span: Span) {
         self.load_match_slot(span);
@@ -631,6 +670,9 @@ impl Compiler<'_> {
                     }
                     self.nested_tests(fields, path, span, fails);
                 }
+                // A tuple (v0.37) has nothing to test itself either.
+                Pattern::Tuple { elems, .. } => self.nested_tests(elems, path, span, fails),
+                Pattern::Wildcard(_) => {}
             }
             path.pop();
         }
@@ -648,8 +690,10 @@ impl Compiler<'_> {
                         mutable: false,
                     });
                 }
-                Some(Pattern::Fields { fields, .. }) => self.nested_binds(fields, path, span),
-                Some(Pattern::Literal(_)) => {}
+                Some(Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. }) => {
+                    self.nested_binds(fields, path, span)
+                }
+                Some(Pattern::Literal(_) | Pattern::Wildcard(_)) => {}
             }
             path.pop();
         }

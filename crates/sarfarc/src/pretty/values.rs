@@ -157,25 +157,45 @@ fn fmt_bindings(bindings: &[PatBinding]) -> String {
         .map(|b| match &b.sub {
             None if b.name == b.field => b.field.clone(),
             None => format!("{}: {}", b.field, b.name),
-            Some(Pattern::Literal(literal)) => format!("{}: {}", b.field, fmt_expr(literal, 0)),
-            Some(Pattern::Fields { name, fields, .. }) if fields.is_empty() => {
-                format!("{}: {name}", b.field)
-            }
-            Some(Pattern::Fields { name, fields, .. }) => {
-                format!("{}: {name}({})", b.field, fmt_bindings(fields))
-            }
+            Some(pattern) => format!("{}: {}", b.field, pattern_text(pattern)),
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// `Variant(fields)`, a literal, or a name, then any guard (v0.27).
+/// A nested pattern as the formatter prints it: `0`, `None`,
+/// `Some(value: n)`, and since v0.37 `(a, _)` and `_`.
+pub(crate) fn pattern_text(pattern: &Pattern) -> String {
+    match pattern {
+        Pattern::Literal(literal) => fmt_expr(literal, 0),
+        Pattern::Fields { name, fields, .. } if fields.is_empty() => name.clone(),
+        Pattern::Fields { name, fields, .. } => format!("{name}({})", fmt_bindings(fields)),
+        Pattern::Tuple { elems, .. } => tuple_text(elems),
+        Pattern::Wildcard(_) => "_".to_string(),
+    }
+}
+
+/// `(a, 0, _)`: the elements of a tuple pattern (v0.37).
+fn tuple_text(elems: &[PatBinding]) -> String {
+    let shown: Vec<String> = elems
+        .iter()
+        .map(|elem| match &elem.sub {
+            None => elem.name.clone(),
+            Some(pattern) => pattern_text(pattern),
+        })
+        .collect();
+    format!("({})", shown.join(", "))
+}
+
+/// `Variant(fields)`, a literal, a tuple (v0.37), or a name, then any
+/// guard (v0.27).
 pub(super) fn arm_header(arm: &MatchArm) -> String {
     let mut header = match &arm.literal {
         Some(literal) => fmt_expr(literal, 0),
+        None if arm.tuple.is_some() => tuple_text(&arm.bindings),
         None => arm.variant.clone(),
     };
-    if !arm.bindings.is_empty() {
+    if arm.tuple.is_none() && !arm.bindings.is_empty() {
         header.push_str(&format!("({})", fmt_bindings(&arm.bindings)));
     }
     if let Some(guard) = &arm.guard {
