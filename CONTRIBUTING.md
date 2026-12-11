@@ -13,6 +13,52 @@ cargo fmt --all -- --check
 
 `cargo test` tests this compiler. `sarfar test <file>` runs the `test` blocks of a SARFAR program (v0.24).
 
+## Continuous integration
+
+Since v0.48, GitHub Actions runs `.github/workflows/ci.yml` on every pull request and every push to `main`. Each job runs one step of `scripts/ci.sh`, so you can run the same checks before you push, in the same order:
+
+```sh
+scripts/ci.sh              # every step
+scripts/ci.sh readme       # one step
+scripts/ci.sh fmt clippy   # several
+```
+
+| CI job | Step | What it runs |
+| --- | --- | --- |
+| rustfmt | `fmt` | `cargo fmt --all -- --check` |
+| clippy | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| test (ubuntu-latest), test (macos-latest) | `test` | `cargo test --workspace` |
+| tests compile (windows-latest) | `build-tests` | `cargo test --workspace --no-run` |
+| minimum Rust version | `msrv` | `cargo check --workspace --all-targets --locked` with the toolchain named by `rust-version` in `Cargo.toml` |
+| README transcripts | `readme` | `cargo build --release`, then `python3 scripts/check_readme.py target/release/sarfar` |
+| examples formatted | `examples` | `cargo build --release`, then `sarfar fmt --check` on every `.sfr` file under `examples/`, except `examples/errors/` |
+
+Every job uses the stable toolchain except `msrv`. The scripts need bash and Python 3, standard library only. `msrv` installs the older toolchain with `rustup` if it is missing.
+
+### The minimum Rust version
+
+`rust-version` in `Cargo.toml` is 1.82: Rust 1.81 cannot build the code, which uses `Option::is_none_or` and `std::iter::repeat_n`, and 1.82 builds it and passes every test with the committed `Cargo.lock`. If you use something newer, raise `rust-version`. Clippy's `incompatible_msrv` lint and the `msrv` job say when you need to.
+
+### README transcripts
+
+Every `console` block in `README.md` (and every plain block whose first line starts with `$ `) is real output. `scripts/check_readme.py` runs each `$ ` command with bash in a fresh temporary directory, with a copy of `examples/` and of every file in `scripts/readme-files/`, the files the README names without a directory, such as `math.sfr`. It puts the given binary on `PATH` as `sarfar`, gives the command no input, merges stderr into stdout, and compares exactly. A command alone at the end of its block takes its output from the `json` block that follows it. On a mismatch it prints a diff per command and exits 1; it builds nothing.
+
+- If your change alters output the README shows, paste the new output in. The diff shows what to change.
+- If you add a README command that needs a file outside `examples/`, put the file in `scripts/readme-files/`. A file there that no command names is an error, so none is left behind.
+- `sarfar mcp` prints its version, so a version bump must update that transcript too. Nothing is ignored or normalized.
+- `math.sfr` and `spin.sfr` cannot live under `examples/`: they hold failing tests, and `sarfar test examples` would run them.
+- The `docs/v0.*-verification.md` files are records of past runs. They are not checked, and they are not edited.
+
+### Platforms
+
+The tests run on Linux and macOS. On Windows they are compiled but not run, because the code assumes Unix paths in places that tests check:
+
+- `sarfar lsp` maps `file://` URIs to paths by dropping the scheme (`uri_to_path` and `path_to_uri` in `crates/sarfar/src/lsp.rs`), so an editor's `file:///C:/...` is not `C:\...`, and the LSP tests compare URIs that end in `/geo.sfr`.
+- Paths are printed as the OS builds them: `sarfar test <dir>` would print `sub\b.sfr` where the CLI tests expect `sub/b.sfr`, and an imported file's resolved path is `\\?\C:\...`.
+- With `core.autocrlf=true`, the Git for Windows default, files are checked out with CRLF line ends, which `sarfar fmt --check` and the tests that read `examples/` would see.
+
+Tests that need Unix (symbolic links, `chmod`, named pipes) are `#[cfg(unix)]`. The test for a path that is not UTF-8 also skips macOS, whose file systems refuse such names. On macOS the temporary directories of the tests sit behind a link (`/var` is `/private/var`), as an editor names them there; the LSP tests keep that path, and the server answers with the URIs the editor uses (v0.47). On Linux, `a_workspace_behind_a_symbolic_link_keeps_the_editors_uris` makes such a link itself.
+
 ## Scope
 
 v0.24 is a lexer, parser, dedicated type checker, move and borrow checker, interpreter, test runner, diagnostics, formatter, and CLI. Do not add regions, stored references, native code generation, a package manager, a standard library, or a benchmark harness in a drive-by change. Those have homes on `docs/roadmap.md`.

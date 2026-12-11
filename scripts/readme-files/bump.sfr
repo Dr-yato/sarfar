@@ -1,0 +1,4 @@
+main {
+    bump := fn(n) { n + 1 }
+    echo(bump(1))
+}

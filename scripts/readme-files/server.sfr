@@ -1,0 +1,13 @@
+default_port() -> int {
+    return 8080
+}
+
+struct Server {
+    host: string,
+    port: int := default_port()
+}
+
+main {
+    s := Server(host: "localhost")
+    echo(s.port)
+}

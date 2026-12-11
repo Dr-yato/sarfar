@@ -2,6 +2,7 @@
 name = "sarfarc"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "SARFAR compiler library (lexer, parser, type checker, move checker, and interpreter)"
 

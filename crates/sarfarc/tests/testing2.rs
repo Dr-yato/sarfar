@@ -972,7 +972,9 @@ fn only_regular_files_are_read_so_a_pipe_cannot_hang_the_run() {
     let _ = fs::remove_dir_all(dir);
 }
 
-#[cfg(unix)]
+// Not on macOS: its file systems (APFS, HFS+) refuse a name that is not
+// UTF-8, so such a path cannot be made there (v0.48).
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_path_that_is_not_utf8_is_reported_and_the_rest_still_run() {
     use std::ffi::OsStr;

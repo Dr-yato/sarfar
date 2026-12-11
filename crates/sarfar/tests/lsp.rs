@@ -529,6 +529,10 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
+    // Not resolved: on macOS the temporary directory is behind a link (/var
+    // is /private/var), as the editor names it there, and since v0.47 the
+    // server answers with the editor's URIs. Linux has no link here, so
+    // `a_workspace_behind_a_symbolic_link_keeps_the_editors_uris` makes one.
     dir
 }
 

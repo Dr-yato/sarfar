@@ -1,0 +1,10 @@
+crossing(green: bool, walkers: bool) -> string {
+    return match (green, walkers) {
+        (true, false) { "go" }
+        (true, true) { "wait for the walkers" }
+    }
+}
+
+main {
+    echo(crossing(true, false))
+}
