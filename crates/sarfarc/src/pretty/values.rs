@@ -154,50 +154,51 @@ pub(super) fn fmt_match_value(
 fn fmt_bindings(bindings: &[PatBinding]) -> String {
     bindings
         .iter()
-        .map(|b| match &b.sub {
-            None if b.name == b.field => b.field.clone(),
-            None => format!("{}: {}", b.field, b.name),
-            Some(pattern) => format!("{}: {}", b.field, pattern_text(pattern)),
+        .map(|b| match &b.pattern {
+            Pattern::Name { name, .. } if *name == b.field => b.field.clone(),
+            pattern => format!("{}: {}", b.field, fmt_pattern(pattern, false)),
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// A nested pattern as the formatter prints it: `0`, `None`,
-/// `Some(value: n)`, and since v0.37 `(a, _)` and `_`.
-pub(crate) fn pattern_text(pattern: &Pattern) -> String {
+/// A pattern as written. At the top of an arm, `Variant()` is `Variant`;
+/// inside a field or a tuple pattern it keeps its parentheses, since a bare
+/// name there binds.
+pub(super) fn fmt_pattern(pattern: &Pattern, top: bool) -> String {
     match pattern {
+        Pattern::Name { name, .. } => name.clone(),
         Pattern::Literal(literal) => fmt_expr(literal, 0),
-        Pattern::Fields { name, fields, .. } if fields.is_empty() => name.clone(),
+        Pattern::Range {
+            start,
+            end,
+            inclusive,
+            ..
+        } => {
+            let bound = |b: &Option<Expr>| b.as_ref().map_or(String::new(), |e| fmt_expr(e, 0));
+            let dots = if *inclusive { "..=" } else { ".." };
+            format!("{}{dots}{}", bound(start), bound(end))
+        }
+        Pattern::Fields { name, fields, .. } if fields.is_empty() && top => name.clone(),
         Pattern::Fields { name, fields, .. } => format!("{name}({})", fmt_bindings(fields)),
-        Pattern::Tuple { elems, .. } => tuple_text(elems),
+        // `(a, 0, _)` (v0.37).
+        Pattern::Tuple { elems, .. } => {
+            let shown: Vec<String> = elems.iter().map(|e| fmt_pattern(e, false)).collect();
+            format!("({})", shown.join(", "))
+        }
         Pattern::Wildcard(_) => "_".to_string(),
+        Pattern::Or { alts, .. } => alts
+            .iter()
+            .map(|alt| fmt_pattern(alt, top))
+            .collect::<Vec<_>>()
+            .join(" | "),
+        Pattern::At { name, pattern, .. } => format!("{name} @ {}", fmt_pattern(pattern, top)),
     }
 }
 
-/// `(a, 0, _)`: the elements of a tuple pattern (v0.37).
-fn tuple_text(elems: &[PatBinding]) -> String {
-    let shown: Vec<String> = elems
-        .iter()
-        .map(|elem| match &elem.sub {
-            None => elem.name.clone(),
-            Some(pattern) => pattern_text(pattern),
-        })
-        .collect();
-    format!("({})", shown.join(", "))
-}
-
-/// `Variant(fields)`, a literal, a tuple (v0.37), or a name, then any
-/// guard (v0.27).
+/// The pattern, then any guard (v0.27).
 pub(super) fn arm_header(arm: &MatchArm) -> String {
-    let mut header = match &arm.literal {
-        Some(literal) => fmt_expr(literal, 0),
-        None if arm.tuple.is_some() => tuple_text(&arm.bindings),
-        None => arm.variant.clone(),
-    };
-    if arm.tuple.is_none() && !arm.bindings.is_empty() {
-        header.push_str(&format!("({})", fmt_bindings(&arm.bindings)));
-    }
+    let mut header = fmt_pattern(&arm.pattern, true);
     if let Some(guard) = &arm.guard {
         header.push_str(" if ");
         header.push_str(&fmt_expr(guard, 0));

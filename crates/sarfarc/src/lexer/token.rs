@@ -75,6 +75,10 @@ pub enum TokenKind {
     /// A single `&`: borrow (`&x`, `&mut x`) or a reference type (`&T`).
     Amp,
     OrOr,
+    /// A single `|` between the alternatives of an or-pattern (v0.42).
+    Pipe,
+    /// `@` in a pattern, `n @ 1..=9` (v0.42).
+    At,
     Bang,
     Arrow,
     Colon,
@@ -152,6 +156,10 @@ pub enum Tk {
     /// A single `&`: borrow (`&x`, `&mut x`) or a reference type (`&T`).
     Amp,
     OrOr,
+    /// A single `|` between the alternatives of an or-pattern (v0.42).
+    Pipe,
+    /// `@` in a pattern, `n @ 1..=9` (v0.42).
+    At,
     Bang,
     Arrow,
     Colon,
@@ -226,6 +234,8 @@ impl TokenKind {
             TokenKind::AndAnd => Tk::AndAnd,
             TokenKind::Amp => Tk::Amp,
             TokenKind::OrOr => Tk::OrOr,
+            TokenKind::Pipe => Tk::Pipe,
+            TokenKind::At => Tk::At,
             TokenKind::Bang => Tk::Bang,
             TokenKind::Arrow => Tk::Arrow,
             TokenKind::Colon => Tk::Colon,
@@ -298,6 +308,8 @@ impl TokenKind {
             TokenKind::AndAnd => "`&&`".to_string(),
             TokenKind::Amp => "`&`".to_string(),
             TokenKind::OrOr => "`||`".to_string(),
+            TokenKind::Pipe => "`|`".to_string(),
+            TokenKind::At => "`@`".to_string(),
             TokenKind::Bang => "`!`".to_string(),
             TokenKind::Arrow => "`->`".to_string(),
             TokenKind::Colon => "`:`".to_string(),

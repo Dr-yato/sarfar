@@ -1,0 +1,85 @@
+// Or-patterns, range patterns, and `@` bindings (v0.42): sorting replies,
+// ages, and support tickets.
+
+enum Reply {
+    Status(code: int),
+    Redirect(code: int, to: string),
+    Dropped
+}
+
+enum Ticket {
+    Bug(severity: int, title: string),
+    Question(title: string),
+    Praise(title: string),
+    Spam
+}
+
+describe(r: &Reply) -> string {
+    return match r {
+        Status(code: 200 | 204) { "ok" }
+        Status(code: c @ 400..=499) { "client error {c}" }
+        Status(code: c @ 500..) { "server error {c}" }
+        Status(code) { "status {code}" }
+        Redirect(code: 301 | 308, to) { "moved for good to {to}" }
+        Redirect(to) { "moved for now to {to}" }
+        Dropped { "no reply" }
+    }
+}
+
+bucket(age: int) -> string {
+    return match age {
+        ..0 { "not born yet" }
+        0..=12 { "child" }
+        13..=19 { "teen" }
+        n @ 20..=64 if n % 10 == 0 { "a round {n}" }
+        20..65 { "adult" }
+        else { "senior" }
+    }
+}
+
+triage(t: Ticket) -> string {
+    return match t {
+        Bug(severity: ..=2, title) { "fix now: {title}" }
+        Bug(severity: s @ 3..=5, title) { "fix soon (severity {s}): {title}" }
+        Bug(title) { "backlog: {title}" }
+        Question(title) | Praise(title) if len(title) > 12 { "long note: {title}" }
+        Question(title) | Praise(title) { "reply: {title}" }
+        Spam { "delete" }
+    }
+}
+
+agrees(word: string) -> bool {
+    return match word {
+        "y" | "yes" | "ok" | "sure" { true }
+        else { false }
+    }
+}
+
+main {
+    replies := [Reply.Status(code: 200), Reply.Status(code: 404), Reply.Status(code: 503), Reply.Status(code: 302), Reply.Redirect(code: 301, to: "/new"), Reply.Redirect(code: 302, to: "/tmp"), Reply.Dropped]
+    for r in replies {
+        echo(describe(&r))
+    }
+    for age in [-1, 7, 15, 40, 41, 80] {
+        echo("{age}: {bucket(age)}")
+    }
+    tickets := [Ticket.Bug(severity: 1, title: "crash on start"), Ticket.Bug(severity: 4, title: "typo"), Ticket.Bug(severity: 9, title: "color"), Ticket.Question(title: "export?"), Ticket.Praise(title: "love the new look"), Ticket.Spam]
+    for t in tickets {
+        echo(triage(t))
+    }
+    echo(agrees("sure"))
+    echo(agrees("nope"))
+    // `@` keeps the whole value next to the parts it matched.
+    last := Option.Some(value: Reply.Status(code: 502))
+    match last {
+        Some(value: whole @ Status(code: 500..)) {
+            echo("retry after {whole}")
+        }
+        Some(value: Dropped) | None {
+            echo("nothing came back")
+        }
+        else {
+            echo("done")
+        }
+    }
+}

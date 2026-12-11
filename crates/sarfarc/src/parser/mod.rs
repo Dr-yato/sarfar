@@ -129,9 +129,9 @@ impl Parser<'_> {
             let span = self.peek().span;
             self.error(
                 span,
-                "a range `a..b` can only be the source of a `for` loop",
+                "a range `a..b` can only be the source of a `for` loop or a `match` pattern",
                 Some(
-                    "Loop over it directly, `for i in a..b { ... }`. Ranges are not values.".into(),
+                    "Loop over it directly, `for i in a..b { ... }`, or match a value against it, `a..b { ... }`. Ranges are not values.".into(),
                 ),
             );
             self.bump();

@@ -1364,3 +1364,129 @@ fn defaults_show_in_document_symbols_as_fields() {
     let fields: Vec<&str> = settings.children.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(fields, ["name", "port", "tags", "range"]);
 }
+
+// ---------------------------------------------------------------- v0.42: or-patterns, ranges, and `@`
+
+const OR_AT: &str = "\
+enum Shape {
+    Circle(r: int),
+    Square(side: int),
+    Empty,
+    Dot
+}
+
+size(s: &Shape) -> int {
+    return match s {
+        Circle(r: n) | Square(side: n) { n }
+        Empty | Dot { 0 }
+    }
+}
+
+main {
+    p := (3, 0)
+    match p {
+        (x, 0) | (0, x) {
+            echo(x)
+        }
+        (a @ 1..=9, b @ 10.. | ..0) {
+            echo(a + b)
+        }
+        whole @ (_, _) {
+            echo(whole.0)
+        }
+    }
+    o: Option[int] := Option.Some(value: 4)
+    match o {
+        all @ Some(value: v @ 1..=9) {
+            echo(\"{v} {all}\")
+        }
+        else {
+            echo(0)
+        }
+    }
+}
+";
+
+#[test]
+fn names_bound_by_or_patterns_go_to_the_first_alternative() {
+    let src = OR_AT;
+    let first = pos_of(src, "(x, 0)", 0, 1);
+    // A use in the body, the name in the second alternative, and the name
+    // in the first all go to the first alternative's binding.
+    assert_eq!(def(src, "echo(x)", 0, 5), Some(first));
+    assert_eq!(def(src, "(0, x)", 0, 4), Some(first));
+    assert_eq!(def(src, "(x, 0)", 0, 1), Some(first));
+    // Across variants: `n` is bound by both `Circle(r: n)` and `Square(side: n)`.
+    let n = pos_of(src, "r: n)", 0, 3);
+    assert_eq!(def(src, "n) {", 0, 0), Some(n));
+    assert_eq!(def(src, "{ n }", 0, 2), Some(n));
+}
+
+#[test]
+fn variants_and_fields_inside_or_patterns_go_to_their_declarations() {
+    let src = OR_AT;
+    assert_eq!(
+        def(src, "Square(side: n)", 0, 0),
+        Some(pos_of(src, "Square(side: int)", 0, 0))
+    );
+    assert_eq!(
+        def(src, "side: n)", 0, 0),
+        Some(pos_of(src, "side: int", 0, 0))
+    );
+    assert_eq!(
+        def(src, "Empty | Dot", 0, 0),
+        Some(pos_of(src, "Empty,", 0, 0))
+    );
+    assert_eq!(
+        def(src, "Empty | Dot", 0, 8),
+        Some(pos_of(src, "Dot\n", 0, 0))
+    );
+    // `Some` is the prelude's, which has no file to go to.
+    assert_eq!(def(src, "Some(value: v", 0, 0), None);
+}
+
+#[test]
+fn at_names_go_to_their_binding() {
+    let src = OR_AT;
+    assert_eq!(
+        def(src, "a + b", 0, 0),
+        Some(pos_of(src, "a @ 1..=9", 0, 0))
+    );
+    assert_eq!(def(src, "a + b", 0, 4), Some(pos_of(src, "b @ 10", 0, 0)));
+    assert_eq!(
+        def(src, "whole.0", 0, 0),
+        Some(pos_of(src, "whole @", 0, 0))
+    );
+    assert_eq!(
+        def(src, "{v} {all}", 0, 1),
+        Some(pos_of(src, "v @ 1", 0, 0))
+    );
+    assert_eq!(
+        def(src, "{v} {all}", 0, 5),
+        Some(pos_of(src, "all @", 0, 0))
+    );
+    // The `@` name itself is its own definition.
+    assert_eq!(def(src, "all @", 0, 0), Some(pos_of(src, "all @", 0, 0)));
+}
+
+#[test]
+fn names_from_or_and_at_patterns_complete_once_with_their_types() {
+    let src = OR_AT.replace(
+        "            echo(x)\n",
+        "            echo(x)\n            x\n",
+    );
+    let (line, column) = pos_of(&src, "            x\n", 0, 13);
+    let got = completions_at("main.sfr", &src, line, column);
+    let xs: Vec<&Completion> = got.iter().filter(|c| c.label == "x").collect();
+    assert_eq!(xs.len(), 1, "{got:?}");
+    assert_eq!(xs[0].detail, "int");
+    let src = OR_AT.replace(
+        "            echo(whole.0)\n",
+        "            echo(whole.0)\n            wh\n",
+    );
+    let (line, column) = pos_of(&src, "            wh\n", 0, 14);
+    let got = completions_at("main.sfr", &src, line, column);
+    let whole: Vec<&Completion> = got.iter().filter(|c| c.label == "whole").collect();
+    assert_eq!(whole.len(), 1, "{got:?}");
+    assert_eq!(whole[0].detail, "(int, int)");
+}

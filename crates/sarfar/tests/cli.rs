@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.41.0"
+        "sarfar 0.42.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.41"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.42"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -696,6 +696,37 @@ fn run_constants_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "shop v3\nsize S\nsize M\nsize L\n26.59\n86.40\n(0, 0)\n3\n"
+    );
+}
+
+#[test]
+fn run_or_range_and_at_patterns_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/patterns2.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ok\nclient error 404\nserver error 503\nstatus 302\nmoved for good to /new\nmoved for now to /tmp\nno reply\n\
+-1: not born yet\n7: child\n15: teen\n40: a round 40\n41: adult\n80: senior\n\
+fix now: crash on start\nfix soon (severity 4): typo\nbacklog: color\nreply: export?\nlong note: love the new look\ndelete\n\
+true\nfalse\nretry after Reply.Status(code: 502)\n"
+    );
+    let fmt = sarfar()
+        .arg("fmt")
+        .arg("--check")
+        .arg(workspace().join("examples/patterns2.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "examples/patterns2.sfr is not formatted"
     );
 }
 

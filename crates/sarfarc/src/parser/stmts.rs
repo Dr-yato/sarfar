@@ -3,7 +3,7 @@
 use super::Parser;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
-use crate::lexer::Tk;
+use crate::lexer::{Tk, TokenKind};
 use crate::span::{Pos, Span};
 
 /// The hidden name a `for` loop with a tuple pattern binds each element to
@@ -434,26 +434,22 @@ impl Parser<'_> {
         (FOR_ITEM.to_string(), span)
     }
 
-    /// `(p, p, ...)` (v0.37): at least two elements, each `_`, a literal, a
-    /// nested tuple, `Name(...)`, or a name. After a bad element, one error
-    /// and a skip to the closing `)`, so the arm or statement goes on.
+    /// `(p, p, ...)` (v0.37): at least two elements, each a whole pattern.
+    /// After a bad element, one error and a skip to the closing `)`, so the
+    /// arm or statement goes on.
     pub(super) fn parse_tuple_pattern(&mut self) -> Pattern {
         let open = self.bump().span;
         let mut elems = Vec::new();
         let mut broken = false;
         while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
-            let (name, name_span, sub) = self.parse_pattern_element();
-            if name.is_empty() && sub.is_none() {
+            let errors = self.diagnostics.len();
+            let elem = self.parse_pattern();
+            let empty = matches!(&elem, Pattern::Name { name, .. } if name.is_empty());
+            if empty || self.diagnostics.len() > errors {
                 broken = true;
                 break;
             }
-            elems.push(PatBinding {
-                field: elems.len().to_string(),
-                field_span: open,
-                name,
-                name_span,
-                sub,
-            });
+            elems.push(elem);
             if !self.eat(Tk::Comma) {
                 break;
             }
@@ -533,46 +529,6 @@ impl Parser<'_> {
         })
     }
 
-    /// One nested pattern: after `field:`, or an element of a tuple pattern.
-    /// Returns the name a plain name binds (empty for anything else), its
-    /// span, and the nested pattern, if it is not a plain name. Patterns
-    /// count toward the nesting limit (v0.37).
-    fn parse_pattern_element(&mut self) -> (String, Span, Option<Pattern>) {
-        if !self.enter() {
-            self.leave();
-            return (String::new(), self.peek().span, None);
-        }
-        let element = self.pattern_element();
-        self.leave();
-        element
-    }
-
-    fn pattern_element(&mut self) -> (String, Span, Option<Pattern>) {
-        if self.at(Tk::LParen) {
-            let pattern = self.parse_tuple_pattern();
-            return (String::new(), pattern.span(), Some(pattern));
-        }
-        if self.literal_pattern_follows() {
-            let literal = self.parse_literal_pattern();
-            let span = literal.span();
-            return (String::new(), span, Some(Pattern::Literal(literal)));
-        }
-        let (name, span) = self.expect_ident();
-        if name == "_" {
-            return (String::new(), span, Some(Pattern::Wildcard(span)));
-        }
-        if self.eat(Tk::LParen) {
-            let fields = self.parse_pattern_bindings();
-            let pattern = Pattern::Fields {
-                name: name.clone(),
-                span,
-                fields,
-            };
-            return (name, span, Some(pattern));
-        }
-        (name, span, None)
-    }
-
     /// `match subject { Variant(bindings) { ... } ... else { ... } }`. Arms
     /// are separated by newlines. `else`, if present, is checked to be last by
     /// the type checker, so a misplaced one gets a precise diagnostic.
@@ -610,59 +566,36 @@ impl Parser<'_> {
                 else_arm = Some(block);
             } else {
                 let arm_start = self.peek().span.start;
-                // `(0, y) { ... }` (v0.37): a tuple arm.
-                let mut tuple = None;
-                let mut tuple_elems = Vec::new();
-                let (variant, variant_span, literal) = if self.at(Tk::LParen) {
-                    if let Pattern::Tuple { elems, span } = self.parse_tuple_pattern() {
-                        tuple = Some(span);
-                        tuple_elems = elems;
-                    }
-                    let span = tuple.unwrap_or(self.prev_span);
-                    (String::new(), span, None)
-                } else if self.literal_pattern_follows() {
-                    let mut literal = self.parse_literal_pattern();
-                    if !self.at(Tk::LBrace) && !self.at(Tk::If) {
-                        // `1 + 1 { ... }`: one error, then on to the block.
-                        let span = literal.span().merge(self.peek().span);
-                        self.error_id(
-                            span,
-                            ErrorId::MatchPattern,
-                            "a pattern is a single value, such as `0`, `-1`, `\"quit\"`, or `true`",
-                            Some("Compute other values in a guard instead: `x if x == 1 + 1 { ... }`.".into()),
-                        );
-                        while !self.at(Tk::LBrace) && !self.at(Tk::Newline) && !self.at(Tk::Eof) {
-                            self.bump();
-                        }
-                        literal = Expr::Error { span };
-                    }
-                    (String::new(), literal.span(), Some(literal))
-                } else {
-                    let (variant, span) = self.expect_ident();
-                    (variant, span, None)
-                };
-                if (!variant.is_empty() || literal.is_some() || tuple.is_some())
-                    && else_arm.is_some()
-                {
-                    misplaced_else.get_or_insert(variant_span);
+                let pattern = self.parse_pattern();
+                if else_arm.is_some() {
+                    misplaced_else.get_or_insert(pattern.span());
                 }
-                let bindings = if tuple.is_some() {
-                    tuple_elems
-                } else if literal.is_none() && self.eat(Tk::LParen) {
-                    self.parse_pattern_bindings()
-                } else {
-                    Vec::new()
-                };
+                let ends_in_value = matches!(
+                    pattern.alternatives().last(),
+                    Some(Pattern::Literal(_) | Pattern::Range { .. })
+                );
+                if ends_in_value && !self.at(Tk::LBrace) && !self.at(Tk::If) {
+                    // `1 + 1 { ... }`: one error, then on to the block.
+                    let span = pattern.span().merge(self.peek().span);
+                    self.error_id(
+                        span,
+                        ErrorId::MatchPattern,
+                        "a pattern is a single value, such as `0`, `-1`, `\"quit\"`, or `true`",
+                        Some(
+                            "Compute other values in a guard instead: `x if x == 1 + 1 { ... }`."
+                                .into(),
+                        ),
+                    );
+                    while !self.at(Tk::LBrace) && !self.at(Tk::Newline) && !self.at(Tk::Eof) {
+                        self.bump();
+                    }
+                }
                 // `if cond` (v0.27): the arm runs only when `cond` holds.
                 let guard = self.eat(Tk::If).then(|| self.parse_expr());
                 let body = self.parse_block();
                 arms.push(MatchArm {
-                    variant,
-                    variant_span,
-                    bindings,
-                    literal,
+                    pattern,
                     guard,
-                    tuple,
                     body,
                     span: Span::new(arm_start, self.prev_span.end),
                 });
@@ -719,7 +652,139 @@ impl Parser<'_> {
         expr
     }
 
-    /// After `(` in a pattern: `field` or `field: name`, comma-separated.
+    /// A whole pattern: an optional `name @` (v0.42), then one alternative
+    /// or several separated by `|` (v0.42). `@` covers all of them.
+    fn parse_pattern(&mut self) -> Pattern {
+        let start = self.peek().span;
+        if !self.enter() {
+            self.leave();
+            return Pattern::Name {
+                name: String::new(),
+                span: start,
+            };
+        }
+        let mut at = None;
+        // `_` binds nothing, so `_ @ p` is not a binding.
+        let named = match &self.peek().kind {
+            TokenKind::Ident(name) if name != "_" => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = named {
+            let mark = self.mark();
+            let name_span = self.bump().span;
+            if self.eat(Tk::At) {
+                at = Some((name, name_span));
+            } else {
+                self.reset(mark);
+            }
+        }
+        let mut alts = vec![self.parse_alternative()];
+        loop {
+            if self.at(Tk::OrOr) {
+                let span = self.bump().span;
+                self.error(
+                    span,
+                    "alternatives in a pattern are separated by `|`, not `||`",
+                    Some("Write one `|` between alternatives: `1 | 2`.".into()),
+                );
+            } else if !self.eat(Tk::Pipe) {
+                break;
+            }
+            alts.push(self.parse_alternative());
+        }
+        let span = start.merge(self.prev_span);
+        let pattern = if alts.len() == 1 {
+            alts.pop().expect("one alternative")
+        } else {
+            let span = alts[0].span().merge(self.prev_span);
+            Pattern::Or { alts, span }
+        };
+        self.leave();
+        match at {
+            Some((name, name_span)) => Pattern::At {
+                name,
+                name_span,
+                pattern: Box::new(pattern),
+                span,
+            },
+            None => pattern,
+        }
+    }
+
+    /// One alternative: a name, `Name(field: pattern, ...)`, a literal, a
+    /// tuple pattern or `_` (v0.37), or a range of `int`s (v0.42): `1..=9`,
+    /// `0..10`, `10..`, `..0`, `..=0`.
+    fn parse_alternative(&mut self) -> Pattern {
+        let start = self.peek().span;
+        let alt = if self.at(Tk::LParen) {
+            self.parse_tuple_pattern()
+        } else if self.at(Tk::DotDot) || self.at(Tk::DotDotEq) {
+            let inclusive = self.at(Tk::DotDotEq);
+            self.bump();
+            let end = self.parse_range_end(true);
+            Pattern::Range {
+                start: None,
+                end,
+                inclusive,
+                span: start.merge(self.prev_span),
+            }
+        } else if self.literal_pattern_follows() {
+            let literal = self.parse_literal_pattern();
+            if self.at(Tk::DotDot) || self.at(Tk::DotDotEq) {
+                let inclusive = self.at(Tk::DotDotEq);
+                self.bump();
+                // `10..` has no end; `..=` always needs one.
+                let end = self.parse_range_end(inclusive);
+                Pattern::Range {
+                    start: Some(literal),
+                    end,
+                    inclusive,
+                    span: start.merge(self.prev_span),
+                }
+            } else {
+                Pattern::Literal(literal)
+            }
+        } else {
+            let (name, span) = self.expect_ident();
+            if name == "_" {
+                Pattern::Wildcard(span)
+            } else if !name.is_empty() && self.eat(Tk::LParen) {
+                let fields = self.parse_pattern_bindings();
+                Pattern::Fields { name, span, fields }
+            } else {
+                Pattern::Name { name, span }
+            }
+        };
+        if self.at(Tk::At) {
+            // `1 @ x`, `a @ b @ 1`, `1 | n @ 2`: one error, then go on.
+            let span = self.bump().span;
+            self.error(
+                span,
+                "`@` comes right after the one name at the start of a pattern",
+                Some("Write `name @ pattern`, such as `n @ 1..=9` or `n @ 1 | 2`: the name binds the whole value the pattern matched.".into()),
+            );
+            return self.parse_alternative();
+        }
+        alt
+    }
+
+    /// The end of a range pattern, after `..` or `..=`. `None` when it may
+    /// be left out and is.
+    fn parse_range_end(&mut self, required: bool) -> Option<Expr> {
+        if self.literal_pattern_follows() {
+            return Some(self.parse_literal_pattern());
+        }
+        if required {
+            let found = self.peek().kind.describe();
+            self.error_here(
+                format!("expected the end of the range, found {found}"),
+                Some("Write an `int` after `..=` or before `..`: `1..=9`, `..=0`, `10..`.".into()),
+            );
+        }
+        None
+    }
+
+    /// After `(` in a pattern: `field` or `field: pattern`, comma-separated.
     pub(super) fn parse_pattern_bindings(&mut self) -> Vec<PatBinding> {
         let mut bindings = Vec::new();
         while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
@@ -727,22 +792,21 @@ impl Parser<'_> {
             if field.is_empty() {
                 break;
             }
-            let mut sub = None;
-            let (name, name_span) = if self.eat(Tk::Colon) {
-                // `field: pattern` (v0.31): a literal, `Name(...)`, a name,
-                // and since v0.37 `(a, b)` or `_`.
-                let (name, span, nested) = self.parse_pattern_element();
-                sub = nested;
-                (name, span)
+            // `field: pattern` (v0.31): a name, a literal, `Name(...)`, since
+            // v0.37 a tuple pattern or `_`, and since v0.42 a range, an
+            // or-pattern, or `name @ pattern`.
+            let pattern = if self.eat(Tk::Colon) {
+                self.parse_pattern()
             } else {
-                (field.clone(), field_span)
+                Pattern::Name {
+                    name: field.clone(),
+                    span: field_span,
+                }
             };
             bindings.push(PatBinding {
                 field,
                 field_span,
-                name,
-                name_span,
-                sub,
+                pattern,
             });
             if !self.eat(Tk::Comma) {
                 break;

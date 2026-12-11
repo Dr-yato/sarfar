@@ -114,6 +114,10 @@ Traits add no rule. A method called through a bound is the plain call `Trait.met
 
 A `match` guard runs before its arm is chosen, and a failed guard moves on to the next arm, so a move inside a guard would happen even when its arm is not taken. Guards therefore only read: moving a value in one is `SFR-E0034`. A name arm on an `int`, `string`, or `bool` binds an owned copy of the value, which the arm's body may move.
 
+### Or-patterns and `@` bindings (v0.42)
+
+These add no rule. A `match` still reads its subject, and every name a pattern binds is an owned copy: a field, a name arm's value, and a `name @` binding's whole value alike. So `whole @ Some(value: s)` gives two separate values, not a value and a loan into it, and the arm's body may move `whole` and `s` once each while the subject stays usable after the `match`; there is nothing to move twice. Moving one of them twice is still `SFR-E0028`, and moving one in a guard is still `SFR-E0034`. The alternatives of an or-pattern bind the same names at the same types (`SFR-E0065`), and the body is checked once for all of them, so a name moved in the body is moved whichever alternative matched. Inside a tuple pattern (v0.37) nothing changes either: `match (name, tag)` reads `name` and `tag`, which stay usable and may be loop borrows, and `(who @ "ada" | "bob", _)` binds an owned copy. The patterns of `for (a, b) in ...` and `(a, b) := ...`, whose names own their parts rather than copies, take no `name @` binding or or-pattern (`SFR-E0043`).
+
 ### Closures (v0.25)
 
 A closure owns copies of what it captures. When the closure is made, each capture is used like an argument moved into a call: an `int`, `bool`, or function value is copied, and anything else is moved, so `name` is gone after `f := fn() -> string { name }` (`SFR-E0028` on a later use), and making such a closure inside a loop from a value declared outside it is `SFR-E0030`. In a call, a closure argument that captures `xs` next to `&xs` is `SFR-E0035`, as a move next to a loan always is.

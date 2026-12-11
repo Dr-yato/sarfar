@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.41)
+# SARFAR grammar (v0.42)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -37,7 +37,8 @@ escape       = "\", ( "n" | "t" | "r" | "\" | '"' | "{" | "}" ) ;
 interpolation = "{", expr, "}" ;
 
 operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">" | ".." | "..="
-             | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&" ;
+             | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&"
+             | "|" | "@" ;                       (* patterns only, v0.42 *)
 delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," | "." ;
 ```
 
@@ -97,15 +98,17 @@ stmt         = let | assign | echo | return | if | repeat | for | while
 match        = "match", expr, "{", { newline },
                { arm, { newline } }, [ "else", block, { newline } ], "}" ;
 arm          = pattern, [ "if", expr ], block ;               (* guard: v0.27 *)
-pattern      = ident, [ "(", binding, { ",", binding }, ")" ]
-             | [ "-" ], int | string | "true" | "false"      (* literals: v0.27 *)
-             | tuple pattern ;                               (* v0.37 *)
-binding      = ident, [ ":", ( ident | sub pattern ) ] ;
-sub pattern  = ident, "(", binding, { ",", binding }, ")"     (* nested: v0.31 *)
-             | [ "-" ], int | string | "true" | "false"
+pattern      = [ ident, "@" ], alternative, { "|", alternative } ;   (* "@", "|": v0.42; ident is not "_" *)
+alternative  = ident, [ "(", [ binding, { ",", binding } ], ")" ]
+             | literal | range pattern                       (* range: v0.42 *)
              | tuple pattern | "_" ;                         (* v0.37 *)
-tuple pattern = "(", element, ",", element, { ",", element }, ")" ;   (* v0.37 *)
-element      = ident | sub pattern ;
+literal      = [ "-" ], int | string | "true" | "false" ;    (* literals: v0.27 *)
+range pattern = bound, ( "..", [ bound ] | "..=", bound )     (* v0.42 *)
+             | ( ".." | "..=" ), bound ;
+bound        = [ "-" ], int ;
+binding      = ident, [ ":", pattern ] ;                       (* nested: v0.31 *)
+tuple pattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;   (* v0.37 *)
+                     (* in `for` and `:=`, each element is an ident, "_", or a tuple pattern *)
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr
              | [ "mut" ], tuple pattern, ":=", expr ;   (* v0.32; nested and `_`: v0.37 *)
 assign       = ident, "=", expr
@@ -249,7 +252,7 @@ size(o: Option[int]) -> string {
 
 A `match` takes an enum, an `int`, a `string`, or a `bool` (a borrow of one reads as the value), and since v0.37 a tuple (see "Tuple patterns"). Matching a `float`, an array, a map, or a struct is `SFR-E0043`; use `if` / `else if`.
 
-On an `int`, `string`, or `bool`, each arm is one of:
+On an `int`, `string`, or `bool`, each arm is one of the following, or since v0.42 a range, several patterns separated by `|`, or `name @ pattern` (see "Or-patterns, range patterns, and `@` bindings (v0.42)"):
 
 - a **literal** of the subject's type: an integer (`0`, `-1`), a plain string without interpolation (`"quit"`), or `true` / `false`. A literal of another type is `SFR-E0008`; anything that is not a single literal (`1 + 1`, `"{x}"`) is `SFR-E0043`. The arm runs when the subject equals it, as by `==`.
 - a **name**, `n { ... }`, which matches every value and binds an immutable copy of it to `n` for the arm.
@@ -271,15 +274,79 @@ describe(o: Option[Result[int, string]]) -> string {
 }
 ```
 
-After `field:` in a pattern comes a name, which binds the field (or, renamed, `field: name`), or a nested pattern:
+After `field:` in a pattern comes a name, which binds the field (or, renamed, `field: name`), or a nested pattern, which since v0.42 may also be a range, alternatives, or `name @ pattern`:
 
 - a **literal**, `field: 0`, `field: "hi"`, `field: true`, for a field of type `int`, `string`, or `bool` (`SFR-E0008` for another literal type, `SFR-E0043` for a field of another type);
-- a **variant** of the field's enum, `field: Some(value: n)`, with field patterns of its own, or a unit variant written by its name alone, `field: None`;
+- a **variant** of the field's enum, `field: Some(value: n)`, with field patterns of its own, or a unit variant written by its name alone, `field: None`. `field: Label()`, with empty parentheses, is the variant `Label` whatever its fields hold;
 - the field's **struct**, `center: Point(x: 0, y)`, whose own fields may again be patterns.
 
-Patterns nest to any depth. A bare name after `field:` is that unit variant when the field's enum has one of that name, and a new binding otherwise. Field patterns are tested outermost first; the arm runs when they all match, and its names are bound as for any arm. Each name may be bound once per arm (`SFR-E0007`). Nested patterns are not allowed at the top of an arm for an `int`, `string`, or `bool` subject, which already takes literals.
+Patterns nest to any depth up to the nesting limit, which counts them since v0.42. A bare name after `field:` is that unit variant when the field's enum has one of that name, and a new binding otherwise. Field patterns are tested outermost first; the arm runs when they all match, and its names are bound as for any arm. Each name may be bound once per arm (`SFR-E0007`). Nested patterns are not allowed at the top of an arm for an `int`, `string`, or `bool` subject, which already takes literals.
 
 Exhaustiveness looks inside nested patterns: `Some(value: Some(value: n))`, `Some(value: None)`, and `None` cover an `Option[Option[int]]`, and `Ok(value: true)`, `Ok(value: false)`, and `Err(error)` cover a `Result[bool, E]`. Since v0.37 arms may also cover a variant together through several fields, as `Pair(a: true, b)`, `Pair(a: false, b: true)`, and `Pair(a: false, b: false)` cover `Pair(a: bool, b: bool)`; before, that needed an `else`. An arm that matches every value of a variant makes any later arm for that variant `SFR-E0043`.
+
+## Or-patterns, range patterns, and `@` bindings (v0.42)
+
+```sfr
+bucket(age: int) -> string {
+    return match age {
+        ..0 { "not born yet" }
+        0..=12 { "child" }
+        13..=19 { "teen" }
+        n @ 20..=64 if n % 10 == 0 { "a round {n}" }
+        20..65 { "adult" }
+        else { "senior" }
+    }
+}
+
+size(s: &Shape) -> int {
+    return match s {
+        Circle(r: n) | Square(side: n) { n }
+        Label(text) { len(text) }
+        Empty { 0 }
+    }
+}
+
+code(o: Option[Option[int]]) -> int {
+    return match o {
+        None | Some(value: None) { 0 }
+        Some(value: Some(value: n @ 1..=9)) { n }
+        else { -1 }
+    }
+}
+```
+
+A pattern, at the top of an arm, after `field:`, or as an element of a tuple pattern in a `match` (v0.37), is one or more **alternatives** separated by `|`, optionally after `name @`.
+
+- **Or-patterns.** `a | b | c` matches when one of its alternatives does; they are tried left to right, and the first that matches binds the arm's names. An alternative is anything a pattern was before v0.42: a variant (`Circle | Square` at the top of an arm on an enum, `Some(value: 0)`), a literal (`1 | 2 | 3`, `"y" | "yes"`, `true | false`), a name, `_`, a tuple pattern (`(0, _) | (_, 0)`), or a range. Every alternative must bind the same names, each at the same type (`SFR-E0065`): `Some(value: x) | None` is an error because `None` binds no `x`, and so are `1 | n` and `Circle(r: x) | Label(text: x)` when `r` is an `int` and `text` a `string`. A guard, `a | b if cond`, applies to the whole or-pattern after an alternative matched, and sees its names. Alternatives may nest: `Some(value: 1 | 2)`, `Some(value: Circle(r: n) | Square(side: n))`. `||` between alternatives is `SFR-E0005` with a fix.
+- **Range patterns** match `int`s, with the bounds of `for` loops (v0.28): `1..=9` from 1 to 9, `0..10` from 0 up to but not including 10, and either end may be left open, `..0` (every `int` below 0), `..=0`, and `10..` (10 and above). A bound is an `int` literal, possibly negative (`-5..=-1`); a constant or any other expression is not a bound. A range on a `string`, `bool`, or enum subject, after a field of another type, or with a bound that is not an `int` (`"a"..="z"`, `1.5..=2.5`) is `SFR-E0043`. Ranges are `int`-only because they follow the `for` ranges, which take `int` bounds, and because a `match` takes no `float` or `decimal` (v0.27); between strings, a range would compare by Unicode scalar, which a guard says more clearly. A range that matches no value, `5..=1`, `5..5`, or `..-9223372036854775808`, is `SFR-E0043`. `5..=5` is the value 5.
+- **`@` bindings.** `name @ pattern` matches what `pattern` matches and binds an immutable copy of the whole matched value to `name`: the subject at the top of an arm, the field after `field:`. `n @ 1..=9`, `whole @ Some(value: x)` (binding both the whole option and its value), `Some(value: inner @ None)`. The name has the owned type of the value, also when the subject is a borrow. Only one name comes before `@`, at the start of a pattern, and it covers every alternative after it: `n @ 1 | 2 | 3` binds `n` to whichever matched. `1 @ x`, `a @ b @ 1`, and `1 | n @ 2` are `SFR-E0005`. A name bound twice in one pattern, as in `x @ Some(value: x)`, is `SFR-E0007`.
+
+Ownership: the subject is read, not moved, and every name a pattern binds is an owned copy, an `@` name included. So `whole @ Some(value: s)` gives two separate values that the body may move once each, and the subject stays usable after the `match` (see `memory-safety.md`).
+
+Exhaustiveness: an or-pattern covers what each of its alternatives covers, so `None | Some(value: n)` covers an `Option`, `true | false` a `bool`, and nested alternatives count inside fields and tuple elements. The check of v0.37 works on rows of patterns, and an or-pattern stands for one row per alternative, so `(true, _) | (_, true)` and `(false, false)` cover a `(bool, bool)`, and without the second arm `SFR-E0044` names `(false, false)`. A range never makes a `match` exhaustive: on an `int`, an `else` or a name arm without a guard (`n`, or `all @ n`) is still needed, even when literals and ranges together span every `int`, such as `..0 | 0 | 1..` (`SFR-E0044`). `name @` does not change what a pattern covers. A literal or range alternative is `SFR-E0043` when unguarded earlier arms, or earlier alternatives of the same arm, already match every value of it: `1 | 1`, `5` after `1..=9`, `3..=4` after `1..=5`, `2..=8` after `1..=5 | 6..=9`. Ranges that only overlap, such as `1..=5` then `3..=9`, are fine, and the earlier one wins for the values they share. A variant alternative after a pattern that matches all of that variant is `SFR-E0043` too, as in `Circle | Circle(r: 1)`. In a `match` on a tuple, only an arm after one that matches every tuple, such as `_ | (1, 2)`, is reported this way; a tuple alternative that earlier ones already match is not. In a tuple, `SFR-E0044` names a missing `int` by the smallest value from 0 up that no literal or range takes, or else the largest below 0, such as `(-1, _)` after `(0..=9, _)` and `(10.., _)`, and by `_` when they take every `int`.
+
+**Inside tuple patterns.** Each element of a tuple pattern (v0.37) in a `match` is a whole pattern, so it may have alternatives, a range, and `name @`, and a tuple pattern may itself be an alternative:
+
+```sfr
+label(p: (int, string)) -> string {
+    return match p {
+        (n @ 1..=9, "a" | "b") { "digit {n} with a or b" }
+        (0 | 10..=19, s) { "zero or teen, {s}" }
+        _ { "other" }
+    }
+}
+
+either(p: (bool, bool)) -> string {
+    return match p {
+        (true, _) | (_, true) { "some" }
+        (false, false) { "none" }
+    }
+}
+```
+
+Alternatives of tuple patterns bind the same names, as anywhere: `(x, 0) | (0, x)` binds `x` to the element that is not 0 (the first alternative that matches wins), and `(x, 0) | (0, y)` is `SFR-E0065`. A tuple pattern and a single value cannot be alternatives of one arm, since a `match` takes either tuples or values (`(1, 2) | 3` is `SFR-E0043`). Parentheses never group alternatives: `t @ ("x" | "y")` is a tuple pattern of one element, `SFR-E0005`; write `t @ "x" | "y"`. The patterns of `for (a, b) in ...` and `(a, b) := ...` stay as in v0.37, names, `_`, and tuple patterns: there each name owns its part rather than a copy, and the pattern must match every value, so a range, an or-pattern (even `_ | _`), or `name @` there is `SFR-E0043`; use `match`.
+
+The formatter writes `a | b`, `name @ pattern`, and ranges without spaces around `..` / `..=`.
 
 ## `if` and `match` as expressions (v0.22)
 
@@ -488,13 +555,13 @@ main {
 }
 ```
 
-A tuple pattern, `(p, p, ...)`, has one pattern per element of a tuple, and at least two (`SFR-E0005`). Each element is a name, which binds that element; `_`, which matches anything and binds nothing, so it may appear any number of times; or a nested pattern: another tuple pattern, a literal, or a variant or struct pattern as after `field:` (see "Nested patterns"). A tuple pattern for a value that is not a tuple of exactly that many elements is `SFR-E0008`, and a name bound twice in one pattern is `SFR-E0007`. Tuple patterns appear in four places.
+A tuple pattern, `(p, p, ...)`, has one pattern per element of a tuple, and at least two (`SFR-E0005`). Each element is a name, which binds that element; `_`, which matches anything and binds nothing, so it may appear any number of times; or a nested pattern: another tuple pattern, a literal, or a variant or struct pattern as after `field:` (see "Nested patterns"), and in a `match`, since v0.42, a range, an or-pattern, or `name @ pattern`. A tuple pattern for a value that is not a tuple of exactly that many elements is `SFR-E0008`, and a name bound twice in one pattern is `SFR-E0007`. Tuple patterns appear in four places.
 
 **`for (a, b) in xs`** and **`for i, (a, b) in xs`** take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). A map's keys are not tuples, so `for (k, v) in &m` is `SFR-E0008`; write `for k, v in &m`. The names are immutable (`SFR-E0012`). Over `xs`, the array moves into the loop and each name owns its part. Over `&xs`, each name is an owned copy of its part, which the body may move, while `xs` stays borrowed and cannot change during the loop (`SFR-E0035`). A loop over `&mut xs` cannot take its elements apart (`SFR-E0043`): name the element, `for p in &mut xs`, and write `p.0 = ...`. As with `for v in p`, looping over a borrowed parameter `p` without `&` would move out of the borrow (`SFR-E0034`); write `for (a, b) in &p`.
 
 **`(a, (b, _)) := t`** takes a tuple apart, as in v0.32, with nested tuple patterns and `_`. With `mut`, every name it binds is mutable. The tuple moves, and each name owns its part. A borrowed tuple cannot be moved, so `(a, b) := p` with `p: &(int, string)` is `SFR-E0034`, as `x := p` is; take apart `clone(p)`.
 
-In `for` and `:=` the pattern must match every value, so its elements are names, `_`, and tuple patterns only; a literal, variant, or struct pattern there is `SFR-E0043` (use `match`). A bare name there always binds, even one that names a unit variant in a `match`.
+In `for` and `:=` the pattern must match every value, so its elements are names, `_`, and tuple patterns only; a literal, variant, or struct pattern there is `SFR-E0043` (use `match`), and so are a range, an or-pattern, and a `name @` binding (v0.42). A bare name there always binds, even one that names a unit variant in a `match`.
 
 **`match` on a tuple**, or a borrow of one, takes tuple arms, `(0, y) { ... }`, and name arms, `t { ... }`, which bind a copy of the whole tuple; `_ { ... }` matches it too but binds nothing. Any arm may have a guard. Elements are tested left to right, each from the outside in, and the arm's names are immutable copies, as in any arm. A literal or variant arm on a tuple, and a tuple arm in a `match` on anything else, are `SFR-E0043`. A `match` on a tuple is exhaustive with an `else`, a name arm without a guard, or unguarded tuple arms that together cover every value: `(true, true)`, `(true, false)`, and `(false, _)` cover a `(bool, bool)`, and `(Some(value: n), s)` and `(None, _)` cover an `(Option[int], string)`. Otherwise it is `SFR-E0044`, which names one value no arm matches, such as `(false, false)`. An arm or `else` after an unguarded arm that matches every tuple is `SFR-E0043`. A `match` reads its subject, and a tuple written as the subject, `match (a, b)`, reads each part, so `a` and `b` stay usable afterwards and may be loop borrows; a call inside it still moves its arguments, and a tuple bound to a name first has already moved its parts.
 
@@ -748,7 +815,7 @@ A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a resu
 
 `while cond { ... }` (v0.11) evaluates `cond`, a `bool` (`SFR-E0026` otherwise), before every iteration. `break` leaves the innermost `while`, `for`, or `repeat`; `continue` starts its next iteration. Either one outside a loop is `SFR-E0038`, and statements after them in the same block are unreachable (`SFR-E0017`). `while`, `break`, and `continue` are reserved words since v0.11.
 
-`for i in a..b { ... }` (v0.28) counts `i` through the `int`s from `a` up to but not including `b`; `a..=b` includes `b`. Both bounds are `int`s (`SFR-E0008`), evaluated once before the first iteration, and a range whose end is not after its start (`5..2`, `3..=2`) runs no times. Counting never overflows, even up to the largest `int`. `i` is an immutable `int`. A range is only the source of a `for` loop: written anywhere else it is a syntax error (`SFR-E0005`).
+`for i in a..b { ... }` (v0.28) counts `i` through the `int`s from `a` up to but not including `b`; `a..=b` includes `b`. Both bounds are `int`s (`SFR-E0008`), evaluated once before the first iteration, and a range whose end is not after its start (`5..2`, `3..=2`) runs no times. Counting never overflows, even up to the largest `int`. `i` is an immutable `int`. A range is only the source of a `for` loop or, since v0.42, a `match` pattern: written anywhere else it is a syntax error (`SFR-E0005`).
 
 `for i, x in xs { ... }` (v0.28) also binds the position of each element, from 0, to the first name, as an immutable `int`. It works with `xs`, `&xs`, and `&mut xs`, with the same move and borrow rules as `for x in ...`. A range has no separate index (`SFR-E0005`).
 
@@ -924,6 +991,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.41 leaves out
+## What v0.42 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no struct or variant patterns in `for` or `:=` (only tuple patterns, v0.37), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges or constants in patterns, no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

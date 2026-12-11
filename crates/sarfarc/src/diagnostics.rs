@@ -82,6 +82,8 @@ pub enum ErrorId {
     Panic,
     NotConstant,
     StepLimit,
+    /// The alternatives of an or-pattern bind different names (v0.42).
+    OrPatternBindings,
 }
 
 impl ErrorId {
@@ -149,6 +151,7 @@ impl ErrorId {
         ErrorId::Panic,
         ErrorId::NotConstant,
         ErrorId::StepLimit,
+        ErrorId::OrPatternBindings,
     ];
 
     pub fn code(self) -> &'static str {
@@ -216,6 +219,7 @@ impl ErrorId {
             ErrorId::Panic => "SFR-E0061",
             ErrorId::NotConstant => "SFR-E0062",
             ErrorId::StepLimit => "SFR-E0064",
+            ErrorId::OrPatternBindings => "SFR-E0065",
         }
     }
 
@@ -284,6 +288,7 @@ impl ErrorId {
             ErrorId::Panic => "sfr-e0061",
             ErrorId::NotConstant => "sfr-e0062",
             ErrorId::StepLimit => "sfr-e0064",
+            ErrorId::OrPatternBindings => "sfr-e0065",
         }
     }
 
@@ -294,7 +299,9 @@ impl ErrorId {
             | ErrorId::InvalidEscape
             | ErrorId::IntOutOfRange => Category::Lex,
             ErrorId::Parse | ErrorId::TooDeep => Category::Parse,
-            ErrorId::UndefinedName | ErrorId::DuplicateDef => Category::Name,
+            ErrorId::UndefinedName | ErrorId::DuplicateDef | ErrorId::OrPatternBindings => {
+                Category::Name
+            }
             ErrorId::TypeMismatch
             | ErrorId::Arity
             | ErrorId::NotAFunction
@@ -589,7 +596,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 63);
+        assert_eq!(seen.len(), 64);
     }
 
     #[test]

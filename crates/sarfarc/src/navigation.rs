@@ -226,12 +226,10 @@ impl Binding {
     }
 }
 
-/// Whose fields the field names of a pattern are. The elements of a tuple
-/// pattern (v0.37) have no written field names.
+/// Whose fields the field names of a pattern are.
 enum Owner<'a> {
     Variant(&'a str, &'a str),
     Struct(&'a str),
-    Tuple,
 }
 
 /// The name of the struct or enum a type is, through a borrow.
@@ -315,7 +313,7 @@ impl Analysis {
                         name_span,
                         path,
                     } => self.in_place(name, name_span, path, pos),
-                    Node::Arm { subject, arm } => self.in_arm(subject, arm, pos),
+                    Node::Arm { arm } => self.in_arm(arm, pos),
                 };
             }
         });
@@ -401,103 +399,119 @@ impl Analysis {
         }
     }
 
-    /// The variant an arm names, its fields, and nested patterns (v0.31).
-    /// An arm of a `match` on an `int`, `string`, or `bool` has none.
-    fn in_arm(&self, subject: &Expr, arm: &MatchArm, pos: Pos) -> Option<Option<Span>> {
-        // A tuple arm, `(Circle(r), _)` (v0.37): its elements are patterns.
-        if arm.tuple.is_some() {
-            return self.in_patterns(&Owner::Tuple, &arm.bindings, pos);
-        }
-        let Some(Type::Enum(enum_name, _)) = self.types.get(&subject.span()).map(Type::referent)
-        else {
-            return None;
-        };
-        if contains(arm.variant_span, pos) {
-            return Some(self.variant(enum_name, &arm.variant));
-        }
-        self.in_patterns(&Owner::Variant(enum_name, &arm.variant), &arm.bindings, pos)
+    /// The variants, fields, and struct names in an arm's pattern (v0.31),
+    /// through tuple patterns (v0.37), or-patterns, and `@` (v0.42). A name
+    /// that binds is not syntactic: it resolves as a local, and every
+    /// alternative of an or-pattern binds it where the first one does.
+    fn in_arm(&self, arm: &MatchArm, pos: Pos) -> Option<Option<Span>> {
+        self.in_pattern(&arm.pattern, true, pos)
     }
 
-    fn in_patterns(
-        &self,
-        owner: &Owner,
-        bindings: &[PatBinding],
-        pos: Pos,
-    ) -> Option<Option<Span>> {
-        for binding in bindings {
-            // `Circle(r)` binds `r`, and `r` is also the field's name.
-            if contains(binding.field_span, pos) {
-                match owner {
-                    Owner::Variant(enum_name, variant) => {
-                        return Some(self.variant_field(enum_name, variant, &binding.field))
-                    }
-                    Owner::Struct(name) => return Some(self.struct_field(name, &binding.field)),
-                    Owner::Tuple => {}
-                }
+    /// `top`: the pattern is the arm's own (or an alternative of it), where
+    /// a name on an enum is a variant whatever its fields; elsewhere a name
+    /// is a variant only when it is a unit variant of its place's enum.
+    fn in_pattern(&self, pattern: &Pattern, top: bool, pos: Pos) -> Option<Option<Span>> {
+        match pattern {
+            // `value: None` names a unit variant; any other name binds.
+            Pattern::Name { name, span } if contains(*span, pos) => {
+                self.pattern_variant(name, *span, top).map(Some)
             }
-            match &binding.sub {
-                // `value: None` names a unit variant; any other name is a local.
-                None if contains(binding.name_span, pos) => {
-                    return self.unit_variant(binding).map(Some);
-                }
-                Some(Pattern::Fields { name, span, fields }) => {
-                    let ty = self.types.get(span).map(Type::referent);
-                    let (inner, here) = match ty {
-                        Some(Type::Enum(enum_name, _)) => (
-                            Owner::Variant(enum_name, name),
-                            self.variant(enum_name, name),
-                        ),
-                        Some(Type::Struct(struct_name, _)) => {
-                            (Owner::Struct(struct_name), self.type_decl(struct_name))
-                        }
-                        _ if contains(*span, pos) => return Some(None),
-                        _ => continue,
-                    };
-                    if contains(*span, pos) {
-                        return Some(here);
+            Pattern::Name { .. } => None,
+            Pattern::Fields { name, span, fields } => {
+                let ty = self.types.get(span).map(Type::referent);
+                let (owner, here) = match ty {
+                    Some(Type::Enum(enum_name, _)) => (
+                        Owner::Variant(enum_name, name),
+                        self.variant(enum_name, name),
+                    ),
+                    Some(Type::Struct(struct_name, _)) => {
+                        (Owner::Struct(struct_name), self.type_decl(struct_name))
                     }
-                    if let Some(found) = self.in_patterns(&inner, fields, pos) {
+                    _ if contains(*span, pos) => return Some(None),
+                    _ => return None,
+                };
+                if contains(*span, pos) {
+                    return Some(here);
+                }
+                for binding in fields {
+                    // `Circle(r)` binds `r`, and `r` is also the field's name.
+                    if contains(binding.field_span, pos) {
+                        return Some(match &owner {
+                            Owner::Variant(enum_name, variant) => {
+                                self.variant_field(enum_name, variant, &binding.field)
+                            }
+                            Owner::Struct(name) => self.struct_field(name, &binding.field),
+                        });
+                    }
+                    if let Some(found) = self.in_pattern(&binding.pattern, false, pos) {
                         return Some(found);
                     }
                 }
-                // `from: (x, Circle(r))` (v0.37).
-                Some(Pattern::Tuple { elems, .. }) => {
-                    if let Some(found) = self.in_patterns(&Owner::Tuple, elems, pos) {
-                        return Some(found);
-                    }
-                }
-                _ => {}
+                None
             }
+            Pattern::Tuple { elems, .. } => elems
+                .iter()
+                .find_map(|elem| self.in_pattern(elem, false, pos)),
+            Pattern::Or { alts, .. } => alts.iter().find_map(|alt| self.in_pattern(alt, top, pos)),
+            Pattern::At {
+                name_span, pattern, ..
+            } => {
+                if contains(*name_span, pos) {
+                    return None;
+                }
+                self.in_pattern(pattern, top, pos)
+            }
+            Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard(_) => None,
         }
-        None
     }
 
-    /// The declaration of the unit variant a pattern names after `field:`,
-    /// when it names one (v0.31), not a new binding.
-    fn unit_variant(&self, binding: &PatBinding) -> Option<Span> {
-        if binding.sub.is_some() || binding.name_span == binding.field_span {
-            return None;
-        }
-        let Some(Type::Enum(enum_name, _)) = self.types.get(&binding.name_span).map(Type::referent)
-        else {
+    /// The declaration of the variant a name in a pattern stands for, when
+    /// it stands for one rather than binding a value: at the top of an arm
+    /// on an enum, any variant; after `field:` or in a tuple, a unit
+    /// variant of that place's enum (v0.31), as the type checker decides.
+    fn pattern_variant(&self, name: &str, span: Span, top: bool) -> Option<Span> {
+        let Some(Type::Enum(enum_name, _)) = self.types.get(&span).map(Type::referent) else {
             return None;
         };
-        let decl = self.variant_decl(enum_name, &binding.name)?;
-        decl.fields.is_empty().then_some(decl.name_span)
+        let decl = self.variant_decl(enum_name, name)?;
+        (top || decl.fields.is_empty()).then_some(decl.name_span)
     }
 
-    /// The names a pattern binds, without the unit variants it names.
-    fn pattern_names<'p>(&self, bindings: &'p [PatBinding], out: &mut Vec<(&'p str, Span)>) {
-        for binding in bindings {
-            match &binding.sub {
-                None if self.unit_variant(binding).is_none() => {
-                    out.push((&binding.name, binding.name_span))
+    /// The names a pattern binds, without the variants it names. An
+    /// or-pattern binds the names of its first alternative (v0.42); the
+    /// type checker makes sure every alternative binds the same.
+    fn pattern_names<'p>(&self, pattern: &'p Pattern, top: bool, out: &mut Vec<(&'p str, Span)>) {
+        match pattern {
+            Pattern::Name { name, span } => {
+                if self.pattern_variant(name, *span, top).is_none() {
+                    out.push((name, *span));
                 }
-                Some(Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. }) => {
-                    self.pattern_names(fields, out)
-                }
-                _ => {}
             }
+            Pattern::Fields { fields, .. } => {
+                for binding in fields {
+                    self.pattern_names(&binding.pattern, false, out);
+                }
+            }
+            Pattern::Tuple { elems, .. } => {
+                for elem in elems {
+                    self.pattern_names(elem, false, out);
+                }
+            }
+            Pattern::Or { alts, .. } => {
+                if let Some(first) = alts.first() {
+                    self.pattern_names(first, top, out);
+                }
+            }
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                out.push((name, *name_span));
+                self.pattern_names(pattern, top, out);
+            }
+            Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard(_) => {}
         }
     }
 
@@ -658,19 +672,6 @@ impl Analysis {
         Vec::new()
     }
 
-    /// Whether an arm of `subject` names a variant, rather than binding
-    /// the value of an `int`, `string`, or `bool` (v0.27). By the subject's
-    /// type, or when that is unknown, by the name.
-    fn names_variant(&self, subject: &Expr, arm: &MatchArm) -> bool {
-        match self.types.get(&subject.span()).map(Type::referent) {
-            Some(Type::Enum(..)) => true,
-            Some(Type::Int | Type::String | Type::Bool | Type::Tuple(_)) => false,
-            _ => self.program.items.iter().any(|item| {
-                matches!(item, Item::Enum(e) if e.variants.iter().any(|v| v.name == arm.variant))
-            }),
-        }
-    }
-
     // ------------------------------------------------------------ scopes
 
     /// Every local and parameter in scope at `pos`, outermost first, so the
@@ -767,7 +768,7 @@ impl Scope<'_> {
                 }
                 // `(a, (b, _)) := t`: every name binds (v0.37).
                 Stmt::LetTuple { pattern, init, .. } => {
-                    let names = crate::ast::pattern_names(pattern);
+                    let names = pattern.binds();
                     if here && !names.iter().any(|(_, s)| contains(*s, self.pos)) {
                         self.expr(init);
                     } else {
@@ -796,7 +797,7 @@ impl Scope<'_> {
                             // `for (a, b) in xs` (v0.37) binds the pattern's
                             // names, not the element's hidden name.
                             Some(pattern) => {
-                                for (name, span) in crate::ast::pattern_names(pattern) {
+                                for (name, span) in pattern.binds() {
                                     self.push(name, span, self.type_at(span));
                                 }
                             }
@@ -868,14 +869,12 @@ impl Scope<'_> {
             if !contains(arm.span, self.pos) {
                 continue;
             }
+            // `n { ... }` on an `int`, `string`, or `bool` binds the value
+            // (v0.27); `n @ ...` binds it too (v0.42).
             let mut names = Vec::new();
-            self.cx.pattern_names(&arm.bindings, &mut names);
+            self.cx.pattern_names(&arm.pattern, true, &mut names);
             for (name, span) in names {
                 self.push(name, span, self.type_at(span));
-            }
-            // `n { ... }` on an `int`, `string`, or `bool` binds the value (v0.27).
-            if arm.binds_value(self.cx.names_variant(subject, arm)) {
-                self.push(&arm.variant, arm.variant_span, self.type_at(subject.span()));
             }
             if let Some(guard) = &arm.guard {
                 self.expr(guard);
@@ -936,9 +935,8 @@ enum Node<'a> {
         name_span: Span,
         path: &'a [Step],
     },
-    /// One arm of a `match` on `subject`.
+    /// One arm of a `match`.
     Arm {
-        subject: &'a Expr,
         arm: &'a MatchArm,
     },
 }
@@ -1041,7 +1039,7 @@ fn visit_arms<'a>(
 ) {
     visit_expr(subject, f);
     for arm in arms {
-        f(Node::Arm { subject, arm });
+        f(Node::Arm { arm });
         if let Some(guard) = &arm.guard {
             visit_expr(guard, f);
         }

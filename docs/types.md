@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, and tuple patterns in v0.37)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, and or-, range, and `@` patterns in v0.42)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -95,13 +95,13 @@ Function parameters and the return type are written by the programmer. They are 
 | `if cond` | `cond` must be `bool` (`SFR-E0026`) |
 | `repeat count` | `count` must be `int` (`SFR-E0027`). A negative value is runtime `SFR-E0022` |
 | `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type |
-| `for (a, b) in expr` | The element must be a tuple of that many elements (`SFR-E0008`). Each name is an immutable binding of its element's owned type, also over `&expr` (v0.37) |
-| `(a, (b, _)) := expr` | `expr` must be a tuple of that shape (`SFR-E0008`). Each name gets its element's type; `_` binds nothing (v0.32, nested in v0.37) |
+| `for (a, b) in expr` | The element must be a tuple of that many elements (`SFR-E0008`). Each name is an immutable binding of its element's owned type, also over `&expr` (v0.37). Elements are names, `_`, and tuple patterns; a literal, range, variant, or-pattern, or `name @` there is `SFR-E0043` |
+| `(a, (b, _)) := expr` | `expr` must be a tuple of that shape (`SFR-E0008`). Each name gets its element's type; `_` binds nothing (v0.32, nested in v0.37). The elements are limited as in `for` |
 | `name = expr` | `name` must be a `mut` binding (`SFR-E0012`) and `expr` must have that binding's type |
 | `name[i] = expr` | `name` must be a `mut` array. `i` is `int`. `expr` is the element type |
 | `name.f... = expr` | Any mix of `[i]` and `.f` after a `mut` name or a `&mut` borrow. Each step must fit the type at that level (`SFR-E0011`, `SFR-E0040`). `expr` has the innermost type |
 | `echo(expr)` | `expr` may be any type |
-| `match e { ... }` | `e` is an enum or a borrow of one, an `int`, `string`, or `bool` (v0.27), or a tuple (v0.37). Arm bindings have the owned field or element type. Exhaustive unless `else` (`SFR-E0043`, `SFR-E0044`) |
+| `match e { ... }` | `e` is an enum or a borrow of one, an `int`, `string`, or `bool` (v0.27), or a tuple (v0.37). Arm bindings have the owned field or element type; a name arm or a `name @` binding (v0.42) has the owned type of the value it binds. Range patterns (v0.42) need an `int` value and `int` literal bounds (`SFR-E0043`). The alternatives of an or-pattern (v0.42) bind the same names at the same types (`SFR-E0065`), also inside tuple patterns. Exhaustive unless `else` (`SFR-E0043`, `SFR-E0044`) |
 | Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck |
 
 ### Branch types (v0.22)

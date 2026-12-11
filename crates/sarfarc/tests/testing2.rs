@@ -1216,3 +1216,70 @@ test \"sets in patterns\" {
     let report = test_source_opts("t.sfr", src, &limited(DEFAULT_TEST_STEPS));
     assert!(report.ok, "{:?} {:?}", report.diagnostics, report.tests);
 }
+
+// ---------------------------------------------------------------- or-patterns, ranges, and `@` (v0.42)
+
+#[test]
+fn or_patterns_and_at_bindings_count_the_size_of_what_they_copy() {
+    // `whole @` copies the whole subject, and an or-pattern's alternatives
+    // read it again: with 10,000 strings in it, each time round costs
+    // thousands of steps.
+    let src = "\
+test \"binds the whole forever\" {
+    xs := chars(repeated(\"ab\", 5000))
+    mut n := 0
+    while n < 100 {
+        match (xs, n % 2) {
+            whole @ (_, 0) | (_, 1) { n = n + 1 }
+            (_, _) { n = n + 1 }
+        }
+    }
+}
+
+test \"tries alternatives forever\" {
+    xs := chars(repeated(\"ab\", 5000))
+    mut n := 0
+    while n < 100 {
+        match (xs, n % 3) {
+            (items, 2) | (items, 1) { n = n + 1 }
+            (items, _) { n = n + len(items) - 9999 }
+        }
+    }
+}
+
+test \"ranges on ints stay cheap\" {
+    mut n := 0
+    mut small := 0
+    while n < 1000 {
+        match n {
+            ..=-1 | 100.. { small = small }
+            0..=9 | 10..100 { small = small + 1 }
+            _ { small = small }
+        }
+        n = n + 1
+    }
+    assert_eq(small, 100)
+}
+
+test \"a few of each\" {
+    xs := chars(repeated(\"ab\", 5000))
+    match (xs, 1) {
+        whole @ (items, 0) | (items, 1) { assert_eq(len(whole.0), len(items)) }
+        (_, _) { assert(false) }
+    }
+}
+";
+    let report = test_source_opts("t.sfr", src, &limited(100_000));
+    for name in ["binds the whole forever", "tries alternatives forever"] {
+        let d = failure(&report, name);
+        assert_eq!(d.id, "SFR-E0064", "{name}");
+        assert_eq!(
+            d.span.start.line,
+            line_of_loop(src, name),
+            "{name}: {:?}",
+            d.span
+        );
+    }
+    assert!(report.tests[2].ok, "{:?}", report.tests[2]);
+    assert!(report.tests[3].ok, "{:?}", report.tests[3]);
+}
