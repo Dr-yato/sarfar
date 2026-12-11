@@ -9,7 +9,7 @@ What it does:
 | Errors as you type, with their `SFR-E....` code and the suggested fix | `textDocument/publishDiagnostics` |
 | Errors inside imported files, shown in those files | `textDocument/publishDiagnostics` |
 | Format document (the same output as `sarfar fmt`) | `textDocument/formatting` |
-| The type of the expression under the cursor, or of a name a pattern binds, such as `age` in `for (name, age) in &people` | `textDocument/hover` |
+| The type of the expression under the cursor, of a name a pattern binds, such as `age` in `for (name, age) in &people`, or of a closure parameter, including types a closure leaves out (v0.45) | `textDocument/hover` |
 | Go to the declaration of the name under the cursor, also in an imported file (v0.39) | `textDocument/definition` |
 | Complete names, and fields and methods after `.` (v0.39) | `textDocument/completion` |
 | An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39) | `textDocument/documentSymbol` |
@@ -26,7 +26,7 @@ The server syncs whole documents and checks the open file on every change. Impor
 - constants (v0.36), where they are used, in `main`, in functions, in interpolations, and in other constants' values;
 - variants and fields: in literals (`Shape.Circle(r: 1)`, `Point(x: 1, y: 2)`), after a dot (`p.x`), in the target of an assignment (`line.b.y = 3`), and in `match` patterns, nested ones included (`Some(value: Circle(r))`, `value: None`), also inside tuple arms (`(Circle(r), _)`, v0.37) and the alternatives of or-patterns (`Circle(r: n) | Square(side: n)`, v0.42);
 - methods and associated functions: the function in the type's `impl`, a trait's default method when the impl leaves it out, a method of an `impl Trait for int` (or `float`, `string`, `bool`), and for a value whose type is a type parameter, the method in the trait that bounds it;
-- locals, parameters, closure parameters, loop variables, and pattern bindings, including every name a tuple pattern binds in `for (a, b) in xs`, `(a, (b, _)) := t`, and a `match` arm (v0.37), and `name @` bindings (v0.42), by the scopes at the cursor: a name declared later or in a closed block is skipped, `x := x + 1` reads the earlier `x`, and a local named like a function or a constant hides it for the rest of its block. A name bound in every alternative of an or-pattern (v0.42) goes, from each alternative and from each use, to where the first alternative binds it.
+- locals, parameters, closure parameters (also those whose type the closure leaves out, v0.45, which completion lists with the type the checker inferred), loop variables, and pattern bindings, including every name a tuple pattern binds in `for (a, b) in xs`, `(a, (b, _)) := t`, and a `match` arm (v0.37), and `name @` bindings (v0.42), by the scopes at the cursor: a name declared later or in a closed block is skipped, `x := x + 1` reads the earlier `x`, and a local named like a function or a constant hides it for the rest of its block. A name bound in every alternative of an or-pattern (v0.42) goes, from each alternative and from each use, to where the first alternative binds it.
 
 On a declaration's own name (a function, method, type, field, variant, trait, or constant), go to definition stays there, even when another item has the same name.
 

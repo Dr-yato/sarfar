@@ -123,7 +123,7 @@ impl Checker {
                 Some(field.to_string()),
             );
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Err(Type::Error);
         };
@@ -140,7 +140,7 @@ impl Checker {
                 None,
             );
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Err(Type::Error);
         }
@@ -162,7 +162,7 @@ impl Checker {
             Type::Map(k, v) => ((**k).clone(), (**v).clone()),
             _ => {
                 for arg in &args[1..] {
-                    let _ = self.check_expr(arg, None);
+                    let _ = self.check_loose(arg);
                 }
                 return Type::Error;
             }

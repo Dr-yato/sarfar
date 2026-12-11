@@ -901,6 +901,68 @@ fn renaming_a_set_typed_local() {
     );
 }
 
+// ---------------------------------------------------------------- v0.45
+
+const CLOSURES: &str = "\
+struct Item {
+    name: string,
+    price: int
+}
+
+main {
+    items := [Item(name: \"tea\", price: 3), Item(name: \"cake\", price: 5)]
+    cheap := filter(&items, fn(item) { item.price < 4 })
+    total := fold(&items, 0, fn(sum, item) {
+        sum + item.price
+    })
+    tags := {\"a\", \"bb\"}
+    all := tags.values()
+    sizes := map(&all, fn(t) { len(t) + tags.len() })
+    echo(\"{len(cheap)} {total} {sizes}\")
+}
+";
+
+#[test]
+fn renaming_a_parameter_a_closure_leaves_untyped() {
+    // The two closures' `item`s are different parameters.
+    let first = all_at(
+        CLOSURES,
+        &[("item) { item", 0, 0), ("item.price < 4", 0, 0)],
+    );
+    assert_eq!(refs(CLOSURES, "item.price < 4", 0, 0, true), first);
+    let second = all_at(CLOSURES, &[("item) {\n", 0, 0), ("item.price\n", 0, 0)]);
+    assert_eq!(refs(CLOSURES, "item.price\n", 0, 0, true), second);
+    let out = renamed(CLOSURES, "item.price < 4", 0, 0, "it");
+    assert!(
+        out.contains("filter(&items, fn(it) { it.price < 4 })"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fn(sum, item) {\n        sum + item.price"),
+        "{out}"
+    );
+    // No type is written in: the parameter stays inferred.
+    let out = renamed(CLOSURES, "sum + item", 0, 0, "acc");
+    assert!(
+        out.contains("fold(&items, 0, fn(acc, item) {\n        acc + item.price"),
+        "{out}"
+    );
+    // A field read through an inferred parameter is renamed with the field.
+    let out = renamed(CLOSURES, "price: int", 0, 0, "cost");
+    assert!(out.contains("fn(item) { item.cost < 4 }"), "{out}");
+    assert!(out.contains("sum + item.cost"), "{out}");
+    // Two parameters of one closure cannot share a name.
+    let message = refused(CLOSURES, "sum + item", 0, 0, "item");
+    assert!(
+        message.contains("cannot rename `sum` to `item`"),
+        "{message}"
+    );
+    // A use of the outer `tags` would be captured.
+    let message = refused(CLOSURES, "len(t)", 0, 4, "tags");
+    assert!(message.contains("would mean the renamed `t`"), "{message}");
+    assert!(message.contains("cannot rename `t` to `tags`"), "{message}");
+}
+
 // ---------------------------------------------------------------- consistency
 
 fn names(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
@@ -921,7 +983,7 @@ fn names(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
 
 #[test]
 fn references_are_exactly_the_places_whose_definition_is_the_declaration() {
-    for src in [SHAPES, SHADOW, TRAITS, CONSTANTS, PATTERNS] {
+    for src in [SHAPES, SHADOW, TRAITS, CONSTANTS, PATTERNS, CLOSURES] {
         let mut tokens = Vec::new();
         names(&lex("main.sfr", src).tokens, &mut tokens);
         let mut by_decl: HashMap<(u32, u32), BTreeSet<(u32, u32)>> = HashMap::new();

@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, and or-, range, and `@` patterns in v0.42)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, and or-, range, and `@` patterns in v0.42, and closures with inferred signatures in v0.45)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -53,7 +53,7 @@ xs: [int] := []
 
 A top-level constant (v0.36) is typed the same way: `const LIMIT := 10` is an `int`, and `const NONE: Option[int] := Option.None` checks its value against the written type.
 
-Function parameters and the return type are written by the programmer. They are not inferred. The body is checked against that signature. `return` on every path must have the declared return type (`SFR-E0008` when a returned expression has the wrong type, `SFR-E0015` when a path does not return). `repeat` and `for` are not treated as always returning.
+Function parameters and the return type are written by the programmer. They are not inferred. A closure's may be (v0.45); see "Closures with inferred signatures" below. The body is checked against that signature. `return` on every path must have the declared return type (`SFR-E0008` when a returned expression has the wrong type, `SFR-E0015` when a path does not return). `repeat` and `for` are not treated as always returning.
 
 `main` has no parameters and no return type. `return` in `main` is `SFR-E0016`.
 
@@ -126,9 +126,27 @@ A closure `fn(x: int) -> int { ... }` has the type its signature spells, `fn(int
 
 Inside a closure, an outer binding the body uses is recorded as a capture and reads as immutable. A capture of a borrow is `SFR-E0060`. `==` and `!=` on a function type, and `assert_eq` or `contains` with one, are `SFR-E0008`.
 
+### Closures with inferred signatures (v0.45)
+
+A closure may leave out parameter types and its result type: `fn(x) { x * 2 }`, `fn(a: int, b) -> bool { a < b }`. A closure with every type written is checked as in v0.25, and its whole type is compared with the expected one.
+
+**Parameter types.** A left-out parameter type comes from the expected type of the closure, which must be a function type: the parameter type at a call (of a function, a method, or a function value), the declared type of a `:=`, the type of the variable or place assigned, the return type at a `return`, a struct or variant field, an element of an array, map, or tuple whose type is expected, or the branches of an `if` / `match` whose type is expected. Each written parameter type must equal the expected one (`SFR-E0008`, at the parameter), and the closure must take as many parameters as the expected type (`SFR-E0009`). With no expected type, `f := fn(x) { x }`, `echo(fn(x) { x })`, or a closure called where it is written, a left-out parameter type is `SFR-E0069`, and so it is when the expected type is a type parameter or names one that nothing has fixed. An expected type that is not a function type at all is `SFR-E0008`. A parameter of a function type may be a whole borrow, so an inferred parameter may be one: against `fn(&[int]) -> int`, `fn(v) { len(v) }` gives `v` the type `&[int]`, with every rule of a written borrow parameter (it reads as `[int]`, it cannot be moved out of, `&mut v` needs `&mut [int]`, and a closure inside cannot capture it, `SFR-E0060`).
+
+**The result type.** A left-out result type is the expected one when the expected type gives it in full; the body is then checked against it as against a written one, so `filter(&xs, fn(n) { n + 1 })` is `SFR-E0008` at `n + 1`. Otherwise it is inferred from the body by the rules for branches of an `if` or `match` used as a value: in the order the body is checked, the first `return` value or the body's own value sets the type, every later one is checked against it (`SFR-E0008`), and one that always leaves gives nothing. `?` inside such a closure is checked against the result type once it is known (`SFR-E0049`). A borrow is never the result: a borrowed value reads as its referent, as everywhere a value is read. When the expected result type is known only in part, as `Result[U, string]` is for `r.and_then(fn(n) { ... })` before `U` is known, a struct or variant literal that gives the value (directly, or as the value of a branch) takes the type arguments that are known from it and the rest from its fields, so `Result.Ok(value: n * 2)` is a `Result[int, string]`. A value that names nothing of the unknown part, such as `Option.None` for `Option[U]`, cannot be typed (`SFR-E0048`); write the result type, `fn(n) -> Option[int] { ... }`. The inferred result must then fit the expected type (`SFR-E0008`, at the closure).
+
+**Order of inference at a generic call.** Type arguments are learned in this order:
+
+1. From the expected type of the call's result, as in v0.16 (`words: [string] := map(&nums, fn(n) { to_string(n) })` fixes `U` before any argument is checked).
+2. From the arguments, left to right, as in v0.16. A closure argument is checked in its turn when every left-out parameter type it needs is known by then: its written parameter and result types are learned first (`fn(a: int, b)` against `fn(T, T) -> bool` fixes `T`, which gives `b` the type `int`), then its body is checked, then its inferred result type is learned (`U` in `map`).
+3. A closure whose left-out parameter type names a type parameter not fixed yet waits. Once the other arguments are checked, the waiting closures are checked, each as soon as the types it needs are known, since one closure's result can fix another's parameters, and any that still cannot be typed are checked in order and are `SFR-E0069`, unless another argument of the call already failed: then they get the poison type and no error of their own. So `apply(fn(x) { x + 1 }, 41)` for `apply[T](f: fn(T) -> T, x: T)` learns `T` from `41`.
+
+The fields of a generic struct or variant literal are checked in the same order. The order only decides what is known when; evaluation order at run time is unchanged, so arguments still run left to right. A type argument learned from a closure may not be a borrow (`SFR-E0031`), as for any argument.
+
+The rewritten program the later passes read carries every inferred type, so the move checker treats an inferred borrow parameter as a borrow. `TypeCheck::types_by_span` holds the closure's inferred function type at the closure and each parameter's type at its name, which is what hover shows. The formatter prints the closure as written.
+
 ## What this pass does not do
 
-Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. Closures arrived in v0.25, with written parameter and return types. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
+Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. Closures arrived in v0.25, with written parameter and return types, which may be left out since v0.45 where the expected type or the body gives them. This is still not a general inference engine: types flow from what is expected and from what is checked first, never backwards from a later use. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
 
 ## Type names (v0.12)
 

@@ -19,16 +19,20 @@ pub(super) struct ValueCx {
     pub branches: usize,
     /// True until a branch yields a value.
     pub all_diverge: bool,
+    /// A partly known type for the branches while `want` is unknown: the
+    /// result hint of a closure being inferred (v0.45).
+    pub hint: Option<Type>,
 }
 
 impl ValueCx {
-    fn new(expected: Option<&Type>) -> Self {
+    fn new(expected: Option<&Type>, hint: Option<Type>) -> Self {
         // A borrow parameter takes the value of its referent; the call
         // check then explains a missing `&`.
         let want = expected
             .map(|ty| ty.referent().clone())
             .filter(|ty| *ty != Type::Error);
         ValueCx {
+            hint: if want.is_none() { hint } else { None },
             want,
             branches: 0,
             all_diverge: true,
@@ -53,6 +57,9 @@ impl Checker {
         let outer_loops = std::mem::replace(&mut self.loops, 0);
         self.value_depth += 1;
         let want = cx.want.clone();
+        if want.is_none() {
+            self.branch_hint = cx.hint.clone();
+        }
         let (always, ty) = self.check_block_impl(block, ret, seeds, Some(want.as_ref()));
         self.value_depth -= 1;
         self.loops = outer_loops;
@@ -66,6 +73,7 @@ impl Checker {
         always
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn synth_if_expr(
         &mut self,
         cond: &Expr,
@@ -73,11 +81,12 @@ impl Checker {
         else_branch: &Option<Block>,
         span: Span,
         expected: Option<&Type>,
+        hint: Option<Type>,
         tail_ok: bool,
     ) -> Type {
         self.demand(cond, &Type::Bool, ErrorId::ConditionNotBool, "if");
         let ret = self.current_ret.clone();
-        let mut cx = ValueCx::new(expected);
+        let mut cx = ValueCx::new(expected, hint);
         self.check_branch(then_branch, ret.as_ref(), Vec::new(), Some(&mut cx));
         match else_branch {
             Some(block) => {
@@ -98,6 +107,7 @@ impl Checker {
         self.finish_value(cx, span, "if", tail_ok)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn synth_match_expr(
         &mut self,
         subject: &Expr,
@@ -105,10 +115,11 @@ impl Checker {
         else_arm: &Option<Block>,
         span: Span,
         expected: Option<&Type>,
+        hint: Option<Type>,
         tail_ok: bool,
     ) -> Type {
         let ret = self.current_ret.clone();
-        let mut cx = ValueCx::new(expected);
+        let mut cx = ValueCx::new(expected, hint);
         self.check_match(subject, arms, else_arm, ret.as_ref(), Some(&mut cx));
         self.finish_value(cx, span, "match", tail_ok)
     }

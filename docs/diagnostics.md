@@ -107,7 +107,7 @@ Since v0.37 this also covers a tuple pattern, in a `match` arm, after `field:`, 
 <a id="sfr-e0009"></a>
 ### SFR-E0009 — wrong number of arguments
 
-Category `type`. The call does not pass one argument per parameter. Type fields are `null`; the message carries the counts.
+Category `type`. The call does not pass one argument per parameter. Type fields are `null`; the message carries the counts. Since v0.45 also a closure that leaves out a type but does not have one parameter per parameter of the function type expected where it is written, such as `fn(a, b) { a }` passed to `map`, whose function takes one; the message names the expected type.
 
 <a id="sfr-e0010"></a>
 ### SFR-E0010 — not a function
@@ -392,6 +392,11 @@ Category `runtime`. A program or a test took more interpreter steps than it may 
 ### SFR-E0065 — the alternatives of an or-pattern bind different names
 
 Category `name`. The alternatives of an or-pattern (`a | b`, v0.42) do not all bind the same names, or bind one name at different types. The arm's body and guard run after whichever alternative matched, so each name it uses must be bound by every alternative, to a value of one type. `Some(value: x) | None` is this error, because `None` binds no `x`; so is `1 | n` on an `int`, and `Circle(r: x) | Label(text: x)` when `r` is an `int` and `text` a `string`, which sets `expected_type` to the type in the first alternative and `actual_type` to the other. Alternatives of tuple patterns (v0.37) follow the same rule: `(x, 0) | (0, x)` is fine, and `(x, 0) | (0, y)` is this error. The diagnostic points at the alternative that lacks the name, or at the name that differs. Bind the name in every alternative, or split the or-pattern into separate arms. A name bound twice inside one alternative, as in `x @ Some(value: x)`, is `SFR-E0007`.
+
+<a id="sfr-e0069"></a>
+### SFR-E0069 — a closure's parameter type cannot be inferred
+
+Category `type`. A closure leaves out the type of a parameter (`fn(x) { x * 2 }`, v0.45), but nothing gives it. A left-out type comes from the function type the closure is expected to have: the parameter type of the function or method it is passed to, the declared type of a `:=` or of the variable it is assigned to, the return type of the function it is returned from, the type of the struct field it fills, or the element type of a typed array. This error means there is none, as for `f := fn(x) { x }`, `echo(fn(x) { x })`, or a closure called where it is written, or that the expected type names a type parameter that nothing fixes, as for `consume(fn(x) { 1 })` with `consume[T](f: fn(T) -> int)`, where no other argument says what `T` is. The diagnostic points at the first such parameter and names every one. Write the parameter's type, `fn(x: int) { ... }`, or give the closure an expected type, `f: fn(int) -> int := fn(x) { ... }`. `expected_type` is the expected type as far as it is known, such as `fn(T) -> int`, or `null` when there is none; `actual_type` is `null`. A result type alone may be left out anywhere: `fn(x: int) { x * 2 }` takes the type of its body. A closure with the wrong number of parameters is `SFR-E0009`, and a written type that differs from the expected one is `SFR-E0008`. When another argument of the same call already failed, as `&tags.values()` does with `SFR-E0032`, the closure is not reported: that error explains it.
 
 ## `sarfar test` report
 

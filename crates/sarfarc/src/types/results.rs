@@ -29,11 +29,27 @@ impl Checker {
                 return Type::Error;
             }
         };
+        // In a closure whose result type is inferred (v0.45), check against
+        // what the body has given so far, or once the body is done.
+        if let Some(learned) = self.inferring() {
+            match learned {
+                Some(ret) => self.check_try_fit(span, &failure, &ret),
+                None => self.defer_try(span, failure),
+            }
+            return payload;
+        }
         // In `main` a failure stops the program; nothing to check.
         let Some(ret) = self.current_ret.clone() else {
             return payload;
         };
-        let fits = match (&failure, ret.referent()) {
+        self.check_try_fit(span, &failure, &ret);
+        payload
+    }
+
+    /// `?` with `failure` inside a function or closure that returns `ret`:
+    /// the return type must carry the failure (`SFR-E0049`).
+    pub(super) fn check_try_fit(&mut self, span: Span, failure: &Failure, ret: &Type) {
+        let fits = match (failure, ret.referent()) {
             (Failure::None, Type::Enum(name, _)) => name == "Option",
             (Failure::Err(error), Type::Enum(name, args)) => {
                 name == "Result" && args.len() == 2 && (args[1] == *error || args[1] == Type::Error)
@@ -41,7 +57,7 @@ impl Checker {
             _ => false,
         };
         if !fits {
-            let (needs, example) = match &failure {
+            let (needs, example) = match failure {
                 Failure::None => ("`Option[...]`".to_string(), "-> Option[int]".to_string()),
                 Failure::Err(error) => (
                     format!("`Result[..., {error}]`"),
@@ -54,7 +70,6 @@ impl Checker {
                 format!("Change the return type, for example `{example}`, or handle the value with `match` or `unwrap_or`."),
             );
         }
-        payload
     }
 
     fn misused_try(&mut self, span: Span, message: String, fix: String) {
@@ -63,7 +78,7 @@ impl Checker {
 }
 
 /// What a `?` returns on failure.
-enum Failure {
+pub(super) enum Failure {
     None,
     Err(Type),
 }

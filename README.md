@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.44 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.45 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1039 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1094 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.44.0.
+All of the output shown in this README comes from actually running `sarfar` 0.45.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.44 |
+| Command | What it does in v0.45 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -107,14 +107,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.44.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.45.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.44. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.45. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -1709,9 +1709,99 @@ $ sarfar run examples/closures.sfr
 true
 ```
 
-`fn(int) -> bool` is a function type, and `fn(n: int) -> bool { n >= min }` a closure: parameter and return types are written out, and the body's last expression is its value (or it can `return`). A declared function such as `is_even` is a value too. Function values are copied, like `int`, and can live in arrays, maps, structs, and enums; `r.check(age)` calls the function stored in a field.
+`fn(int) -> bool` is a function type, and `fn(n: int) -> bool { n >= min }` a closure: here its parameter and return types are written out (since v0.45 they may be left out, below), and the body's last expression is its value (or it can `return`). A declared function such as `is_even` is a value too. Function values are copied, like `int`, and can live in arrays, maps, structs, and enums; `r.check(age)` calls the function stored in a field.
 
 A closure captures the outer values it uses **when it is made**: `int`, `bool`, and function values are copied, anything else is moved in (`clone` it first to keep using it outside). Each call gets a fresh copy of the captures, so a closure cannot change them (`SFR-E0012`), and it can never capture a borrow, such as a `&T` parameter or a `for v in &xs` variable (`SFR-E0060`): a closure may outlive any loan, so references stay second-class. `map`, `filter`, `fold`, `any`, and `all` come from the prelude; a program that declares its own function with one of those names uses its own.
+
+### Closures with inferred types
+
+[`examples/closure_inference.sfr`](examples/closure_inference.sfr):
+
+```sfr
+// Closures with inferred signatures (v0.45): where a function type is
+// expected, a closure may leave out its parameter types and its result type.
+
+struct Order {
+    id: int,
+    customer: string,
+    total: int
+}
+
+struct Rule {
+    name: string,
+    applies: fn(Order) -> bool
+}
+
+discount(percent: int) -> fn(int) -> int {
+    return fn(total) { total - total * percent / 100 }
+}
+
+main {
+    mut orders := [Order(id: 1, customer: "ada", total: 120), Order(id: 2, customer: "bo", total: 40), Order(id: 3, customer: "cy", total: 75)]
+
+    // The prelude's `fn(T, T) -> bool`, `fn(T) -> U`, and `fn(A, T) -> A`.
+    sort_by(&mut orders, fn(a, b) { a.total > b.total })
+    echo(map(&orders, fn(o) { o.id }))
+    big := filter(&orders, fn(o) { o.total >= 75 })
+    echo(fold(&big, 0, fn(sum, o) { sum + o.total }))
+
+    // A struct field of function type.
+    rules := [Rule(name: "large", applies: fn(o) { o.total > 100 }), Rule(name: "small", applies: fn(o) { o.total < 50 })]
+    for order in &orders {
+        who := clone(order.customer)
+        current := clone(order)
+        matched := filter(&rules, fn(r) { r.applies(clone(current)) })
+        names := map(&matched, fn(r) { clone(r.name) })
+        tags := if len(names) == 0 { "none" } else { join(names, ", ") }
+        echo("{who}: {tags}")
+    }
+
+    // A returned closure, a declared type, and a result from the body.
+    ten_off := discount(10)
+    echo(map(&orders, fn(o) { ten_off(o.total) }))
+    label: fn(Order) -> string := fn(o) { "#{o.id} {o.customer}" }
+    echo(label(clone(orders[0])))
+    cents := fn(amount: int) { amount * 100 }
+    echo(cents(3))
+
+    // Option and Result combinators.
+    found := position(&orders, fn(o) { o.customer == "bo" })
+    echo(found.map(fn(i) { "bo is at {i}" }).unwrap_or("no bo"))
+    echo(parse_int("12").map(fn(n) { n * 2 }).unwrap_or_else(fn(e) { 0 }))
+    echo(parse_int("250").and_then(fn(n) { if n <= 100 { Result.Ok(value: n) } else { Result.Err(error: "over 100") } }))
+}
+```
+
+```console
+$ sarfar run examples/closure_inference.sfr
+[1, 3, 2]
+195
+ada: large
+cy: none
+bo: small
+[108, 68, 36]
+#1 ada
+300
+bo is at 2
+24
+Result.Err(error: "over 100")
+```
+
+v0.45 lets a closure leave out its parameter types, its result type, or both, wherever a function type is expected. That covers the argument of a function, method, or function value; a `:=` with a declared type; an assignment; a `return`; a struct field; and an element of a typed array. So `sort_by(&mut orders, fn(a, b) { a.total > b.total })` takes `a` and `b` as `Order`. At a generic call such as `map` or `fold`, the type parameters come from the expected result, then from the arguments left to right. A closure that needs a type nothing has fixed yet waits for the other arguments, so `fold(&big, 0, fn(sum, o) { ... })` learns `A = int` from `0`. A result type that is left out and not expected is inferred from the body, as `cents` shows. Written types are checked exactly as before. Hover in `sarfar lsp` shows the inferred types, and go to definition, completion, references, and rename treat an inferred parameter like a written one.
+
+When nothing gives a parameter its type, it is `SFR-E0069`:
+
+```console
+$ sarfar check bump.sfr         # bump := fn(n) { n + 1 }
+error[SFR-E0069]: cannot infer the type of closure parameter `n`: no function type is expected here
+  --> bump.sfr:2:16
+  |
+2 |     bump := fn(n) { n + 1 }
+  |                ^
+   |
+   = suggested fix: Write the type, for example `fn(n: int)`, with the type you mean, or give the binding a function type, as in `f: fn(int) -> int := fn(x) { ... }`.
+   = docs: docs/diagnostics.md#sfr-e0069
+```
 
 ### Errors as values: `Option`, `Result`, and `?`
 
@@ -2542,8 +2632,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.44.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.44.0"}}}
+sarfar mcp 0.45.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.45.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -2586,7 +2676,7 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 │       │   ├── navigation/    references.rs: find references and rename (v0.43)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2617,7 +2707,8 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (bounds: see the next row) |
 | Traits: `trait`, `impl Trait for Type`, and bounds on type parameters `[T: Trait]`, with static dispatch (v0.23); default methods and impls for `int` / `float` / `string` / `bool` (v0.29) | ✅ Implemented and tested (no trait objects, and no traits for arrays or maps yet) |
 | `float`: always-finite 64-bit floats, explicit `to_float` / `to_int`, `floor` / `ceil` / `round` / `sqrt` / `parse_float` / `to_fixed` (v0.26) | ✅ Implemented and tested (no exact decimal type yet) |
-| Function values: `fn(int) -> int` types, closures that capture by copy or move, functions passed by name, prelude `map` / `filter` / `fold` / `any` / `all` (v0.25) | ✅ Implemented and tested (signatures are written out; no methods as values yet) |
+| Function values: `fn(int) -> int` types, closures that capture by copy or move, functions passed by name, prelude `map` / `filter` / `fold` / `any` / `all` (v0.25) | ✅ Implemented and tested (no methods as values yet) |
+| Closures that leave out parameter and result types where a function type is expected, also at generic calls, with `SFR-E0069` when nothing gives a type (v0.45) | ✅ Implemented and tested (no generic closures; a closure with no expected type needs its parameter types written) |
 | Prelude `Option` / `Result`, the `?` operator, `parse_int`, `find` (v0.17) | ✅ Implemented and tested |
 | Combinators on `Option` (`map`, `and_then`, `filter`, `ok_or`, `unwrap_or_else`, `expect`) and `Result` (`map`, `map_err`, `and_then`, `unwrap_or_else`, `expect`), and `panic(message)` with `SFR-E0061` (v0.35) | ✅ Implemented and tested |
 | Input and output: `args`, `read_line`, `print`, `read_file`, `write_file`, with `--allow-read` / `--allow-write` permissions (v0.18) | ✅ Implemented and tested (files only; no network or processes) |
@@ -2663,7 +2754,7 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), and [v0.44](docs/v0.44-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), and [v0.45](docs/v0.45-verification.md).
 
 ## Documentation
 

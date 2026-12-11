@@ -321,7 +321,7 @@ impl Checker {
                     Some(field.to_string()),
                 );
                 for arg in args {
-                    let _ = self.check_expr(arg, None);
+                    let _ = self.check_loose(arg);
                 }
                 Err(Type::Error)
             }
@@ -357,7 +357,7 @@ impl Checker {
                     Some(field.to_string()),
                 );
                 for arg in args {
-                    let _ = self.check_expr(arg, None);
+                    let _ = self.check_loose(arg);
                 }
                 Err(Type::Error)
             }

@@ -98,6 +98,8 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         lambda_top: false,
         generic_fns: HashSet::new(),
         arm_guard: None,
+        result_hint: None,
+        branch_hint: None,
         unit_patterns: HashSet::new(),
         consts: HashMap::new(),
         defaults: HashMap::new(),
@@ -210,6 +212,16 @@ struct Checker {
     defaults: HashMap<String, Vec<(String, Expr)>>,
     /// Checking a default value: a struct literal in it names every field.
     in_default: bool,
+    /// What is known of the result type of the closure being inferred,
+    /// with type parameters not known yet as `Error` (v0.45). Set right
+    /// before checking the body's value or a returned value; `synth`
+    /// consumes it, and only a struct or variant literal, or an `if` /
+    /// `match` passing it to its branches, uses it: to start its type
+    /// arguments, as `Result.Ok(value: n)` learns `E` from `Result[U, E]`.
+    result_hint: Option<Type>,
+    /// The same for the value of the next branch of an `if` / `match`
+    /// whose type no branch has given yet. `check_block_impl` consumes it.
+    branch_hint: Option<Type>,
     /// The guard of the `match` arm whose body is checked next (v0.27).
     /// `check_block_impl` consumes it and checks it after the arm's bindings.
     arm_guard: Option<Expr>,
@@ -444,7 +456,10 @@ impl Checker {
         // A method receiver is checked once, before its call is rewritten;
         // checking the rewritten call reuses that type (see `methods.rs`).
         let actual = match self.pretyped.remove(&expr.span()) {
-            Some(ty) => ty,
+            Some(ty) => {
+                self.result_hint = None;
+                ty
+            }
             None => self.synth(expr, expected),
         };
         let ty = if let Some(exp) = expected {
@@ -461,16 +476,23 @@ impl Checker {
         } else {
             actual
         };
+        self.record_type(expr, &ty);
+        ty
+    }
+
+    /// Record the type of `expr` for [`TypeCheck::expr_types`] and
+    /// [`TypeCheck::types_by_span`].
+    fn record_type(&mut self, expr: &Expr, ty: &Type) {
         if !crate::prelude::in_prelude(expr.span().start.line) {
             self.expr_types.push(ty.clone());
         }
         self.types_by_span.insert(expr.span(), ty.clone());
-        ty
     }
 
     fn synth(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
         let allow_borrow = std::mem::take(&mut self.allow_borrow);
         let tail_ok = std::mem::take(&mut self.tail_ok);
+        let hint = std::mem::take(&mut self.result_hint);
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
@@ -537,13 +559,23 @@ impl Checker {
                 self.undefined(name, *span);
                 Type::Error
             }
+            // A closure with a type left out takes it from the expected
+            // type (v0.45); one with every type written ignores it, and
+            // `check_expr` compares the whole type.
             Expr::Lambda {
                 params,
                 ret,
                 body,
                 span,
                 ..
-            } => self.synth_lambda(params, ret, body, *span),
+            } => {
+                let want = if closures::infers(expr) {
+                    self.lambda_want(expected, *span)
+                } else {
+                    closures::LambdaWant::Nothing
+                };
+                self.synth_lambda(params, ret, body, *span, want)
+            }
             Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
             // Only a `for` source, which the statement checks itself.
             Expr::Range { start, end, .. } => {
@@ -682,7 +714,7 @@ impl Checker {
                 fields,
                 base.as_deref(),
                 *span,
-                expected,
+                expected.or(hint.as_ref()),
             ),
             Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
             // `(a, b)` (v0.32): each element against the expected one, if any.
@@ -707,13 +739,21 @@ impl Checker {
                 then_branch,
                 else_branch,
                 span,
-            } => self.synth_if_expr(cond, then_branch, else_branch, *span, expected, tail_ok),
+            } => self.synth_if_expr(
+                cond,
+                then_branch,
+                else_branch,
+                *span,
+                expected,
+                hint,
+                tail_ok,
+            ),
             Expr::Match {
                 subject,
                 arms,
                 else_arm,
                 span,
-            } => self.synth_match_expr(subject, arms, else_arm, *span, expected, tail_ok),
+            } => self.synth_match_expr(subject, arms, else_arm, *span, expected, hint, tail_ok),
             Expr::Try { expr, span } => self.synth_try(expr, *span),
             Expr::MapLit { entries, span } => self.synth_map_literal(entries, *span, expected),
             Expr::SetLit { elems, span } => self.synth_set_literal(elems, *span, expected),

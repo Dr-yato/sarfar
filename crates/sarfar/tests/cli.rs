@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.44.0"
+        "sarfar 0.45.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.44"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.45"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -727,6 +727,32 @@ true\nfalse\nretry after Reply.Status(code: 502)\n"
     assert!(
         fmt.status.success(),
         "examples/patterns2.sfr is not formatted"
+    );
+}
+
+#[test]
+fn run_closure_inference_example() {
+    let path = workspace().join("examples/closure_inference.sfr");
+    let output = sarfar().arg("run").arg(&path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[1, 3, 2]\n195\nada: large\ncy: none\nbo: small\n[108, 68, 36]\n#1 ada\n300\nbo is at 2\n24\nResult.Err(error: \"over 100\")\n"
+    );
+    // The formatter keeps the closures as written, without inferred types.
+    let fmt = sarfar()
+        .args(["fmt", "--check"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "stdout={}",
+        String::from_utf8_lossy(&fmt.stdout)
     );
 }
 

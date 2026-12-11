@@ -706,6 +706,18 @@ fn param_list(params: &[Param]) -> String {
         .join(", ")
 }
 
+/// A closure's parameters as written: a type only where one was (v0.45).
+fn closure_param_list(params: &[ClosureParam]) -> String {
+    params
+        .iter()
+        .map(|param| match &param.ty {
+            Some(ty) => format!("{}: {ty}", param.name),
+            None => param.name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn last_line(span: Span) -> u32 {
     if span.end.column <= 1 && span.end.line > span.start.line {
         span.end.line - 1
@@ -854,7 +866,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
         } => fmt_match_value(subject, arms, else_arm),
         Expr::Lambda {
             params, ret, body, ..
-        } => fmt_lambda(&param_list(params), ret, body),
+        } => fmt_lambda(&closure_param_list(params), ret.as_ref(), body),
         Expr::FuncRef { name, .. } => name.clone(),
         Expr::ConstRef { slot, .. } => slot.trim_start_matches(CONST_PREFIX).to_string(),
         Expr::Tuple { elems, .. } => {

@@ -84,6 +84,8 @@ pub enum ErrorId {
     StepLimit,
     /// The alternatives of an or-pattern bind different names (v0.42).
     OrPatternBindings,
+    /// A closure parameter's type cannot be inferred (v0.45).
+    ClosureInference,
 }
 
 impl ErrorId {
@@ -152,6 +154,7 @@ impl ErrorId {
         ErrorId::NotConstant,
         ErrorId::StepLimit,
         ErrorId::OrPatternBindings,
+        ErrorId::ClosureInference,
     ];
 
     pub fn code(self) -> &'static str {
@@ -220,6 +223,7 @@ impl ErrorId {
             ErrorId::NotConstant => "SFR-E0062",
             ErrorId::StepLimit => "SFR-E0064",
             ErrorId::OrPatternBindings => "SFR-E0065",
+            ErrorId::ClosureInference => "SFR-E0069",
         }
     }
 
@@ -289,6 +293,7 @@ impl ErrorId {
             ErrorId::NotConstant => "sfr-e0062",
             ErrorId::StepLimit => "sfr-e0064",
             ErrorId::OrPatternBindings => "sfr-e0065",
+            ErrorId::ClosureInference => "sfr-e0069",
         }
     }
 
@@ -315,7 +320,8 @@ impl ErrorId {
             | ErrorId::GenericArgs
             | ErrorId::TryMisuse
             | ErrorId::NoArmValue
-            | ErrorId::UnsatisfiedBound => Category::Type,
+            | ErrorId::UnsatisfiedBound
+            | ErrorId::ClosureInference => Category::Type,
             ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
             ErrorId::RecursiveStruct
             | ErrorId::MatchNotExhaustive
@@ -596,7 +602,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 64);
+        assert_eq!(seen.len(), 65);
     }
 
     #[test]

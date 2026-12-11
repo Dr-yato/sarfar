@@ -1490,3 +1490,64 @@ fn names_from_or_and_at_patterns_complete_once_with_their_types() {
     assert_eq!(whole.len(), 1, "{got:?}");
     assert_eq!(whole[0].detail, "(int, int)");
 }
+
+// ---------------------------------------------------------------- v0.45
+
+const INFERRED: &str = "\
+struct Item {
+    name: string,
+    price: int
+}
+
+main {
+    items := [Item(name: \"tea\", price: 3), Item(name: \"cake\", price: 5)]
+    cheap := filter(&items, fn(item) { item.price < 4 })
+    total := fold(&items, 0, fn(sum, item) {
+        sum + item.price
+    })
+    echo(\"{len(cheap)} {total}\")
+}
+";
+
+#[test]
+fn parameters_a_closure_leaves_untyped_navigate_like_typed_ones() {
+    // A use goes to the parameter, and the parameter to itself.
+    let first = pos_of(INFERRED, "item) { item", 0, 0);
+    assert_eq!(def(INFERRED, "item.price < 4", 0, 0), Some(first));
+    assert_eq!(def(INFERRED, "item) { item", 0, 0), Some(first));
+    let sum = pos_of(INFERRED, "sum, item)", 0, 0);
+    assert_eq!(def(INFERRED, "sum + item", 0, 0), Some(sum));
+    assert_eq!(
+        def(INFERRED, "item.price\n", 0, 0),
+        Some(pos_of(INFERRED, "item) {\n", 0, 0))
+    );
+    // A field through an inferred parameter goes to the field.
+    assert_eq!(
+        def(INFERRED, "item.price < 4", 0, 5),
+        Some(pos_of(INFERRED, "price: int", 0, 0))
+    );
+    // Completion offers the parameters with the types the checker inferred,
+    // and the members of an inferred parameter after a dot.
+    let src = INFERRED.replace(
+        "        sum + item.price\n",
+        "        sum + item.price\n        su\n",
+    );
+    let (line, column) = pos_of(&src, "        su\n", 0, 10);
+    let got = completions_at("main.sfr", &src, line, column);
+    let sums: Vec<&Completion> = got.iter().filter(|c| c.label == "sum").collect();
+    assert_eq!(sums.len(), 1, "{got:?}");
+    assert_eq!(sums[0].detail, "int");
+    let src = INFERRED.replace(
+        "        sum + item.price\n",
+        "        sum + item.price\n        it\n",
+    );
+    let (line, column) = pos_of(&src, "        it\n", 0, 10);
+    let got = completions_at("main.sfr", &src, line, column);
+    let items: Vec<&Completion> = got.iter().filter(|c| c.label == "item").collect();
+    assert_eq!(items.len(), 1, "{got:?}");
+    assert_eq!(items[0].detail, "Item");
+    let src = INFERRED.replace("item.price < 4", "item.pr");
+    let (line, column) = pos_of(&src, "item.pr", 0, 7);
+    let got = completions_at("main.sfr", &src, line, column);
+    assert!(labels(&got).contains(&"price"), "{got:?}");
+}

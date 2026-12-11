@@ -249,7 +249,9 @@ impl Checker {
         if let Some(binding) = self.lookup(name) {
             // A local of a `fn` type is called like a function (v0.25). It
             // takes precedence over a function or built-in of the same name.
-            if matches!(binding.ty.referent(), Type::Fn(..)) {
+            // A local whose type is unknown after a diagnostic is too, so
+            // the call adds no second error.
+            if matches!(binding.ty.referent(), Type::Fn(..) | Type::Error) {
                 return self.synth_apply(callee, args, span);
             }
             self.emit(
@@ -261,7 +263,7 @@ impl Checker {
                 Some(binding.ty.to_string()),
             );
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Type::Error;
         }
@@ -280,7 +282,7 @@ impl Checker {
                 Some("constant".into()),
             );
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Type::Error;
         }
@@ -297,7 +299,7 @@ impl Checker {
                 Some("enum".into()),
             );
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Type::Error;
         }
@@ -305,7 +307,7 @@ impl Checker {
         let Some(sig) = self.functions.get(name).cloned() else {
             self.undefined(name, *name_span);
             for arg in args {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             return Type::Error;
         };
@@ -341,22 +343,49 @@ impl Checker {
                 subst = hint;
             }
         }
+        // A closure that needs a type parameter no argument before it has
+        // fixed waits until the other arguments are checked (v0.45), so
+        // `apply(fn(x) { x + 1 }, 41)` learns `T` from `41` first.
+        let mut waiting = Vec::new();
         for (idx, arg) in args.iter().enumerate() {
             self.allow_borrow = true;
             if let Some(param) = sig.params.get(idx) {
-                let _ = self.check_against(arg, param, &mut subst);
+                if self.lambda_waits(arg, param, &subst) {
+                    waiting.push((arg, param.clone()));
+                } else {
+                    let _ = self.check_against(arg, param, &mut subst);
+                }
             } else {
-                let _ = self.check_expr(arg, None);
+                let _ = self.check_loose(arg);
             }
             self.allow_borrow = false;
         }
+        // An argument that already failed explains a type parameter nothing
+        // fixed (v0.45): a closure still waiting for one gets the poison
+        // type for it, not `SFR-E0069`, and the call no `SFR-E0048`.
+        let failed = args
+            .iter()
+            .any(|arg| self.types_by_span.get(&arg.span()) == Some(&Type::Error));
+        if failed {
+            waiting.retain(|(arg, pattern)| {
+                if self.lambda_waits(arg, pattern, &subst) {
+                    let _ = self.check_loose(arg);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        self.check_waiting(waiting, &mut subst);
         let mut missing: Vec<String> = vars_of(&sig.ret)
             .into_iter()
             .filter(|v| !subst.contains_key(v))
             .collect();
         if !missing.is_empty() {
-            missing.sort();
-            self.cannot_infer(&format!("`{name}`"), &missing, span);
+            if !failed {
+                missing.sort();
+                self.cannot_infer(&format!("`{name}`"), &missing, span);
+            }
             return Type::Error;
         }
         // Bounds (v0.23): every type argument must implement what its

@@ -284,6 +284,10 @@ impl Checker {
             let actual = self.check_expr(value, Some(&wanted));
             return actual != Type::Error || wanted == Type::Error;
         }
+        // A closure with a type left out takes what is known (v0.45).
+        if super::closures::infers(value) {
+            return self.check_lambda_against(value, pattern, subst);
+        }
         let actual = self.check_expr(value, None);
         let before: HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {
@@ -307,7 +311,7 @@ impl Checker {
     /// generic code may store a `T` in an array or a struct, and a stored
     /// borrow is exactly what second-class references rule out. Taking `&T`
     /// is fine, since then `T` is the owned type.
-    fn no_borrow_arguments(
+    pub(super) fn no_borrow_arguments(
         &mut self,
         value: &Expr,
         subst: &mut Subst,

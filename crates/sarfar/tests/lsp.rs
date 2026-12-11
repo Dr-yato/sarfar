@@ -243,6 +243,47 @@ fn hover_and_formatting_understand_if_and_match_expressions() {
 }
 
 #[test]
+fn hover_shows_inferred_closure_types_and_formatting_keeps_them_out() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/closures.sfr";
+    open(
+        &mut client,
+        uri,
+        "main {\n    nums := [1]\n    echo(map(&nums,   fn(x) { x > 0 }))\n}\n",
+    );
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let hover = |client: &mut Client, character: u64| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": character}}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // Over `fn` (zero-based column 22) and over the parameter `x` (25).
+    let text = hover(&mut client, 22);
+    assert!(text.contains("fn(int) -> bool"), "{text}");
+    let text = hover(&mut client, 25);
+    assert!(text.contains("int") && !text.contains("fn"), "{text}");
+    // Formatting fixes the spacing and inserts no types.
+    let reply = client.request(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    let edits = reply["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "{reply}");
+    let new_text = edits[0]["newText"].as_str().unwrap();
+    assert!(
+        new_text.contains("echo(map(&nums, fn(x) { x > 0 }))\n"),
+        "{new_text}"
+    );
+    client.finish();
+}
+
+#[test]
 fn hover_and_formatting_understand_traits() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/traits.sfr";

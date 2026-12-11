@@ -274,6 +274,32 @@ impl Type {
     }
 }
 
+impl Type {
+    /// True when the poison type `Error` appears anywhere inside this type.
+    pub fn contains_error(&self) -> bool {
+        match self {
+            Type::Error => true,
+            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
+                inner.contains_error()
+            }
+            Type::Named(_, args) | Type::Struct(_, args) | Type::Enum(_, args) => {
+                args.iter().any(Type::contains_error)
+            }
+            Type::Map(key, value) => key.contains_error() || value.contains_error(),
+            Type::Fn(params, ret) => {
+                params.iter().any(Type::contains_error) || ret.contains_error()
+            }
+            Type::Tuple(elems) => elems.iter().any(Type::contains_error),
+            Type::Int
+            | Type::Float
+            | Type::Decimal
+            | Type::String
+            | Type::Bool
+            | Type::Param(_) => false,
+        }
+    }
+}
+
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -761,10 +787,12 @@ pub enum Expr {
     /// whose last expression is the result, or that returns on every path.
     /// The parser leaves `captures` empty; the type checker fills in the
     /// outer locals the body uses, which are copied or moved into the
-    /// closure when it is made.
+    /// closure when it is made. Parameter types and the result type may be
+    /// left out (v0.45): the parser keeps them as written, `None` where
+    /// left out, and the type checker's rewrite fills in what it inferred.
     Lambda {
-        params: Vec<Param>,
-        ret: Type,
+        params: Vec<ClosureParam>,
+        ret: Option<Type>,
         body: Block,
         captures: Vec<Capture>,
         span: Span,
@@ -836,6 +864,16 @@ impl Expr {
             | Expr::Error { span } => *span,
         }
     }
+}
+
+/// A closure parameter. Its type may be left out, `fn(x) { ... }`, where
+/// the closure's expected function type gives it (v0.45).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosureParam {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<Type>,
+    pub span: Span,
 }
 
 /// An outer local a closure uses (v0.25), with its type there.
