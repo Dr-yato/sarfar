@@ -79,6 +79,7 @@ pub enum ErrorId {
     TooManyInstances,
     AssertFailed,
     InvalidCapture,
+    Panic,
 }
 
 impl ErrorId {
@@ -143,6 +144,7 @@ impl ErrorId {
         ErrorId::TooManyInstances,
         ErrorId::AssertFailed,
         ErrorId::InvalidCapture,
+        ErrorId::Panic,
     ];
 
     pub fn code(self) -> &'static str {
@@ -207,6 +209,7 @@ impl ErrorId {
             ErrorId::TooManyInstances => "SFR-E0058",
             ErrorId::AssertFailed => "SFR-E0059",
             ErrorId::InvalidCapture => "SFR-E0060",
+            ErrorId::Panic => "SFR-E0061",
         }
     }
 
@@ -272,6 +275,7 @@ impl ErrorId {
             ErrorId::TooManyInstances => "sfr-e0058",
             ErrorId::AssertFailed => "sfr-e0059",
             ErrorId::InvalidCapture => "sfr-e0060",
+            ErrorId::Panic => "sfr-e0061",
         }
     }
 
@@ -332,6 +336,7 @@ impl ErrorId {
             | ErrorId::InvalidArgument
             | ErrorId::Unhandled
             | ErrorId::AssertFailed
+            | ErrorId::Panic
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -574,7 +579,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 60);
+        assert_eq!(seen.len(), 61);
     }
 
     #[test]

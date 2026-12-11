@@ -106,6 +106,9 @@ pub enum Builtin {
     IsDigit,
     IsAlpha,
     IsSpace,
+    /// `panic(message)`: stop the program with `SFR-E0061` (v0.35). It never
+    /// returns, so it has whatever type its place needs.
+    Panic,
     /// `assert(cond) -> bool`: stop with `SFR-E0059` unless `cond` holds
     /// (v0.24). Returns `true`.
     Assert,
@@ -177,6 +180,7 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::IsDigit, "is_digit", 1, true),
     (Builtin::IsAlpha, "is_alpha", 1, true),
     (Builtin::IsSpace, "is_space", 1, true),
+    (Builtin::Panic, "panic", 1, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::MapInsert, "Map.insert", 3, false),

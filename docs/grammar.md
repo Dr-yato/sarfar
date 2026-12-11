@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.34)
+# SARFAR grammar (v0.35)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -758,6 +758,7 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `to_decimal(n)` | `decimal` | The `int` `n` as a decimal (v0.30). |
 | `round_to(d, places)` | `decimal` | `d` with exactly `places` places (0 to 18, else `SFR-E0047`), rounded half away from zero or padded: `round_to(2.345d, 2)` is `2.35` (v0.30). |
 | `parse_decimal(s)` | `Result[decimal, string]` | The decimal `s` spells: an optional `-`, digits, and an optional `.digits`. No exponent, no `d` (v0.30). |
+| `panic(message)` | any | Stops the program with `SFR-E0061`; see "Option and Result combinators, and `panic`" (v0.35). |
 | `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
 | `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
 
@@ -765,6 +766,41 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.34 leaves out
+## Option and Result combinators, and `panic` (v0.35)
+
+```sfr
+main {
+    port := find("host:8080", ":").map(fn(i: int) -> int { i + 1 }).unwrap_or(0)
+    n := parse_int("42").map_err(fn(e: string) -> string { "bad port: " + e }).expect("a valid port")
+    echo(n)
+}
+```
+
+The prelude adds methods to `Option[T]`:
+
+| Method | Result |
+| --- | --- |
+| `o.map(f: fn(T) -> U)` | `Option[U]`: `f` of the value, or `None` |
+| `o.and_then(f: fn(T) -> Option[U])` | `Option[U]`: `f` of the value, or `None` |
+| `o.filter(keep: fn(T) -> bool)` | `Option[T]`: the value if `keep` accepts it, else `None` |
+| `o.ok_or(error: E)` | `Result[T, E]`: `Ok` of the value, or `Err(error)` |
+| `o.unwrap_or_else(f: fn() -> T)` | `T`: the value, or `f()` |
+| `o.expect(message: string)` | `T`: the value, or stop with `SFR-E0061` and the message |
+
+and to `Result[T, E]`:
+
+| Method | Result |
+| --- | --- |
+| `r.map(f: fn(T) -> U)` | `Result[U, E]`: the value changed by `f`, or the same error |
+| `r.map_err(f: fn(E) -> F)` | `Result[T, F]`: the same value, or the error changed by `f` |
+| `r.and_then(f: fn(T) -> Result[U, E])` | `Result[U, E]`: `f` of the value, or the same error |
+| `r.unwrap_or_else(f: fn(E) -> T)` | `T`: the value, or `f` of the error |
+| `r.expect(message: string)` | `T`: the value, or stop with `SFR-E0061`, the message, and the error |
+
+`map`, `and_then`, `filter`, `ok_or`, and `map_err` borrow the option or result (`self: &...`) and work on a copy of its value, so it stays usable. `unwrap_or_else` and `expect` take it, like `unwrap_or`. A program that declares its own method with one of these names on `Option` or `Result` uses its own.
+
+`panic(message: string)` stops the program with `SFR-E0061` and `stopped: ` followed by the message. It never returns, so it has the type its place expects: `else { panic("...") }` can end a branch of any type, and with nothing expected (`x := panic("...")`) it is an `int`. A statement `panic(...)` ends its block like `return`: a function may end in one instead of a `return`, and a statement after one is `SFR-E0017`. A function or type the program declares named `panic` takes precedence, except inside the prelude.
+
+## What v0.35 leaves out
 
 The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no tuple patterns in `match` or `for`, no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

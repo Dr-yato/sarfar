@@ -1,0 +1,37 @@
+// Option and Result combinators (v0.35): read settings from "key = value"
+// lines without writing a single `match`.
+
+setting(lines: &[string], key: string) -> Option[string] {
+    for line in &lines {
+        parts := split(line, "=")
+        if len(parts) == 2 && trim(parts[0]) == key {
+            return Option.Some(value: trim(parts[1]))
+        }
+    }
+    return Option.None
+}
+
+to_number(text: string) -> Result[int, string] {
+    return parse_int(text)
+}
+
+main {
+    lines := ["host = example.org", "port = 8080", "retries = many"]
+
+    host := setting(&lines, "host").unwrap_or("localhost")
+    port := setting(&lines, "port").ok_or("no port").and_then(to_number).expect("a port number")
+    echo("{host}:{port}")
+
+    retries := setting(&lines, "retries").ok_or("unset").and_then(to_number).unwrap_or_else(fn(why: string) -> int {
+        echo("retries: {why}, using 3")
+        3
+    })
+    echo(retries)
+
+    timeout := setting(&lines, "timeout").map(fn(s: string) -> string { s + "s" }).unwrap_or("none")
+    echo("timeout: {timeout}")
+
+    secure := setting(&lines, "port").filter(fn(p: string) -> bool { p == "443" }).is_some()
+    echo("secure: {secure}")
+    echo(to_number("12").map(fn(n: int) -> int { n * 2 }).map_err(fn(e: string) -> int { len(e) }))
+}

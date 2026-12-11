@@ -391,9 +391,11 @@ impl Checker {
                 self.loops -= 1;
                 false
             }
+            // A call of `panic` never returns (v0.35): it ends the block
+            // like `return`.
             Stmt::Expr { expr, .. } => {
                 let _ = self.check_expr(expr, None);
-                false
+                self.is_panic_call(expr)
             }
             Stmt::Block { body, .. } => self.check_block(body, ret, Vec::new()),
             Stmt::While { cond, body, .. } => {
@@ -579,6 +581,22 @@ impl Checker {
 
     /// `if` conditions and `repeat` counts use their own ids. Other mismatches
     /// stay `SFR-E0008` so existing codes are not renumbered.
+    /// A call of the built-in `panic`, not a function of that name (v0.35).
+    fn is_panic_call(&self, expr: &Expr) -> bool {
+        let Expr::Call { callee, .. } = expr else {
+            return false;
+        };
+        let Expr::Name { name, span } = callee.as_ref() else {
+            return false;
+        };
+        name == "panic"
+            && (crate::prelude::in_prelude(span.start.line)
+                || (!self.functions.contains_key(name)
+                    && !self.structs.contains_key(name)
+                    && !self.enums.contains_key(name)
+                    && self.lookup(name).is_none()))
+    }
+
     pub(super) fn demand(&mut self, expr: &Expr, expected: &Type, id: ErrorId, kind: &str) {
         let actual = self.check_expr(expr, None);
         if actual == Type::Error || actual == *expected {

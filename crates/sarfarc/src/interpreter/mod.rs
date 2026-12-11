@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.34.
+//! Interpreter for SARFAR v0.35.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -208,6 +208,7 @@ impl Prepared {
                 scope_base: 0,
                 stack_base: 0,
                 loops: Vec::new(),
+                call_span: None,
             }],
             scopes: Vec::new(),
             stack: Vec::new(),
@@ -243,6 +244,9 @@ struct Frame {
     /// with partial operands still on the stack.
     stack_base: usize,
     loops: Vec<Loop>,
+    /// The call that made this frame; `None` for `main` or a test. Used to
+    /// report a stop inside the prelude where the program called it (v0.35).
+    call_span: Option<Span>,
 }
 
 struct Slot {
@@ -829,6 +833,7 @@ impl Vm<'_> {
             scope_base: self.scopes.len(),
             stack_base: self.stack.len(),
             loops: Vec::new(),
+            call_span: Some(span),
         });
         self.scopes.push(HashMap::new());
         for (param, value) in params.into_iter().zip(args) {

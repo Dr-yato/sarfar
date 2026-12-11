@@ -39,6 +39,49 @@ impl Option {
             }
         }
     }
+    // Combinators (v0.35). Those taking `&self` leave the option as it is.
+
+    map[U](self: &Option[T], f: fn(T) -> U) -> Option[U] {
+        return match self {
+            Some(value) { Option.Some(value: f(value)) }
+            None { Option.None }
+        }
+    }
+
+    and_then[U](self: &Option[T], f: fn(T) -> Option[U]) -> Option[U] {
+        return match self {
+            Some(value) { f(value) }
+            None { Option.None }
+        }
+    }
+
+    filter(self: &Option[T], keep: fn(T) -> bool) -> Option[T] {
+        return match self {
+            Some(value) if keep(clone(value)) { Option.Some(value: value) }
+            else { Option.None }
+        }
+    }
+
+    ok_or[E](self: &Option[T], error: E) -> Result[T, E] {
+        return match self {
+            Some(value) { Result.Ok(value: value) }
+            None { Result.Err(error: error) }
+        }
+    }
+
+    unwrap_or_else(self: Option[T], fallback: fn() -> T) -> T {
+        return match self {
+            Some(value) { value }
+            None { fallback() }
+        }
+    }
+
+    expect(self: Option[T], message: string) -> T {
+        return match self {
+            Some(value) { value }
+            None { panic(message) }
+        }
+    }
 }
 
 enum Result[T, E] {
@@ -88,6 +131,42 @@ impl Result {
             Err(error) {
                 return Option.None
             }
+        }
+    }
+    // Combinators (v0.35).
+
+    map[U](self: &Result[T, E], f: fn(T) -> U) -> Result[U, E] {
+        return match self {
+            Ok(value) { Result.Ok(value: f(value)) }
+            Err(error) { Result.Err(error: error) }
+        }
+    }
+
+    map_err[F](self: &Result[T, E], f: fn(E) -> F) -> Result[T, F] {
+        return match self {
+            Ok(value) { Result.Ok(value: value) }
+            Err(error) { Result.Err(error: f(error)) }
+        }
+    }
+
+    and_then[U](self: &Result[T, E], f: fn(T) -> Result[U, E]) -> Result[U, E] {
+        return match self {
+            Ok(value) { f(value) }
+            Err(error) { Result.Err(error: error) }
+        }
+    }
+
+    unwrap_or_else(self: Result[T, E], fallback: fn(E) -> T) -> T {
+        return match self {
+            Ok(value) { value }
+            Err(error) { fallback(error) }
+        }
+    }
+
+    expect(self: Result[T, E], message: string) -> T {
+        return match self {
+            Ok(value) { value }
+            Err(error) { panic(message + ": " + to_string(error)) }
         }
     }
 }

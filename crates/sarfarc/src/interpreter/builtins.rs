@@ -97,6 +97,18 @@ impl Vm<'_> {
                 self.stack.push(result);
             }
             Builtin::Sort | Builtin::Reverse => self.reorder(which, span)?,
+            // `panic(message)` (v0.35): stop. Inside the prelude (`expect`),
+            // point at the program's own call instead.
+            Builtin::Panic => {
+                let message = self.pop_str(span)?;
+                let at = self.user_span(span);
+                return Err(self.diag(
+                    ErrorId::Panic,
+                    at,
+                    format!("stopped: {message}"),
+                    Some("The program stopped itself here. Handle the case that leads here, for example with `match` or `unwrap_or`, instead of `expect` or `panic`.".into()),
+                ));
+            }
             map if map.is_map() => {
                 let value = self.map_builtin(map, span)?;
                 self.stack.push(value);
@@ -168,6 +180,22 @@ impl Vm<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `span`, or, when it is inside the prelude, the call into the prelude
+    /// that led there.
+    fn user_span(&self, span: Span) -> Span {
+        let mut at = span;
+        for frame in self.frames.iter().rev() {
+            if !crate::prelude::in_prelude(at.start.line) {
+                break;
+            }
+            match frame.call_span {
+                Some(call) => at = call,
+                None => break,
+            }
+        }
+        at
     }
 
     /// The array a `&mut` loan on top of the stack points at.
