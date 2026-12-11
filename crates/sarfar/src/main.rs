@@ -75,7 +75,7 @@ COMMANDS:
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold <name>/main.sfr
     lsp                                  Language server over stdin/stdout for editors
-    build                                Not implemented in v0.29
+    build                                Not implemented in v0.30
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -84,7 +84,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.29
+    2    usage error, or a command that is not implemented in v0.30
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -93,9 +93,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.29");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.30");
     eprintln!(
-        "note: v0.29 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.30 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }

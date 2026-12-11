@@ -109,6 +109,23 @@ impl Vm<'_> {
                 let value = self.io_builtin(which, span)?;
                 self.stack.push(value);
             }
+            // v0.30: the decimal built-ins, and `to_float` / `to_int` of a decimal.
+            Builtin::ToDecimal | Builtin::RoundTo | Builtin::ParseDecimal => {
+                let value = self.decimal_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::ToFloat | Builtin::ToInt
+                if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
+            {
+                let value = self.decimal_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::Abs | Builtin::Min | Builtin::Max
+                if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
+            {
+                let value = self.decimal_numeric(which, span)?;
+                self.stack.push(value);
+            }
             Builtin::ToFloat
             | Builtin::ToInt
             | Builtin::Floor
@@ -164,6 +181,11 @@ impl Vm<'_> {
             // Floats are finite (v0.26), so this order is total.
             items.sort_by(|a, b| match (a, b) {
                 (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else if items.iter().all(|v| matches!(v, Value::Decimal(_))) {
+            items.sort_by(|a, b| match (a, b) {
+                (Value::Decimal(a), Value::Decimal(b)) => a.compare(*b),
                 _ => std::cmp::Ordering::Equal,
             });
         } else if items.iter().all(|v| matches!(v, Value::Str(_))) {

@@ -119,6 +119,7 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
         Expr::Name { name, .. } => names.contains(name),
         Expr::Int { .. }
         | Expr::Float { .. }
+        | Expr::Decimal { .. }
         | Expr::Bool { .. }
         | Expr::Error { .. }
         | Expr::FuncRef { .. } => false,

@@ -495,6 +495,7 @@ impl Compiler<'_> {
             }),
             Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
             Expr::Float { value, .. } => self.code.push(Op::Float(*value)),
+            Expr::Decimal { value, .. } => self.code.push(Op::Decimal(*value)),
             Expr::Range { span, .. } => self.code.push(Op::Fail {
                 span: *span,
                 message: "a range outside a `for` loop",

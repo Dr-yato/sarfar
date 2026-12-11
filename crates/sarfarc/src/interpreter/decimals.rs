@@ -1,0 +1,123 @@
+//! `decimal` at run time (v0.30), on top of [`crate::decimal::Dec`]. A
+//! result that does not fit is `SFR-E0020` and a zero divisor `SFR-E0019`,
+//! as for `int`.
+
+use super::value::Value;
+use super::{Rt, Vm};
+use crate::ast::*;
+use crate::decimal::{Dec, DecError, MAX_SCALE};
+use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::span::Span;
+
+impl Vm<'_> {
+    /// `+ - * / %` on two decimals.
+    pub(super) fn decimal_arith(&self, op: BinOp, left: Dec, right: Dec, span: Span) -> Rt<Dec> {
+        let result = match op {
+            BinOp::Add => left.checked_add(right),
+            BinOp::Sub => left.checked_sub(right),
+            BinOp::Mul => left.checked_mul(right),
+            BinOp::Div => left.checked_div(right),
+            BinOp::Rem => left.checked_rem(right),
+            _ => return Err(self.internal(span, "not a decimal operator")),
+        };
+        result.map_err(|e| self.decimal_error(e, op.symbol(), op == BinOp::Rem, span))
+    }
+
+    pub(super) fn decimal_error(
+        &self,
+        error: DecError,
+        what: &str,
+        rem: bool,
+        span: Span,
+    ) -> Box<Diagnostic> {
+        match error {
+            DecError::DivByZero => self.div0(span, rem),
+            DecError::Overflow => self.diag(
+                ErrorId::Overflow,
+                span,
+                format!("decimal overflow evaluating `{what}`: the result does not fit in a `decimal`"),
+                Some("A `decimal` holds about 38 digits in all, with at most 18 after the point. Use smaller amounts, or round with `round_to` first.".into()),
+            ),
+        }
+    }
+
+    /// The decimal built-ins, and `to_float` / `to_int` of a decimal.
+    pub(super) fn decimal_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+        let value = match which {
+            Builtin::ToDecimal => Value::Decimal(Dec::from_int(self.pop_int(span)?)),
+            Builtin::RoundTo => {
+                let places = self.pop_int(span)?;
+                let d = self.pop_decimal(span)?;
+                if !(0..=i64::from(MAX_SCALE)).contains(&places) {
+                    return Err(self.diag(
+                        ErrorId::InvalidArgument,
+                        span,
+                        format!("`round_to` keeps 0 to {MAX_SCALE} places, found {places}"),
+                        Some(format!("Pass a number of places from 0 to {MAX_SCALE}.")),
+                    ));
+                }
+                let rounded = d
+                    .round_to(places as u32)
+                    .map_err(|e| self.decimal_error(e, "round_to", false, span))?;
+                Value::Decimal(rounded)
+            }
+            Builtin::ParseDecimal => {
+                let text = self.pop_str(span)?;
+                match Dec::parse(&text) {
+                    Ok(d) => self.variant("Result.Ok", vec![Value::Decimal(d)], span)?,
+                    Err(why) => self.variant(
+                        "Result.Err",
+                        vec![Value::Str(format!("`{text}` {why}"))],
+                        span,
+                    )?,
+                }
+            }
+            Builtin::ToFloat => Value::Float(self.pop_decimal(span)?.to_f64()),
+            Builtin::ToInt => {
+                let d = self.pop_decimal(span)?;
+                match i64::try_from(d.trunc()) {
+                    Ok(n) => Value::Int(n),
+                    Err(_) => {
+                        return Err(self.diag(
+                            ErrorId::Overflow,
+                            span,
+                            format!("`to_int({})` does not fit in an `int`", d.to_text()),
+                            Some("An `int` holds whole numbers from -9223372036854775808 to 9223372036854775807. Check the value before converting.".into()),
+                        ))
+                    }
+                }
+            }
+            _ => return Err(self.internal(span, "not a decimal built-in")),
+        };
+        Ok(value)
+    }
+
+    /// `abs`, `min`, and `max` on decimals.
+    pub(super) fn decimal_numeric(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+        if which == Builtin::Abs {
+            let d = self.pop_decimal(span)?;
+            let abs = d
+                .abs()
+                .map_err(|e| self.decimal_error(e, "abs", false, span))?;
+            return Ok(Value::Decimal(abs));
+        }
+        let b = self.pop_decimal(span)?;
+        let a = self.pop_decimal(span)?;
+        let a_first = a.compare(b).is_le();
+        let value = match which {
+            Builtin::Min if a_first => a,
+            Builtin::Min => b,
+            Builtin::Max if a_first => b,
+            Builtin::Max => a,
+            _ => return Err(self.internal(span, "not a numeric built-in")),
+        };
+        Ok(Value::Decimal(value))
+    }
+
+    pub(super) fn pop_decimal(&mut self, span: Span) -> Rt<Dec> {
+        match self.pop(span)? {
+            Value::Decimal(d) => Ok(d),
+            _ => Err(self.internal(span, "expected a decimal value")),
+        }
+    }
+}

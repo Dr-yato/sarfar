@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.29)
+# SARFAR grammar (v0.30)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -8,7 +8,7 @@ The parser is recursive descent over this grammar. It is not ambiguous on purpos
 
 ```ebnf
 source       = { token } ;
-token        = newline | comment | ident | keyword | int | float | string
+token        = newline | comment | ident | keyword | int | float | decimal | string
              | operator | delimiter ;      (* "?" is an operator since v0.17 *)
 
 comment      = "//", { any character except newline } ;
@@ -21,12 +21,13 @@ ident continue = ident start | "0"…"9" ;
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
              | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import" | "fn"
              | "return" | "echo" | "clone" | "true" | "false"
-             | "int" | "float" | "string" | "bool" ;
+             | "int" | "float" | "decimal" | "string" | "bool" ;
 
 int          = digit, { digit } ;
 float        = digit, { digit },                         (* v0.26 *)
                ( ".", digit, { digit }, [ exponent ] | exponent ) ;
 exponent     = ( "e" | "E" ), [ "+" | "-" ], digit, { digit } ;
+decimal      = digit, { digit }, [ ".", digit, { digit } ], "d" ;   (* v0.30; at most 18 places *)
 digit        = "0"…"9" ;
 
 string       = '"', { string item }, '"' ;
@@ -81,7 +82,7 @@ type params  = "[", type param, { ",", type param }, "]" ;          (* v0.16 *)
 type param   = ident, [ ":", ident, { "+", ident } ] ;               (* a bound: functions only, v0.23 *)
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
-type         = "int" | "float" | "string" | "bool" | "[", type, "]"
+type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
@@ -126,7 +127,7 @@ index        = "[", expr, "]" ;
 field        = ".", ident ;
 field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal *)
 arg list     = expr, { ",", expr } ;
-primary      = int | float | string | "true" | "false" | ident
+primary      = int | float | decimal | string | "true" | "false" | ident
              | "(", expr, ")" | array
              | "clone", "(", expr, ")"
              | map
@@ -595,6 +596,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | --- | --- |
 | `int` | Signed 64-bit integer, from `-9223372036854775808` to `9223372036854775807` |
 | `float` | A 64-bit binary floating-point number (IEEE 754 double) that is always finite (v0.26) |
+| `decimal` | An exact base-10 number with up to 18 places after the point (v0.30) |
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
@@ -618,6 +620,14 @@ Precedence, tightest first:
 Ordered comparison accepts two `int`s, two `float`s, or two `string`s. String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
 
 Integer division truncates toward zero. The sign of `%` follows the dividend, so `-5 / 2` is `-2` and `-5 % 2` is `-1`. Division by zero, remainder by zero, and any operation that does not fit in `int` are runtime errors. They do not wrap.
+
+### Decimals (v0.30)
+
+A `decimal` literal is digits, optionally `.` and more digits, then `d`: `19.99d`, `0.085d`, `5d`. It has at most 18 places after the point and about 38 digits in all (`SFR-E0004` otherwise), and no exponent. A `decimal` is exact: `0.1d + 0.2d == 0.3d`.
+
+A value keeps the places it was written with, and `echo` shows them all without the `d`: `4.50d` prints `4.50`. `+` and `-` keep the larger number of places, `*` adds them (`19.99d * 3d` is `59.97`, `1.5d * 1.5d` is `2.25`), and `%` is exact with the sign of the dividend. `/` is rounded to 18 places, half away from zero, then written without trailing zeros: `1d / 4d` is `0.25`, `2d / 3d` is `0.666666666666666667`. `==` and `<` compare values, so `1.50d == 1.5d`. A result that does not fit is `SFR-E0020`, and dividing by zero is `SFR-E0019`.
+
+A `decimal` never mixes with an `int` or a `float` (`SFR-E0008`). Convert with `to_decimal(n)` from an `int`, `to_int(d)` (toward zero), or `to_float(d)` (the nearest float). There is no conversion from `float` to `decimal`, because the float is already inexact: write a decimal literal, or `parse_decimal` some text. `round_to(d, places)` rounds half away from zero, or pads with zeros, to exactly `places` (0 to 18) places. `abs`, `min`, `max`, and `sort` take decimals. A map key cannot be a `decimal`. `decimal` is a reserved word since v0.30.
 
 ### Floats (v0.26)
 
@@ -677,12 +687,15 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
 | `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18). |
 | `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
-| `to_float(n)` | `float` | The `int` `n` as a float; beyond 2^53, the nearest one (v0.26). |
-| `to_int(x)` | `int` | `x` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
+| `to_float(n)` | `float` | An `int`, or (v0.30) a `decimal`, as the nearest float (v0.26). |
+| `to_int(x)` | `int` | A `float` or (v0.30) `decimal` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
 | `floor(x)`, `ceil(x)`, `round(x)` | `float` | Round down, up, or to the nearest, halves away from zero: `round(2.5)` is `3.0` (v0.26). |
 | `sqrt(x)` | `float` | Square root. A negative `x` is `SFR-E0047` (v0.26). |
 | `parse_float(s)` | `Result[float, string]` | The float `s` spells like a literal, with an optional `-`: `"2.5"`, `"-3"`, `"1e3"`. No spaces, `+`, `inf`, or `nan` (v0.26). |
 | `to_fixed(x, digits)` | `string` | `x` rounded, halves away from zero, to `digits` decimals (0 to 17, else `SFR-E0047`) and written with exactly that many: `to_fixed(2.5, 0)` is `"3"` (v0.26). |
+| `to_decimal(n)` | `decimal` | The `int` `n` as a decimal (v0.30). |
+| `round_to(d, places)` | `decimal` | `d` with exactly `places` places (0 to 18, else `SFR-E0047`), rounded half away from zero or padded: `round_to(2.345d, 2)` is `2.35` (v0.30). |
+| `parse_decimal(s)` | `Result[decimal, string]` | The decimal `s` spells: an optional `-`, digits, and an optional `.digits`. No exponent, no `d` (v0.30). |
 | `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
 | `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
 
@@ -690,6 +703,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.29 leaves out
+## What v0.30 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

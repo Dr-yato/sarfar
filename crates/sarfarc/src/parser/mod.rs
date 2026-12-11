@@ -367,6 +367,9 @@ impl Parser<'_> {
         if self.eat(Tk::TyFloat) {
             return Type::Float;
         }
+        if self.eat(Tk::TyDecimal) {
+            return Type::Decimal;
+        }
         if self.eat(Tk::LBracket) {
             let inner = self.parse_type();
             self.expect(Tk::RBracket, "`]`");
@@ -391,7 +394,7 @@ impl Parser<'_> {
             return Type::Named(name, args);
         }
         self.error_here(
-            "expected a type (`int`, `float`, `string`, `bool`, `[...]`, `&...`, `fn(...) -> ...`, or a struct or enum name)",
+            "expected a type (`int`, `float`, `decimal`, `string`, `bool`, `[...]`, `&...`, `fn(...) -> ...`, or a struct or enum name)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error

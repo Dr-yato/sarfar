@@ -404,6 +404,7 @@ impl<'a> Rewriter<'a> {
             },
             Expr::Int { .. }
             | Expr::Float { .. }
+            | Expr::Decimal { .. }
             | Expr::Bool { .. }
             | Expr::Name { .. }
             | Expr::FuncRef { .. }

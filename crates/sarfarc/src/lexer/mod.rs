@@ -109,6 +109,7 @@ impl<'a> Lexer<'a> {
             TokenKind::Ident(_)
                 | TokenKind::Int(_)
                 | TokenKind::Float(_)
+                | TokenKind::Decimal(_)
                 | TokenKind::String(_)
                 | TokenKind::True
                 | TokenKind::False
@@ -119,6 +120,7 @@ impl<'a> Lexer<'a> {
                 | TokenKind::TyString
                 | TokenKind::TyBool
                 | TokenKind::TyFloat
+                | TokenKind::TyDecimal
                 | TokenKind::Else
                 | TokenKind::Main
         );
@@ -268,6 +270,24 @@ impl<'a> Lexer<'a> {
             self.take_digits(&mut text);
             float = true;
         }
+        // `19.99d`, `5d` (v0.30): a `d` right after the digits, not the
+        // start of a name.
+        if self.peek_char() == Some('d') && !self.peek_nth(1).is_some_and(is_ident_continue) {
+            self.bump_char();
+            let span = Span::new(start, self.pos_now());
+            return match crate::decimal::Dec::parse_unsigned(&text) {
+                Ok(d) => self.finish(TokenKind::Decimal(d), start),
+                Err(why) => {
+                    self.error(
+                        ErrorId::IntOutOfRange,
+                        span,
+                        format!("decimal literal `{text}d` {why}"),
+                        Some("A `decimal` has at most 18 places after the point and about 38 digits in all.".to_string()),
+                    );
+                    self.finish(TokenKind::Error, start)
+                }
+            };
+        }
         if matches!(self.peek_char(), Some('e' | 'E')) {
             let signed = matches!(self.peek_nth(1), Some('+' | '-'));
             let digit_at = if signed { 2 } else { 1 };
@@ -347,6 +367,7 @@ impl<'a> Lexer<'a> {
             "string" => TokenKind::TyString,
             "bool" => TokenKind::TyBool,
             "float" => TokenKind::TyFloat,
+            "decimal" => TokenKind::TyDecimal,
             _ => TokenKind::Ident(text),
         };
         self.finish(kind, start)

@@ -1,0 +1,49 @@
+// Decimals (v0.30): an invoice. `decimal` is exact base-10 arithmetic, so
+// cents never drift: 0.1d + 0.2d is exactly 0.3d.
+
+struct Line {
+    item: string,
+    unit_price: decimal,
+    qty: int
+}
+
+impl Line {
+    total(self: &Line) -> decimal {
+        return self.unit_price * to_decimal(self.qty)
+    }
+}
+
+struct Invoice {
+    lines: [Line],
+    tax_rate: decimal
+}
+
+impl Invoice {
+    subtotal(self: &Invoice) -> decimal {
+        return fold(&self.lines, 0.00d, fn(sum: decimal, l: Line) -> decimal { sum + l.total() })
+    }
+
+    tax(self: &Invoice) -> decimal {
+        return round_to(self.subtotal() * self.tax_rate, 2)
+    }
+
+    total(self: &Invoice) -> decimal {
+        return self.subtotal() + self.tax()
+    }
+}
+
+main {
+    invoice := Invoice(lines: [Line(item: "coffee", unit_price: 3.40d, qty: 3), Line(item: "croissant", unit_price: 2.15d, qty: 2), Line(item: "juice", unit_price: 5.00d, qty: 1)], tax_rate: 0.085d)
+    for l in &invoice.lines {
+        echo("{l.qty} x {l.item} @ {l.unit_price} = {l.total()}")
+    }
+    echo("subtotal: {invoice.subtotal()}")
+    echo("tax:      {invoice.tax()}")
+    echo("total:    {invoice.total()}")
+
+    // Split three ways: the rounding remainder goes to the first share.
+    share := round_to(invoice.total() / 3d, 2)
+    first := invoice.total() - share * 2d
+    echo("shares: {first}, {share}, {share}")
+    echo(0.1d + 0.2d == 0.3d)
+}

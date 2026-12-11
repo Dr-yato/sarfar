@@ -365,7 +365,7 @@ echo(total / 4.0)",
     assert_eq!(d.id, "SFR-E0008");
     assert_eq!(
         d.message,
-        "`/` takes two `int`s or two `float`s, found `int` and `float`"
+        "`/` takes two `int`s, two `float`s, or two `decimal`s, found `int` and `float`"
     );
     assert_eq!(
         d.suggested_fix.as_deref(),

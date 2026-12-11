@@ -8,6 +8,7 @@ use crate::span::Span;
 pub(super) enum Op {
     Int(i64),
     Float(f64),
+    Decimal(crate::decimal::Dec),
     Bool(bool),
     Str(String),
     Load {

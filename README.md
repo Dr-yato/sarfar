@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.29 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.30 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 598 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 617 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.29.0.
+All of the output shown in this README comes from actually running `sarfar` 0.30.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.29 |
+| Command | What it does in v0.30 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.29.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.30.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.29. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.30. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -133,7 +133,7 @@ main {
 
 ### Types and inference
 
-The types are `int` (signed 64-bit), `float` (64-bit, always finite, v0.26), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
+The types are `int` (signed 64-bit), `float` (64-bit, always finite, v0.26), `decimal` (exact, v0.30), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
 
 ```sfr
 identity(n: int) -> int {
@@ -1016,6 +1016,76 @@ Result.Ok(value: 2500.0)
 
 Like integers, floats are checked: **a `float` is always finite**. `1.0 / 0.0` stops the program with `SFR-E0019`, `1e308 * 10.0` with `SFR-E0020`, and `sqrt(-1.0)` with `SFR-E0047`, so there is no infinity and no NaN, `==` means equal, and `<` sorts every value. `echo` writes the shortest text that reads back as the same float (`1.0`, `0.30000000000000004`, `1e20`). Floats are binary, so for money an exact decimal type is still on the roadmap.
 
+### Decimals: exact money
+
+[`examples/invoice.sfr`](examples/invoice.sfr):
+
+```sfr
+// Decimals (v0.30): an invoice. `decimal` is exact base-10 arithmetic, so
+// cents never drift: 0.1d + 0.2d is exactly 0.3d.
+
+struct Line {
+    item: string,
+    unit_price: decimal,
+    qty: int
+}
+
+impl Line {
+    total(self: &Line) -> decimal {
+        return self.unit_price * to_decimal(self.qty)
+    }
+}
+
+struct Invoice {
+    lines: [Line],
+    tax_rate: decimal
+}
+
+impl Invoice {
+    subtotal(self: &Invoice) -> decimal {
+        return fold(&self.lines, 0.00d, fn(sum: decimal, l: Line) -> decimal { sum + l.total() })
+    }
+
+    tax(self: &Invoice) -> decimal {
+        return round_to(self.subtotal() * self.tax_rate, 2)
+    }
+
+    total(self: &Invoice) -> decimal {
+        return self.subtotal() + self.tax()
+    }
+}
+
+main {
+    invoice := Invoice(lines: [Line(item: "coffee", unit_price: 3.40d, qty: 3), Line(item: "croissant", unit_price: 2.15d, qty: 2), Line(item: "juice", unit_price: 5.00d, qty: 1)], tax_rate: 0.085d)
+    for l in &invoice.lines {
+        echo("{l.qty} x {l.item} @ {l.unit_price} = {l.total()}")
+    }
+    echo("subtotal: {invoice.subtotal()}")
+    echo("tax:      {invoice.tax()}")
+    echo("total:    {invoice.total()}")
+
+    // Split three ways: the rounding remainder goes to the first share.
+    share := round_to(invoice.total() / 3d, 2)
+    first := invoice.total() - share * 2d
+    echo("shares: {first}, {share}, {share}")
+    echo(0.1d + 0.2d == 0.3d)
+}
+```
+
+```console
+$ sarfar run examples/invoice.sfr
+3 x coffee @ 3.40 = 10.20
+2 x croissant @ 2.15 = 4.30
+1 x juice @ 5.00 = 5.00
+subtotal: 19.50
+tax:      1.66
+total:    21.16
+shares: 7.06, 7.05, 7.05
+true
+```
+
+`decimal` is exact base-10 arithmetic: a literal ends in `d` (`19.99d`, `5d`), `0.1d + 0.2d == 0.3d`, and a value keeps the places it was written with, so `3.40d * 3d` prints `10.20`. `/` rounds to 18 places, and `round_to(d, places)` rounds half away from zero. Overflow and division by zero stop the program, as for `int`. A `decimal` never mixes with `int` or `float`: `to_decimal(n)`, `to_int(d)`, and `to_float(d)` convert, and there is deliberately no conversion from `float`.
+
 ### Closures and function values
 
 [`examples/closures.sfr`](examples/closures.sfr):
@@ -1611,11 +1681,12 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
-│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
+│       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1666,7 +1737,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
 | Package manager, lockfiles | 🗓️ Planned |
-| Exact decimal/money types, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
+| Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no currencies or arbitrary precision yet) |
+| Money type with currencies, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21) | ✅ Implemented and tested (no go-to-definition or completion yet) |
 | Agent protocol, MCP integration (beyond JSON diagnostics, `fmt`, and the LSP) | 🗓️ Planned |
 | Performance benchmarks | 🗓️ Planned. **No performance numbers exist.** |
@@ -1681,7 +1753,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), and [v0.29](docs/v0.29-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), and [v0.30](docs/v0.30-verification.md).
 
 ## Documentation
 

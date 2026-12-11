@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.29.
+//! Interpreter for SARFAR v0.30.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -23,6 +23,7 @@ use crate::span::Span;
 
 mod builtins;
 mod compile;
+mod decimals;
 mod floats;
 mod io;
 mod maps;
@@ -290,6 +291,7 @@ impl Vm<'_> {
         match op {
             Op::Int(n) => self.stack.push(Value::Int(n)),
             Op::Float(x) => self.stack.push(Value::Float(x)),
+            Op::Decimal(d) => self.stack.push(Value::Decimal(d)),
             Op::Bool(b) => self.stack.push(Value::Bool(b)),
             Op::Str(text) => self.stack.push(Value::Str(text)),
             Op::Load { name, span, take } => {
@@ -372,6 +374,10 @@ impl Vm<'_> {
                     None => return Err(self.overflow(span, "-")),
                 },
                 Value::Float(x) => self.stack.push(Value::Float(-x)),
+                Value::Decimal(d) => match d.checked_neg() {
+                    Ok(d) => self.stack.push(Value::Decimal(d)),
+                    Err(_) => return Err(self.overflow(span, "-")),
+                },
                 _ => return Err(self.internal(span, "negated a value that is not a number")),
             },
             Op::Not { span } => {
@@ -869,6 +875,16 @@ impl Vm<'_> {
                     _ => Err(self.internal(span, "mixed a float with a value that is not one")),
                 }
             }
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                if matches!(left, Value::Decimal(_)) =>
+            {
+                match (left, right) {
+                    (Value::Decimal(l), Value::Decimal(r)) => {
+                        Ok(Value::Decimal(self.decimal_arith(op, l, r, span)?))
+                    }
+                    _ => Err(self.internal(span, "mixed a decimal with a value that is not one")),
+                }
+            }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.expect_int(left, span)?;
                 let r = self.expect_int(right, span)?;
@@ -922,6 +938,7 @@ impl Vm<'_> {
         match (left, right) {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => Ok(a.total_cmp(b)),
+            (Value::Decimal(a), Value::Decimal(b)) => Ok(a.compare(*b)),
             (Value::Str(a), Value::Str(b)) => Ok(a.cmp(b)),
             _ => Err(self.internal(span, "ordered comparison of unsupported values")),
         }

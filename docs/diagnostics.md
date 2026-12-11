@@ -80,7 +80,7 @@ Category `lex`. The escape is not one of `\n`, `\t`, `\r`, `\\`, `\"`, `\{`, `\}
 <a id="sfr-e0004"></a>
 ### SFR-E0004 — number literal out of range
 
-Category `lex`. Integers are signed 64-bit. The positive magnitude `9223372036854775808` is accepted only as the operand of unary minus, which is `i64::MIN`. Anything larger is rejected while lexing or parsing. A `float` literal (v0.26) too large to be finite, such as `1e400`, is rejected the same way.
+Category `lex`. Integers are signed 64-bit. The positive magnitude `9223372036854775808` is accepted only as the operand of unary minus, which is `i64::MIN`. Anything larger is rejected while lexing or parsing. A `float` literal (v0.26) too large to be finite, such as `1e400`, is rejected the same way, and so is a `decimal` literal (v0.30) with more than 18 places or about 38 digits.
 
 <a id="sfr-e0005"></a>
 ### SFR-E0005 — syntax error
@@ -155,12 +155,12 @@ Category `type`. `[]` needs a type on the binding (`xs: [int] := []`) or at leas
 <a id="sfr-e0019"></a>
 ### SFR-E0019 — division or remainder by zero
 
-Category `runtime`. `check` accepts the program. `run` reports this when the right operand is zero, for `int`s and, since v0.26, for `float`s (`1.0 / 0.0` is this error, not infinity). The message says whether it was division or remainder.
+Category `runtime`. `check` accepts the program. `run` reports this when the right operand is zero, for `int`s and, since v0.26, for `float`s (`1.0 / 0.0` is this error, not infinity), and since v0.30 for `decimal`s. The message says whether it was division or remainder.
 
 <a id="sfr-e0020"></a>
 ### SFR-E0020 — integer or float overflow
 
-Category `runtime`. A checked `i64` operation did not fit, including `i64::MIN / -1` and negating `i64::MIN`. SARFAR does not wrap. Since v0.26 this is also a `float` operation whose result is too large to be finite (`1e308 * 10.0`, `pow(10.0, 400.0)`), and `to_int(x)` for an `x` outside `int`.
+Category `runtime`. A checked `i64` operation did not fit, including `i64::MIN / -1` and negating `i64::MIN`. SARFAR does not wrap. Since v0.26 this is also a `float` operation whose result is too large to be finite (`1e308 * 10.0`, `pow(10.0, 400.0)`), and `to_int(x)` for an `x` outside `int`. Since v0.30 also a `decimal` result that does not fit (about 38 digits).
 
 <a id="sfr-e0021"></a>
 ### SFR-E0021 — index out of bounds
@@ -304,7 +304,7 @@ Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1
 <a id="sfr-e0047"></a>
 ### SFR-E0047 — invalid argument to a built-in
 
-Category `runtime`. A built-in received a value it cannot use: an empty separator for `split`, an empty search string for `replace`, or a negative exponent for `pow` on `int`s. Since v0.26 also `sqrt` of a negative `float`, `pow` on floats whose result is not a number (a negative base with a fractional exponent), and `to_fixed` with fewer than 0 or more than 17 decimals. Output written before the error is kept. To split a string into characters, use `chars(s)`.
+Category `runtime`. A built-in received a value it cannot use: an empty separator for `split`, an empty search string for `replace`, or a negative exponent for `pow` on `int`s. Since v0.26 also `sqrt` of a negative `float`, `pow` on floats whose result is not a number (a negative base with a fractional exponent), and `to_fixed` with fewer than 0 or more than 17 decimals. Since v0.30 also `round_to` with fewer than 0 or more than 18 places. Output written before the error is kept. To split a string into characters, use `chars(s)`.
 
 <a id="sfr-e0048"></a>
 ### SFR-E0048 — type arguments cannot be inferred or do not fit
