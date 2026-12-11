@@ -277,7 +277,11 @@ impl<'a> Rewriter<'a> {
         // A method call becomes its plain call; a call of a function value an
         // `Apply`, a function used as a value a `FuncRef`, and a closure gets
         // its captures (v0.25).
-        if let Expr::Call { span, .. } | Expr::Name { span, .. } | Expr::Lambda { span, .. } = expr
+        // An empty `{}` where a `Set` was expected becomes a set (v0.38).
+        if let Expr::Call { span, .. }
+        | Expr::Name { span, .. }
+        | Expr::Lambda { span, .. }
+        | Expr::MapLit { span, .. } = expr
         {
             if let Some(plain) = self.calls.get(span) {
                 // The plain call's arguments may hold method calls of their own.
@@ -411,6 +415,10 @@ impl<'a> Rewriter<'a> {
                     })
                     .collect(),
                 else_arm: else_arm.as_ref().map(|block| self.block(block)),
+                span: *span,
+            },
+            Expr::SetLit { elems, span } => Expr::SetLit {
+                elems: elems.iter().map(|e| self.expr(e)).collect(),
                 span: *span,
             },
             Expr::MapLit { entries, span } => Expr::MapLit {

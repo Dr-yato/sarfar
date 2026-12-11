@@ -95,7 +95,7 @@ Category `name`. The name is not a local binding or a top-level function.
 <a id="sfr-e0007"></a>
 ### SFR-E0007 — duplicate definition
 
-Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error. Constants (v0.36) share the namespace of functions, structs, enums, and traits, so `const go := 1` beside a function `go`, or two constants named `A`, is this error.
+Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error. Declaring a struct, enum, trait, or constant named `Map` or (v0.38) `Set`, which are built-in types, is also this error. Constants (v0.36) share the namespace of functions, structs, enums, and traits, so `const go := 1` beside a function `go`, or two constants named `A`, is this error.
 
 <a id="sfr-e0008"></a>
 ### SFR-E0008 — type mismatch
@@ -117,7 +117,7 @@ Category `type`. The callee is not a function: a value of a type other than a fu
 <a id="sfr-e0011"></a>
 ### SFR-E0011 — value is not an array
 
-Category `type`. Indexing or `for` was applied to a non-array. `expected_type` is `array` and `actual_type` is the value's type. An index that is not `int` is `SFR-E0008`, not this code.
+Category `type`. Indexing or `for` was applied to a non-array. `expected_type` is `array` and `actual_type` is the value's type. An index that is not `int` is `SFR-E0008`, not this code. A `for` loop over `&mut m` for a map (v0.33) or `&mut s` for a set (v0.38) is also this error: their values cannot be changed in place.
 
 <a id="sfr-e0012"></a>
 ### SFR-E0012 — assignment to an immutable binding
@@ -311,7 +311,7 @@ Category `runtime`. A built-in received a value it cannot use: an empty separato
 <a id="sfr-e0048"></a>
 ### SFR-E0048 — type arguments cannot be inferred or do not fit
 
-Category `type`. A use of a generic function, struct, or enum leaves a type parameter undetermined, for example `x := Option.None` or `xs := empty()` with `empty[T]() -> [T]`. Or a type is written with the wrong number of type arguments, for example `Box` or `Box[int, int]` for `struct Box[T]`. Add an annotation that fixes the type (`x: Option[int] := Option.None`), or write every type argument.
+Category `type`. A use of a generic function, struct, or enum leaves a type parameter undetermined, for example `x := Option.None` or `xs := empty()` with `empty[T]() -> [T]`. Or a type is written with the wrong number of type arguments, for example `Box` or `Box[int, int]` for `struct Box[T]`, or `Set[int, int]` (v0.38). An empty `{}` with no expected type, for a map or a set, is also this error. Add an annotation that fixes the type (`x: Option[int] := Option.None`), or write every type argument.
 
 <a id="sfr-e0049"></a>
 ### SFR-E0049 — `?` cannot pass its failure on
@@ -381,7 +381,7 @@ Category `runtime`. `panic(message)` ran, or `expect(message)` (v0.35) found `No
 <a id="sfr-e0062"></a>
 ### SFR-E0062 — a constant's value is not known before the program runs
 
-Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value, a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Compute such values in a function instead, and pass them where they are needed.
+Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value, a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Compute such values in a function instead, and pass them where they are needed.
 
 ## `sarfar test` report
 

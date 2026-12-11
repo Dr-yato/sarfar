@@ -30,11 +30,11 @@ impl Checker {
                 Item::Enum(decl) => (&decl.name, decl.name_span),
                 _ => continue,
             };
-            if name == "Map" {
+            if name == "Map" || name == "Set" {
                 self.emit(
                     ErrorId::DuplicateDef,
                     span,
-                    "`Map` is a built-in type and cannot be declared again",
+                    format!("`{name}` is a built-in type and cannot be declared again"),
                     Some("Give your type another name.".into()),
                     None,
                     None,

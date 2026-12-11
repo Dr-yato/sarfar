@@ -99,6 +99,8 @@ pub(super) enum Op {
     MakeArray(usize),
     /// Pop `n` values, pushed first to last, and build a tuple (v0.32).
     MakeTuple(usize),
+    /// Pop `n` values and build a set of them (v0.38).
+    MakeSet(usize),
     /// Pop a tuple of `count` elements and push them, first to last.
     Untuple {
         count: usize,

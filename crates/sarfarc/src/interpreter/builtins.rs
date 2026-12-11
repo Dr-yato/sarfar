@@ -109,6 +109,10 @@ impl Vm<'_> {
                     Some("The program stopped itself here. Handle the case that leads here, for example with `match` or `unwrap_or`, instead of `expect` or `panic`.".into()),
                 ));
             }
+            set if set.is_set() => {
+                let value = self.set_builtin(set, span)?;
+                self.stack.push(value);
+            }
             map if map.is_map() => {
                 let value = self.map_builtin(map, span)?;
                 self.stack.push(value);

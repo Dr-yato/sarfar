@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.37)
+# SARFAR grammar (v0.38)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -141,7 +141,7 @@ primary      = int | float | decimal | string | "true" | "false" | ident
              | "(", expr, ")" | array
              | "(", expr, ",", expr, { ",", expr }, ")"    (* tuple, v0.32 *)
              | "clone", "(", expr, ")"
-             | map
+             | map | set
              | if expr | match expr                        (* v0.22 *)
              | closure ;                                   (* v0.25 *)
 closure      = "fn", "(", [ param list ], ")", "->", type, block ;
@@ -150,6 +150,7 @@ match expr   = "match", expr, "{", { newline },
                { arm, { newline } }, [ "else", block, { newline } ], "}" ;
 map          = "{", { newline }, [ expr, ":", expr,
                { { newline }, ",", { newline }, expr, ":", expr } ], { newline }, "}" ;  (* v0.19 *)
+set          = "{", { newline }, expr, { { newline }, ",", { newline }, expr }, { newline }, "}" ;  (* v0.38 *)
 array        = "[", [ arg list ], "]" ;
 ```
 
@@ -864,12 +865,36 @@ main {
 }
 ```
 
-`const NAME := value` or `const NAME: type := value` declares a constant at the top level, in any file of the program; `const` inside a block is `SFR-E0005`, and a local is written `NAME := value` there. Its value must be a constant expression: literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, struct literals, and enum variants built from them, as well as an element or field of those (`PRIMES[0]`, `ORIGIN.x`). A call, a function, a closure, `if`, `match`, `?`, or a name that is not a constant is `SFR-E0062`, reported at the first such part, and so are constants that depend on each other in a cycle. A positional struct literal, `Point(0, 0)`, is the usual `SFR-E0041`. Constants may use constants declared later; the order they are written in does not matter. With a type written, the value must have it (`SFR-E0008`).
+`const NAME := value` or `const NAME: type := value` declares a constant at the top level, in any file of the program; `const` inside a block is `SFR-E0005`, and a local is written `NAME := value` there. Its value must be a constant expression: literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals, and enum variants built from them, as well as an element or field of those (`PRIMES[0]`, `ORIGIN.x`). A call, a function, a closure, `if`, `match`, `?`, or a name that is not a constant is `SFR-E0062`, reported at the first such part, and so are constants that depend on each other in a cycle. A positional struct literal, `Point(0, 0)`, is the usual `SFR-E0041`. Constants may use constants declared later; the order they are written in does not matter. With a type written, the value must have it (`SFR-E0008`).
 
 Every constant is computed once, before `main` or a test starts, so an error in one, such as an overflow, is reported then, with its usual id. Each use of a constant is a fresh copy of its value: using a `string` or array constant never moves anything, and `mut copy := LIST` gives a local that can change. A constant itself cannot change: assigning it is `SFR-E0012`, and lending it as `&mut` is `SFR-E0033`; `&LIST` lends it for reading.
 
 Constants share the namespace of functions, structs, enums, and traits (`SFR-E0007`). A local may shadow one for the rest of its block. A constant is not a function (`SFR-E0010` when called). Like a declared function, a constant named like a built-in function or a prelude function takes the name in the program, so `max(1, 2)` beside `const max := 10` is `SFR-E0010`; the prelude keeps using the built-ins. `const` is a reserved word since v0.36.
 
-## What v0.37 leaves out
+## Sets (v0.38)
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no struct or variant patterns in `for` or `:=` (only tuple patterns, v0.37), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges or constants in patterns, no ranges as values or with a step, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+```sfr
+mut seen: Set[string] := {}
+seen.insert("a")
+tags := {"red", "blue", "red"}
+echo(tags)                              (* {"blue", "red"} *)
+more := {"green", "red"}
+echo(tags.union(&more))                 (* {"blue", "green", "red"} *)
+```
+
+`Set[T]` holds values of type `int` or `string` (`SFR-E0008` for others), each at most once, kept in order: numbers ascending, strings by Unicode scalar, so `echo` and loops give the same result every run. A literal is `{a, b, ...}`, with at least one value; a `{` whose first value is followed by `,` or `}` is a set, and one followed by `:` is a map (mixing the two is `SFR-E0005`). `{}` is an empty map, except where a `Set` is expected, as in `s: Set[int] := {}` or `s == {}`, where it is an empty set; with no expected type it is `SFR-E0048`.
+
+| Method | Result | Notes |
+| --- | --- | --- |
+| `s.insert(x)` | `bool` | Adds `x`; `true` when it was not there. Needs `mut s` (`self: &mut`). |
+| `s.remove(x)` | `bool` | Removes `x`; `true` when it was there. Needs `mut s`. |
+| `s.has(x)` | `bool` | |
+| `s.len()` | `int` | |
+| `s.values()` | `[T]` | In order. |
+| `s.union(&t)`, `s.intersection(&t)`, `s.difference(&t)` | `Set[T]` | A new set; `t` is borrowed and both sets are unchanged. Passing `t` without `&` is `SFR-E0008`. |
+
+`for x in &s` and `for x in s` loop over the values in order, and `for i, x in &s` adds each value's position, as for an array. A set cannot be looped over as `&mut s` (`SFR-E0011`), and cannot change while a loop borrows it (`SFR-E0035`). A set moves like a map, `==` compares sets, `clone` copies one, and `echo` prints `{1, 2}` (strings quoted). A set literal built from constant values is a constant expression, so `const PRIMES := {2, 3, 5}` and `const NONE: Set[int] := {}` are constants (v0.36), and a constant set cannot be changed with `insert` or `remove` (`SFR-E0033`). `Set` is a built-in name (`SFR-E0007`), including for a constant, and `Set[T]` takes one type argument (`SFR-E0048`).
+
+## What v0.38 leaves out
+
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no struct or variant patterns in `for` or `:=` (only tuple patterns, v0.37), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges or constants in patterns, no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

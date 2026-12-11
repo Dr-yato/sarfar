@@ -18,6 +18,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
 | `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
+| `Set[T]` | A set of `int` or `string` values, kept in order (v0.38). Moved, never copied |
 | `T` | A type parameter, inside the generic item that declares it (v0.16). Opaque: moved, borrowed, compared with `==`, printed. Never a borrow |
 | `(A, B, ...)` | A tuple of two or more values (v0.32). Moved, like a struct; `t.0` reads an element. Taken apart by tuple patterns (v0.37) |
 | `fn(A, B) -> R` | A function value (v0.25): a declared function or a closure. Copied, never moved. A parameter may be a whole borrow; the result holds none. Two function types are equal when their parameter and result types are |
@@ -82,6 +83,7 @@ Function parameters and the return type are written by the programmer. They are 
 | `T.f(a, ...)` | Return type of the associated function `f` of `T` |
 | `e?` | `T` for `e: Option[T]` or `e: Result[T, E]`. The enclosing function must return `Option[...]`, or `Result[..., E]` (`SFR-E0049`); `main` accepts any (v0.17) |
 | `{k: v, ...}` | `Map[K, V]` from the entries or the expected type. Keys `int` or `string`; `{}` needs an expected type (`SFR-E0048`) |
+| `{a, b, ...}` | `Set[T]` from the values or the expected type (v0.38). Values `int` or `string`; `{}` is an empty set where a `Set` is expected |
 | `if c { a } else { b }` | The common type of the branches. `c` must be `bool` (`SFR-E0026`), a missing `else` or a branch without a value is `SFR-E0052`, and a branch of a different type is `SFR-E0008` (v0.22) |
 | `match e { ... }` | The common type of the arms, with the same arm and exhaustiveness rules as the statement (`SFR-E0043`, `SFR-E0044`). Arms that end in `return` yield no value and fit any type (v0.22) |
 | `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |

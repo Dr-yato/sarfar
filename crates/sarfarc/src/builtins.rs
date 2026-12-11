@@ -124,6 +124,15 @@ pub enum Builtin {
     MapLen,
     MapKeys,
     MapValues,
+    /// Set methods (v0.38), named `Set.name` like the map methods.
+    SetInsert,
+    SetRemove,
+    SetHas,
+    SetLen,
+    SetValues,
+    SetUnion,
+    SetIntersection,
+    SetDifference,
 }
 
 /// Name, arity, and whether the built-in only reads its arguments.
@@ -190,6 +199,14 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::MapLen, "Map.len", 1, true),
     (Builtin::MapKeys, "Map.keys", 1, true),
     (Builtin::MapValues, "Map.values", 1, true),
+    (Builtin::SetInsert, "Set.insert", 2, false),
+    (Builtin::SetRemove, "Set.remove", 2, false),
+    (Builtin::SetHas, "Set.has", 2, true),
+    (Builtin::SetLen, "Set.len", 1, true),
+    (Builtin::SetValues, "Set.values", 1, true),
+    (Builtin::SetUnion, "Set.union", 2, true),
+    (Builtin::SetIntersection, "Set.intersection", 2, true),
+    (Builtin::SetDifference, "Set.difference", 2, true),
 ];
 
 impl Builtin {
@@ -221,6 +238,11 @@ impl Builtin {
     /// The map methods (v0.19).
     pub fn is_map(self) -> bool {
         self.row().1.starts_with("Map.")
+    }
+
+    /// The set methods (v0.38).
+    pub fn is_set(self) -> bool {
+        self.row().1.starts_with("Set.")
     }
 }
 

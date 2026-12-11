@@ -217,6 +217,18 @@ impl Parser<'_> {
     pub(super) fn parse_map(&mut self, start: Pos) -> Expr {
         let mut entries = Vec::new();
         self.skip_nl();
+        // `{a, b}` (v0.38): a first value with no `:` after it makes a set.
+        if !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let mark = self.mark();
+            let errors = self.diagnostics.len();
+            let first = self.parse_expr();
+            self.skip_nl();
+            if self.at(Tk::Comma) || self.at(Tk::RBrace) {
+                return self.parse_set(start, first);
+            }
+            self.diagnostics.truncate(errors);
+            self.reset(mark);
+        }
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
             let key = self.parse_expr();
             if !self.eat(Tk::Colon) {
@@ -244,6 +256,38 @@ impl Parser<'_> {
         self.expect(Tk::RBrace, "`}`");
         Expr::MapLit {
             entries,
+            span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// The rest of `{first, ...}` (v0.38).
+    fn parse_set(&mut self, start: Pos, first: Expr) -> Expr {
+        let mut elems = vec![first];
+        while self.eat(Tk::Comma) {
+            self.skip_nl();
+            if self.at(Tk::RBrace) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last value.".into()),
+                );
+                break;
+            }
+            elems.push(self.parse_expr());
+            self.skip_nl();
+        }
+        if self.at(Tk::Colon) {
+            self.error_here(
+                "a set literal holds values, not `key: value` entries",
+                Some("Write `{1, 2}` for a set, or `{1: a, 2: b}` for a map, with `:` in every entry.".into()),
+            );
+            while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+                self.bump();
+            }
+        }
+        self.skip_nl();
+        self.expect(Tk::RBrace, "`}`");
+        Expr::SetLit {
+            elems,
             span: Span::new(start, self.prev_span.end),
         }
     }

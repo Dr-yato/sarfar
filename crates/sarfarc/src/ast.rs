@@ -217,6 +217,8 @@ pub enum Type {
     Enum(String, Vec<Type>),
     /// `Map[K, V]` (v0.19): keys are `int` or `string`, kept in sorted order.
     Map(Box<Type>, Box<Type>),
+    /// `Set[T]` (v0.38): `int` or `string` values, kept in sorted order.
+    Set(Box<Type>),
     /// A type parameter inside the generic item that declares it (v0.16).
     /// Nothing is known about it, so values of it are moved, never copied.
     Param(String),
@@ -262,6 +264,7 @@ impl Type {
                 args.iter().any(Type::contains_ref)
             }
             Type::Map(key, value) => key.contains_ref() || value.contains_ref(),
+            Type::Set(elem) => elem.contains_ref(),
             Type::Tuple(elems) => elems.iter().any(Type::contains_ref),
             _ => false,
         }
@@ -289,6 +292,7 @@ impl std::fmt::Display for Type {
             }
             Type::Param(name) => write!(f, "{name}"),
             Type::Map(key, value) => write!(f, "Map[{key}, {value}]"),
+            Type::Set(elem) => write!(f, "Set[{elem}]"),
             Type::Fn(params, ret) => {
                 let shown: Vec<String> = params.iter().map(Type::to_string).collect();
                 write!(f, "fn({}) -> {ret}", shown.join(", "))
@@ -639,6 +643,13 @@ pub enum Expr {
         entries: Vec<(Expr, Expr)>,
         span: Span,
     },
+    /// `{a, b, ...}` (v0.38): a `Set` of the values, each kept once. An
+    /// empty `{}` is parsed as a map; the type checker turns it into an
+    /// empty set where a `Set` is expected.
+    SetLit {
+        elems: Vec<Expr>,
+        span: Span,
+    },
     /// A temporary lent as `&T` for exactly one call: the receiver of a
     /// `self: &T` method called on a value with no name (v0.17). Only the
     /// method rewrite creates it, and never for a method that returns a
@@ -741,6 +752,7 @@ impl Expr {
             | Expr::Try { span, .. }
             | Expr::TempRef { span, .. }
             | Expr::MapLit { span, .. }
+            | Expr::SetLit { span, .. }
             | Expr::Struct { span, .. }
             | Expr::Array { span, .. }
             | Expr::Tuple { span, .. }

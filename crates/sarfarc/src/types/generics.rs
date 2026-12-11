@@ -104,6 +104,9 @@ impl Checker {
         if name == "Map" {
             return self.resolve_map(args, span, report);
         }
+        if name == "Set" {
+            return self.resolve_set(args, span, report);
+        }
         let is_struct = self.structs.contains_key(name);
         if !is_struct && !self.enums.contains_key(name) {
             if report {
@@ -183,6 +186,31 @@ impl Checker {
             return Type::Error;
         }
         Type::Map(Box::new(key), Box::new(value))
+    }
+
+    /// `Set[T]` (v0.38) with an `int` or `string` element.
+    fn resolve_set(&mut self, args: &[Type], span: Span, report: bool) -> Type {
+        if args.len() != 1 {
+            if report {
+                self.emit(
+                    ErrorId::GenericArgs,
+                    span,
+                    format!("`Set` takes 1 type argument, found {}", args.len()),
+                    Some("Write `Set[T]`, for example `Set[string]`.".into()),
+                    None,
+                    None,
+                );
+            }
+            return Type::Error;
+        }
+        let elem = self.resolve_type_with(&args[0], span, report);
+        if elem == Type::Error {
+            return Type::Error;
+        }
+        if report && !self.check_set_elem(&elem, span) {
+            return Type::Error;
+        }
+        Type::Set(Box::new(elem))
     }
 
     /// Run `work` with `names` added to the type parameters in scope.
@@ -326,6 +354,7 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
             Box::new(substitute(key, subst)),
             Box::new(substitute(value, subst)),
         ),
+        Type::Set(elem) => Type::Set(Box::new(substitute(elem, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -351,6 +380,7 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
         | (Type::Ref(p), Type::Ref(a))
         | (Type::RefMut(p), Type::RefMut(a)) => unify(p, a, subst),
         (Type::Map(pk, pv), Type::Map(ak, av)) => super::maps::unify_map((pk, pv), (ak, av), subst),
+        (Type::Set(p), Type::Set(a)) => unify(p, a, subst),
         (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
             pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
         }
@@ -388,6 +418,7 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
             collect_vars(key, out);
             collect_vars(value, out);
         }
+        Type::Set(elem) => collect_vars(elem, out),
         Type::Fn(params, ret) => {
             for param in params {
                 collect_vars(param, out);

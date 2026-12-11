@@ -333,7 +333,11 @@ impl Checker<'_> {
                     }
                 };
                 // A map's key, or its value, as the type checker recorded (v0.33).
-                let map_iter = matches!(self.ty(iter.span()).referent(), Type::Map(..));
+                // ... and a set's value (v0.38).
+                let map_iter = matches!(
+                    self.ty(iter.span()).referent(),
+                    Type::Map(..) | Type::Set(..)
+                );
                 let elem = match self.ty(iter.span()).referent().clone() {
                     _ if map_iter => self.ty(*name_span),
                     Type::Array(inner) if matches!(iter, Expr::Borrow { mutable: true, .. }) => {
@@ -602,7 +606,7 @@ impl Checker<'_> {
                 self.part(expr, recv, Some(index), mode == Mode::Read)
             }
             Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read),
-            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
+            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Mode::Move);
                 }

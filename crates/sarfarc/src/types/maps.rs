@@ -51,6 +51,22 @@ impl Checker {
             _ => (None, None),
         };
         if entries.is_empty() {
+            // The annotation was already reported.
+            if expected == Some(&Type::Error) {
+                return Type::Error;
+            }
+            // `{}` where a `Set` is expected is an empty set (v0.38).
+            if let Some(Type::Set(elem)) = expected.map(Type::referent) {
+                let elem = (**elem).clone();
+                self.rewrites.insert(
+                    span,
+                    Expr::SetLit {
+                        elems: Vec::new(),
+                        span,
+                    },
+                );
+                return Type::Set(Box::new(elem));
+            }
             return match (key_ty, value_ty) {
                 (Some(k), Some(v)) => Type::Map(Box::new(k), Box::new(v)),
                 _ => {

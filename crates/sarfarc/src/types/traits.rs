@@ -57,8 +57,8 @@ impl Checker {
 
     fn trait_name_taken(&mut self, decl: &TraitDecl) -> bool {
         let name = &decl.name;
-        let what = if name == "Map" {
-            "`Map` is a built-in type and cannot be declared again".to_string()
+        let what = if name == "Map" || name == "Set" {
+            format!("`{name}` is a built-in type and cannot be declared again")
         } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
             format!("`{name}` is already defined as a type")
         } else if self.traits.contains_key(name) {

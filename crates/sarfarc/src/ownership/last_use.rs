@@ -165,7 +165,7 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             expr_uses(recv, names, borrow_fns) | expr_uses(index, names, borrow_fns)
         }
         Expr::Field { recv, .. } => expr_uses(recv, names, borrow_fns),
-        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
+        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
             let mut used = false;
             for elem in elems {
                 used |= expr_uses(elem, names, borrow_fns);
