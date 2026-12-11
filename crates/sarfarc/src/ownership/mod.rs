@@ -235,7 +235,7 @@ impl Checker<'_> {
             // nested ones included (v0.37).
             Stmt::LetTuple { pattern, init, .. } => {
                 self.expr(init, Mode::Move);
-                for (name, span) in pattern_names(pattern) {
+                for (name, span) in pattern.binds() {
                     let ty = self.ty(span);
                     self.define(name, ty);
                 }
@@ -363,7 +363,7 @@ impl Checker<'_> {
                 // `for (a, b) in ...` (v0.37): each name owns a copy of its
                 // part of the element, even when the loop borrows.
                 if let Some(pattern) = pattern {
-                    for (name, span) in pattern_names(pattern) {
+                    for (name, span) in pattern.binds() {
                         let ty = self.ty(span);
                         self.define(name, ty);
                     }
@@ -444,7 +444,8 @@ impl Checker<'_> {
 
     /// `match` reads its subject, like an `if` condition. Each arm is a branch
     /// that starts from the same state; afterwards a binding is live only if
-    /// it is live at the end of every arm. Bindings are owned copies.
+    /// it is live at the end of every arm. Bindings are owned copies, so
+    /// `whole @ Some(value: s)` (v0.42) gives two values that move apart.
     /// A tuple written as the subject, `match (a, b)`, reads each part
     /// (v0.37).
     ///
@@ -458,8 +459,6 @@ impl Checker<'_> {
         tail: Option<Mode>,
     ) {
         self.read_subject(subject);
-        let subject_ty = self.ty(subject.span()).referent().clone();
-        let enum_subject = matches!(subject_ty, Type::Enum(..));
         let before = self.snapshot();
         let mut merged: Option<Vec<HashMap<String, bool>>> = None;
         let branches = arms
@@ -471,14 +470,15 @@ impl Checker<'_> {
             self.restore(&before);
             self.scopes.push(HashMap::new());
             if let Some(arm) = arm {
-                // Every name the pattern binds, nested ones included (v0.31).
-                for (name, span) in pattern_binds(&arm.bindings) {
+                // Every name the pattern binds, nested ones (v0.31) and `@`
+                // ones (v0.42) included, each an owned copy: a name arm on an
+                // `int`, `string`, or `bool` (v0.27), a field, or with `@` the
+                // whole value, and the elements of a tuple (v0.37). An
+                // or-pattern binds the same names in every alternative, so
+                // those of the first stand for all.
+                for (name, span) in arm.pattern.binds() {
                     let ty = self.ty(span);
                     self.define(name, ty);
-                }
-                // `n { ... }` on an `int`, `string`, or `bool` binds a copy (v0.27).
-                if arm.binds_value(enum_subject) {
-                    self.define(&arm.variant, subject_ty.clone());
                 }
                 // A guard only reads (v0.27): it runs before the arm is chosen,
                 // so a move in it would happen even when the arm is not taken.

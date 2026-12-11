@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.41 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.42 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 908 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 972 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.41.0.
+All of the output shown in this README comes from actually running `sarfar` 0.42.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.41 |
+| Command | What it does in v0.42 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.41.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.42.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.41. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.42. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -866,6 +866,149 @@ error[SFR-E0044]: `match` on `(bool, bool)` does not cover: (false, _)
    = actual type: (false, _)
    = suggested fix: Add an arm for `(false, _)`, an arm that binds every element, such as `(a, b)`, or an `else { ... }` arm at the end.
    = docs: docs/diagnostics.md#sfr-e0044
+```
+
+### Or-patterns, range patterns, and `@`
+
+[`examples/patterns2.sfr`](examples/patterns2.sfr) sorts replies, ages, and support tickets:
+
+```sfr
+// Or-patterns, range patterns, and `@` bindings (v0.42): sorting replies,
+// ages, and support tickets.
+
+enum Reply {
+    Status(code: int),
+    Redirect(code: int, to: string),
+    Dropped
+}
+
+enum Ticket {
+    Bug(severity: int, title: string),
+    Question(title: string),
+    Praise(title: string),
+    Spam
+}
+
+describe(r: &Reply) -> string {
+    return match r {
+        Status(code: 200 | 204) { "ok" }
+        Status(code: c @ 400..=499) { "client error {c}" }
+        Status(code: c @ 500..) { "server error {c}" }
+        Status(code) { "status {code}" }
+        Redirect(code: 301 | 308, to) { "moved for good to {to}" }
+        Redirect(to) { "moved for now to {to}" }
+        Dropped { "no reply" }
+    }
+}
+
+bucket(age: int) -> string {
+    return match age {
+        ..0 { "not born yet" }
+        0..=12 { "child" }
+        13..=19 { "teen" }
+        n @ 20..=64 if n % 10 == 0 { "a round {n}" }
+        20..65 { "adult" }
+        else { "senior" }
+    }
+}
+
+triage(t: Ticket) -> string {
+    return match t {
+        Bug(severity: ..=2, title) { "fix now: {title}" }
+        Bug(severity: s @ 3..=5, title) { "fix soon (severity {s}): {title}" }
+        Bug(title) { "backlog: {title}" }
+        Question(title) | Praise(title) if len(title) > 12 { "long note: {title}" }
+        Question(title) | Praise(title) { "reply: {title}" }
+        Spam { "delete" }
+    }
+}
+
+agrees(word: string) -> bool {
+    return match word {
+        "y" | "yes" | "ok" | "sure" { true }
+        else { false }
+    }
+}
+
+main {
+    replies := [Reply.Status(code: 200), Reply.Status(code: 404), Reply.Status(code: 503), Reply.Status(code: 302), Reply.Redirect(code: 301, to: "/new"), Reply.Redirect(code: 302, to: "/tmp"), Reply.Dropped]
+    for r in replies {
+        echo(describe(&r))
+    }
+    for age in [-1, 7, 15, 40, 41, 80] {
+        echo("{age}: {bucket(age)}")
+    }
+    tickets := [Ticket.Bug(severity: 1, title: "crash on start"), Ticket.Bug(severity: 4, title: "typo"), Ticket.Bug(severity: 9, title: "color"), Ticket.Question(title: "export?"), Ticket.Praise(title: "love the new look"), Ticket.Spam]
+    for t in tickets {
+        echo(triage(t))
+    }
+    echo(agrees("sure"))
+    echo(agrees("nope"))
+    // `@` keeps the whole value next to the parts it matched.
+    last := Option.Some(value: Reply.Status(code: 502))
+    match last {
+        Some(value: whole @ Status(code: 500..)) {
+            echo("retry after {whole}")
+        }
+        Some(value: Dropped) | None {
+            echo("nothing came back")
+        }
+        else {
+            echo("done")
+        }
+    }
+}
+```
+
+```console
+$ sarfar run examples/patterns2.sfr
+ok
+client error 404
+server error 503
+status 302
+moved for good to /new
+moved for now to /tmp
+no reply
+-1: not born yet
+7: child
+15: teen
+40: a round 40
+41: adult
+80: senior
+fix now: crash on start
+fix soon (severity 4): typo
+backlog: color
+reply: export?
+long note: love the new look
+delete
+true
+false
+retry after Reply.Status(code: 502)
+```
+
+v0.42 adds three kinds of pattern to `match`. An or-pattern, `200 | 204`, matches when one of its alternatives does, tried left to right. It works at the top of an arm, after `field:`, and as an element of a tuple pattern, such as `(x, 0) | (0, x)`. A range pattern, `400..=499`, `..0`, or `500..`, matches an `int` between its bounds, written as in `for` loops; the bounds are `int` literals. `name @ pattern` binds a copy of the whole value the pattern matched, next to the parts it binds: `whole @ Status(code: 500..)`. A guard applies to the whole or-pattern. Exhaustiveness checks every alternative, and since ranges never cover every `int`, a `match` on an `int` still needs a name, `_`, or `else` arm at the end. `for` and `:=` take only names, `_`, and tuple patterns, so or-patterns, ranges, and `@` there are `SFR-E0043`.
+
+Every alternative must bind the same names, at the same types, so the arm can use them whichever one matched. Otherwise it is `SFR-E0065`:
+
+```console
+$ sarfar check sizes.sfr         # Circle(r) | Square(side) { r }
+error[SFR-E0065]: `r` is bound in the first alternative of this or-pattern but not in this one
+  --> sizes.sfr:8:21
+  |
+8 |         Circle(r) | Square(side) { r }
+  |                     ^^^^^^
+   |
+   = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
+   = docs: docs/diagnostics.md#sfr-e0065
+
+error[SFR-E0065]: `side` is bound here but not in the first alternative of this or-pattern
+  --> sizes.sfr:8:28
+  |
+8 |         Circle(r) | Square(side) { r }
+  |                            ^^^^
+   |
+   = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
+   = docs: docs/diagnostics.md#sfr-e0065
 ```
 
 ### `if` and `match` as values
@@ -2394,7 +2537,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2416,9 +2559,10 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 | Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12); default field values and `..base` update literals (v0.41) | ✅ Implemented and tested (no defaults for enum variant fields or computed defaults yet) |
 | Tuples: `(int, string)`, `t.0`, `(a, b) := t` (v0.32) | ✅ Implemented and tested (tuple patterns since v0.37) |
 | Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27, nested patterns since v0.31) |
-| Nested patterns: literals, variants, and structs after `field:`, with exhaustiveness (v0.31) | ✅ Implemented and tested (no or-patterns or positional fields yet) |
-| Tuple patterns: `for (a, b) in xs`, `(a, (b, _)) := t`, `match` on a tuple with arms like `(0, _)`, and `_`; exhaustiveness across several fields, with `SFR-E0044` naming a missing case (v0.37) | ✅ Implemented and tested (no struct or variant patterns in `for` or `:=`, and no or-patterns, ranges, or `@` bindings yet) |
-| `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested (no nested patterns, or-patterns, or ranges yet) |
+| Nested patterns: literals, variants, and structs after `field:`, with exhaustiveness (v0.31) | ✅ Implemented and tested (no positional fields yet) |
+| Tuple patterns: `for (a, b) in xs`, `(a, (b, _)) := t`, `match` on a tuple with arms like `(0, _)`, and `_`; exhaustiveness across several fields, with `SFR-E0044` naming a missing case (v0.37) | ✅ Implemented and tested (no struct or variant patterns in `for` or `:=` yet) |
+| Or-patterns (`200 | 204`, `(x, 0) | (0, x)`), range patterns on `int` (`1..=9`, `..0`, `500..`), and `name @ pattern` bindings in `match`, with exhaustiveness and `SFR-E0065` for alternatives that bind different names (v0.42) | ✅ Implemented and tested (only in `match`; no constants in patterns and no parentheses to group alternatives yet) |
+| `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested |
 | `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation) |
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (traits: see the next row) |
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (bounds: see the next row) |
@@ -2469,7 +2613,7 @@ Positions are UTF-16, as LSP requires. The prelude has no file, so there is no d
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), and [v0.41](docs/v0.41-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), and [v0.42](docs/v0.42-verification.md).
 
 ## Documentation
 

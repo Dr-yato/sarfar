@@ -172,7 +172,7 @@ fn a_range_is_only_a_for_source() {
     );
     assert_eq!(
         report.diagnostics[0].message,
-        "a range `a..b` can only be the source of a `for` loop"
+        "a range `a..b` can only be the source of a `for` loop or a `match` pattern"
     );
 }
 

@@ -677,7 +677,7 @@ main {
 
 #[test]
 fn lex_errors_stop_before_execution() {
-    assert_static("main { @ }\n", "SFR-E0001");
+    assert_static("main { $ }\n", "SFR-E0001");
     assert_static("main { echo(\"hi) }\n", "SFR-E0002");
     assert_static("main { echo(\"\\q\") }\n", "SFR-E0003");
     assert_static(

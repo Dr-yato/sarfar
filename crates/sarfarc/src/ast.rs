@@ -416,108 +416,169 @@ pub enum Stmt {
     },
 }
 
-/// One arm of a `match`: `Variant(field, field: name) { ... }` on an enum.
-/// On an `int`, `string`, or `bool` (v0.27) it is a literal, `0 { ... }`,
-/// with `literal` set and `variant` empty, or a name that binds the value,
-/// `n { ... }`, held in `variant`. Any arm may have a guard, `if cond`.
+/// One arm of a `match`: a pattern, an optional guard, and a body.
+///
+/// On an enum the pattern names variants, `Circle(r) { ... }`; on an `int`,
+/// `string`, or `bool` (v0.27) it is a literal, `0 { ... }`, a range
+/// (v0.42), or a name that binds the value, `n { ... }`. Any arm may have a
+/// guard, `if cond`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
-    pub variant: String,
-    pub variant_span: Span,
-    pub bindings: Vec<PatBinding>,
-    /// A literal pattern: an `int` (possibly negated), a plain `string`, or
-    /// a `bool` (v0.27).
-    pub literal: Option<Expr>,
+    pub pattern: Pattern,
     /// `if cond` after the pattern (v0.27). The arm runs only when its
     /// pattern matches and `cond` holds; otherwise the next arm is tried.
     pub guard: Option<Expr>,
-    /// A tuple arm, `(0, y) { ... }` (v0.37): the span of the pattern, whose
-    /// elements are `bindings`, named `0`, `1`, .... `variant` is empty.
-    pub tuple: Option<Span>,
     pub body: Block,
     pub span: Span,
 }
 
-impl MatchArm {
-    /// An arm that binds the whole value of a non-enum subject (v0.27).
-    /// `_ { ... }` matches it too, but binds nothing (v0.37).
-    pub fn binds_value(&self, enum_subject: bool) -> bool {
-        !enum_subject
-            && self.literal.is_none()
-            && self.tuple.is_none()
-            && !self.variant.is_empty()
-            && self.variant != "_"
-    }
-}
-
-/// `field` binds the field to a local of the same name; `field: name` renames it.
-/// With `sub` set (v0.31), `field: pattern` matches the field against a
-/// nested pattern instead, and `name` is unused.
+/// `field` binds the field to a local of the same name, and is held as
+/// `Pattern::Name` spanning the field itself. `field: pattern` (v0.31)
+/// matches the field against a pattern: a name renames it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatBinding {
     pub field: String,
     pub field_span: Span,
-    pub name: String,
-    pub name_span: Span,
-    pub sub: Option<Pattern>,
+    pub pattern: Pattern,
 }
 
-/// A nested pattern, after `field:` (v0.31) or in a tuple pattern (v0.37).
-/// A bare name there is a [`PatBinding`] without `sub`, unless the field's
-/// enum has a unit variant of that name, which the type checker turns into
-/// `Fields` with no fields. In `for` and `:=`, which must match every value,
-/// a bare name is always a binding.
+impl PatBinding {
+    /// `field` alone, without `: pattern`.
+    pub fn is_shorthand(&self) -> bool {
+        matches!(&self.pattern, Pattern::Name { span, .. } if *span == self.field_span)
+    }
+}
+
+/// A pattern: the whole of an arm's, one after `field:`, an element of a
+/// tuple pattern (v0.37), or the tuple pattern of `for (a, b) in ...` and
+/// `(a, b) := ...`.
+///
+/// The parser only builds `At` around a whole pattern, and `Or` directly
+/// inside it or at the top, so `At` never holds `At` and an alternative is
+/// never an `Or` or an `At`. A whole pattern is an arm's, one after
+/// `field:`, or an element of a tuple pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
+    /// A name. At the top of an arm on an enum it is a variant matched
+    /// whatever its fields hold (`Empty`, `Circle`). After `field:` it is a
+    /// unit variant when the field's enum has one of that name (v0.31).
+    /// Otherwise it binds a copy of the value. The type checker records
+    /// which names are variants, and later passes see those as `Fields`.
+    Name { name: String, span: Span },
     /// `0`, `-1`, `"quit"`, `true`.
     Literal(Expr),
-    /// `Variant(field: pattern, ...)` of the field's enum, or
-    /// `Struct(field: pattern, ...)` of its struct type. Fields left out
-    /// match anything.
+    /// `1..=9`, `0..10`, `..=0`, `..0`, `10..` (v0.42): `int` literal
+    /// bounds; `inclusive` is `..=`. A missing bound is open.
+    Range {
+        start: Option<Expr>,
+        end: Option<Expr>,
+        inclusive: bool,
+        span: Span,
+    },
+    /// `Variant(field: pattern, ...)` of an enum, or `Struct(field: ...)`
+    /// of the field's struct. Fields left out match anything.
     Fields {
         name: String,
         span: Span,
         fields: Vec<PatBinding>,
     },
-    /// `(p, p, ...)` (v0.37): one pattern per element of a tuple, held as
-    /// field patterns named `0`, `1`, ....
-    Tuple { elems: Vec<PatBinding>, span: Span },
+    /// `(p, p, ...)` (v0.37): one pattern per element of a tuple, at
+    /// least two.
+    Tuple { elems: Vec<Pattern>, span: Span },
     /// `_` (v0.37): matches anything and binds nothing.
     Wildcard(Span),
+    /// `a | b | c` (v0.42): matches when one alternative does, tried left
+    /// to right. Every alternative binds the same names.
+    Or { alts: Vec<Pattern>, span: Span },
+    /// `name @ pattern` (v0.42): binds a copy of the whole value `pattern`
+    /// matched.
+    At {
+        name: String,
+        name_span: Span,
+        pattern: Box<Pattern>,
+        span: Span,
+    },
 }
 
 impl Pattern {
     pub fn span(&self) -> Span {
         match self {
-            Pattern::Literal(literal) => literal.span(),
-            Pattern::Fields { span, .. }
+            Pattern::Name { span, .. }
+            | Pattern::Range { span, .. }
+            | Pattern::Fields { span, .. }
             | Pattern::Tuple { span, .. }
-            | Pattern::Wildcard(span) => *span,
+            | Pattern::Wildcard(span)
+            | Pattern::Or { span, .. }
+            | Pattern::At { span, .. } => *span,
+            Pattern::Literal(literal) => literal.span(),
+        }
+    }
+
+    /// The alternatives of the pattern, or the pattern itself, with any
+    /// `name @` in front taken off.
+    pub fn alternatives(&self) -> Vec<&Pattern> {
+        match self {
+            Pattern::At { pattern, .. } => pattern.alternatives(),
+            Pattern::Or { alts, .. } => alts.iter().collect(),
+            other => vec![other],
+        }
+    }
+
+    /// Every name the pattern binds, nested ones included, with the span
+    /// each was written at. An or-pattern binds the names of its first
+    /// alternative; the type checker makes sure the others bind the same.
+    pub fn binds(&self) -> Vec<(&str, Span)> {
+        let mut out = Vec::new();
+        self.collect_binds(&mut out);
+        out
+    }
+
+    fn collect_binds<'a>(&'a self, out: &mut Vec<(&'a str, Span)>) {
+        match self {
+            Pattern::Name { name, span } => out.push((name.as_str(), *span)),
+            Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Wildcard(_) => {}
+            Pattern::Fields { fields, .. } => {
+                for field in fields {
+                    field.pattern.collect_binds(out);
+                }
+            }
+            Pattern::Tuple { elems, .. } => {
+                for elem in elems {
+                    elem.collect_binds(out);
+                }
+            }
+            Pattern::Or { alts, .. } => {
+                if let Some(first) = alts.first() {
+                    first.collect_binds(out);
+                }
+            }
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                out.push((name.as_str(), *name_span));
+                pattern.collect_binds(out);
+            }
         }
     }
 }
 
-/// Every name a pattern binds, nested ones included (v0.37).
-pub fn pattern_names(pattern: &Pattern) -> Vec<(&str, Span)> {
-    match pattern {
-        Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. } => {
-            pattern_binds(fields)
-        }
-        Pattern::Literal(_) | Pattern::Wildcard(_) => Vec::new(),
+/// The `int` a literal pattern or range bound stands for: `5`, `-5`.
+pub fn int_pattern_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Int { value, .. } => Some(*value),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => match expr.as_ref() {
+            Expr::Int { value, .. } => value.checked_neg(),
+            _ => None,
+        },
+        _ => None,
     }
-}
-
-/// Every name a list of field patterns binds, nested ones included, with
-/// the span each was written at.
-pub fn pattern_binds(bindings: &[PatBinding]) -> Vec<(&str, Span)> {
-    let mut out = Vec::new();
-    for binding in bindings {
-        match &binding.sub {
-            None => out.push((binding.name.as_str(), binding.name_span)),
-            Some(pattern) => out.extend(pattern_names(pattern)),
-        }
-    }
-    out
 }
 
 impl Stmt {

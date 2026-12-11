@@ -964,3 +964,42 @@ fn navigation_understands_defaults_and_base_literals() {
     assert!(items.iter().any(|item| item["label"] == "union"), "{reply}");
     client.finish();
 }
+
+#[test]
+fn navigation_understands_or_patterns_and_at_bindings() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/or.sfr";
+    let text = "enum Shape {\n    Circle(r: int),\n    Square(side: int)\n}\n\nmain {\n    s := Shape.Square(side: 2)\n    match s {\n        whole @ Circle(r: n) | Square(side: n) {\n            echo(\"{n} {whole}\")\n        }\n    }\n    match (1, 0) {\n        (x, 0) | (0, x) { echo(x) }\n        (_, _) { echo(0) }\n    }\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let definition = |client: &mut Client, needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["range"]["start"].clone()
+    };
+    // Every binding of an or-pattern, and every use, goes to the first
+    // alternative's; `@` names go to themselves.
+    let first_n = lsp_pos(text, "n) | Square", 0, 0);
+    assert_eq!(definition(&mut client, "n} {whole}", 0), first_n);
+    assert_eq!(definition(&mut client, "n) {\n", 0), first_n);
+    assert_eq!(
+        definition(&mut client, "whole}", 0),
+        lsp_pos(text, "whole @", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "Square(side: n)", 0),
+        lsp_pos(text, "Square(side: int)", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "echo(x)", 5),
+        lsp_pos(text, "x, 0)", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "0, x)", 3),
+        lsp_pos(text, "x, 0)", 0, 0)
+    );
+    client.finish();
+}

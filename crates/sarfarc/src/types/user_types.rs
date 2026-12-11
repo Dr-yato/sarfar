@@ -7,8 +7,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::generics::{substitute, Subst};
+use super::patterns::{tuple_names, Place, Seen, Shape};
 use super::values::ValueCx;
-use super::{Checker, Seed};
+use super::Checker;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -812,7 +813,7 @@ impl Checker {
     }
 
     /// Check a `match`. Returns true when every arm returns and the arms
-    /// cover every variant (or there is an `else`).
+    /// cover every value (or there is an `else`).
     pub(super) fn check_match(
         &mut self,
         subject: &Expr,
@@ -822,19 +823,13 @@ impl Checker {
         mut value: Option<&mut ValueCx>,
     ) -> bool {
         let subject_ty = self.check_expr(subject, None);
-        let (enum_name, args) = match subject_ty.referent() {
-            Type::Enum(name, args) => (Some(name.clone()), args.clone()),
+        let (place, ty) = match subject_ty.referent() {
+            ty @ Type::Enum(..) => (Place::TopEnum, ty.clone()),
             // Values (v0.27): literal arms, name arms, and guards.
-            scalar @ (Type::Int | Type::String | Type::Bool) => {
-                let scalar = scalar.clone();
-                return self.check_value_match(subject, &scalar, arms, else_arm, ret, value);
-            }
+            ty @ (Type::Int | Type::String | Type::Bool) => (Place::TopValue, ty.clone()),
             // Tuples (v0.37): tuple arms, name arms, and guards.
-            tuple @ Type::Tuple(_) => {
-                let tuple = tuple.clone();
-                return self.check_tuple_match(subject, &tuple, arms, else_arm, ret, value);
-            }
-            Type::Error => (None, Vec::new()),
+            ty @ Type::Tuple(_) => (Place::TopValue, ty.clone()),
+            Type::Error => (Place::TopValue, Type::Error),
             other => {
                 self.emit(
                     ErrorId::MatchPattern,
@@ -846,150 +841,19 @@ impl Checker {
                     Some("enum, int, string, bool, or tuple".into()),
                     Some(other.to_string()),
                 );
-                (None, Vec::new())
+                (Place::TopValue, Type::Error)
             }
         };
-        // Bindings get the field types with the subject's type arguments.
-        let subst = enum_name
-            .as_ref()
-            .map(|name| self.args_subst(name, &args))
-            .unwrap_or_default();
-        let variants: HashMap<String, Fields> = enum_name
-            .as_ref()
-            .and_then(|name| self.enums.get(name).cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(variant, fields)| {
-                let fields = fields
-                    .into_iter()
-                    .map(|(field, ty)| (field, substitute(&ty, &subst)))
-                    .collect();
-                (variant, fields)
-            })
-            .collect();
-        // Variants with an arm that matches every value of them, and the
-        // shape of every unguarded arm, for coverage (v0.31).
-        let mut covered: Vec<&str> = Vec::new();
-        let mut rows: Vec<super::patterns::Shape> = Vec::new();
-        let mut all_return = true;
-        for arm in arms {
-            let seeds = match &arm.literal {
-                // `(a, b) { ... }` on an enum (v0.37).
-                None if arm.tuple.is_some() => {
-                    if let Some(name) = &enum_name {
-                        self.emit(
-                            ErrorId::MatchPattern,
-                            arm.variant_span,
-                            format!("a `match` on `{name}` takes variants, not tuple patterns"),
-                            Some("Name a variant, such as `Some(value: (a, b)) { ... }`; tuple patterns match tuples.".into()),
-                            Some("variant".into()),
-                            None,
-                        );
-                    }
-                    error_seeds(&arm.bindings)
-                }
-                Some(literal) => {
-                    if let Some(name) = &enum_name {
-                        self.emit(
-                            ErrorId::MatchPattern,
-                            literal.span(),
-                            format!("a `match` on `{name}` takes variants, not values"),
-                            Some("Name a variant, such as `Some(value) { ... }`. Compare values in a guard: `Some(value) if value == 1 { ... }`.".into()),
-                            Some("variant".into()),
-                            None,
-                        );
-                    }
-                    Vec::new()
-                }
-                None => {
-                    let (seeds, shape) =
-                        self.arm_seeds(enum_name.as_deref(), &variants, arm, &covered);
-                    // A guarded arm may not run, so it covers nothing (v0.27).
-                    if arm.guard.is_none() {
-                        if let super::patterns::Shape::Variant(_, fields) = &shape {
-                            if fields.iter().all(|(_, s)| s.irrefutable()) {
-                                covered.push(&arm.variant);
-                            }
-                        }
-                        rows.push(shape);
-                    }
-                    seeds
-                }
-            };
-            self.arm_guard = arm.guard.clone();
-            all_return &= self.check_branch(&arm.body, ret, seeds, value.as_deref_mut());
-        }
-        if let Some(block) = else_arm {
-            all_return &= self.check_branch(block, ret, Vec::new(), value);
-        }
-        let Some(enum_name) = enum_name else {
-            return false;
-        };
-        let order = self.enums.get(&enum_name).cloned().unwrap_or_default();
-        let row_refs: Vec<&super::patterns::Shape> = rows.iter().collect();
-        let missing: Vec<&str> = order
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .filter(|name| !self.covers_variant(&row_refs, &subject_ty, name))
-            .collect();
-        if else_arm.is_none() && !missing.is_empty() {
-            // A variant whose only arms have guards may still fall through.
-            let guarded: Vec<&str> = missing
-                .iter()
-                .copied()
-                .filter(|v| arms.iter().any(|a| a.guard.is_some() && a.variant == *v))
-                .collect();
-            // Arms whose nested patterns only cover part of a variant (v0.31).
-            let partial: Vec<&str> = missing
-                .iter()
-                .copied()
-                .filter(|v| arms.iter().any(|a| a.guard.is_none() && a.variant == *v))
-                .collect();
-            let fix = if !partial.is_empty() {
-                format!(
-                    "The arms for {} match only some of its values. Add an arm that matches the rest, such as `{}(...)` with names for its fields, or an `else {{ ... }}` arm at the end.",
-                    partial.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", "),
-                    partial[0]
-                )
-            } else if guarded.is_empty() {
-                "Add an arm for each missing variant, or an `else { ... }` arm at the end."
-                    .to_string()
-            } else {
-                format!(
-                    "{} only has arms with guards, which may not run. Add an arm for it without a guard, or an `else {{ ... }}` arm at the end.",
-                    guarded.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ")
-                )
-            };
-            self.emit(
-                ErrorId::MatchNotExhaustive,
-                subject.span(),
-                format!(
-                    "`match` on `{enum_name}` does not cover: {}",
-                    missing.join(", ")
-                ),
-                Some(fix),
-                None,
-                Some(missing.join(", ")),
-            );
-            return false;
-        }
-        all_return
-    }
-
-    /// A `match` on an `int`, `string`, or `bool` (v0.27). Arms are literals
-    /// of that type, or a name that binds the value; any arm may have a
-    /// guard. It is exhaustive with an `else`, a name arm without a guard,
-    /// or, for a `bool`, unguarded `true` and `false` arms.
-    fn check_value_match(
-        &mut self,
-        subject: &Expr,
-        scalar: &Type,
-        arms: &[MatchArm],
-        else_arm: &Option<Block>,
-        ret: Option<&Type>,
-        mut value: Option<&mut ValueCx>,
-    ) -> bool {
-        let mut seen: Vec<String> = Vec::new();
+        let ints = ty == Type::Int;
+        // On an enum: variants with an arm that matches every value of them,
+        // the shape of every unguarded alternative, and the variants each arm
+        // names, for coverage (v0.31). On a value: the values matched so far,
+        // and the first arm that matches every value. On a tuple (v0.37):
+        // the shapes, and that first arm.
+        let mut covered: Vec<String> = Vec::new();
+        let mut rows: Vec<Shape> = Vec::new();
+        let mut named: Vec<(bool, Vec<String>)> = Vec::new();
+        let mut seen = Seen::default();
         let mut catch_all: Option<(String, Span)> = None;
         let mut all_return = true;
         for arm in arms {
@@ -997,52 +861,65 @@ impl Checker {
                 self.unreachable_arm(arm.span, name, *at);
             }
             let mut seeds = Vec::new();
-            if let Some(literal) = &arm.literal {
-                let _ = self.check_expr(literal, Some(scalar));
-                if let Some(key) = literal_key(literal) {
-                    if seen.contains(&key) {
-                        self.emit(
+            let shape = self.check_pattern(&arm.pattern, &ty, place, &mut seeds);
+            // An or-pattern counts as each of its alternatives (v0.42), and
+            // one may repeat what an earlier one matched.
+            let guarded = arm.guard.is_some();
+            let alts = arm.pattern.alternatives();
+            let mut arm_covered = covered.clone();
+            let mut arm_seen = seen.clone();
+            let mut variants = Vec::new();
+            for (alt, shape) in alts.iter().zip(shape.alternatives()) {
+                match &shape {
+                    Shape::Variant(variant, fields) => {
+                        if arm_covered.contains(variant) {
+                            self.emit(
+                                ErrorId::MatchPattern,
+                                alt.span(),
+                                format!("variant `{variant}` already has an arm in this `match` that matches all of it"),
+                                Some("Remove this pattern, or move it above the other one; only the first one could ever run.".into()),
+                                None,
+                                None,
+                            );
+                        }
+                        if fields.iter().all(|(_, s)| s.irrefutable()) {
+                            arm_covered.push(variant.clone());
+                        }
+                        variants.push(variant.clone());
+                    }
+                    shape if shape.irrefutable() && !guarded && catch_all.is_none() => {
+                        let text = crate::pretty::pattern_text(&arm.pattern);
+                        catch_all = Some((text, arm.span));
+                    }
+                    other => match arm_seen.already(other, ints) {
+                        Some(true) => self.emit(
                             ErrorId::MatchPattern,
-                            literal.span(),
-                            format!("`{}` already has an arm in this `match`", crate::pretty::expr_text(literal)),
+                            alt.span(),
+                            format!("`{}` already has an arm in this `match`", crate::pretty::pattern_text(alt)),
                             Some("Remove the second arm; only the first one could ever run. To split a value by a condition, give the first arm a guard.".into()),
                             None,
                             None,
-                        );
-                    } else if arm.guard.is_none() {
-                        seen.push(key);
-                    }
+                        ),
+                        Some(false) => self.emit(
+                            ErrorId::MatchPattern,
+                            alt.span(),
+                            format!("`{}` never matches: earlier patterns in this `match` already match every value of it", crate::pretty::pattern_text(alt)),
+                            Some("Remove this pattern, or move it above the patterns that cover it.".into()),
+                            None,
+                            None,
+                        ),
+                        None => arm_seen.add(other, ints),
+                    },
                 }
-            } else if arm.tuple.is_some() {
-                // `(a, b) { ... }` on a value (v0.37).
-                self.emit(
-                    ErrorId::MatchPattern,
-                    arm.variant_span,
-                    format!("a `match` on `{scalar}` takes values, not tuple patterns"),
-                    Some(format!("Write a value such as `0`, a name that binds the `{scalar}`, such as `n`, or `else`.")),
-                    None,
-                    None,
-                );
-                seeds = error_seeds(&arm.bindings);
-            } else if !arm.bindings.is_empty() {
-                self.emit(
-                    ErrorId::MatchPattern,
-                    arm.variant_span,
-                    format!("a `match` on `{scalar}` has no variants to take fields from"),
-                    Some(format!("Write a value such as `0`, a name that binds the `{scalar}`, such as `n`, or `else`.")),
-                    None,
-                    Some(arm.variant.clone()),
-                );
-            } else {
-                // `n { ... }`: the value itself, as an immutable copy. `_`
-                // matches it too, but binds nothing (v0.37).
-                if arm.variant != "_" {
-                    self.types_by_span.insert(arm.variant_span, scalar.clone());
-                    seeds.push(seed(&arm.variant, scalar.clone(), arm.variant_span));
+                if !guarded {
+                    rows.push(shape);
                 }
-                if arm.guard.is_none() {
-                    catch_all = Some((arm.variant.clone(), arm.span));
-                }
+            }
+            named.push((guarded, variants));
+            // A guarded arm may not run, so it covers nothing (v0.27).
+            if !guarded {
+                covered = arm_covered;
+                seen = arm_seen;
             }
             self.arm_guard = arm.guard.clone();
             all_return &= self.check_branch(&arm.body, ret, seeds, value.as_deref_mut());
@@ -1053,29 +930,118 @@ impl Checker {
             }
             all_return &= self.check_branch(block, ret, Vec::new(), value);
         }
-        let both_bools = *scalar == Type::Bool
-            && seen.iter().any(|k| k == "true")
-            && seen.iter().any(|k| k == "false");
-        if else_arm.is_none() && catch_all.is_none() && !both_bools {
-            let fix = if *scalar == Type::Bool {
-                "Add arms for both `true` and `false` without guards, or an `else { ... }` arm at the end."
-            } else {
-                "Add an `else { ... }` arm at the end, or a name arm without a guard, such as `n { ... }`."
-            };
-            self.emit(
-                ErrorId::MatchNotExhaustive,
-                subject.span(),
-                format!("`match` on `{scalar}` does not cover every value"),
-                Some(fix.into()),
-                None,
-                None,
-            );
-            return false;
+        if else_arm.is_some() || ty == Type::Error {
+            return all_return && ty != Type::Error;
+        }
+        match &ty {
+            Type::Enum(enum_name, _) => {
+                let enum_name = enum_name.clone();
+                if !self.match_covers_enum(subject, &subject_ty, &enum_name, &rows, &named) {
+                    return false;
+                }
+            }
+            // Tuples (v0.37): arms may cover them together, element by
+            // element; the error names one value that none matches.
+            tuple @ Type::Tuple(_) if catch_all.is_none() => {
+                let refs: Vec<&Shape> = rows.iter().collect();
+                if let Some(missing) = self.missing(&refs, tuple) {
+                    self.emit(
+                        ErrorId::MatchNotExhaustive,
+                        subject.span(),
+                        format!("`match` on `{tuple}` does not cover: {missing}"),
+                        Some(format!("Add an arm for `{missing}`, an arm that binds every element, such as `({})`, or an `else {{ ... }}` arm at the end.", tuple_names(tuple))),
+                        None,
+                        Some(missing),
+                    );
+                    return false;
+                }
+            }
+            Type::Tuple(_) => {}
+            scalar => {
+                let both_bools = *scalar == Type::Bool && seen.has("true") && seen.has("false");
+                if catch_all.is_none() && !both_bools {
+                    let fix = if *scalar == Type::Bool {
+                        "Add arms for both `true` and `false` without guards, or an `else { ... }` arm at the end."
+                    } else {
+                        "Add an `else { ... }` arm at the end, or a name arm without a guard, such as `n { ... }`. Literals and ranges never cover every value, even when together they span all of them."
+                    };
+                    self.emit(
+                        ErrorId::MatchNotExhaustive,
+                        subject.span(),
+                        format!("`match` on `{scalar}` does not cover every value"),
+                        Some(fix.into()),
+                        None,
+                        None,
+                    );
+                    return false;
+                }
+            }
         }
         all_return
     }
 
-    pub(super) fn unreachable_arm(&mut self, span: Span, name: &str, at: Span) {
+    /// Report the variants of `enum_name` that unguarded arms of a `match`
+    /// without `else` leave out (`SFR-E0044`). True when there are none.
+    fn match_covers_enum(
+        &mut self,
+        subject: &Expr,
+        subject_ty: &Type,
+        enum_name: &str,
+        rows: &[Shape],
+        named: &[(bool, Vec<String>)],
+    ) -> bool {
+        let order = self.enums.get(enum_name).cloned().unwrap_or_default();
+        let row_refs: Vec<&Shape> = rows.iter().collect();
+        let missing: Vec<&str> = order
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !self.covers_variant(&row_refs, subject_ty, name))
+            .collect();
+        if missing.is_empty() {
+            return true;
+        }
+        let names = |guarded: bool, v: &str| {
+            named
+                .iter()
+                .any(|(g, vs)| *g == guarded && vs.iter().any(|n| n == v))
+        };
+        // A variant whose only arms have guards may still fall through.
+        let guarded: Vec<&str> = missing.iter().copied().filter(|v| names(true, v)).collect();
+        // Arms whose nested patterns only cover part of a variant (v0.31).
+        let partial: Vec<&str> = missing
+            .iter()
+            .copied()
+            .filter(|v| names(false, v))
+            .collect();
+        let fix = if !partial.is_empty() {
+            format!(
+                "The arms for {} match only some of its values. Add an arm that matches the rest, such as `{}(...)` with names for its fields, or an `else {{ ... }}` arm at the end.",
+                partial.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", "),
+                partial[0]
+            )
+        } else if guarded.is_empty() {
+            "Add an arm for each missing variant, or an `else { ... }` arm at the end.".to_string()
+        } else {
+            format!(
+                "{} only has arms with guards, which may not run. Add an arm for it without a guard, or an `else {{ ... }}` arm at the end.",
+                guarded.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ")
+            )
+        };
+        self.emit(
+            ErrorId::MatchNotExhaustive,
+            subject.span(),
+            format!(
+                "`match` on `{enum_name}` does not cover: {}",
+                missing.join(", ")
+            ),
+            Some(fix),
+            None,
+            Some(missing.join(", ")),
+        );
+        false
+    }
+
+    fn unreachable_arm(&mut self, span: Span, name: &str, at: Span) {
         let line = crate::sources::local_line(at.start.line);
         self.emit(
             ErrorId::MatchPattern,
@@ -1090,74 +1056,6 @@ impl Checker {
             None,
         );
     }
-
-    /// Validate one arm's variant and bindings. Returns the locals it binds
-    /// and the shape of its pattern, for coverage.
-    fn arm_seeds(
-        &mut self,
-        enum_name: Option<&str>,
-        variants: &HashMap<String, Fields>,
-        arm: &MatchArm,
-        covered: &[&str],
-    ) -> (Vec<Seed>, super::patterns::Shape) {
-        use super::patterns::Shape;
-        let Some(enum_name) = enum_name else {
-            return (error_seeds(&arm.bindings), Shape::Bad);
-        };
-        let Some(fields) = variants.get(&arm.variant) else {
-            let mut names: Vec<&str> = variants.keys().map(String::as_str).collect();
-            names.sort_unstable();
-            self.emit(
-                ErrorId::MatchPattern,
-                arm.variant_span,
-                format!("enum `{enum_name}` has no variant `{}`", arm.variant),
-                Some(if arm.variant == "_" {
-                    "To match every variant without an arm, end the `match` with `else { ... }`."
-                        .to_string()
-                } else {
-                    format!("Its variants are: {}.", names.join(", "))
-                }),
-                None,
-                Some(arm.variant.clone()),
-            );
-            return (error_seeds(&arm.bindings), Shape::Bad);
-        };
-        if covered.contains(&arm.variant.as_str()) {
-            self.emit(
-                ErrorId::MatchPattern,
-                arm.variant_span,
-                format!(
-                    "variant `{}` already has an arm in this `match` that matches all of it",
-                    arm.variant
-                ),
-                Some("Remove this arm, or move it above the other one; only the first one could ever run.".into()),
-                None,
-                None,
-            );
-        }
-        let fields = fields.clone();
-        let mut seeds = Vec::new();
-        let shapes = self.check_field_patterns(&arm.variant, &fields, &arm.bindings, &mut seeds);
-        (seeds, Shape::Variant(arm.variant.clone(), shapes))
-    }
-}
-
-fn seed(name: &str, ty: Type, span: Span) -> Seed {
-    Seed {
-        name: name.to_string(),
-        ty,
-        mutable: false,
-        span,
-    }
-}
-
-/// Every name a pattern that did not check binds, typed as an error so its
-/// uses report nothing more.
-fn error_seeds(bindings: &[PatBinding]) -> Vec<Seed> {
-    pattern_binds(bindings)
-        .into_iter()
-        .map(|(name, span)| seed(name, Type::Error, span))
-        .collect()
 }
 
 fn buildable(ty: &Type, built: &HashSet<String>) -> bool {
@@ -1175,31 +1073,4 @@ fn example_fields(fields: &Fields) -> String {
         .map(|(field, _)| format!("{field}: ..."))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// A literal pattern's value as text, to find a value listed twice. `None`
-/// for a pattern that failed to parse.
-fn literal_key(literal: &Expr) -> Option<String> {
-    match literal {
-        Expr::Int { value, .. } => Some(value.to_string()),
-        Expr::Unary {
-            op: UnaryOp::Neg,
-            expr,
-            ..
-        } => match expr.as_ref() {
-            Expr::Int { value, .. } => Some(format!("-{value}")),
-            _ => None,
-        },
-        Expr::Bool { value, .. } => Some(value.to_string()),
-        Expr::Str { parts, .. } => {
-            let mut text = String::from("\"");
-            for part in parts {
-                if let StrPart::Text(t) = part {
-                    text.push_str(t);
-                }
-            }
-            Some(text)
-        }
-        _ => None,
-    }
 }

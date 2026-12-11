@@ -17,7 +17,6 @@ use crate::span::Span;
 
 mod values;
 
-pub(crate) use values::pattern_text;
 use values::{fmt_if_value, fmt_lambda, fmt_match_value};
 
 const UNARY_PREC: u8 = 7;
@@ -732,6 +731,12 @@ fn source_lines(source: &str) -> Vec<String> {
 /// Source text of an expression, as the formatter prints it. Used in hints.
 pub fn expr_text(expr: &Expr) -> String {
     fmt_expr(expr, 0)
+}
+
+/// A pattern as the formatter writes it, for diagnostics (v0.42), and the
+/// tuple pattern of `for (a, b) in ...` and `(a, b) := ...` (v0.37).
+pub fn pattern_text(pattern: &Pattern) -> String {
+    values::fmt_pattern(pattern, false)
 }
 
 /// [`expr_text`] for one side of `==`: parenthesised when it is itself a

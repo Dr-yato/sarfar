@@ -406,7 +406,7 @@ impl Checker {
                             Some("a tuple".into()),
                             Some(elem.to_string()),
                         );
-                        seeds.extend(pattern_names(pattern).into_iter().map(|(name, span)| Seed {
+                        seeds.extend(pattern.binds().into_iter().map(|(name, span)| Seed {
                             name: name.to_string(),
                             ty: Type::Error,
                             mutable: false,

@@ -128,6 +128,8 @@ impl<'a> Lexer<'a> {
                 | TokenKind::TyDecimal
                 | TokenKind::Else
                 | TokenKind::Main
+                // `10.. { ... }`: an open range ends a `match` pattern (v0.42).
+                | TokenKind::DotDot
         );
         token
     }
@@ -214,6 +216,9 @@ impl<'a> Lexer<'a> {
                 '+' => TokenKind::Plus,
                 '-' => TokenKind::Minus,
                 '&' => TokenKind::Amp,
+                // Or-patterns and `@` bindings (v0.42); `||` is matched above.
+                '|' => TokenKind::Pipe,
+                '@' => TokenKind::At,
                 '*' => TokenKind::Star,
                 '/' => TokenKind::Slash,
                 '%' => TokenKind::Percent,
@@ -677,7 +682,7 @@ main {
         assert!(got.contains(&Tk::Mut));
         assert!(!got.contains(&Tk::ColonEq));
         assert_eq!(
-            classes(":= = == != <= >= && || -> + - * / % !"),
+            classes(":= = == != <= >= && || -> + - * / % ! | @"),
             vec![
                 Tk::ColonEq,
                 Tk::Eq,
@@ -694,6 +699,8 @@ main {
                 Tk::Slash,
                 Tk::Percent,
                 Tk::Bang,
+                Tk::Pipe,
+                Tk::At,
                 Tk::Eof,
             ]
         );
@@ -780,7 +787,7 @@ main {
 
     #[test]
     fn unexpected_character_and_bad_escape_and_unterminated_string() {
-        let at = lex("t.sfr", "main { @ }\n");
+        let at = lex("t.sfr", "main { $ }\n");
         assert_eq!(at.diagnostics[0].id, "SFR-E0001");
         let esc = lex("t.sfr", "main { echo(\"\\q\") }\n");
         assert!(esc.diagnostics.iter().any(|d| d.id == "SFR-E0003"));

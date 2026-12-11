@@ -494,8 +494,9 @@ impl Compiler<'_> {
     }
 
     /// The subject goes into a hidden local for the whole `match`. Each arm
-    /// tests the variant, binds copies of the fields it names in its own
-    /// scope, and jumps to the end.
+    /// opens its scope, tests its pattern, binding copies of the names the
+    /// pattern binds as it goes, then its guard, and runs its body. A failed
+    /// test or guard leaves the scope and tries the next arm.
     ///
     /// With `tail` set, the `match` is a value (v0.22): the last expression of
     /// each arm is compiled as that use and left on the stack.
@@ -507,10 +508,6 @@ impl Compiler<'_> {
         span: Span,
         tail: Option<Use>,
     ) {
-        let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
-            Some(Type::Enum(name, _)) => Some(name.clone()),
-            _ => None,
-        };
         self.match_subject(subject);
         self.enter();
         self.code.push(Op::Bind {
@@ -519,58 +516,22 @@ impl Compiler<'_> {
         });
         let mut ends = Vec::new();
         for arm in arms {
-            // The pattern: a variant, a literal (v0.27), or a name, which
-            // matches anything.
-            let skip = if let Some(literal) = &arm.literal {
-                self.load_match_slot(span);
-                self.expr(literal, Use::Read);
-                self.code.push(Op::Binary {
-                    op: BinOp::Eq,
-                    span,
-                });
-                Some(self.emit(Op::JumpIfFalse { target: 0, span }))
-            } else if let Some(enum_name) = &enum_name {
-                self.load_match_slot(span);
-                self.code.push(Op::IsVariant {
-                    key: variant_key(enum_name, &arm.variant),
-                    span,
-                });
-                Some(self.emit(Op::JumpIfFalse { target: 0, span }))
-            } else {
-                None
-            };
-            // Nested patterns (v0.31) are tested before the arm's scope opens;
-            // a failed test goes on to the next arm like a failed variant.
-            let mut nested_fails = Vec::new();
-            self.nested_tests(&arm.bindings, &mut Vec::new(), span, &mut nested_fails);
             self.enter();
-            self.nested_binds(&arm.bindings, &mut Vec::new(), span);
-            if arm.binds_value(enum_name.is_some()) {
-                self.load_match_slot(span);
-                self.code.push(Op::Bind {
-                    name: arm.variant.clone(),
-                    mutable: false,
-                });
-            }
-            let guard_fails = arm.guard.as_ref().map(|guard| {
+            let mut fails = Vec::new();
+            self.pattern(&arm.pattern, &mut Vec::new(), span, &mut fails);
+            if let Some(guard) = &arm.guard {
                 self.expr(guard, Use::Read);
-                self.emit(Op::JumpIfFalse { target: 0, span })
-            });
+                fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
+            }
             self.stmts_with_tail(&arm.body.stmts, tail);
             self.exit();
             ends.push(self.emit(Op::Jump(0)));
-            // A failed guard leaves the arm's scope, then tries the next arm.
-            if let Some(jump) = guard_fails {
+            if !fails.is_empty() {
                 let leave = self.code.len();
                 self.code.push(Op::Exit);
-                self.patch_jump_if_false(jump, leave);
-            }
-            let next = self.code.len();
-            if let Some(skip) = skip {
-                self.patch_jump_if_false(skip, next);
-            }
-            for jump in nested_fails {
-                self.patch_jump_if_false(jump, next);
+                for jump in fails {
+                    self.patch_jump_if_false(jump, leave);
+                }
             }
         }
         match else_arm {
@@ -600,12 +561,12 @@ impl Compiler<'_> {
             span,
         });
         for elem in elems.iter().rev() {
-            match &elem.sub {
-                None => self.code.push(Op::Bind {
-                    name: elem.name.clone(),
+            match elem {
+                Pattern::Name { name, .. } => self.code.push(Op::Bind {
+                    name: name.clone(),
                     mutable,
                 }),
-                Some(sub) => self.untuple(sub, mutable, span),
+                sub => self.untuple(sub, mutable, span),
             }
         }
     }
@@ -636,71 +597,111 @@ impl Compiler<'_> {
         }
     }
 
-    /// One test per nested pattern, outermost first, so a field is only read
-    /// once its variant is known. Each failed test jumps to an address
+    /// Test the part of the `match` subject at `path` against `pattern`,
+    /// binding a copy of each name it binds as it goes. A variant is tested
+    /// before its fields are read. Each failed test jumps to an address
     /// pushed onto `fails`.
-    fn nested_tests(
+    ///
+    /// An or-pattern (v0.42) tries its alternatives left to right. One that
+    /// fails part way may have bound some names already; the alternative that
+    /// matches binds the same names again, and a failed arm leaves its scope.
+    fn pattern(
         &mut self,
-        bindings: &[PatBinding],
+        pattern: &Pattern,
         path: &mut Vec<String>,
         span: Span,
         fails: &mut Vec<usize>,
     ) {
-        for binding in bindings {
-            let Some(sub) = &binding.sub else {
-                continue;
-            };
-            path.push(binding.field.clone());
-            match sub {
-                Pattern::Literal(literal) => {
-                    self.load_match_path(path, span);
-                    self.expr(literal, Use::Read);
-                    self.code.push(Op::Binary {
-                        op: BinOp::Eq,
-                        span,
-                    });
-                    fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
-                }
-                Pattern::Fields {
-                    name,
-                    span: pattern_span,
-                    fields,
-                } => {
-                    // A struct pattern has nothing to test itself.
-                    if let Some(Type::Enum(enum_name, _)) = self.types.get(pattern_span) {
-                        let key = variant_key(enum_name, name);
+        match pattern {
+            Pattern::Name { name, .. } => {
+                self.load_match_path(path, span);
+                self.code.push(Op::Bind {
+                    name: name.clone(),
+                    mutable: false,
+                });
+            }
+            Pattern::Literal(literal) => {
+                self.load_match_path(path, span);
+                self.expr(literal, Use::Read);
+                self.code.push(Op::Binary {
+                    op: BinOp::Eq,
+                    span,
+                });
+                fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
+            }
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => {
+                let end_op = if *inclusive { BinOp::LtEq } else { BinOp::Lt };
+                let bounds = [(start, BinOp::GtEq), (end, end_op)];
+                for (bound, op) in bounds {
+                    if let Some(value) = bound.as_ref().and_then(int_pattern_value) {
                         self.load_match_path(path, span);
-                        self.code.push(Op::IsVariant { key, span });
+                        self.code.push(Op::Int(value));
+                        self.code.push(Op::Binary { op, span });
                         fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
                     }
-                    self.nested_tests(fields, path, span, fails);
                 }
-                // A tuple (v0.37) has nothing to test itself either.
-                Pattern::Tuple { elems, .. } => self.nested_tests(elems, path, span, fails),
-                Pattern::Wildcard(_) => {}
             }
-            path.pop();
-        }
-    }
-
-    /// Bind a copy of each field a pattern names, nested ones included.
-    fn nested_binds(&mut self, bindings: &[PatBinding], path: &mut Vec<String>, span: Span) {
-        for binding in bindings {
-            path.push(binding.field.clone());
-            match &binding.sub {
-                None => {
+            Pattern::Fields {
+                name,
+                span: pattern_span,
+                fields,
+            } => {
+                // A struct pattern has nothing to test itself.
+                if let Some(Type::Enum(enum_name, _)) = self.types.get(pattern_span) {
+                    let key = variant_key(enum_name, name);
                     self.load_match_path(path, span);
-                    self.code.push(Op::Bind {
-                        name: binding.name.clone(),
-                        mutable: false,
-                    });
+                    self.code.push(Op::IsVariant { key, span });
+                    fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
                 }
-                Some(Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. }) => {
-                    self.nested_binds(fields, path, span)
+                for field in fields {
+                    path.push(field.field.clone());
+                    self.pattern(&field.pattern, path, span, fails);
+                    path.pop();
                 }
-                Some(Pattern::Literal(_) | Pattern::Wildcard(_)) => {}
             }
-            path.pop();
+            // A tuple (v0.37) has nothing to test itself: its elements are
+            // fields `0`, `1`, ....
+            Pattern::Tuple { elems, .. } => {
+                for (i, elem) in elems.iter().enumerate() {
+                    path.push(i.to_string());
+                    self.pattern(elem, path, span, fails);
+                    path.pop();
+                }
+            }
+            Pattern::Wildcard(_) => {}
+            Pattern::Or { alts, .. } => {
+                let mut matched = Vec::new();
+                for (i, alt) in alts.iter().enumerate() {
+                    if i + 1 == alts.len() {
+                        self.pattern(alt, path, span, fails);
+                        break;
+                    }
+                    let mut next = Vec::new();
+                    self.pattern(alt, path, span, &mut next);
+                    matched.push(self.emit(Op::Jump(0)));
+                    let here = self.code.len();
+                    for jump in next {
+                        self.patch_jump_if_false(jump, here);
+                    }
+                }
+                let after = self.code.len();
+                for jump in matched {
+                    self.patch_jump(jump, after);
+                }
+            }
+            Pattern::At { name, pattern, .. } => {
+                self.load_match_path(path, span);
+                self.code.push(Op::Bind {
+                    name: name.clone(),
+                    mutable: false,
+                });
+                self.pattern(pattern, path, span, fails);
+            }
         }
     }
 

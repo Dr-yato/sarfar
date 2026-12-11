@@ -90,35 +90,60 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// Field patterns with each name the checker found to be a unit
-    /// variant written as that variant's pattern (v0.31), inside tuple
-    /// patterns too (v0.37).
-    fn bindings(&self, bindings: &[PatBinding]) -> Vec<PatBinding> {
-        bindings
-            .iter()
-            .map(|b| {
-                let sub = match &b.sub {
-                    None if self.units.is_some_and(|u| u.contains(&b.name_span)) => {
-                        Some(Pattern::Fields {
-                            name: b.name.clone(),
-                            span: b.name_span,
-                            fields: Vec::new(),
-                        })
-                    }
-                    Some(Pattern::Fields { name, span, fields }) => Some(Pattern::Fields {
-                        name: name.clone(),
-                        span: *span,
-                        fields: self.bindings(fields),
-                    }),
-                    Some(Pattern::Tuple { elems, span }) => Some(Pattern::Tuple {
-                        elems: self.bindings(elems),
-                        span: *span,
-                    }),
-                    other => other.clone(),
-                };
-                PatBinding { sub, ..b.clone() }
-            })
-            .collect()
+    /// A pattern with each name the checker found to be a variant written
+    /// as that variant's pattern (v0.31): a unit variant after `field:`, or
+    /// a variant named alone at the top of an arm on an enum (v0.42).
+    fn pattern(&self, pattern: &Pattern) -> Pattern {
+        match pattern {
+            Pattern::Name { name, span } if self.units.is_some_and(|u| u.contains(span)) => {
+                Pattern::Fields {
+                    name: name.clone(),
+                    span: *span,
+                    fields: Vec::new(),
+                }
+            }
+            Pattern::Fields { name, span, fields } => Pattern::Fields {
+                name: name.clone(),
+                span: *span,
+                fields: fields
+                    .iter()
+                    .map(|b| PatBinding {
+                        pattern: self.pattern(&b.pattern),
+                        ..b.clone()
+                    })
+                    .collect(),
+            },
+            // Inside tuple patterns too (v0.37).
+            Pattern::Tuple { elems, span } => Pattern::Tuple {
+                elems: elems.iter().map(|elem| self.pattern(elem)).collect(),
+                span: *span,
+            },
+            Pattern::Or { alts, span } => Pattern::Or {
+                alts: alts.iter().map(|alt| self.pattern(alt)).collect(),
+                span: *span,
+            },
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                span,
+            } => Pattern::At {
+                name: name.clone(),
+                name_span: *name_span,
+                pattern: Box::new(self.pattern(pattern)),
+                span: *span,
+            },
+            other => other.clone(),
+        }
+    }
+
+    fn arm(&self, arm: &MatchArm) -> MatchArm {
+        MatchArm {
+            pattern: self.pattern(&arm.pattern),
+            guard: arm.guard.as_ref().map(|g| self.expr(g)),
+            body: self.block(&arm.body),
+            span: arm.span,
+        }
     }
 
     pub(super) fn function(&self, func: &Function) -> Function {
@@ -257,15 +282,7 @@ impl<'a> Rewriter<'a> {
                 span,
             } => Stmt::Match {
                 subject: self.expr(subject),
-                arms: arms
-                    .iter()
-                    .map(|arm| MatchArm {
-                        body: self.block(&arm.body),
-                        guard: arm.guard.as_ref().map(|g| self.expr(g)),
-                        bindings: self.bindings(&arm.bindings),
-                        ..arm.clone()
-                    })
-                    .collect(),
+                arms: arms.iter().map(|arm| self.arm(arm)).collect(),
                 else_arm: else_arm.as_ref().map(|block| self.block(block)),
                 span: *span,
             },
@@ -410,15 +427,7 @@ impl<'a> Rewriter<'a> {
                 span,
             } => Expr::Match {
                 subject: boxed(subject),
-                arms: arms
-                    .iter()
-                    .map(|arm| MatchArm {
-                        body: self.block(&arm.body),
-                        guard: arm.guard.as_ref().map(|g| self.expr(g)),
-                        bindings: self.bindings(&arm.bindings),
-                        ..arm.clone()
-                    })
-                    .collect(),
+                arms: arms.iter().map(|arm| self.arm(arm)).collect(),
                 else_arm: else_arm.as_ref().map(|block| self.block(block)),
                 span: *span,
             },
