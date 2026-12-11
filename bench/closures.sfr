@@ -1,0 +1,28 @@
+// Benchmark: closures with `map`, `filter`, and `fold`. Ten rounds over an
+// array of n numbers, each with closures that capture the round, through the
+// prelude's `map`, `filter`, `fold`, and `count`.
+//
+//     sarfar run bench/closures.sfr -- 20000
+
+const MODULUS := 1000000007
+
+main {
+    argv := args()
+    mut n := 20000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut xs: [int] := []
+    for i in 0..n {
+        push(&mut xs, i)
+    }
+    mut total := 0
+    for round in 0..10 {
+        scaled := map(&xs, fn(x) { x * 3 + round })
+        odd := filter(&scaled, fn(x) { x % 2 == 1 })
+        sum := fold(&odd, 0, fn(acc, x) { (acc + x * round) % MODULUS })
+        big := count(&scaled, fn(x) { x > n })
+        total = (total + sum + big) % MODULUS
+    }
+    echo(total)
+}

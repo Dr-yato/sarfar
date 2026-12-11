@@ -156,7 +156,9 @@ Structured concurrency, and permissions such as `@allow(filesystem.read)` enforc
 
 A reproducible suite against optimized Rust. Publish a result only after the suite has actually run.
 
-**v0.1:** not started. This repository contains no performance numbers.
+**v0.1:** not started. This repository contained no performance numbers until v0.49.
+
+**v0.49:** the first suite. Eight programs in `bench/` exercise integer loops, recursion, arrays and sorting, strings, maps and sets, `match` over enums, closures with `map`, `filter`, and `fold`, and `decimal` and `money`; each takes its size as an argument, prints a checksum recorded in `bench/suite.json`, and has an idiomatic Rust counterpart in `bench/rust/` that prints the same one, built with `rustc -C opt-level=3`. The runner, `sarfar-bench` (`crates/sarfar-bench`), is a separate tool, not a `sarfar` subcommand: it builds the release `sarfar` binary and the Rust programs, checks every checksum at two sizes before timing anything and every timed run again, refuses to report a timing for a wrong or failed run, and writes the median, minimum, and maximum wall time of each program, with the machine, its load average, the commit, and the toolchains, to `bench/results/<date>-<commit>.json` and a markdown table. `benchmarks.md` publishes the first results, of the v0.46.0 interpreter (commit `35413bc`), from one shared VPS: the tree-walking interpreter prototype against native code, not a native SARFAR build, which does not exist yet. `cargo test` runs each program at a tiny size, never the timed suite. A native SARFAR build to measure, more and larger programs, memory use, compile time, and dedicated machines remain.
 
 ### 13. Package manager
 

@@ -1,0 +1,46 @@
+// Benchmark: maps and sets. Counts n pseudo-random keys in a `Map[int, int]`
+// and a `Map[string, int]`, keeps the distinct values in a `Set[int]`, looks
+// keys up, and walks the maps in key order for a checksum.
+//
+//     sarfar run bench/maps.sfr -- 100000
+
+const MODULUS := 1000000007
+
+main {
+    argv := args()
+    mut n := 100000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    mut counts: Map[int, int] := {}
+    mut names: Map[string, int] := {}
+    mut seen: Set[int] := {}
+    mut seed := 7
+    mut hits := 0
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        key := seed % 5003
+        count := counts.get(key).unwrap_or(0)
+        counts.insert(key, count + 1)
+        name := "k{seed % 997}"
+        total := names.get(clone(name)).unwrap_or(0)
+        names.insert(name, total + i % 10)
+        if !seen.insert(seed % 20011) {
+            hits = hits + 1
+        }
+        if counts.has(i % 5003) {
+            hits = hits + 1
+        }
+    }
+    mut check := 0
+    for key, count in &counts {
+        check = (check * 31 + key * count) % MODULUS
+    }
+    for name, total in &names {
+        check = (check * 31 + len(name) + total) % MODULUS
+    }
+    for value in &seen {
+        check = (check + value) % MODULUS
+    }
+    echo("{counts.len()} {names.len()} {seen.len()} {hits} {check}")
+}
