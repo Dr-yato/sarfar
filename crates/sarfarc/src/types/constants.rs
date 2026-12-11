@@ -10,6 +10,11 @@
 //! matter. A use of a constant is rewritten into [`Expr::ConstRef`], a fresh
 //! copy of its value; the interpreter evaluates every constant once before
 //! the program runs.
+//!
+//! A struct field's default value (v0.41) follows the same rule, checked by
+//! the same function, [`Checker::const_expr_problem`], and reported as
+//! `SFR-E0041`. A struct literal in a constant that leaves out fields gets
+//! their defaults, so a constant depends on the constants those name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -86,7 +91,7 @@ impl Checker {
                     ErrorId::NotConstant,
                     decl.name_span,
                     format!("constant `{}` depends on itself", decl.name),
-                    Some("A constant cannot use itself, directly or through other constants. Give one of them a value that does not refer back.".into()),
+                    Some("A constant cannot use itself, directly, through other constants, or through the default field values a struct literal leaves out (v0.41). Give one of them a value that does not refer back.".into()),
                     None,
                     None,
                 );
@@ -98,7 +103,7 @@ impl Checker {
         }
         state.insert(&decl.name, false);
         let mut deps = Vec::new();
-        const_names(&decl.init, valid, &mut deps);
+        self.const_names(&decl.init, valid, false, &mut deps);
         for dep in deps {
             if let Some(next) = valid.get(dep.as_str()) {
                 self.visit_const(next, valid, state, order);
@@ -137,8 +142,13 @@ impl Checker {
         true
     }
 
-    /// Where `expr` stops being a constant expression, and why.
-    fn const_expr_problem(&self, expr: &Expr, consts: &HashSet<&str>) -> Option<(Span, String)> {
+    /// Where `expr` stops being a constant expression, and why: the rule for
+    /// a constant's value and for a field's default value (v0.41).
+    pub(super) fn const_expr_problem(
+        &self,
+        expr: &Expr,
+        consts: &HashSet<&str>,
+    ) -> Option<(Span, String)> {
         match expr {
             Expr::Int { .. }
             | Expr::Float { .. }
@@ -169,9 +179,11 @@ impl Checker {
             Expr::MapLit { entries, .. } => {
                 self.first_problem(entries.iter().flat_map(|(k, v)| [k, v]), consts)
             }
-            Expr::Struct { fields, .. } => {
-                self.first_problem(fields.iter().map(|f| &f.value), consts)
-            }
+            // `..base` (v0.41) must be a constant expression too.
+            Expr::Struct { fields, base, .. } => self.first_problem(
+                fields.iter().map(|f| &f.value).chain(base.as_deref()),
+                consts,
+            ),
             // `Color.Red` names a variant; `ORIGIN.x` reads a field.
             Expr::Field { recv, .. } => match recv.as_ref() {
                 Expr::Name { name, .. }
@@ -241,51 +253,110 @@ impl Checker {
         );
         true
     }
-}
 
-/// The constants `expr` names, in the order written.
-fn const_names(expr: &Expr, consts: &HashMap<&str, &ConstDecl>, out: &mut Vec<String>) {
-    let mut each = |e: &Expr| const_names(e, consts, out);
-    match expr {
-        Expr::Name { name, .. } if consts.contains_key(name.as_str()) => out.push(name.clone()),
-        Expr::Str { parts, .. } => {
-            for part in parts {
-                if let StrPart::Expr(e) = part {
-                    each(e);
+    /// The constants `expr` names, in the order written. A struct literal
+    /// that leaves out fields (v0.41) also names the constants in their
+    /// defaults, which are written into it, and its `..base`. Inside a
+    /// default (`in_default`), a literal names every field, so defaults are
+    /// followed one level deep.
+    fn const_names(
+        &self,
+        expr: &Expr,
+        consts: &HashMap<&str, &ConstDecl>,
+        in_default: bool,
+        out: &mut Vec<String>,
+    ) {
+        match expr {
+            Expr::Name { name, .. } if consts.contains_key(name.as_str()) => out.push(name.clone()),
+            Expr::Str { parts, .. } => {
+                for part in parts {
+                    if let StrPart::Expr(e) = part {
+                        self.const_names(e, consts, in_default, out);
+                    }
                 }
             }
+            Expr::Unary { expr, .. } | Expr::Field { recv: expr, .. } => {
+                self.const_names(expr, consts, in_default, out)
+            }
+            Expr::Binary { left, right, .. }
+            | Expr::Index {
+                recv: left,
+                index: right,
+                ..
+            } => {
+                self.const_names(left, consts, in_default, out);
+                self.const_names(right, consts, in_default, out);
+            }
+            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
+                for e in elems {
+                    self.const_names(e, consts, in_default, out);
+                }
+            }
+            // A call's arguments too: `Point(A, 0)` is checked, then
+            // reported. `Config()` gets every default (v0.41).
+            Expr::Call { callee, args, .. } => {
+                for e in args {
+                    self.const_names(e, consts, in_default, out);
+                }
+                if let (Expr::Name { name, .. }, true) = (callee.as_ref(), args.is_empty()) {
+                    self.default_const_names(name, &[], consts, in_default, out);
+                }
+            }
+            Expr::MapLit { entries, .. } => {
+                for (k, v) in entries {
+                    self.const_names(k, consts, in_default, out);
+                    self.const_names(v, consts, in_default, out);
+                }
+            }
+            Expr::Struct {
+                enum_name,
+                name,
+                fields,
+                base,
+                ..
+            } => {
+                for f in fields {
+                    self.const_names(&f.value, consts, in_default, out);
+                }
+                match base {
+                    Some(base) => self.const_names(base, consts, in_default, out),
+                    None if enum_name.is_none() => {
+                        self.default_const_names(name, fields, consts, in_default, out)
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
         }
-        Expr::Unary { expr, .. } => each(expr),
-        Expr::Binary { left, right, .. }
-        | Expr::Index {
-            recv: left,
-            index: right,
-            ..
-        } => {
-            each(left);
-            each(right);
+    }
+
+    /// The constants named by the defaults a literal of struct `name` gets:
+    /// those of the fields it does not write.
+    fn default_const_names(
+        &self,
+        name: &str,
+        written: &[FieldInit],
+        consts: &HashMap<&str, &ConstDecl>,
+        in_default: bool,
+        out: &mut Vec<String>,
+    ) {
+        if in_default {
+            return;
         }
-        // A call's arguments too: `Point(A, 0)` is checked, then reported.
-        Expr::Array { elems, .. }
-        | Expr::Tuple { elems, .. }
-        | Expr::SetLit { elems, .. }
-        | Expr::Call { args: elems, .. } => {
-            for e in elems {
-                each(e);
+        let Some(defaults) = self.defaults.get(name) else {
+            return;
+        };
+        for (field, value) in defaults {
+            if !written.iter().any(|f| f.name == *field) {
+                self.const_names(value, consts, true, out);
             }
         }
-        Expr::MapLit { entries, .. } => {
-            for (k, v) in entries {
-                each(k);
-                each(v);
-            }
-        }
-        Expr::Struct { fields, .. } => {
-            for f in fields {
-                each(&f.value);
-            }
-        }
-        Expr::Field { recv, .. } => each(recv),
-        _ => {}
+    }
+
+    /// Where a field's default value (v0.41) stops being a constant
+    /// expression, by the rule for a constant's value.
+    pub(super) fn default_problem(&self, expr: &Expr) -> Option<(Span, String)> {
+        let consts: HashSet<&str> = self.consts.keys().map(String::as_str).collect();
+        self.const_expr_problem(expr, &consts)
     }
 }

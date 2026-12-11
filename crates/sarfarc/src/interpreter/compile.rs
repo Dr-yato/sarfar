@@ -140,9 +140,14 @@ fn const_refs(expr: &Expr, out: &mut Vec<String>) {
                 const_refs(v, out);
             }
         }
-        Expr::Struct { fields, .. } => {
+        // Defaults are written into the literal by now; `..base` (v0.41)
+        // may be a constant too.
+        Expr::Struct { fields, base, .. } => {
             for f in fields {
                 const_refs(&f.value, out);
+            }
+            if let Some(base) = base {
+                const_refs(base, out);
             }
         }
         _ => {}
@@ -1016,6 +1021,7 @@ impl Compiler<'_> {
                     self.code.push(Op::MakeStruct {
                         name: variant_key(name, field),
                         fields: Vec::new(),
+                        base: false,
                         span: *span,
                     });
                 }
@@ -1052,11 +1058,16 @@ impl Compiler<'_> {
                 enum_name,
                 name,
                 fields,
+                base,
                 span,
                 ..
             } => {
                 for field in fields {
                     self.expr(&field.value, Use::Move);
+                }
+                // `..base` (v0.41), after the written fields.
+                if let Some(base) = base {
+                    self.expr(base, Use::Move);
                 }
                 let name = match enum_name {
                     Some((enum_name, _)) => variant_key(enum_name, name),
@@ -1065,6 +1076,7 @@ impl Compiler<'_> {
                 self.code.push(Op::MakeStruct {
                     name,
                     fields: fields.iter().map(|f| f.name.clone()).collect(),
+                    base: base.is_some(),
                     span: *span,
                 });
             }

@@ -100,6 +100,8 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         arm_guard: None,
         unit_patterns: HashSet::new(),
         consts: HashMap::new(),
+        defaults: HashMap::new(),
+        in_default: false,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -204,6 +206,10 @@ struct Checker {
     lambda_top: bool,
     /// Functions with type parameters, which cannot be used as values.
     generic_fns: HashSet<String>,
+    /// Default field values of each struct, by struct name (v0.41).
+    defaults: HashMap<String, Vec<(String, Expr)>>,
+    /// Checking a default value: a struct literal in it names every field.
+    in_default: bool,
     /// The guard of the `match` arm whose body is checked next (v0.27).
     /// `check_block_impl` consumes it and checks it after the arm's bindings.
     arm_guard: Option<Expr>,
@@ -217,6 +223,19 @@ struct Checker {
 impl Checker {
     fn register(&mut self, program: &Program) {
         self.register_user_types(program);
+        // Default field values (v0.41), of the first struct of each name.
+        for item in &program.items {
+            if let Item::Struct(decl) = item {
+                if !self.defaults.contains_key(&decl.name) {
+                    let defaults = decl
+                        .fields
+                        .iter()
+                        .filter_map(|f| f.default.clone().map(|d| (f.name.clone(), d)))
+                        .collect();
+                    self.defaults.insert(decl.name.clone(), defaults);
+                }
+            }
+        }
         self.register_traits(program);
         let mut mains = 0u32;
         let mut first_main: Option<Span> = None;
@@ -337,11 +356,9 @@ impl Checker {
     fn check_items(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Struct(_)
-                | Item::Enum(_)
-                | Item::Trait(_)
-                | Item::Import(_)
-                | Item::Const(_) => {}
+                // Default field values are checked once, here (v0.41).
+                Item::Struct(decl) => self.check_struct_defaults(decl),
+                Item::Enum(_) | Item::Trait(_) | Item::Import(_) | Item::Const(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
@@ -656,12 +673,14 @@ impl Checker {
                 name,
                 name_span,
                 fields,
+                base,
                 span,
             } => self.synth_struct_literal(
                 enum_name.as_ref(),
                 name,
                 *name_span,
                 fields,
+                base.as_deref(),
                 *span,
                 expected,
             ),

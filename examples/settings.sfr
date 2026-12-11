@@ -1,0 +1,36 @@
+// Default field values and update literals (v0.41): settings with
+// defaults, and variants built from a base by changing a few fields.
+
+struct Retry {
+    times: int := 3,
+    wait_ms: int := 250
+}
+
+struct Settings {
+    name: string,
+    port: int := 8080,
+    debug: bool := false,
+    retry: Retry := Retry(times: 3, wait_ms: 250),
+    tags: [string] := []
+}
+
+describe(s: &Settings) -> string {
+    mode := if s.debug { "debug" } else { "release" }
+    return "{s.name}:{s.port} ({mode}, {s.retry.times} retries, tags {s.tags})"
+}
+
+main {
+    base := Settings(name: "api")
+    echo(describe(&base))
+
+    dev := Settings(port: 3000, debug: true, ..clone(base))
+    echo(describe(&dev))
+
+    mut tagged := Settings(name: "worker", retry: Retry(times: 10))
+    push(&mut tagged.tags, "batch")
+    echo(describe(&tagged))
+
+    // `base` is moved into the last one.
+    quiet := Settings(retry: Retry(times: 1), ..base)
+    echo(describe(&quiet))
+}

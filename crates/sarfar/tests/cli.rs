@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.40.0"
+        "sarfar 0.41.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.40"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.41"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1035,6 +1035,24 @@ fn test_has_a_default_step_limit_and_run_has_none() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_settings_example_with_defaults() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/settings.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "api:8080 (release, 3 retries, tags [])\napi:3000 (debug, 3 retries, tags [])\nworker:8080 (release, 10 retries, tags [\"batch\"])\napi:8080 (release, 1 retries, tags [])\n"
+    );
 }
 
 #[test]

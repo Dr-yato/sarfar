@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.40)
+# SARFAR grammar (v0.41)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -73,7 +73,7 @@ main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
                { newline }, "}" ;
-field decl   = ident, ":", type ;
+field decl   = ident, ":", type, [ ":=", expr ] ;   (* a default, struct fields only: v0.41 *)
 enum         = "enum", ident, [ type params ], "{", { newline },
                variant, { { newline }, ",", { newline }, variant },
                { newline }, "}" ;
@@ -135,7 +135,8 @@ postfix      = primary, { call | index | field | "?" } ;      (* "?" since v0.17
 call         = "(", [ arg list | field list ], ")" ;
 index        = "[", expr, "]" ;
 field        = ".", ( ident | int ) ;                   (* `t.0`: v0.32 *)
-field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal *)
+field list   = ident, ":", expr, { ",", ident, ":", expr }, [ ",", "..", expr ]   (* struct literal *)
+             | "..", expr ;                                    (* `..base`: v0.41 *)
 arg list     = expr, { ",", expr } ;
 primary      = int | float | decimal | string | "true" | "false" | ident
              | "(", expr, ")" | array
@@ -183,7 +184,7 @@ A struct is built by calling its name with **named** fields, `Point(x: 1, y: 2)`
 
 A struct may contain arrays of itself (`kids: [Tree]`) but not itself directly or through other structs (`SFR-E0042`), because no value of such a type could ever be built.
 
-`echo` prints a struct as its literal: `Point(x: 1, y: 2)`, with string fields quoted. `==` and `!=` compare two values of the same struct field by field. Ordered comparisons do not accept structs. There are no methods, no default field values, no generics, and no field visibility in v0.12.
+`echo` prints a struct as its literal: `Point(x: 1, y: 2)`, with string fields quoted. `==` and `!=` compare two values of the same struct field by field. Ordered comparisons do not accept structs. There are no methods, no default field values, no generics, and no field visibility in v0.12. Methods arrived in v0.14, generics in v0.16, and default field values and `..base` in v0.41.
 
 `struct` is a reserved word since v0.12.
 
@@ -899,6 +900,30 @@ echo(tags.union(&more))                 (* {"blue", "green", "red"} *)
 
 `for x in &s` and `for x in s` loop over the values in order, and `for i, x in &s` adds each value's position, as for an array. A set cannot be looped over as `&mut s` (`SFR-E0011`), and cannot change while a loop borrows it (`SFR-E0035`). A set moves like a map, `==` compares sets, `clone` copies one, and `echo` prints `{1, 2}` (strings quoted). A set literal built from constant values is a constant expression, so `const PRIMES := {2, 3, 5}` and `const NONE: Set[int] := {}` are constants (v0.36), and a constant set cannot be changed with `insert` or `remove` (`SFR-E0033`). `Set` is a built-in name (`SFR-E0007`), including for a constant, and `Set[T]` takes one type argument (`SFR-E0048`).
 
-## What v0.40 leaves out
+## Default field values and `..base` (v0.41)
+
+```sfr
+struct Settings {
+    name: string,
+    port: int := 8080,
+    debug: bool := false,
+    tags: [string] := []
+}
+
+main {
+    base := Settings(name: "api")              (* port 8080, debug false, tags [] *)
+    dev := Settings(debug: true, ..clone(base)) (* the rest from base *)
+}
+```
+
+A struct field may declare a **default**, `field: type := value`. A literal may leave out every field that has one, and gets the default; a field without a default must still be written (`SFR-E0041`). A struct whose every field has a default can be built as `Name()`. Each literal gets a fresh copy of the default, so changing one value's `tags` never changes another's.
+
+A default is a constant expression, by the same rule as a constant's value (v0.36): literals, constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals (`..base` included), and enum variants built from them, as well as an element or field of those, so `port: int := DEFAULT_PORT` and `label: string := "{APP}-api"` are defaults. A call, `panic(...)` included, a function, a closure, `if`, `match`, `?`, or a name that is not a constant is `SFR-E0041` here, reported at the first such part, and so is a struct literal inside a default that leaves out fields, so defaults never expand without end. A use of a constant in a default reads the constant, even where a local of the same name is in scope. A default is type-checked once, against the field's type (`SFR-E0008`). A field whose type mentions a type parameter of the struct cannot have a default (`SFR-E0041`). The fields of an enum variant have no defaults (`SFR-E0005`).
+
+A struct literal may end with `..base`: every field not written comes from `base`, a value of the same struct (`SFR-E0008` otherwise, including type arguments that disagree with the written fields). The written fields' values run first, in the order written, then `base`, once. `base` is moved, whole, even if every field is written, so write `..clone(base)` to keep using it, and a borrow cannot be the base (`SFR-E0034`). With `..base`, defaults are not used. Once the written fields fix the struct's type arguments, `base` is expected to have that type, so `..panic("...")` (v0.35) is a base that stops the program. An enum variant takes no `..base` (`SFR-E0041`). `..base` comes last (`SFR-E0005`).
+
+A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
+
+## What v0.41 leaves out
 
 The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no struct or variant patterns in `for` or `:=` (only tuple patterns, v0.37), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no or-patterns (`1 | 2`), no binding of a whole nested value (`x @ Some(...)`), no ranges or constants in patterns, no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

@@ -172,8 +172,10 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
             }
             used
         }
-        Expr::Struct { fields, .. } => {
-            let mut used = false;
+        Expr::Struct { fields, base, .. } => {
+            let mut used = base
+                .as_ref()
+                .is_some_and(|b| expr_uses(b, names, borrow_fns));
             for field in fields {
                 used |= expr_uses(&field.value, names, borrow_fns);
             }

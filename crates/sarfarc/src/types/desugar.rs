@@ -277,11 +277,14 @@ impl<'a> Rewriter<'a> {
         // A method call becomes its plain call; a call of a function value an
         // `Apply`, a function used as a value a `FuncRef`, and a closure gets
         // its captures (v0.25).
-        // An empty `{}` where a `Set` was expected becomes a set (v0.38).
+        // An empty `{}` where a `Set` was expected becomes a set (v0.38). A
+        // struct literal that leaves out fields with defaults gets them
+        // written in (v0.41).
         if let Expr::Call { span, .. }
         | Expr::Name { span, .. }
         | Expr::Lambda { span, .. }
-        | Expr::MapLit { span, .. } = expr
+        | Expr::MapLit { span, .. }
+        | Expr::Struct { span, .. } = expr
         {
             if let Some(plain) = self.calls.get(span) {
                 // The plain call's arguments may hold method calls of their own.
@@ -361,8 +364,10 @@ impl<'a> Rewriter<'a> {
                 name,
                 name_span,
                 fields,
+                base,
                 span,
             } => Expr::Struct {
+                base: base.as_ref().map(|b| boxed(b)),
                 enum_name: enum_name.clone(),
                 name: name.clone(),
                 name_span: *name_span,

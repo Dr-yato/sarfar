@@ -86,10 +86,13 @@ impl Parser<'_> {
                 break;
             }
             let ty = self.parse_type();
+            // `field: type := value` (v0.41).
+            let default = self.eat(Tk::ColonEq).then(|| self.parse_expr());
             fields.push(FieldDecl {
                 name: fname,
                 name_span: fname_span,
                 ty,
+                default,
                 span: Span::new(field_start, self.prev_span.end),
             });
             self.skip_nl();
@@ -221,10 +224,19 @@ impl Parser<'_> {
                 break;
             }
             let ty = self.parse_type();
+            if self.at(Tk::ColonEq) {
+                self.error_here(
+                    "a variant's fields have no default values",
+                    Some("Only struct fields take a default, `field: type := value`. Write the value where the variant is built.".into()),
+                );
+                self.bump();
+                let _ = self.parse_expr();
+            }
             fields.push(FieldDecl {
                 name: fname,
                 name_span: fname_span,
                 ty,
+                default: None,
                 span: Span::new(field_start, self.prev_span.end),
             });
             if !self.eat(Tk::Comma) {

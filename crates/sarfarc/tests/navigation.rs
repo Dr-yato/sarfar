@@ -1271,3 +1271,96 @@ fn names_from_tuple_patterns_complete_with_their_types() {
     let r2 = got.iter().find(|c| c.label == "r2").expect("r2");
     assert_eq!(r2.detail, "int");
 }
+
+// ---------------------------------------------------------------- v0.41: defaults and `..base`
+
+const DEFAULTS: &str = "\
+const PORT := 8080
+const NAME := \"api\"
+
+struct Settings {
+    name: string := NAME,
+    port: int := PORT + 1,
+    tags: Set[string] := {NAME},
+    range: (int, int) := (0, PORT)
+}
+
+main {
+    base := Settings(name: \"web\")
+    dev := Settings(port: 9000, ..base)
+    echo(dev.port)
+}
+";
+
+#[test]
+fn defaults_and_base_literals_navigate() {
+    let src = DEFAULTS;
+    // A field written beside `..base` goes to the field.
+    assert_eq!(
+        def(src, "port: 9000", 0, 0),
+        Some(pos_of(src, "port: int", 0, 0))
+    );
+    // The name after `..` goes to its binding, also inside a call.
+    assert_eq!(def(src, "..base", 0, 2), Some(pos_of(src, "base :=", 0, 0)));
+    let cloned = src.replace("..base)", "..clone(base))");
+    assert_eq!(
+        def(&cloned, "clone(base)", 0, 6),
+        Some(pos_of(&cloned, "base :=", 0, 0))
+    );
+    assert_eq!(
+        def(&cloned, "Settings(port", 0, 0),
+        Some(pos_of(&cloned, "Settings {", 0, 0))
+    );
+    // Constants named in a default go to the constant, also in a set
+    // literal (v0.38) and a tuple (v0.32).
+    assert_eq!(
+        def(src, "PORT + 1", 0, 0),
+        Some(pos_of(src, "PORT :=", 0, 0))
+    );
+    assert_eq!(def(src, "{NAME}", 0, 1), Some(pos_of(src, "NAME :=", 0, 0)));
+    assert_eq!(def(src, "PORT)", 0, 0), Some(pos_of(src, "PORT :=", 0, 0)));
+    assert_eq!(def(src, "NAME,", 0, 0), Some(pos_of(src, "NAME :=", 0, 0)));
+    // A field read on a value built from defaults and a base.
+    assert_eq!(
+        def(src, "dev.port", 0, 4),
+        Some(pos_of(src, "port: int", 0, 0))
+    );
+}
+
+#[test]
+fn names_complete_inside_a_base_and_a_default() {
+    let src = DEFAULTS.replace("..base)", "..b)");
+    let (line, column) = pos_of(&src, "..b)", 0, 3);
+    let got: Vec<String> = completions_at("main.sfr", &src, line, column)
+        .into_iter()
+        .map(|c| c.label)
+        .filter(|label| label.starts_with('b'))
+        .collect();
+    assert!(got.contains(&"base".to_string()), "{got:?}");
+    let src = DEFAULTS.replace("port: int := PORT + 1", "port: int := PO");
+    let (line, column) = pos_of(&src, ":= PO", 0, 5);
+    let got: Vec<String> = completions_at("main.sfr", &src, line, column)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(got.contains(&"PORT".to_string()), "{got:?}");
+    // After the `..` of a range (v0.28) comes a name too, not a member.
+    let src = "main {\n    limit := 3\n    for i in 0..li {\n        echo(i)\n    }\n}\n";
+    let (line, column) = pos_of(src, "..li", 0, 4);
+    let got: Vec<String> = completions_at("main.sfr", src, line, column)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(got.contains(&"limit".to_string()), "{got:?}");
+}
+
+#[test]
+fn defaults_show_in_document_symbols_as_fields() {
+    let symbols = document_symbols("main.sfr", DEFAULTS).expect("symbols");
+    let settings = symbols
+        .iter()
+        .find(|s| s.name == "Settings")
+        .expect("Settings");
+    let fields: Vec<&str> = settings.children.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(fields, ["name", "port", "tags", "range"]);
+}
