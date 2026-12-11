@@ -1620,3 +1620,106 @@ fn money_built_ins_complete_and_hover_and_its_trait_methods_navigate() {
     let got = complete_at_end_of(&src, "    total.la");
     assert!(labels(&got).contains(&"label"), "{:?}", labels(&got));
 }
+
+// ---------------------------------------------------------------- v0.50
+
+const METHOD_VALUES: &str = "\
+trait Label {
+    label(self: &Self) -> string
+}
+
+impl Label for int {
+    label(self: &int) -> string {
+        return \"#{self}\"
+    }
+}
+
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+main {
+    points := [Point.origin(), Point(x: 3, y: 4)]
+    echo(map(&points, Point.norm))
+    make := Point.origin
+    nums := [1, 2]
+    echo(map(&nums, int.label))
+    echo(make())
+}
+";
+
+#[test]
+fn method_values_go_to_their_declaration_and_hover_shows_their_type() {
+    let src = METHOD_VALUES;
+    // From the method's name, and from the type's name before it.
+    assert_eq!(
+        def(src, "Point.norm", 0, 6),
+        Some(pos_of(src, "norm(self", 0, 0))
+    );
+    assert_eq!(
+        def(src, "Point.norm", 0, 0),
+        Some(pos_of(src, "Point {", 0, 0))
+    );
+    assert_eq!(
+        def(src, "Point.origin\n", 0, 7),
+        Some(pos_of(src, "origin()", 0, 0))
+    );
+    // A trait method of a built-in type, through the type's name.
+    assert_eq!(
+        def(src, "int.label", 0, 4),
+        Some(pos_of(src, "label(self: &int)", 0, 0))
+    );
+    let at = |needle: &str, offset: u32| {
+        let (line, column) = pos_of(src, needle, 0, offset);
+        type_at("main.sfr", src, line, column).map(|(_, ty)| ty)
+    };
+    // The method's own type, although `map` lends it each element.
+    assert_eq!(at("Point.norm", 7).as_deref(), Some("fn(&Point) -> int"));
+    assert_eq!(at("Point.origin\n", 7).as_deref(), Some("fn() -> Point"));
+    assert_eq!(at("int.label", 5).as_deref(), Some("fn(&int) -> string"));
+}
+
+#[test]
+fn completion_after_a_type_name_still_lists_its_functions_where_a_value_goes() {
+    // `Point.` as an argument, where a method value is about to be written.
+    let src = METHOD_VALUES.replace(
+        "    echo(make())\n",
+        "    echo(make())\n    echo(map(&points, Point.no))\n",
+    );
+    let got = complete_at_end_of(&src, "map(&points, Point.no");
+    assert_eq!(labels(&got), vec!["norm"]);
+    assert_eq!(got[0].kind, CompletionKind::Method);
+    let src = METHOD_VALUES.replace("    echo(make())\n", "    echo(make())\n    f := Point.\n");
+    let got = complete_at_end_of(&src, "f := Point.");
+    let names = labels(&got);
+    assert!(
+        names.contains(&"norm") && names.contains(&"origin"),
+        "{names:?}"
+    );
+    // Just after the dot, with the call closed as an editor closes it.
+    let src = METHOD_VALUES.replace(
+        "    echo(make())\n",
+        "    echo(make())\n    echo(count(&points, Point.))\n",
+    );
+    let got = complete_at_end_of(&src, "count(&points, Point.");
+    let names = labels(&got);
+    assert!(
+        names.contains(&"norm") && names.contains(&"origin"),
+        "{names:?}"
+    );
+    // After a built-in type's name: its trait methods.
+    let src = METHOD_VALUES.replace("    echo(make())\n", "    echo(make())\n    g := int.\n");
+    let got = complete_at_end_of(&src, "g := int.");
+    assert_eq!(labels(&got), vec!["label"]);
+}

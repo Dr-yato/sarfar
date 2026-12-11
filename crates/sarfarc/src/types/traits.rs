@@ -460,6 +460,15 @@ impl Checker {
         }
     }
 
+    /// The parameter names of `method` in trait `trait_name`, `self` first.
+    pub(super) fn trait_param_names(&self, trait_name: &str, method: &str) -> Vec<String> {
+        self.traits
+            .get(trait_name)
+            .and_then(|info| info.names.get(method))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The method as it is written in the trait, with `Self` replaced:
     /// `area(self: &Square) -> int`.
     fn written_signature(

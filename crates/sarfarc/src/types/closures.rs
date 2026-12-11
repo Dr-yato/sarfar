@@ -11,7 +11,8 @@
 //!
 //! The checker records each closure with its captures, each call of a
 //! function value as [`Expr::Apply`], and each function used as a value as
-//! [`Expr::FuncRef`], in `rewrites`, so later passes see them directly.
+//! [`Expr::FuncRef`] (see `method_values.rs`), in `rewrites`, so later
+//! passes see them directly.
 //!
 //! A closure may leave out its parameter types and its result type (v0.45).
 //! A left-out parameter type comes from the function type expected where
@@ -706,41 +707,6 @@ impl Checker {
             },
         );
         ret
-    }
-
-    /// A declared function named where a value is expected (v0.25). Generic
-    /// functions, built-ins, and functions that return a borrow cannot be
-    /// values.
-    pub(super) fn synth_func_ref(&mut self, name: &str, span: Span) -> Type {
-        let Some(sig) = self.functions.get(name).cloned() else {
-            return Type::Error;
-        };
-        if self.generic_fns.contains(name) {
-            self.emit(
-                ErrorId::NotAFunction,
-                span,
-                format!("the generic function `{name}` cannot be used as a value"),
-                Some(format!("Wrap it in a closure with the types you need, for example `fn(x: int) -> int {{ {name}(x) }}`.")),
-                None,
-                Some("generic function".into()),
-            );
-            return Type::Error;
-        }
-        if sig.ret.is_ref() {
-            self.ref_outside_param(span, &sig.ret, "as the result of a function value");
-            return Type::Error;
-        }
-        if sig.params.contains(&Type::Error) || sig.ret == Type::Error {
-            return Type::Error;
-        }
-        self.rewrites.insert(
-            span,
-            Expr::FuncRef {
-                name: name.to_string(),
-                span,
-            },
-        );
-        Type::Fn(sig.params, Box::new(sig.ret))
     }
 
     /// A built-in named where a value is expected.

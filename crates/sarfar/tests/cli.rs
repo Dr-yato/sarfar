@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.49.0"
+        "sarfar 0.50.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.49"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.50"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -754,6 +754,61 @@ fn run_closure_inference_example() {
         "stdout={}",
         String::from_utf8_lossy(&fmt.stdout)
     );
+}
+
+#[test]
+fn run_method_values_example() {
+    let path = workspace().join("examples/method_values.sfr");
+    let output = sarfar().arg("run").arg(&path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Point(x: 0, y: 0)\n[25, 1, 0]\n2\n[\"(0, 0)\", \"(1, 0)\", \"(3, 4)\"]\n25\n(7, 8)\n[\"bo\", \"ada\"]\n7\none\ntrue\n[\"#1\", \"#2\", \"#3\"]\n"
+    );
+    // The formatter keeps `Point.norm` and `int.label` as written.
+    let fmt = sarfar()
+        .args(["fmt", "--check"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "stdout={}",
+        String::from_utf8_lossy(&fmt.stdout)
+    );
+}
+
+#[test]
+fn a_method_taken_from_a_value_reports_sfr_e0073() {
+    let path = workspace().join("examples/errors/method-from-value.sfr");
+    let output = sarfar()
+        .arg("check")
+        .arg(&path)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0073");
+    assert_eq!(d.category, sarfarc::Category::Type);
+    assert_eq!((d.span.start.line, d.span.start.column), (16, 18));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0073");
+    assert_eq!(d.actual_type.as_deref(), Some("fn(&Point) -> int"));
+    let fix = d.suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("`Point.norm(&p)`"), "{fix}");
+    assert!(fix.contains("`fn() { p.norm() }`"), "{fix}");
+    // The human report says the same.
+    let human = sarfar().arg("check").arg(&path).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("error[SFR-E0073]"), "{stderr}");
+    assert!(stderr.contains("Point.norm(&p)"), "{stderr}");
 }
 
 #[test]

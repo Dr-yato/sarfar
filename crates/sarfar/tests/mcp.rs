@@ -1211,3 +1211,40 @@ fn a_test_file_checks_and_running_it_points_at_the_test_tool() {
     assert_eq!(first_diagnostic(&result)["id"], "SFR-E0013", "{result}");
     server.finish();
 }
+
+#[test]
+fn check_reports_a_method_taken_from_a_value() {
+    // v0.50 through `sarfar mcp`: the same JSON as `sarfar check`.
+    let src = "struct Point {\n    x: int\n}\n\nimpl Point {\n    get(self: &Point) -> int {\n        return self.x\n    }\n}\n\nmain {\n    p := Point(x: 1)\n    f := p.get\n    g := Point.get\n    echo(g(&p))\n}\n";
+    let dir = temp_dir("method-value");
+    let file = dir.join("value.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0073");
+    assert_eq!(d["category"], "type");
+    assert_eq!(d["span"]["start"], json!({"line": 13, "column": 12}));
+    assert_eq!(d["actual_type"], "fn(&Point) -> int");
+    let fix = d["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("`Point.get(&p)`"), "{fix}");
+    assert!(fix.contains("`fn() { p.get() }`"), "{fix}");
+    assert_eq!(
+        structured(&result)["diagnostics"].as_array().unwrap().len(),
+        1
+    );
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0073"}));
+    assert_eq!(result["isError"], false);
+    let out = structured(&result);
+    assert_eq!(out["title"], "a method taken from a value without a call");
+    let markdown = out["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("### SFR-E0073 — "), "{markdown}");
+    // Without the bound method, the program checks.
+    let fixed = src.replace("    f := p.get\n", "");
+    let result = server.call("sarfar_check", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    server.finish();
+}

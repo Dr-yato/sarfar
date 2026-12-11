@@ -18,6 +18,7 @@ mod desugar;
 mod generics;
 mod lower;
 mod maps;
+mod method_values;
 mod methods;
 mod money;
 mod patterns;
@@ -125,7 +126,6 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         main_rule,
         lambdas: std::cell::RefCell::new(Vec::new()),
         lambda_top: false,
-        generic_fns: HashSet::new(),
         arm_guard: None,
         result_hint: None,
         branch_hint: None,
@@ -133,12 +133,19 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         consts: HashMap::new(),
         defaults: HashMap::new(),
         in_default: false,
+        param_names: HashMap::new(),
+        fn_value_types: HashMap::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
     let program = &expanded;
     cx.register(program);
     cx.check_items(program);
+    // Hover shows a named function value's own type, even where it lends
+    // its argument and so is used at another type (v0.50).
+    for (span, ty) in std::mem::take(&mut cx.fn_value_types) {
+        cx.types_by_span.insert(span, ty);
+    }
     let rewritten = desugar::rewrite_program(program, &cx.rewrites, &cx.unit_patterns);
     let lowered = cx.lower(&rewritten);
     TypeCheck {
@@ -237,8 +244,6 @@ struct Checker {
     /// Set right before checking a closure's body: a body without a value
     /// is `SFR-E0015`, as for a function. `check_block_impl` consumes it.
     lambda_top: bool,
-    /// Functions with type parameters, which cannot be used as values.
-    generic_fns: HashSet<String>,
     /// Default field values of each struct, by struct name (v0.41).
     defaults: HashMap<String, Vec<(String, Expr)>>,
     /// Checking a default value: a struct literal in it names every field.
@@ -261,6 +266,12 @@ struct Checker {
     unit_patterns: HashSet<Span>,
     /// Top-level constants and their types (v0.36).
     consts: HashMap<String, Type>,
+    /// Parameter names of each `impl` function, by `Type.name` key, for
+    /// messages that write a call (v0.50).
+    param_names: HashMap<String, Vec<String>>,
+    /// The own type of each function or method named as a value, by span,
+    /// which hover shows (v0.50).
+    fn_value_types: HashMap<Span, Type>,
 }
 
 impl Checker {
@@ -352,9 +363,6 @@ impl Checker {
                             None,
                         );
                     } else {
-                        if !func.type_params.is_empty() {
-                            self.generic_fns.insert(func.name.clone());
-                        }
                         let names: Vec<String> =
                             func.type_params.iter().map(|(n, _)| n.clone()).collect();
                         let (params, ret) = self.with_type_scope(&names, |cx| {
@@ -573,7 +581,7 @@ impl Checker {
                 }
                 // A declared function is a value of a `fn` type (v0.25).
                 if self.functions.contains_key(name) {
-                    return self.synth_func_ref(name, *span);
+                    return self.fn_value(name, *span, expected);
                 }
                 if self.structs.contains_key(name) || self.enums.contains_key(name) {
                     let (kind, fix) = if self.structs.contains_key(name) {
@@ -631,7 +639,7 @@ impl Checker {
                 let _ = self.check_expr(end, Some(&Type::Int));
                 Type::Error
             }
-            Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
+            Expr::FuncRef { name, span } => self.fn_value(name, *span, expected),
             // Only the rewrite of a constant's use creates it.
             Expr::ConstRef { .. } => Type::Error,
             Expr::Unary { op, expr, .. } => match op {
@@ -717,6 +725,17 @@ impl Checker {
                     }
                 }
             }
+            // `Type.name` without a call (v0.50): a method or associated
+            // function as a value. The receiver is a type, as below.
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                span,
+            } if self.method_path(recv, field).is_some() => {
+                let type_name = self.method_path(recv, field).unwrap_or_default();
+                self.synth_method_value(&type_name, field, *field_span, *span, expected)
+            }
             // `Enum.Variant`: the receiver is a type, not a value, so it is
             // not checked and gets no recorded type.
             Expr::Field {
@@ -747,6 +766,10 @@ impl Checker {
                         );
                         return Type::Error;
                     }
+                }
+                // `p.norm` without a call (v0.50).
+                if self.bound_method_value(recv, &recv_ty, field, *field_span) {
+                    return Type::Error;
                 }
                 self.field_type(recv_ty.referent(), field, *field_span)
             }

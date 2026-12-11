@@ -98,6 +98,10 @@ impl Checker {
         if method.params.first().is_some_and(|p| p.name == "self") {
             self.self_methods.insert(key.clone());
         }
+        self.param_names.insert(
+            key.clone(),
+            method.params.iter().map(|p| p.name.clone()).collect(),
+        );
         let bounds = method
             .bounds
             .iter()
@@ -447,11 +451,14 @@ impl Checker {
         })
     }
 
-    /// A bare struct or enum name that no local shadows.
-    fn type_path(&self, expr: &Expr) -> Option<String> {
+    /// A bare struct or enum name that no local shadows, or since v0.50 a
+    /// built-in type that may implement a trait, `int.label`.
+    pub(super) fn type_path(&self, expr: &Expr) -> Option<String> {
         match expr {
             Expr::Name { name, .. }
-                if (self.structs.contains_key(name) || self.enums.contains_key(name))
+                if (self.structs.contains_key(name)
+                    || self.enums.contains_key(name)
+                    || super::traits::builtin_impl_type(name).is_some())
                     && self.lookup(name).is_none() =>
             {
                 Some(name.clone())
@@ -460,7 +467,7 @@ impl Checker {
         }
     }
 
-    fn no_method(&mut self, type_name: &str, field: &str, span: Span, args: &[Expr]) {
+    pub(super) fn no_method(&mut self, type_name: &str, field: &str, span: Span, args: &[Expr]) {
         self.emit(
             ErrorId::NoSuchField,
             span,

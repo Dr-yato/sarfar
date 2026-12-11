@@ -40,9 +40,11 @@ Functions, `if` / `else`, `repeat`, arrays, and `for`.
 
 **v0.1:** implemented in the interpreter for the forms in `grammar.md`. Tested. No closures, no methods, no `break`.
 
+**v0.50:** methods and associated functions as values. `Type.name` without a call is a function value: `Point.origin` is a `fn() -> Point`, and a method takes its receiver first, typed as `self` is, so `Point.norm` is a `fn(&Point) -> int`. It works for structs and enums (the prelude's `Option` and `Result` included), for trait methods through an implementing type (`Square.describe`, default methods too), and for the trait methods of `int`, `float`, `string`, `bool` (now also `int.label(&n)` as a call), and `money`. Where the expected function type takes a parameter by value and the function borrows it, the value lends each argument for the call, so `map(&points, Point.norm)` and `sort_by(&mut people, Person.older)` work although the prelude passes copies; a `&mut` parameter is never lent a copy (`SFR-E0008`). A generic function or method (`Pair.swap`, `same[T]`) takes its type arguments from the expected function type, and is `SFR-E0010` where nothing fixes them; one with trait bounds is never a value. A by-value `self` consumes its argument at each call. Nothing changes after type checking: a method value is a reference to the plain function `Point.norm`, so ownership and the interpreter need no new rules, a closure still never holds a loan (`SFR-E0060`), and references stay second-class. `value.method` without a call is the new `SFR-E0073`, with a fix that names the method through its type or wraps the call in a closure; a variant with fields is not a function value (`SFR-E0041`, with the closure as the fix). Hover shows a method value's own type, and definition, references, and rename include it. Bound methods, variant constructors as values, method values through a trait name or a type parameter, and generic functions with bounds as values remain. New id `SFR-E0073`.
+
 **v0.28:** ranges in `for` loops, `for i in 0..n` and `for i in 1..=n`, with bounds evaluated once and no overflow at `int`'s limits, and indexed loops, `for i, x in xs` (also over `&xs` and `&mut xs`). Ranges as values, steps, and iterating maps remain.
 
-**v0.25:** functions are values. Function types `fn(int) -> int`, closures `fn(x: int) -> int { x * 2 }` that copy or move in what they capture, declared functions passed by name, calls of any expression of a function type, and the prelude's `map`, `filter`, `fold`, `any`, and `all`. A closure never holds a loan (`SFR-E0060`), so references stay second-class. Closures that change their captures and methods as values remain; inferred signatures arrived in v0.45.
+**v0.25:** functions are values. Function types `fn(int) -> int`, closures `fn(x: int) -> int { x * 2 }` that copy or move in what they capture, declared functions passed by name, calls of any expression of a function type, and the prelude's `map`, `filter`, `fold`, `any`, and `all`. A closure never holds a loan (`SFR-E0060`), so references stay second-class. Closures that change their captures remain; inferred signatures arrived in v0.45 and methods as values in v0.50.
 
 ### 6. Static typing and inference
 
@@ -92,7 +94,7 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.16:** generic functions, structs, and enums (`first[T]`, `Pair[A, B]`, `Option[T]`) with inferred type arguments, methods on generic types, and no bounds yet (bounds arrived in v0.23). A type argument may not be a borrow, which keeps references second-class. New id `SFR-E0048`.
 
-**v0.14:** `impl` blocks with methods (`self: T`, `&T`, `&mut T`) and associated functions. A method call is rewritten into a plain call after type checking, so ownership and borrowing need no new rules. New id `SFR-E0045`. Methods on built-in types remain; generics arrived in v0.16 and traits in v0.23.
+**v0.14:** `impl` blocks with methods (`self: T`, `&T`, `&mut T`) and associated functions. A method call is rewritten into a plain call after type checking, so ownership and borrowing need no new rules. New id `SFR-E0045`. Methods on built-in types remain; generics arrived in v0.16, traits in v0.23, and methods as values in v0.50.
 
 ### 7. Memory safety
 

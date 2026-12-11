@@ -1709,3 +1709,82 @@ fn a_workspace_behind_a_symbolic_link_keeps_the_editors_uris() {
     let _ = std::fs::remove_file(&link);
     let _ = std::fs::remove_dir_all(real);
 }
+
+#[test]
+fn method_values_hover_navigate_complete_and_rename() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/method_values.sfr";
+    let text = "struct Point {\n    x: int,\n    y: int\n}\n\nimpl Point {\n    norm(self: &Point) -> int {\n        return self.x * self.x + self.y * self.y\n    }\n}\n\nmain {\n    p := Point(x: 3, y: 4)\n    echo(p.norm())\n    points := [p]\n    echo(map(&points, Point.norm))\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let at = lsp_pos(text, "Point.norm)", 0, 7);
+    // Hover: the method's own type.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": at}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("fn(&Point) -> int"), "{reply}");
+    // Definition: the method.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": at}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "norm(self", 0, 0),
+        "{reply}"
+    );
+    // References: the declaration, the call, and the value.
+    let reply = client.request(
+        "textDocument/references",
+        json!({"textDocument": {"uri": uri}, "position": at, "context": {"includeDeclaration": true}}),
+    );
+    let mut got: Vec<String> = reply["result"]
+        .as_array()
+        .expect("locations")
+        .iter()
+        .map(|loc| loc["range"]["start"].to_string())
+        .collect();
+    got.sort();
+    let mut want: Vec<String> = [
+        lsp_pos(text, "norm(self", 0, 0),
+        lsp_pos(text, "p.norm()", 0, 2),
+        lsp_pos(text, "Point.norm)", 0, 6),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect();
+    want.sort();
+    assert_eq!(got, want, "{reply}");
+    // Rename edits the value too.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": uri}, "position": at, "newName": "length"}),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    assert_eq!(edits.len(), 3, "{reply}");
+    assert!(edits.iter().all(|e| e["newText"] == "length"), "{reply}");
+    // Completion after `Point.` lists the method.
+    let typed = text.replace("Point.norm))", "Point.no))");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": typed}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&typed, "Point.no)", 0, 8)}),
+    );
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert_eq!(labels, ["norm"], "{reply}");
+    client.finish();
+}
