@@ -1788,3 +1788,70 @@ fn method_values_hover_navigate_complete_and_rename() {
     assert_eq!(labels, ["norm"], "{reply}");
     client.finish();
 }
+
+#[test]
+fn navigation_understands_loops_over_mut_maps() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/map_update.sfr";
+    let text = "main {\n    mut prices := {\"tea\": 2.80d}\n    for name, price in &mut prices {\n        price = price + 1d\n        echo(\"{name}: {price}\")\n    }\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let at = |needle: &str, offset: usize| json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)});
+    // Definition: the uses go to the loop's names.
+    let reply = client.request("textDocument/definition", at("price + 1d", 0));
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "price in", 0, 0),
+        "{reply}"
+    );
+    let reply = client.request("textDocument/definition", at("{name}", 1));
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "name, price", 0, 0),
+        "{reply}"
+    );
+    // Hover: the value is a `&mut` loan of the entry; the key a copy.
+    let reply = client.request("textDocument/hover", at("price in", 0));
+    assert_eq!(
+        reply["result"]["contents"]["value"], "```sarfar\n&mut decimal\n```",
+        "{reply}"
+    );
+    let reply = client.request("textDocument/hover", at("name, price", 0));
+    assert_eq!(
+        reply["result"]["contents"]["value"], "```sarfar\nstring\n```",
+        "{reply}"
+    );
+    // References and rename of the value.
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "price = ", 0, 0),
+            "context": {"includeDeclaration": true}
+        }),
+    );
+    assert_eq!(reply["result"].as_array().unwrap().len(), 4, "{reply}");
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "price in", 0, 0),
+            "newName": "cost"
+        }),
+    );
+    assert_eq!(
+        reply["result"]["changes"][uri].as_array().unwrap().len(),
+        4,
+        "{reply}"
+    );
+    // One name over `&mut` is published as SFR-E0011.
+    let broken = text.replace("for name, price in", "for name in");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": broken}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.iter().any(|d| d["code"] == "SFR-E0011"), "{diags:?}");
+    client.finish();
+}

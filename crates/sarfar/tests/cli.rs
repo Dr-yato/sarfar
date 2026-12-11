@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.50.0"
+        "sarfar 0.51.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.50"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.51"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1795,5 +1795,54 @@ fn a_test_file_checks_and_run_points_at_sarfar_test() {
     let output = sarfar().arg("check").arg(&lib).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0013]"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_map_update_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/map_update.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "raised 3 prices\ncake: 4.68\ncoffee: 3.85\ntea: 3.08\napples: 5 left, sold [3, 2]\npears: 3 left, sold [1]\n{\"cake\": 4.68, \"coffee\": 3.85, \"scone\": 2.95, \"tea\": 3.08}\n"
+    );
+    let check = sarfar()
+        .arg("fmt")
+        .arg("--check")
+        .arg(workspace().join("examples/map_update.sfr"))
+        .output()
+        .unwrap();
+    assert!(check.status.success());
+}
+
+#[test]
+fn inserting_into_a_map_during_its_mut_loop_is_sfr_e0035_as_json() {
+    let dir = temp_dir("mut-map-loop");
+    let file = dir.join("grow.sfr");
+    fs::write(
+        &file,
+        "main {\n    mut prices := {\"tea\": 2.80d}\n    for name, price in &mut prices {\n        prices.insert(\"cake\", price)\n    }\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1, "{report:?}");
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0035");
+    assert_eq!((d.span.start.line, d.span.start.column), (4, 9));
+    assert_eq!(d.actual_type.as_deref(), Some("mutably borrowed"));
     let _ = fs::remove_dir_all(dir);
 }

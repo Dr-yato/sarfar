@@ -332,8 +332,8 @@ impl Checker<'_> {
                         None
                     }
                 };
-                // A map's key, or its value, as the type checker recorded (v0.33).
-                // ... and a set's value (v0.38).
+                // A map's key, or its value, as the type checker recorded (v0.33):
+                // a `&mut` loan of it over `&mut m` (v0.51). And a set's value (v0.38).
                 let map_iter = matches!(
                     self.ty(iter.span()).referent(),
                     Type::Map(..) | Type::Set(..)

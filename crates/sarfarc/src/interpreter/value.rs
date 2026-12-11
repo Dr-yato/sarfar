@@ -41,16 +41,25 @@ pub(super) enum Value {
     /// values it captured. Immutable, so copies share it.
     Func(Rc<Closure>),
     /// A loan of the binding `name` in `scopes[scope]`, or of the part at
-    /// `path` inside it (array elements and struct fields, by position). Only
-    /// ever stored in a parameter slot, a borrow local, or a `&mut` loop
-    /// variable. The borrow checker guarantees the owner's scope outlives the
-    /// loan and that no one else touches the owner while it exists, so the
-    /// path stays in bounds.
+    /// `path` inside it (array elements and struct fields by position, map
+    /// values by key). Only ever stored in a parameter slot, a borrow local,
+    /// or a `&mut` loop variable. The borrow checker guarantees the owner's
+    /// scope outlives the loan and that no one else touches the owner while
+    /// it exists, so the path stays in bounds and its keys stay in the map.
     Ref {
         scope: usize,
         name: String,
-        path: Vec<usize>,
+        path: Vec<RefStep>,
     },
+}
+
+/// One step of a loan's path inside its owner.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum RefStep {
+    /// An array element or a struct field, by position.
+    At(usize),
+    /// The value of a map's entry (v0.51, `for key, value in &mut m`).
+    Key(MapKey),
 }
 
 /// What a function value calls: the compiled function at `func`, with
@@ -194,12 +203,17 @@ const TEXT_PER_STEP: usize = 1024;
 /// What copying a set's values costs (v0.38 sets under the v0.40 limit):
 /// one per value, and one per 1,024 bytes of text.
 pub(super) fn set_weight(set: &BTreeSet<MapKey>) -> u64 {
-    set.iter()
-        .map(|key| match key {
-            MapKey::Str(text) => 1 + (text.len() / TEXT_PER_STEP) as u64,
-            MapKey::Int(_) => 1,
-        })
-        .sum()
+    keys_weight(set.iter())
+}
+
+/// What copying keys costs, by the rule of [`set_weight`]: a set's values,
+/// or the keys a `for key, value in &mut m` loop takes (v0.51).
+pub(super) fn keys_weight<'a>(keys: impl Iterator<Item = &'a MapKey>) -> u64 {
+    keys.map(|key| match key {
+        MapKey::Str(text) => 1 + (text.len() / TEXT_PER_STEP) as u64,
+        MapKey::Int(_) => 1,
+    })
+    .sum()
 }
 
 pub(super) fn weight(value: &Value) -> u64 {

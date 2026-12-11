@@ -1,0 +1,45 @@
+// Loops over `&mut m` (v0.51): change a map's values in place. In
+// `for name, price in &mut prices`, `price` is a `&mut` loan of the entry,
+// so `price = ...` writes the map itself; `name` is a read-only copy of the
+// key. The loop hides `prices` from its body, so no entry can be added or
+// removed while it runs.
+
+struct Stock {
+    count: int,
+    sold: [int]
+}
+
+// A price increase, in percent, rounded to the cent.
+raise(prices: &mut Map[string, decimal], percent: decimal) -> int {
+    for name, price in &mut prices {
+        price = round_to(price * (100d + percent) / 100d, 2)
+    }
+    return prices.len()
+}
+
+main {
+    mut prices := {"coffee": 3.50d, "tea": 2.80d, "cake": 4.25d}
+    echo("raised {raise(&mut prices, 10d)} prices")
+    for name, price in &prices {
+        echo("{name}: {price}")
+    }
+
+    // Values that are structs: write their fields, and lend them on.
+    mut stock := {"apples": Stock(count: 10, sold: []), "pears": Stock(count: 4, sold: [])}
+    sales := [("apples", 3), ("pears", 1), ("apples", 2)]
+    for name, item in &mut stock {
+        for (what, n) in &sales {
+            if what == name {
+                item.count = item.count - n
+                push(&mut item.sold, n)
+            }
+        }
+    }
+    for name, item in &stock {
+        echo("{name}: {item.count} left, sold {item.sold}")
+    }
+
+    // Adding an entry waits until the loop is over.
+    prices.insert("scone", 2.95d)
+    echo(prices)
+}

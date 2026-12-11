@@ -1,0 +1,6 @@
+main {
+    mut prices := {"tea": 2.80d, "cake": 4.25d}
+    for name, price in &mut prices {
+        prices.insert("scone", price)
+    }
+}

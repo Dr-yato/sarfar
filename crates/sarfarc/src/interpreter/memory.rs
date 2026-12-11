@@ -2,7 +2,7 @@
 //! read or change them.
 
 use super::ops::PathOp;
-use super::value::{Shape, Value};
+use super::value::{RefStep, Shape, Value};
 use super::{Rt, Slot, Vm};
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -16,7 +16,7 @@ impl Vm<'_> {
     }
 
     /// Follow a loan to the binding that owns the value, and the element path.
-    pub(super) fn owner(&self, scope: usize, name: &str) -> (usize, String, Vec<usize>) {
+    pub(super) fn owner(&self, scope: usize, name: &str) -> (usize, String, Vec<RefStep>) {
         match self.scopes[scope]
             .get(name)
             .and_then(|slot| slot.value.as_ref())
@@ -26,14 +26,15 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn value_at(&self, scope: usize, owner: &str, path: &[usize]) -> Option<&Value> {
+    pub(super) fn value_at(&self, scope: usize, owner: &str, path: &[RefStep]) -> Option<&Value> {
         let mut value = self.scopes.get(scope)?.get(owner)?.value.as_ref()?;
-        for &i in path {
-            match value {
-                Value::Array(items) => value = items.get(i)?,
-                Value::Struct { fields, .. } => value = fields.get(i)?,
+        for step in path {
+            value = match (value, step) {
+                (Value::Array(items), RefStep::At(i)) => items.get(*i)?,
+                (Value::Struct { fields, .. }, RefStep::At(i)) => fields.get(*i)?,
+                (Value::Map(map), RefStep::Key(key)) => map.get(key)?,
                 _ => return None,
-            }
+            };
         }
         Some(value)
     }
@@ -42,15 +43,16 @@ impl Vm<'_> {
         &mut self,
         scope: usize,
         owner: &str,
-        path: &[usize],
+        path: &[RefStep],
     ) -> Option<&mut Value> {
         let mut value = self.scopes.get_mut(scope)?.get_mut(owner)?.value.as_mut()?;
-        for &i in path {
-            match value {
-                Value::Array(items) => value = items.get_mut(i)?,
-                Value::Struct { fields, .. } => value = fields.get_mut(i)?,
+        for step in path {
+            value = match (value, step) {
+                (Value::Array(items), RefStep::At(i)) => items.get_mut(*i)?,
+                (Value::Struct { fields, .. }, RefStep::At(i)) => fields.get_mut(*i)?,
+                (Value::Map(map), RefStep::Key(key)) => map.get_mut(key)?,
                 _ => return None,
-            }
+            };
         }
         Some(value)
     }
@@ -90,7 +92,7 @@ impl Vm<'_> {
 
     /// Where an assignment to `name` writes: the owner (and element) when `name`
     /// is a loan. Writing through `&mut` skips the `mut` check; the checker allowed it.
-    pub(super) fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String, Vec<usize>)> {
+    pub(super) fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String, Vec<RefStep>)> {
         let Some(scope) = self.find_slot(name) else {
             return Err(self.internal(span, &format!("assignment to unknown name `{name}`")));
         };
@@ -161,7 +163,7 @@ impl Vm<'_> {
         &self,
         scope: usize,
         owner: &str,
-        resolved: &mut Vec<usize>,
+        resolved: &mut Vec<RefStep>,
         path: &[PathOp],
         indexes: &[i64],
         span: Span,
@@ -183,7 +185,7 @@ impl Vm<'_> {
                 }
                 _ => return Err(self.internal(span, "place step does not match its value")),
             };
-            resolved.push(position);
+            resolved.push(RefStep::At(position));
         }
         Ok(())
     }

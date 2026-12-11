@@ -332,6 +332,18 @@ impl Checker {
                 self.allow_borrow = borrowed.is_some();
                 let iter_ty = self.check_expr(iter, None);
                 self.allow_borrow = false;
+                // The place a `&mut` source lends, as written, for fixes.
+                let place = match iter {
+                    Expr::Borrow {
+                        mutable: true,
+                        expr,
+                        ..
+                    } => crate::pretty::expr_text(expr),
+                    _ => String::new(),
+                };
+                // An error about the whole loop was reported: the pattern
+                // is not checked again.
+                let mut reported = false;
                 // The type of the first name of `for i, x in ...`: a position.
                 let mut index_ty = Type::Int;
                 let elem = match iter_ty.referent().clone() {
@@ -341,23 +353,38 @@ impl Checker {
                         None => *inner,
                     },
                     // A map (v0.33): `for key in &m`, or `for key, value in &m`
-                    // with the value borrowed as the map is.
+                    // with the value borrowed as the map is. Over `&mut m`
+                    // (v0.51), each value is a `&mut` loan of its entry.
                     Type::Map(key, value) => {
-                        if borrowed == Some(true) {
-                            self.emit(
-                                ErrorId::NotIndexable,
-                                iter.span(),
-                                "a `for` loop cannot change a map's values in place",
-                                Some("Loop over `&m` and write changes with `m.insert(...)` after the loop, or build a new map.".into()),
-                                Some("&map".into()),
-                                Some("&mut map".into()),
-                            );
-                        }
                         index_ty = *key.clone();
                         match (index.is_some(), borrowed) {
-                            (false, _) => *key,
-                            (true, Some(_)) => Type::Ref(value),
+                            (true, Some(true)) => Type::RefMut(value),
+                            (true, Some(false)) => Type::Ref(value),
                             (true, None) => *value,
+                            // One name gives the keys (v0.33), and a loan of
+                            // keys alone could change nothing.
+                            (false, Some(true)) => {
+                                let shown = match pattern {
+                                    Some(pattern) => crate::pretty::pattern_text(pattern),
+                                    None => name.clone(),
+                                };
+                                let key_name = if pattern.is_some() {
+                                    "key"
+                                } else {
+                                    name.as_str()
+                                };
+                                self.emit(
+                                    ErrorId::NotIndexable,
+                                    iter.span(),
+                                    format!("`for {shown} in &mut {place}` would lend only the map's keys, which cannot be changed in place"),
+                                    Some(format!("Name the value too, `for {key_name}, value in &mut {place}`, to change each value in place; to read the keys, loop over `&{place}`.")),
+                                    Some("two names".into()),
+                                    Some("one name".into()),
+                                );
+                                reported = true;
+                                *key
+                            }
+                            (false, _) => *key,
                         }
                     }
                     // A set (v0.38): its values in order; a second name gets
@@ -367,13 +394,18 @@ impl Checker {
                             self.emit(
                                 ErrorId::NotIndexable,
                                 iter.span(),
-                                "a `for` loop cannot change a set's values in place",
-                                Some("Loop over `&s` and change the set with `insert` / `remove` after the loop, or build a new set.".into()),
+                                "a `for` loop cannot change a set's values in place: the set keeps its values in order, and a changed value could break that order",
+                                Some(format!("Build a new set instead: loop over `&{place}` and `insert` each changed value into a new `mut` set, then use that set.")),
                                 Some("&set".into()),
                                 Some("&mut set".into()),
                             );
+                            reported = true;
+                            // As the loop meant it, so writes in the body
+                            // are not reported a second time.
+                            Type::RefMut(elem)
+                        } else {
+                            *elem
                         }
-                        *elem
                     }
                     Type::Error => Type::Error,
                     other => {
@@ -415,28 +447,35 @@ impl Checker {
                 // element's parts, also when the loop borrows `xs`, so they
                 // cannot write through a `&mut` loop.
                 if let Some(pattern) = pattern {
-                    if borrowed == Some(true) {
+                    let is_map = matches!(iter_ty.referent(), Type::Map(..));
+                    if borrowed == Some(true) && !reported {
+                        let fix = match index {
+                            Some((key, _)) if is_map => format!("Name the value, `for {key}, value in &mut {place}`, and write its parts with `value.0 = ...`; or loop over `&{place}` to read copies of them."),
+                            _ => format!("Name the element, `for p in &mut {place}`, and write its parts with `p.0 = ...`; or loop over `&{place}` to read copies of them."),
+                        };
                         self.emit(
                             ErrorId::MatchPattern,
                             pattern.span(),
                             "a `for` loop over `&mut` cannot take its elements apart",
-                            Some("Name the element, `for p in &mut xs`, and write its parts with `p.0 = ...`; or loop over `&xs` to read copies of them.".into()),
+                            Some(fix),
                             None,
                             None,
                         );
                     }
                     // `for (k, v) in &m` loops over keys: entries are
                     // `for k, v in &m` (v0.33).
-                    let map_keys = matches!(iter_ty.referent(), Type::Map(..)) && index.is_none();
-                    if map_keys && !matches!(elem, Type::Tuple(_) | Type::Error) {
-                        self.emit(
-                            ErrorId::TypeMismatch,
-                            pattern.span(),
-                            format!("`for` over a map gives its keys, of type `{elem}`, which are not tuples"),
-                            Some("To loop over the entries, write two names without parentheses: `for key, value in &m`.".into()),
-                            Some("a tuple".into()),
-                            Some(elem.to_string()),
-                        );
+                    let map_keys = is_map && index.is_none();
+                    if reported || (map_keys && !matches!(elem, Type::Tuple(_) | Type::Error)) {
+                        if !reported {
+                            self.emit(
+                                ErrorId::TypeMismatch,
+                                pattern.span(),
+                                format!("`for` over a map gives its keys, of type `{elem}`, which are not tuples"),
+                                Some("To loop over the entries, write two names without parentheses: `for key, value in &m`.".into()),
+                                Some("a tuple".into()),
+                                Some(elem.to_string()),
+                            );
+                        }
                         seeds.extend(pattern.binds().into_iter().map(|(name, span)| Seed {
                             name: name.to_string(),
                             ty: Type::Error,

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.50)
+# SARFAR grammar (v0.51)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -124,7 +124,7 @@ while        = "while", expr, block ;
 break        = "break" ;
 continue     = "continue" ;
 for          = "for", [ ident, "," ], ( ident | tuple pattern ), "in", ( expr | range ), block ;
-                                     (* index, range: v0.28; tuple pattern: v0.37 *)
+                                     (* index, range: v0.28; tuple pattern: v0.37; `&mut` map: v0.51 *)
 range        = expr, ( ".." | "..=" ), expr ;
 
 expr         = or ;
@@ -562,7 +562,7 @@ main {
 
 A tuple pattern, `(p, p, ...)`, has one pattern per element of a tuple, and at least two (`SFR-E0005`). Each element is a name, which binds that element; `_`, which matches anything and binds nothing, so it may appear any number of times; or a nested pattern: another tuple pattern, a literal, or a variant or struct pattern as after `field:` (see "Nested patterns"), and in a `match`, since v0.42, a range, an or-pattern, or `name @ pattern`. A tuple pattern for a value that is not a tuple of exactly that many elements is `SFR-E0008`, and a name bound twice in one pattern is `SFR-E0007`. Tuple patterns appear in four places.
 
-**`for (a, b) in xs`** and **`for i, (a, b) in xs`** take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). A map's keys are not tuples, so `for (k, v) in &m` is `SFR-E0008`; write `for k, v in &m`. The names are immutable (`SFR-E0012`). Over `xs`, the array moves into the loop and each name owns its part. Over `&xs`, each name is an owned copy of its part, which the body may move, while `xs` stays borrowed and cannot change during the loop (`SFR-E0035`). A loop over `&mut xs` cannot take its elements apart (`SFR-E0043`): name the element, `for p in &mut xs`, and write `p.0 = ...`. As with `for v in p`, looping over a borrowed parameter `p` without `&` would move out of the borrow (`SFR-E0034`); write `for (a, b) in &p`.
+**`for (a, b) in xs`** and **`for i, (a, b) in xs`** take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). A map's keys are not tuples, so `for (k, v) in &m` is `SFR-E0008`; write `for k, v in &m`. The names are immutable (`SFR-E0012`). Over `xs`, the array moves into the loop and each name owns its part. Over `&xs`, each name is an owned copy of its part, which the body may move, while `xs` stays borrowed and cannot change during the loop (`SFR-E0035`). A loop over `&mut xs` cannot take its elements apart (`SFR-E0043`): name the element, `for p in &mut xs`, and write `p.0 = ...`. The same holds for the values of `for key, value in &mut m` (v0.51). As with `for v in p`, looping over a borrowed parameter `p` without `&` would move out of the borrow (`SFR-E0034`); write `for (a, b) in &p`.
 
 **`(a, (b, _)) := t`** takes a tuple apart, as in v0.32, with nested tuple patterns and `_`. With `mut`, every name it binds is mutable. The tuple moves, and each name owns its part. A borrowed tuple cannot be moved, so `(a, b) := p` with `p: &(int, string)` is `SFR-E0034`, as `x := p` is; take apart `clone(p)`.
 
@@ -975,7 +975,21 @@ A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a resu
 
 `for i, x in xs { ... }` (v0.28) also binds the position of each element, from 0, to the first name, as an immutable `int`. It works with `xs`, `&xs`, and `&mut xs`, with the same move and borrow rules as `for x in ...`. A range has no separate index (`SFR-E0005`).
 
-`for key in &m` (v0.33) loops over a map's keys, in key order, and `for key, value in &m` over its entries, with `value` a read-only borrow of each value. `for key, value in m` moves the map in and owns each entry. A map cannot be looped over as `&mut m` (`SFR-E0011`): change it with `insert` after the loop. While a loop borrows a map, the map cannot be changed (`SFR-E0035`).
+`for key in &m` (v0.33) loops over a map's keys, in key order, and `for key, value in &m` over its entries, with `value` a read-only borrow of each value. `for key, value in m` moves the map in and owns each entry. While a loop borrows a map, the map cannot be changed (`SFR-E0035`).
+
+`for key, value in &mut m` (v0.51) changes a map's values in place, in key order:
+
+```sfr
+mut prices := {"cake": 4.25d, "tea": 2.80d}
+for name, price in &mut prices {
+    price = round_to(price * 110d / 100d, 2)
+}
+echo(prices)                         (* {"cake": 4.68, "tea": 3.08} *)
+```
+
+`value` is a `&mut` loan of the entry's value, used exactly as `v` in `for v in &mut xs`: assign it (`value = ...`), assign its fields and elements (`value.count = ...`, `value[0] = ...`), lend it on (`push(&mut value, 1)`, `inc(&mut value)`), call its `&mut` methods (`value.insert(k, v)` when the values are maps), or loop over it again (`for x in &mut value`). `key` is a read-only copy of the key (`SFR-E0012` to assign it); keys cannot change in place, because the map is ordered by them. The map must be `mut` or a `&mut` parameter (`SFR-E0033`), and while the loop runs the body cannot mention it at all (`SFR-E0035`), so no entry is added or removed during the loop; `insert` and `remove` after it. Moving `value` out is `SFR-E0034`; `clone(value)` copies it.
+
+Over `&mut m` a loop needs both names. With one name, `for key in &m` gives the keys (v0.33), and a loan of keys alone could change nothing, while making one name mean the values over `&mut m` would give one form two meanings. So `for key in &mut m` is `SFR-E0011`, with `for key, value in &mut m` as the fix (or `&m` to read the keys). A tuple pattern cannot take the values apart over `&mut m` either (`SFR-E0043`, as over `&mut xs`, v0.37): `for key, (a, b) in &mut m` would bind read-only copies of the parts, so nothing could be written back. Name the value and write `value.0 = ...`; to read the parts, loop over `&m`.
 
 `for (a, b) in xs { ... }` (v0.37) takes each element apart with a tuple pattern; see "Tuple patterns".
 
@@ -1127,7 +1141,7 @@ echo(tags.union(&more))                 (* {"blue", "green", "red"} *)
 | `s.values()` | `[T]` | In order. |
 | `s.union(&t)`, `s.intersection(&t)`, `s.difference(&t)` | `Set[T]` | A new set; `t` is borrowed and both sets are unchanged. Passing `t` without `&` is `SFR-E0008`. |
 
-`for x in &s` and `for x in s` loop over the values in order, and `for i, x in &s` adds each value's position, as for an array. A set cannot be looped over as `&mut s` (`SFR-E0011`), and cannot change while a loop borrows it (`SFR-E0035`). A set moves like a map, `==` compares sets, `clone` copies one, and `echo` prints `{1, 2}` (strings quoted). A set literal built from constant values is a constant expression, so `const PRIMES := {2, 3, 5}` and `const NONE: Set[int] := {}` are constants (v0.36), and a constant set cannot be changed with `insert` or `remove` (`SFR-E0033`). `Set` is a built-in name (`SFR-E0007`), including for a constant, and `Set[T]` takes one type argument (`SFR-E0048`).
+`for x in &s` and `for x in s` loop over the values in order, and `for i, x in &s` adds each value's position, as for an array. A set cannot be looped over as `&mut s` (`SFR-E0011`), because a value changed in place could break the set's order and uniqueness; build a new set from `&s` instead. A set cannot change while a loop borrows it (`SFR-E0035`). A set moves like a map, `==` compares sets, `clone` copies one, and `echo` prints `{1, 2}` (strings quoted). A set literal built from constant values is a constant expression, so `const PRIMES := {2, 3, 5}` and `const NONE: Set[int] := {}` are constants (v0.36), and a constant set cannot be changed with `insert` or `remove` (`SFR-E0033`). `Set` is a built-in name (`SFR-E0007`), including for a constant, and `Set[T]` takes one type argument (`SFR-E0048`).
 
 ## Default field values and `..base` (v0.41)
 
@@ -1153,6 +1167,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.50 leaves out
+## What v0.51 leaves out
 
 The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
