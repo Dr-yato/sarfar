@@ -150,6 +150,25 @@ pub(super) fn fmt_match_value(
     out
 }
 
+/// `field`, `field: name`, or `field: pattern` (v0.31), comma-separated.
+fn fmt_bindings(bindings: &[PatBinding]) -> String {
+    bindings
+        .iter()
+        .map(|b| match &b.sub {
+            None if b.name == b.field => b.field.clone(),
+            None => format!("{}: {}", b.field, b.name),
+            Some(Pattern::Literal(literal)) => format!("{}: {}", b.field, fmt_expr(literal, 0)),
+            Some(Pattern::Fields { name, fields, .. }) if fields.is_empty() => {
+                format!("{}: {name}", b.field)
+            }
+            Some(Pattern::Fields { name, fields, .. }) => {
+                format!("{}: {name}({})", b.field, fmt_bindings(fields))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// `Variant(fields)`, a literal, or a name, then any guard (v0.27).
 pub(super) fn arm_header(arm: &MatchArm) -> String {
     let mut header = match &arm.literal {
@@ -157,18 +176,7 @@ pub(super) fn arm_header(arm: &MatchArm) -> String {
         None => arm.variant.clone(),
     };
     if !arm.bindings.is_empty() {
-        let bindings: Vec<String> = arm
-            .bindings
-            .iter()
-            .map(|b| {
-                if b.name == b.field {
-                    b.field.clone()
-                } else {
-                    format!("{}: {}", b.field, b.name)
-                }
-            })
-            .collect();
-        header.push_str(&format!("({})", bindings.join(", ")));
+        header.push_str(&format!("({})", fmt_bindings(&arm.bindings)));
     }
     if let Some(guard) = &arm.guard {
         header.push_str(" if ");

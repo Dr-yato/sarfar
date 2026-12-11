@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.30 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.31 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 617 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 630 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.30.0.
+All of the output shown in this README comes from actually running `sarfar` 0.31.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.30 |
+| Command | What it does in v0.31 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.30.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.31.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.30. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.31. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -576,6 +576,72 @@ cannot divide 3 by zero
 ```
 
 Since v0.27 a `match` also takes an `int`, a `string`, or a `bool`. An arm is a literal (`0`, `-1`, `"+"`, `true`), or a name such as `x` or `other` that matches any value and binds a copy of it. Any arm can add a guard, `pattern if cond`, and then runs only when `cond` holds; otherwise the next arm is tried, as `Run(op) if len(stack) < 2` and `"/" if b != 0` do above. A guarded arm does not count toward covering every case, so a `match` on an `int` or `string` needs `else` or an unguarded name arm (`SFR-E0044`), and an arm that can never run is `SFR-E0043`. Guards only read; moving a value in one is `SFR-E0034`.
+
+### Nested patterns
+
+[`examples/simplify.sfr`](examples/simplify.sfr):
+
+```sfr
+// Nested patterns (v0.31): simplify arithmetic expressions by matching on
+// the shape of their parts, `Add(left: Num(n: 0), right)` and so on.
+
+enum Expr {
+    Num(n: int),
+    Var(name: string),
+    Add(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr)
+}
+
+// Simplify the parts first, then the whole.
+simplify(e: Expr) -> Expr {
+    return match e {
+        Add(left, right) { rules(Expr.Add(left: simplify(left), right: simplify(right))) }
+        Mul(left, right) { rules(Expr.Mul(left: simplify(left), right: simplify(right))) }
+        else { e }
+    }
+}
+
+rules(e: Expr) -> Expr {
+    return match e {
+        Add(left: Num(n: 0), right) { right }
+        Add(left, right: Num(n: 0)) { left }
+        Add(left: Num(n: a), right: Num(n: b)) { Expr.Num(n: a + b) }
+        Mul(left: Num(n: 0)) { Expr.Num(n: 0) }
+        Mul(right: Num(n: 0)) { Expr.Num(n: 0) }
+        Mul(left: Num(n: 1), right) { right }
+        Mul(left, right: Num(n: 1)) { left }
+        else { e }
+    }
+}
+
+show(e: &Expr) -> string {
+    return match e {
+        Num(n) { to_string(n) }
+        Var(name) { name }
+        Add(left, right) { "(" + show(&left) + " + " + show(&right) + ")" }
+        Mul(left, right) { show(&left) + " * " + show(&right) }
+    }
+}
+
+main {
+    x := Expr.Var(name: "x")
+    examples := [Expr.Add(left: Expr.Num(n: 0), right: Expr.Mul(left: Expr.Num(n: 1), right: clone(x))), Expr.Mul(left: Expr.Add(left: Expr.Num(n: 2), right: Expr.Num(n: 3)), right: clone(x)), Expr.Mul(left: clone(x), right: Expr.Add(left: Expr.Num(n: 0), right: Expr.Num(n: 0))), Expr.Add(left: clone(x), right: Expr.Var(name: "y"))]
+    for e in &examples {
+        simpler := simplify(clone(e))
+        echo(show(&e) + "  =>  " + show(&simpler))
+    }
+}
+```
+
+```console
+$ sarfar run examples/simplify.sfr
+(0 + 1 * x)  =>  x
+(2 + 3) * x  =>  5 * x
+x * (0 + 0)  =>  0
+(x + y)  =>  (x + y)
+```
+
+Since v0.31, after `field:` a pattern can hold a literal (`n: 0`), a variant of the field's enum (`left: Num(n: a)`, or a unit variant such as `value: None`), or a struct pattern (`center: Point(x: 0, y)`), to any depth. Exhaustiveness looks inside them, so `Some(value: Some(value: n))`, `Some(value: None)`, and `None` together need no `else`, and an arm that can never run is an error.
 
 ### `if` and `match` as values
 
@@ -1678,7 +1744,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs
@@ -1686,7 +1752,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1705,7 +1771,8 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
 | Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested |
-| Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27; no nested patterns yet) |
+| Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27, nested patterns since v0.31) |
+| Nested patterns: literals, variants, and structs after `field:`, with exhaustiveness (v0.31) | ✅ Implemented and tested (no or-patterns or positional fields yet) |
 | `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested (no nested patterns, or-patterns, or ranges yet) |
 | `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation) |
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (traits: see the next row) |
@@ -1753,7 +1820,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), and [v0.30](docs/v0.30-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), and [v0.31](docs/v0.31-verification.md).
 
 ## Documentation
 

@@ -442,7 +442,7 @@ impl Parser<'_> {
     }
 
     /// A literal arm starts with a number, `-`, a string, `true`, or `false`.
-    fn literal_pattern_follows(&self) -> bool {
+    pub(super) fn literal_pattern_follows(&self) -> bool {
         matches!(
             self.peek().kind.class(),
             Tk::Int | Tk::Float | Tk::Minus | Tk::String | Tk::True | Tk::False
@@ -483,8 +483,26 @@ impl Parser<'_> {
             if field.is_empty() {
                 break;
             }
+            let mut sub = None;
             let (name, name_span) = if self.eat(Tk::Colon) {
-                self.expect_ident()
+                // `field: pattern` (v0.31): a literal, `Name(...)`, or a name.
+                if self.literal_pattern_follows() {
+                    let literal = self.parse_literal_pattern();
+                    let span = literal.span();
+                    sub = Some(Pattern::Literal(literal));
+                    (String::new(), span)
+                } else {
+                    let (name, span) = self.expect_ident();
+                    if self.eat(Tk::LParen) {
+                        let fields = self.parse_pattern_bindings();
+                        sub = Some(Pattern::Fields {
+                            name: name.clone(),
+                            span,
+                            fields,
+                        });
+                    }
+                    (name, span)
+                }
             } else {
                 (field.clone(), field_span)
             };
@@ -493,6 +511,7 @@ impl Parser<'_> {
                 field_span,
                 name,
                 name_span,
+                sub,
             });
             if !self.eat(Tk::Comma) {
                 break;

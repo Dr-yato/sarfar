@@ -391,12 +391,46 @@ impl MatchArm {
 }
 
 /// `field` binds the field to a local of the same name; `field: name` renames it.
+/// With `sub` set (v0.31), `field: pattern` matches the field against a
+/// nested pattern instead, and `name` is unused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatBinding {
     pub field: String,
     pub field_span: Span,
     pub name: String,
     pub name_span: Span,
+    pub sub: Option<Pattern>,
+}
+
+/// A nested pattern, after `field:` (v0.31). A bare name there is a
+/// [`PatBinding`] without `sub`, unless the field's enum has a unit variant
+/// of that name, which the type checker turns into `Fields` with no fields.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    /// `0`, `-1`, `"quit"`, `true`.
+    Literal(Expr),
+    /// `Variant(field: pattern, ...)` of the field's enum, or
+    /// `Struct(field: pattern, ...)` of its struct type. Fields left out
+    /// match anything.
+    Fields {
+        name: String,
+        span: Span,
+        fields: Vec<PatBinding>,
+    },
+}
+
+/// Every name a list of field patterns binds, nested ones included, with
+/// the span each was written at.
+pub fn pattern_binds(bindings: &[PatBinding]) -> Vec<(&str, Span)> {
+    let mut out = Vec::new();
+    for binding in bindings {
+        match &binding.sub {
+            None => out.push((binding.name.as_str(), binding.name_span)),
+            Some(Pattern::Fields { fields, .. }) => out.extend(pattern_binds(fields)),
+            Some(Pattern::Literal(_)) => {}
+        }
+    }
+    out
 }
 
 impl Stmt {

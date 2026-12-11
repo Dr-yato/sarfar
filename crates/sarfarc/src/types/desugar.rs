@@ -3,7 +3,7 @@
 //! recorded, and `impl` functions become top-level functions named
 //! `Type.name`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::span::Span;
@@ -11,10 +11,15 @@ use crate::span::Span;
 /// Picks a new name for the callee of the call at a span, if it has one.
 pub(super) type Rename<'a> = &'a dyn Fn(Span, &str) -> Option<String>;
 
-pub(super) fn rewrite_program(program: &Program, calls: &HashMap<Span, Expr>) -> Program {
+pub(super) fn rewrite_program(
+    program: &Program,
+    calls: &HashMap<Span, Expr>,
+    units: &HashSet<Span>,
+) -> Program {
     let rw = Rewriter {
         calls,
         rename: None,
+        units: Some(units),
     };
     let mut items = Vec::with_capacity(program.items.len());
     for item in &program.items {
@@ -65,6 +70,9 @@ pub(super) struct Rewriter<'a> {
     calls: &'a HashMap<Span, Expr>,
     /// Renames the callee of a call, used by lowering (v0.23).
     rename: Option<Rename<'a>>,
+    /// Names in patterns that are unit variants (v0.31); see
+    /// [`Rewriter::bindings`].
+    units: Option<&'a HashSet<Span>>,
 }
 
 impl<'a> Rewriter<'a> {
@@ -73,7 +81,34 @@ impl<'a> Rewriter<'a> {
         Rewriter {
             calls,
             rename: Some(rename),
+            units: None,
         }
+    }
+
+    /// Field patterns with each name the checker found to be a unit
+    /// variant written as that variant's pattern (v0.31).
+    fn bindings(&self, bindings: &[PatBinding]) -> Vec<PatBinding> {
+        bindings
+            .iter()
+            .map(|b| {
+                let sub = match &b.sub {
+                    None if self.units.is_some_and(|u| u.contains(&b.name_span)) => {
+                        Some(Pattern::Fields {
+                            name: b.name.clone(),
+                            span: b.name_span,
+                            fields: Vec::new(),
+                        })
+                    }
+                    Some(Pattern::Fields { name, span, fields }) => Some(Pattern::Fields {
+                        name: name.clone(),
+                        span: *span,
+                        fields: self.bindings(fields),
+                    }),
+                    other => other.clone(),
+                };
+                PatBinding { sub, ..b.clone() }
+            })
+            .collect()
     }
 
     pub(super) fn function(&self, func: &Function) -> Function {
@@ -204,6 +239,7 @@ impl<'a> Rewriter<'a> {
                     .map(|arm| MatchArm {
                         body: self.block(&arm.body),
                         guard: arm.guard.as_ref().map(|g| self.expr(g)),
+                        bindings: self.bindings(&arm.bindings),
                         ..arm.clone()
                     })
                     .collect(),
@@ -343,6 +379,7 @@ impl<'a> Rewriter<'a> {
                     .map(|arm| MatchArm {
                         body: self.block(&arm.body),
                         guard: arm.guard.as_ref().map(|g| self.expr(g)),
+                        bindings: self.bindings(&arm.bindings),
                         ..arm.clone()
                     })
                     .collect(),

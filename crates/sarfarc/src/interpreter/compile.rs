@@ -421,18 +421,12 @@ impl Compiler<'_> {
             } else {
                 None
             };
+            // Nested patterns (v0.31) are tested before the arm's scope opens;
+            // a failed test goes on to the next arm like a failed variant.
+            let mut nested_fails = Vec::new();
+            self.nested_tests(&arm.bindings, &mut Vec::new(), span, &mut nested_fails);
             self.enter();
-            for binding in &arm.bindings {
-                self.load_match_slot(span);
-                self.code.push(Op::Field {
-                    name: binding.field.clone(),
-                    span,
-                });
-                self.code.push(Op::Bind {
-                    name: binding.name.clone(),
-                    mutable: false,
-                });
-            }
+            self.nested_binds(&arm.bindings, &mut Vec::new(), span);
             if arm.binds_value(enum_name.is_some()) {
                 self.load_match_slot(span);
                 self.code.push(Op::Bind {
@@ -457,6 +451,9 @@ impl Compiler<'_> {
             if let Some(skip) = skip {
                 self.patch_jump_if_false(skip, next);
             }
+            for jump in nested_fails {
+                self.patch_jump_if_false(jump, next);
+            }
         }
         match else_arm {
             Some(block) => self.branch(block, tail),
@@ -470,6 +467,80 @@ impl Compiler<'_> {
             self.patch_jump(jump, end);
         }
         self.exit();
+    }
+
+    /// The part of the `match` subject at `path`, a list of field names.
+    fn load_match_path(&mut self, path: &[String], span: Span) {
+        self.load_match_slot(span);
+        for field in path {
+            self.code.push(Op::Field {
+                name: field.clone(),
+                span,
+            });
+        }
+    }
+
+    /// One test per nested pattern, outermost first, so a field is only read
+    /// once its variant is known. Each failed test jumps to an address
+    /// pushed onto `fails`.
+    fn nested_tests(
+        &mut self,
+        bindings: &[PatBinding],
+        path: &mut Vec<String>,
+        span: Span,
+        fails: &mut Vec<usize>,
+    ) {
+        for binding in bindings {
+            let Some(sub) = &binding.sub else {
+                continue;
+            };
+            path.push(binding.field.clone());
+            match sub {
+                Pattern::Literal(literal) => {
+                    self.load_match_path(path, span);
+                    self.expr(literal, Use::Read);
+                    self.code.push(Op::Binary {
+                        op: BinOp::Eq,
+                        span,
+                    });
+                    fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
+                }
+                Pattern::Fields {
+                    name,
+                    span: pattern_span,
+                    fields,
+                } => {
+                    // A struct pattern has nothing to test itself.
+                    if let Some(Type::Enum(enum_name, _)) = self.types.get(pattern_span) {
+                        let key = variant_key(enum_name, name);
+                        self.load_match_path(path, span);
+                        self.code.push(Op::IsVariant { key, span });
+                        fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
+                    }
+                    self.nested_tests(fields, path, span, fails);
+                }
+            }
+            path.pop();
+        }
+    }
+
+    /// Bind a copy of each field a pattern names, nested ones included.
+    fn nested_binds(&mut self, bindings: &[PatBinding], path: &mut Vec<String>, span: Span) {
+        for binding in bindings {
+            path.push(binding.field.clone());
+            match &binding.sub {
+                None => {
+                    self.load_match_path(path, span);
+                    self.code.push(Op::Bind {
+                        name: binding.name.clone(),
+                        mutable: false,
+                    });
+                }
+                Some(Pattern::Fields { fields, .. }) => self.nested_binds(fields, path, span),
+                Some(Pattern::Literal(_)) => {}
+            }
+            path.pop();
+        }
     }
 
     fn load_match_slot(&mut self, span: Span) {

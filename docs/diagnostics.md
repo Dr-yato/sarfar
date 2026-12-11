@@ -285,12 +285,12 @@ Category `structure`. A struct holds itself through its fields, directly (`struc
 <a id="sfr-e0043"></a>
 ### SFR-E0043 — invalid `match` arm
 
-Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, or `bool` (v0.27 added the last three), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
+Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, or `bool` (v0.27 added the last three), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.31 it also covers a nested pattern that does not fit its field (an unknown variant, a variant of another enum, a struct pattern with another name, or a literal for a field that is not an `int`, `string`, or `bool`), and an arm for a variant after an arm that matches all of that variant. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
 
 <a id="sfr-e0044"></a>
 ### SFR-E0044 — `match` does not cover every variant
 
-Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`. An arm with a guard (v0.27) covers nothing, since it may not run. A `match` on an `int` or `string` needs `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also cover every value.
+Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`. An arm with a guard (v0.27) covers nothing, since it may not run. Nested patterns (v0.31) cover what they match: arms whose patterns only match some values of a variant leave the rest uncovered. A `match` on an `int` or `string` needs `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also cover every value.
 
 <a id="sfr-e0045"></a>
 ### SFR-E0045 — invalid `self` parameter
