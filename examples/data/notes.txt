@@ -1,0 +1,1 @@
+SARFAR reads this file only when the person who runs it says so.

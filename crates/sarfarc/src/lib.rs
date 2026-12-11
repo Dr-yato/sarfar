@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.51.
+//! SARFAR compiler library (`sarfarc`) v0.52.
 //!
 //! Pipeline implemented here:
 //!
@@ -15,6 +15,7 @@
 
 pub mod ast;
 pub mod builtins;
+pub mod capabilities;
 pub mod check;
 pub mod decimal;
 pub mod diagnostics;
@@ -33,6 +34,7 @@ pub mod span;
 pub mod testing;
 pub mod types;
 
+pub use capabilities::{allow_at, Capability};
 pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
@@ -95,10 +97,13 @@ pub fn check_source_with(path: &str, source: &str, options: &RunOptions) -> Repo
 }
 
 fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
-    match compile_as(path, source, Mode::Check, imports, &|_| None).0 {
+    let compiled = compile_as(path, source, Mode::Check, imports, &|_| None);
+    let report = match compiled.result {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
-    }
+    };
+    // What the program declares it needs (v0.52), even when it does not check.
+    report.with_capabilities(compiled.declared.listed(path, imports))
 }
 
 /// [`check_source`] for an editor (v0.47). `open` holds the files the
@@ -116,15 +121,21 @@ pub fn check_source_open(
 ) -> (Report, Vec<String>) {
     on_compiler_stack(|| {
         let buffers = sources::Buffers::new(open);
-        let (compiled, map) = compile_as(path, source, Mode::Check, &Imports::FileDir, &|p| {
+        let compiled = compile_as(path, source, Mode::Check, &Imports::FileDir, &|p| {
             buffers.text(p)
         });
-        let files = map.files().map(|(file, _, _)| file.to_string()).collect();
-        let report = match compiled {
+        let files = compiled
+            .map
+            .files()
+            .map(|(file, _, _)| file.to_string())
+            .collect();
+        let report = match compiled.result {
             Ok(_) => Report::success(""),
             Err(diagnostics) => Report::failure("", diagnostics),
         };
-        (report, files)
+        // As for `check` (v0.52).
+        let listed = compiled.declared.listed(path, &Imports::FileDir);
+        (report.with_capabilities(listed), files)
     })
 }
 
@@ -139,24 +150,32 @@ pub fn run_source(path: &str, source: &str) -> Report {
 
 /// Like [`run_source`], with arguments, standard input, output streaming, and
 /// file permissions from `options` (v0.18), its step limit (v0.40), and where
-/// its imports come from (v0.44).
+/// its imports come from (v0.44). A program that declares capabilities
+/// (v0.52) gets only the access it declares, and does not start when the
+/// grant in `options` does not cover a declaration (`SFR-E0076`).
 pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
     on_compiler_stack(|| run_source_here(path, source, options))
 }
 
 fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     let mode = Mode::Run(options.interface);
-    let (compiled, map) = compile_as(path, source, mode, &options.imports, &|_| None);
-    let (program, types) = match compiled {
+    let compiled = compile_as(path, source, mode, &options.imports, &|_| None);
+    let listed = compiled.declared.listed(path, &options.imports);
+    let (program, types) = match compiled.result {
         Ok(compiled) => compiled,
-        Err(diagnostics) => return Report::failure("", diagnostics),
+        Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
-    let exec = execute(path, source, &program, &types, options);
-    if exec.diagnostics.is_empty() {
+    let options = match capabilities::grant(path, source, &compiled.declared, options) {
+        Ok(narrowed) => narrowed,
+        Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
+    };
+    let exec = execute(path, source, &program, &types, &options);
+    let report = if exec.diagnostics.is_empty() {
         Report::success(exec.stdout)
     } else {
-        Report::failure(exec.stdout, map.fix_all(exec.diagnostics))
-    }
+        Report::failure(exec.stdout, compiled.map.fix_all(exec.diagnostics))
+    };
+    report.with_capabilities(listed)
 }
 
 /// Check `source` like [`check_source`], without requiring `main`, then run
@@ -193,9 +212,16 @@ pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> Test
 }
 
 fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
-    let (compiled, map) = compile_as(path, source, Mode::Tests, &options.run.imports, &|_| None);
-    let (program, types) = match compiled {
+    let compiled = compile_as(path, source, Mode::Tests, &options.run.imports, &|_| None);
+    let map = compiled.map;
+    let (program, types) = match compiled.result {
         Ok(compiled) => compiled,
+        Err(diagnostics) => return TestReport::not_run(diagnostics),
+    };
+    // The declarations of the file are compared with the grant before any
+    // test runs (v0.52), as for `run`.
+    let granted = match capabilities::grant(path, source, &compiled.declared, &options.run) {
+        Ok(narrowed) => narrowed,
         Err(diagnostics) => return TestReport::not_run(diagnostics),
     };
     let run = RunOptions {
@@ -206,7 +232,7 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
                 .or(options.run.max_steps)
                 .unwrap_or(DEFAULT_TEST_STEPS),
         ),
-        ..options.run.clone()
+        ..granted
     };
     let select = |name: &str| options.selects(name);
     let (runs, filtered_out, skipped) =
@@ -470,36 +496,62 @@ enum Mode {
     Tests,
 }
 
+/// What [`compile_as`] produces.
+struct Compilation {
+    result: Compiled,
+    /// Points diagnostics at the file they belong to.
+    map: sources::SourceMap,
+    /// The program's `@allow` declarations (v0.52), known once it loaded.
+    declared: capabilities::Declared,
+}
+
 /// Load the program and its imports (v0.20), read as `imports` says (v0.44)
 /// and from an editor's buffers when `open` has them (v0.47), then type-
-/// and move-check it. Diagnostics point at the file they belong to; the map
-/// does the same for run-time diagnostics later.
+/// and move-check it, and check its `@allow` declarations against its calls
+/// (v0.52). Diagnostics point at the file they belong to; the map does the
+/// same for run-time diagnostics later.
 fn compile_as(
     path: &str,
     source: &str,
     mode: Mode,
     imports: &Imports,
     open: &dyn Fn(&std::path::Path) -> Option<String>,
-) -> (Compiled, sources::SourceMap) {
+) -> Compilation {
     let (loaded, map) = sources::load_with(path, source, imports, open);
-    let program = match loaded {
-        Ok(program) => prelude::with_prelude(program),
-        Err(diagnostics) => return (Err(diagnostics), map),
+    let done = |result: Compiled, map, declared| Compilation {
+        result,
+        map,
+        declared,
     };
+    let program = match loaded {
+        Ok(program) => program,
+        Err(diagnostics) => return done(Err(diagnostics), map, Default::default()),
+    };
+    let declared = capabilities::Declared::collect(&program);
+    let program = prelude::with_prelude(program);
     let typed = match mode {
         Mode::Check => types::typecheck(path, source, &program),
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
         Mode::Tests => types::typecheck_tests(path, source, &program),
     };
     if !typed.diagnostics.is_empty() {
-        return (Err(map.fix_all(typed.diagnostics)), map);
+        let diagnostics = map.fix_all(typed.diagnostics);
+        return done(Err(diagnostics), map, declared);
     }
     // The move checker reads the program with method calls rewritten (v0.14)
     // and trait methods as functions without bodies; the interpreter runs the
     // lowered one, where calls through a bound name the implementing type (v0.23).
     let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
     if !moves.is_empty() {
-        return (Err(map.fix_all(moves)), map);
+        let diagnostics = map.fix_all(moves);
+        return done(Err(diagnostics), map, declared);
     }
-    (Ok((typed.lowered, typed.types_by_span)), map)
+    // The capability check reads the rewritten program too: every body is
+    // there once, and every call of a built-in is a plain call by name.
+    let undeclared = capabilities::check(path, source, &declared, &typed.program);
+    if !undeclared.is_empty() {
+        let diagnostics = map.fix_all(undeclared);
+        return done(Err(diagnostics), map, declared);
+    }
+    done(Ok((typed.lowered, typed.types_by_span)), map, declared)
 }

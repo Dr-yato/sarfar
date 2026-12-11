@@ -1,0 +1,6 @@
+@allow(read)
+
+main {
+    text := read_file("notes.txt").unwrap_or("")
+    echo(write_file("copy.txt", text))
+}

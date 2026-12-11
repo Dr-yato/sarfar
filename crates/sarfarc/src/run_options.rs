@@ -37,6 +37,12 @@ pub struct RunOptions {
     /// the arguments and tools of `sarfar mcp`. Only wording depends on it,
     /// never what is allowed.
     pub interface: Interface,
+    /// The `@allow` declarations of the file being run (v0.52), once the
+    /// run has narrowed `read` and `write` to them. Only the wording of a
+    /// refusal uses it: a path outside the declared directories is refused
+    /// because of the declaration, not for want of a flag. Callers leave it
+    /// empty; [`crate::run_source_with`] and the test runner fill it in.
+    pub declared: Vec<crate::ast::AllowDecl>,
 }
 
 /// Who runs a program (v0.47), for the advice in messages: a refused

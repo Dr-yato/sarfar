@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.51.0"
+        "sarfar 0.52.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.51"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.52"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1844,5 +1844,261 @@ fn inserting_into_a_map_during_its_mut_loop_is_sfr_e0035_as_json() {
     assert_eq!(d.id, "SFR-E0035");
     assert_eq!((d.span.start.line, d.span.start.column), (4, 9));
     assert_eq!(d.actual_type.as_deref(), Some("mutably borrowed"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn run_allow_example_needs_its_grant_before_it_starts() {
+    let run = |flags: &[&str], files: &[&str]| {
+        sarfar()
+            .arg("run")
+            .args(flags)
+            .arg("examples/allow.sfr")
+            .arg("--")
+            .args(files)
+            .current_dir(workspace())
+            .output()
+            .unwrap()
+    };
+    // Without the flag: SFR-E0076 before anything runs, naming the flag.
+    let output = run(&[], &["examples/data/notes.txt"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0076]: `@allow(read: \"data/\")` is not granted, so the program did not start"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--> examples/allow.sfr:10:1"), "{stderr}");
+    assert!(
+        stderr.contains("Run it with `--allow-read=examples/data`"),
+        "{stderr}"
+    );
+    // Only the flag: the MCP argument means nothing on the command line.
+    assert!(!stderr.contains("allow_read"), "{stderr}");
+    // With it, the program runs.
+    let output = run(
+        &["--allow-read=examples/data"],
+        &["examples/data/notes.txt"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "examples/data/notes.txt: 13 words\n"
+    );
+    // A wider grant is narrowed to what the program declares.
+    let output = run(
+        &["--allow-read"],
+        &["examples/data/notes.txt", "examples/hello.sfr"],
+    );
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "examples/data/notes.txt: 13 words\nexamples/hello.sfr: permission denied: reading `examples/hello.sfr` is outside the directories this program declares (`@allow(read: \"data/\")`)\n"
+    );
+    // The same as JSON: the diagnostic and the declarations.
+    let output = sarfar()
+        .args(["run", "examples/allow.sfr", "--output", "json"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics[0].id, "SFR-E0076");
+    assert_eq!(
+        report.diagnostics[0].category,
+        sarfarc::Category::Capability
+    );
+    assert_eq!(
+        report.capabilities[0].path.as_deref(),
+        Some("examples/data")
+    );
+}
+
+#[test]
+fn check_lists_what_a_program_declares() {
+    let output = sarfar()
+        .args(["check", "examples/allow.sfr", "--output", "json"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["capabilities"],
+        serde_json::json!([{
+            "kind": "read",
+            "dir": "data/",
+            "path": "examples/data",
+            "file": "examples/allow.sfr",
+            "span": {"start": {"line": 10, "column": 1}, "end": {"line": 10, "column": 22}}
+        }])
+    );
+    // People get one line per declaration, with the flag that grants it.
+    let output = sarfar()
+        .args(["check", "examples/allow.sfr"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "examples/allow.sfr:10:1: @allow(read: \"data/\") needs --allow-read=examples/data\n"
+    );
+    // A program without declarations prints and lists nothing, as before.
+    let output = sarfar()
+        .args(["check", "examples/grep.sfr", "--output", "json"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(json.get("capabilities").is_none(), "{json}");
+}
+
+#[test]
+fn an_undeclared_write_example_reports_sfr_e0075() {
+    let output = sarfar()
+        .args([
+            "check",
+            "examples/errors/undeclared-write.sfr",
+            "--output",
+            "json",
+        ])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0075");
+    assert_eq!((d.span.start.line, d.span.start.column), (5, 10));
+    assert!(d.message.contains("`@allow(write)`"), "{}", d.message);
+    // Listed even though the check failed.
+    assert_eq!(report.capabilities[0].kind, "read");
+    assert_eq!(report.capabilities[0].dir, None);
+    let human = sarfar()
+        .args(["check", "examples/errors/undeclared-write.sfr"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout),
+        "examples/errors/undeclared-write.sfr:1:1: @allow(read) needs --allow-read or --allow-read=DIR\n"
+    );
+    assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0075]"));
+}
+
+#[test]
+fn test_follows_the_declarations_of_the_file() {
+    let dir = temp_dir("allow-test");
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(dir.join("data/in.txt"), "inside").unwrap();
+    fs::write(
+        dir.join("reads.sfr"),
+        "@allow(read: \"data\")\n\ntest \"reads inside\" {\n    assert(read_file(\"data/in.txt\").is_ok())\n}\n\ntest \"not outside\" {\n    assert(read_file(\"reads.sfr\").is_err())\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["test", "reads.sfr"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("SFR-E0076"), "{stderr}");
+    assert!(stderr.contains("--allow-read=data"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("test reads"));
+    let output = sarfar()
+        .args(["test", "--allow-read", "reads.sfr"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("2 passed; 0 failed"), "{stdout}");
+    // In a directory, each file is checked against its own declarations.
+    let output = sarfar()
+        .args(["test", ".", "--output", "json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let suite: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        suite["files"][0]["report"]["diagnostics"][0]["id"], "SFR-E0076",
+        "{suite}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn testing_a_directory_narrows_each_declaring_file_on_its_own() {
+    // v0.40's `sarfar test <dir>` with v0.52's declarations: a file that
+    // declares is narrowed to what it declares, and the others get the
+    // grant as given.
+    let dir = temp_dir("allow-suite").canonicalize().unwrap();
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(dir.join("data/in.txt"), "inside").unwrap();
+    fs::write(dir.join("secret.txt"), "secret").unwrap();
+    let lit = |p: PathBuf| p.display().to_string().replace('\\', "\\\\");
+    let (inside, secret) = (lit(dir.join("data/in.txt")), lit(dir.join("secret.txt")));
+    fs::write(
+        dir.join("a_plain.sfr"),
+        format!("test \"reads anything\" {{\n    assert(read_file(\"{secret}\").is_ok())\n}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b_declares.sfr"),
+        format!("@allow(read: \"data\")\n\ntest \"reads data\" {{\n    assert(read_file(\"{inside}\").is_ok())\n}}\n\ntest \"not the secret\" {{\n    assert(read_file(\"{secret}\").is_err())\n}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("c_pure.sfr"),
+        "test \"pure\" {\n    assert_eq(1 + 1, 2)\n}\n",
+    )
+    .unwrap();
+    let test = |grant: Option<&PathBuf>| {
+        let mut command = sarfar();
+        command.arg("test");
+        if let Some(grant) = grant {
+            command.arg(format!("--allow-read={}", grant.display()));
+        }
+        command.arg(&dir).output().unwrap()
+    };
+    // Without a grant the declaring file does not start; the plain file's
+    // read is refused as before; the pure file passes.
+    let output = test(None);
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("test reads anything ... FAILED"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("test pure ... ok"), "{stdout}");
+    assert!(stdout.contains("error[SFR-E0076]"), "{stdout}");
+    assert!(!stdout.contains("test reads data"), "{stdout}");
+    // The whole directory: the plain file reads the secret, the declaring
+    // file only its `data`.
+    let output = test(Some(&dir));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("test reads anything ... ok"), "{stdout}");
+    assert!(stdout.contains("test not the secret ... ok"), "{stdout}");
+    assert!(stdout.contains("4 passed; 0 failed"), "{stdout}");
+    // Only `data`: enough for the declaring file, not for the plain one.
+    let output = test(Some(&dir.join("data")));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("test reads data ... ok"), "{stdout}");
+    assert!(
+        stdout.contains("test reads anything ... FAILED"),
+        "{stdout}"
+    );
     let _ = fs::remove_dir_all(dir);
 }

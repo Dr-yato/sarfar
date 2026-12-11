@@ -163,7 +163,32 @@ impl Vm<'_> {
             Need::Read => &self.io.options.read,
             Need::Write => &self.io.options.write,
         };
-        let denied = || need.refusal(path, self.io.options.interface);
+        // A program that declares directories of this kind (v0.52) was
+        // narrowed to them: the declaration refuses, not a missing grant.
+        let kind = match need {
+            Need::Read => AllowKind::Read,
+            Need::Write => AllowKind::Write,
+        };
+        let declared: Vec<String> = self
+            .io
+            .options
+            .declared
+            .iter()
+            .filter(|decl| decl.kind == kind)
+            .map(|decl| decl.dir.is_some().then(|| format!("`{}`", decl.text())))
+            .collect::<Option<_>>()
+            .unwrap_or_default();
+        let denied = || {
+            if declared.is_empty() {
+                need.refusal(path, self.io.options.interface)
+            } else {
+                format!(
+                    "permission denied: {} `{path}` is outside the directories this program declares ({})",
+                    need.verb(),
+                    declared.join(", ")
+                )
+            }
+        };
         let roots = match access {
             Access::Denied => return Err(denied()),
             Access::Everywhere => return Ok(PathBuf::from(path)),

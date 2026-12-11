@@ -1,0 +1,1011 @@
+//! Capabilities declared in source (v0.52): `@allow(read)`,
+//! `@allow(read: "data/")`, `@allow(write)`, `@allow(write: "out/")`.
+//!
+//! The person who runs a program grants file access (`--allow-read[=DIR]`,
+//! `--allow-write[=DIR]`, or `allow_read` / `allow_write` for `sarfar mcp`).
+//! A declaration never grants anything: it states what the code expects, so
+//! that the checker can compare it with the calls ([`check`], `SFR-E0075`)
+//! and a run can compare it with the grant before anything runs ([`grant`],
+//! `SFR-E0076`). A grant wider than the declarations is narrowed to them.
+//!
+//! Declarations are opt-in in v0.52: a program none of whose files declares
+//! anything is checked and run exactly as before.
+
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::ast::*;
+use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::lexer::lex;
+use crate::parser::parse;
+use crate::prelude::in_prelude;
+use crate::run_options::{Access, Imports, Interface, RunOptions};
+use crate::sources::{file_index, local_line};
+use crate::span::{Pos, Span};
+
+/// One `@allow` declaration of the file that was checked or run, as
+/// `sarfar check --output json` lists it (v0.52).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capability {
+    /// `read` or `write`.
+    pub kind: String,
+    /// The directory as written, or `null` for a bare declaration, which
+    /// takes whatever directories the run grants.
+    pub dir: Option<String>,
+    /// The directory a grant must cover: `dir` inside the program's
+    /// directory, written as a path from where the command runs (for
+    /// `sarfar run`, the directory of the file as it was named). `null` for a
+    /// bare declaration, and for a program given as text without a
+    /// directory (`sarfar mcp` without `root`).
+    pub path: Option<String>,
+    pub file: String,
+    pub span: Span,
+}
+
+/// The `@allow` declarations of a loaded program, each with the index of
+/// the file it is in: 0 is the file you run.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Declared {
+    decls: Vec<(usize, AllowDecl)>,
+}
+
+impl Declared {
+    /// The declarations of `program`, as loaded with its imports.
+    pub(crate) fn collect(program: &Program) -> Declared {
+        let decls = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Allow(decl) => Some((file_index(decl.span.start.line)?, decl.clone())),
+                _ => None,
+            })
+            .collect();
+        Declared { decls }
+    }
+
+    /// Whether the program declares capabilities at all. Without any, v0.52
+    /// checks and runs it as before.
+    pub(crate) fn any(&self) -> bool {
+        !self.decls.is_empty()
+    }
+
+    /// The declarations of the file you run, which are the program's.
+    fn main(&self) -> impl Iterator<Item = &AllowDecl> {
+        self.decls
+            .iter()
+            .filter(|(file, _)| *file == 0)
+            .map(|(_, decl)| decl)
+    }
+
+    /// The program's declarations as `sarfar check --output json` lists
+    /// them, for the file at `path` read as `imports` says.
+    pub(crate) fn listed(&self, path: &str, imports: &Imports) -> Vec<Capability> {
+        let base = program_dir(path, imports);
+        self.main()
+            .map(|decl| Capability {
+                kind: decl.kind.name().to_string(),
+                dir: decl.dir.as_ref().map(|(dir, _)| dir.clone()),
+                path: match (&decl.dir, &base) {
+                    (Some((dir, _)), Some(base)) => {
+                        components(dir).ok().map(|parts| shown(base, &parts))
+                    }
+                    _ => None,
+                },
+                file: path.to_string(),
+                span: decl.span,
+            })
+            .collect()
+    }
+}
+
+// ------------------------------------------------------------ directories
+
+/// What a declaration covers: every directory the run grants, or one
+/// directory, as its parts below the program's directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Scope {
+    Bare,
+    Dir(Vec<String>),
+}
+
+impl Scope {
+    /// Whether everything `other` allows, this allows too.
+    fn contains(&self, other: &Scope) -> bool {
+        match (self, other) {
+            (Scope::Bare, _) => true,
+            (Scope::Dir(_), Scope::Bare) => false,
+            (Scope::Dir(mine), Scope::Dir(theirs)) => theirs.starts_with(mine),
+        }
+    }
+
+    /// Whether this declaration of the file you run covers `import`, a
+    /// declaration of the same kind in an imported file. A library's bare
+    /// declaration leaves the directory to the program, so any covers it.
+    fn covers_import(&self, import: &Scope) -> bool {
+        *import == Scope::Bare || self.contains(import)
+    }
+}
+
+/// Why a declared directory is refused.
+enum BadDir {
+    Empty,
+    Absolute,
+    /// `..` that leads above the program's directory.
+    Escapes,
+    /// `..` that comes back down, as in `a/../b`.
+    DotDot,
+}
+
+/// The parts of a declared directory below the program's directory. `.`
+/// and repeated or trailing `/` drop out, so `"./data/"` is `["data"]` and
+/// `"."` is `[]`.
+fn components(dir: &str) -> Result<Vec<String>, BadDir> {
+    if dir.is_empty() {
+        return Err(BadDir::Empty);
+    }
+    let mut parts = Vec::new();
+    let mut depth: i64 = 0;
+    let mut dotdot = false;
+    for part in Path::new(dir).components() {
+        match part {
+            Component::Prefix(_) | Component::RootDir => return Err(BadDir::Absolute),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                dotdot = true;
+                depth -= 1;
+                if depth < 0 {
+                    return Err(BadDir::Escapes);
+                }
+            }
+            Component::Normal(name) => {
+                depth += 1;
+                parts.push(name.to_string_lossy().into_owned());
+            }
+        }
+    }
+    if dotdot {
+        return Err(BadDir::DotDot);
+    }
+    Ok(parts)
+}
+
+fn scope(decl: &AllowDecl) -> Result<Scope, BadDir> {
+    match &decl.dir {
+        None => Ok(Scope::Bare),
+        Some((dir, _)) => components(dir).map(Scope::Dir),
+    }
+}
+
+/// The program's directory as the caller named it, which a declared
+/// directory is relative to: the directory of the file you run, or the
+/// `root` of a program given as text. `None` when it has none.
+fn program_dir(path: &str, imports: &Imports) -> Option<PathBuf> {
+    match imports {
+        Imports::FileDir => Some(
+            Path::new(path)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        ),
+        Imports::Under(root) => Some(root.clone()),
+        Imports::Denied => None,
+    }
+}
+
+/// `parts` below `base`, as a path to show and to pass to `--allow-read=`.
+fn shown(base: &Path, parts: &[String]) -> String {
+    let mut path = base.to_path_buf();
+    for part in parts {
+        path.push(part);
+    }
+    if path.as_os_str().is_empty() {
+        ".".to_string()
+    } else {
+        path.display().to_string()
+    }
+}
+
+// --------------------------------------------------------- the static check
+
+/// A call of `read_file` or `write_file` that needs a declaration.
+struct Call {
+    kind: AllowKind,
+    span: Span,
+}
+
+/// The static check (`SFR-E0075`) of a program that declares capabilities,
+/// on the type checker's rewritten program, where every call of a built-in
+/// is a plain call by name and every body is present, default trait methods
+/// included. `main_path` and `main_source` are the file you run; diagnostics
+/// in imported files are pointed at them later by the source map.
+pub(crate) fn check(
+    main_path: &str,
+    main_source: &str,
+    declared: &Declared,
+    program: &Program,
+) -> Vec<Diagnostic> {
+    if !declared.any() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let emit = |out: &mut Vec<Diagnostic>, span: Span, message: String, fix: String| {
+        out.push(Diagnostic::new(
+            main_path,
+            main_source,
+            ErrorId::CapabilityDeclaration,
+            span,
+            message,
+            Some(fix),
+        ));
+    };
+
+    // Each declaration's scope; a malformed directory is reported and then
+    // counts as covering everything, so it causes no further errors.
+    let mut scopes: Vec<Option<Scope>> = Vec::new();
+    for (_, decl) in &declared.decls {
+        match scope(decl) {
+            Ok(scope) => scopes.push(Some(scope)),
+            Err(bad) => {
+                let (message, fix) = bad_dir(decl, bad);
+                let span = decl.dir.as_ref().map_or(decl.span, |(_, span)| *span);
+                emit(&mut out, span, message, fix);
+                scopes.push(None);
+            }
+        }
+    }
+    let decls = &declared.decls;
+    let mut reported: HashSet<usize> = HashSet::new();
+
+    // Two declarations of one file where one already allows the other.
+    for later in 0..decls.len() {
+        for earlier in 0..later {
+            let ((file_a, a), (file_b, b)) = (&decls[earlier], &decls[later]);
+            if file_a != file_b || a.kind != b.kind {
+                continue;
+            }
+            let (Some(scope_a), Some(scope_b)) = (&scopes[earlier], &scopes[later]) else {
+                continue;
+            };
+            if reported.contains(&earlier) || reported.contains(&later) {
+                continue;
+            }
+            let line = |decl: &AllowDecl| local_line(decl.span.start.line);
+            if scope_a == scope_b {
+                emit(
+                    &mut out,
+                    b.span,
+                    format!(
+                        "`{}` is declared twice: it means the same as `{}` on line {}",
+                        b.text(),
+                        a.text(),
+                        line(a)
+                    ),
+                    "Remove one of the two.".to_string(),
+                );
+                reported.insert(later);
+            } else if scope_a.contains(scope_b) || scope_b.contains(scope_a) {
+                let (covered, by, at) = if scope_a.contains(scope_b) {
+                    (later, a, b)
+                } else {
+                    (earlier, b, a)
+                };
+                emit(
+                    &mut out,
+                    at.span,
+                    format!(
+                        "`{}` is already covered by `{}` on line {}",
+                        at.text(),
+                        by.text(),
+                        line(by)
+                    ),
+                    "Remove it: the other declaration already allows everything it does."
+                        .to_string(),
+                );
+                reported.insert(covered);
+            }
+        }
+    }
+
+    // Every call needs a declaration of its kind in its own file.
+    let calls = calls_in(program);
+    for call in &calls {
+        let Some(file) = file_index(call.span.start.line) else {
+            continue;
+        };
+        if decls
+            .iter()
+            .any(|(f, decl)| *f == file && decl.kind == call.kind)
+        {
+            continue;
+        }
+        let kind = call.kind.name();
+        let more = if file == 0 {
+            String::new()
+        } else {
+            format!(", and cover it in the file you run, `{main_path}`")
+        };
+        emit(
+            &mut out,
+            call.span,
+            format!(
+                "this file calls `{}` without declaring `@allow({kind})`",
+                call.kind.function()
+            ),
+            format!(
+                "Add `@allow({kind}: \"dir/\")` for the directory it uses, or `@allow({kind})` for any directory the run grants, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
+            ),
+        );
+    }
+
+    // The file you run covers every declaration of the files it imports.
+    for (index, (file, decl)) in decls.iter().enumerate() {
+        if *file == 0 || reported.contains(&index) {
+            continue;
+        }
+        let Some(import) = &scopes[index] else {
+            continue;
+        };
+        let covered = decls.iter().zip(&scopes).any(|((f, main), scope)| {
+            *f == 0
+                && main.kind == decl.kind
+                && scope.as_ref().is_none_or(|s| s.covers_import(import))
+        });
+        if covered {
+            continue;
+        }
+        let kind = decl.kind.name();
+        let fix = match import {
+            Scope::Bare => format!("Add `@allow({kind})`, or `@allow({kind}: \"dir/\")` for the directory the program uses, to `{main_path}`: the file you run declares everything the program may touch."),
+            Scope::Dir(_) => format!("Add `{}`, a directory that contains it, or `@allow({kind})` to `{main_path}`: the file you run declares everything the program may touch.", decl.text()),
+        };
+        emit(
+            &mut out,
+            decl.span,
+            format!(
+                "`{}` is not covered by the file you run, `{main_path}`",
+                decl.text()
+            ),
+            fix,
+        );
+        reported.insert(index);
+    }
+
+    // A declaration must be used: by a call in its file, or, in the file
+    // you run, by a declaration of an imported file it covers.
+    for (index, (file, decl)) in decls.iter().enumerate() {
+        let Some(scope) = &scopes[index] else {
+            continue;
+        };
+        if reported.contains(&index) {
+            continue;
+        }
+        let called = calls
+            .iter()
+            .any(|call| call.kind == decl.kind && file_index(call.span.start.line) == Some(*file));
+        let needed = *file == 0
+            && decls
+                .iter()
+                .zip(&scopes)
+                .any(|((f, import), import_scope)| {
+                    *f != 0
+                        && import.kind == decl.kind
+                        && import_scope
+                            .as_ref()
+                            .is_some_and(|i| scope.covers_import(i))
+                });
+        if called || needed {
+            continue;
+        }
+        let function = decl.kind.function();
+        let reason = if *file == 0 {
+            format!("nothing in this file calls `{function}`, and no imported file declares it")
+        } else {
+            format!("nothing in this file calls `{function}`")
+        };
+        emit(
+            &mut out,
+            decl.span,
+            format!("`{}` is not used: {reason}", decl.text()),
+            "Remove it. A declaration asks the person who runs the program for access, so it asks only for what the code uses.".to_string(),
+        );
+    }
+
+    out.sort_by_key(|d| (d.span.start.line, d.span.start.column));
+    out.truncate(MAX_DIAGNOSTICS);
+    out
+}
+
+fn bad_dir(decl: &AllowDecl, bad: BadDir) -> (String, String) {
+    let text = decl.text();
+    let kind = decl.kind.name();
+    match bad {
+        BadDir::Empty => (
+            format!("the directory of `{text}` is empty"),
+            format!("Write `\".\"` for the program's own directory, or leave the directory out: `@allow({kind})`."),
+        ),
+        BadDir::Absolute => (
+            format!("`{text}` names an absolute path"),
+            "Write the directory relative to the directory of the file you run, such as `\"data/\"`. A declaration cannot reach outside the program's directory.".to_string(),
+        ),
+        BadDir::Escapes => (
+            format!("`{text}` leads outside the program's directory"),
+            format!("Declare a directory inside the directory of the file you run, such as `\"data/\"`, or `@allow({kind})` for any directory the run grants."),
+        ),
+        BadDir::DotDot => (
+            format!("the directory of `{text}` has a `..` in it"),
+            "Write the directory it names without `..`.".to_string(),
+        ),
+    }
+}
+
+/// Every call of `read_file` and `write_file` in the program's own files,
+/// in program order. Calls in the prelude are left out (it has none).
+fn calls_in(program: &Program) -> Vec<Call> {
+    let mut walker = Walker {
+        user_fns: user_functions(program),
+        calls: Vec::new(),
+    };
+    for item in &program.items {
+        match item {
+            Item::Function(func) => walker.block(&func.body),
+            Item::Main(main) => walker.block(&main.body),
+            Item::Test(test) => walker.block(&test.body),
+            Item::Const(decl) => walker.expr(&decl.init),
+            Item::Struct(decl) => {
+                for field in &decl.fields {
+                    if let Some(default) = &field.default {
+                        walker.expr(default);
+                    }
+                }
+            }
+            Item::Impl(block) => {
+                for method in &block.methods {
+                    walker.block(&method.body);
+                }
+            }
+            Item::Trait(decl) => {
+                for method in &decl.methods {
+                    if let Some(body) = &method.body {
+                        walker.block(body);
+                    }
+                }
+            }
+            Item::Enum(_) | Item::Import(_) | Item::Allow(_) => {}
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut calls = walker.calls;
+    calls.retain(|call| !in_prelude(call.span.start.line) && seen.insert(call.span));
+    calls.sort_by_key(|call| (call.span.start.line, call.span.start.column));
+    calls
+}
+
+struct Walker {
+    user_fns: HashSet<String>,
+    calls: Vec<Call>,
+}
+
+impl Walker {
+    fn block(&mut self, block: &Block) {
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let { init: e, .. }
+            | Stmt::LetTuple { init: e, .. }
+            | Stmt::Assign { value: e, .. }
+            | Stmt::Echo { value: e, .. }
+            | Stmt::Return { value: e, .. }
+            | Stmt::Expr { expr: e, .. } => self.expr(e),
+            Stmt::PlaceAssign { path, value, .. } => {
+                for step in path {
+                    if let Step::Index(index) = step {
+                        self.expr(index);
+                    }
+                }
+                self.expr(value);
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.block(then_branch);
+                match else_branch {
+                    Some(ElseBranch::Block(block)) => self.block(block),
+                    Some(ElseBranch::If(inner)) => self.stmt(inner),
+                    None => {}
+                }
+            }
+            Stmt::Repeat { count: e, body, .. }
+            | Stmt::For { iter: e, body, .. }
+            | Stmt::While { cond: e, body, .. } => {
+                self.expr(e);
+                self.block(body);
+            }
+            Stmt::Block { body, .. } => self.block(body),
+            Stmt::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.arms(subject, arms, else_arm.as_ref()),
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+
+    fn arms(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: Option<&Block>) {
+        self.expr(subject);
+        for arm in arms {
+            if let Some(guard) = &arm.guard {
+                self.expr(guard);
+            }
+            self.block(&arm.body);
+        }
+        if let Some(block) = else_arm {
+            self.block(block);
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Call { callee, args, .. } => {
+                if let Some(which) = builtin_target(callee, &self.user_fns) {
+                    if let Some(kind) = AllowKind::ALL.into_iter().find(|k| k.builtin() == which) {
+                        self.calls.push(Call {
+                            kind,
+                            span: callee.span(),
+                        });
+                    }
+                }
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::Apply { callee, args, .. } => {
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::Str { parts, .. } => {
+                for part in parts {
+                    if let StrPart::Expr(e) = part {
+                        self.expr(e);
+                    }
+                }
+            }
+            Expr::Unary { expr: e, .. }
+            | Expr::Try { expr: e, .. }
+            | Expr::TempRef { expr: e, .. }
+            | Expr::Clone { expr: e, .. }
+            | Expr::Borrow { expr: e, .. }
+            | Expr::Field { recv: e, .. } => self.expr(e),
+            Expr::Binary { left, right, .. }
+            | Expr::Index {
+                recv: left,
+                index: right,
+                ..
+            }
+            | Expr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
+                for e in elems {
+                    self.expr(e);
+                }
+            }
+            Expr::Struct { fields, base, .. } => {
+                for init in fields {
+                    self.expr(&init.value);
+                }
+                if let Some(base) = base {
+                    self.expr(base);
+                }
+            }
+            Expr::MapLit { entries, .. } => {
+                for (key, value) in entries {
+                    self.expr(key);
+                    self.expr(value);
+                }
+            }
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.block(then_branch);
+                if let Some(block) = else_branch {
+                    self.block(block);
+                }
+            }
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.arms(subject, arms, else_arm.as_ref()),
+            Expr::Lambda { body, .. } => self.block(body),
+            Expr::Int { .. }
+            | Expr::Float { .. }
+            | Expr::Decimal { .. }
+            | Expr::Bool { .. }
+            | Expr::Name { .. }
+            | Expr::FuncRef { .. }
+            | Expr::ConstRef { .. }
+            | Expr::Error { .. } => {}
+        }
+    }
+}
+
+// ----------------------------------------------------------------- the run
+
+/// What a run lacks for one declaration of the file you run.
+enum Unmet<'a> {
+    /// No grant of the kind covers it: a bare declaration (`None`), or the
+    /// directory, as shown, that a grant must cover.
+    NotGranted(&'a AllowDecl, Option<String>),
+    /// A directory, but the program has none to resolve it against.
+    NoProgramDir(&'a AllowDecl),
+    /// The directory it names is not there.
+    Missing(&'a AllowDecl, String),
+    /// A symbolic link leads it out of the program's directory.
+    Escapes(&'a AllowDecl, PathBuf),
+}
+
+/// The run's file access, compared with the declarations of the file you
+/// run before anything runs (v0.52). A program that declares nothing gets
+/// `options` as they are. Otherwise each kind of access is narrowed to what
+/// is declared: a bare declaration takes the grant as given, directories
+/// take exactly those directories, and a kind that is not declared gets
+/// nothing. A declaration the grant does not cover is `SFR-E0076`, one per
+/// declaration, and nothing runs. Its fix names the grant in the words of
+/// `options.interface`: the CLI's flag, or the argument of `sarfar mcp`'s
+/// tool call (as v0.47's refusals do).
+pub(crate) fn grant(
+    path: &str,
+    source: &str,
+    declared: &Declared,
+    options: &RunOptions,
+) -> Result<RunOptions, Vec<Diagnostic>> {
+    if !declared.any() {
+        return Ok(options.clone());
+    }
+    let base = program_dir(path, &options.imports);
+    let real_base = base.as_ref().map(|dir| {
+        if dir.as_os_str().is_empty() {
+            Path::new(".").canonicalize()
+        } else {
+            dir.canonicalize()
+        }
+    });
+    let mut unmet = Vec::new();
+    let mut narrowed = options.clone();
+    for kind in AllowKind::ALL {
+        let decls: Vec<&AllowDecl> = declared.main().filter(|d| d.kind == kind).collect();
+        let granted = match kind {
+            AllowKind::Read => &options.read,
+            AllowKind::Write => &options.write,
+        };
+        let access = if decls.is_empty() {
+            Access::Denied
+        } else if let Some(bare) = decls.iter().find(|d| d.dir.is_none()) {
+            if matches!(granted, Access::Denied) {
+                unmet.push(Unmet::NotGranted(bare, None));
+            }
+            granted.clone()
+        } else {
+            let mut dirs = Vec::new();
+            for decl in decls {
+                let (Some(base), Some(real_base)) = (&base, &real_base) else {
+                    unmet.push(Unmet::NoProgramDir(decl));
+                    continue;
+                };
+                let parts = decl
+                    .dir
+                    .as_ref()
+                    .and_then(|(dir, _)| components(dir).ok())
+                    .unwrap_or_default();
+                let display = shown(base, &parts);
+                let real = match real_base {
+                    Ok(real_base) => {
+                        let mut joined = real_base.clone();
+                        joined.extend(&parts);
+                        joined.canonicalize().ok().filter(|real| real.is_dir())
+                    }
+                    Err(_) => None,
+                };
+                let Some(real) = real else {
+                    unmet.push(Unmet::Missing(decl, display));
+                    continue;
+                };
+                if real_base.as_ref().is_ok_and(|b| !real.starts_with(b)) {
+                    unmet.push(Unmet::Escapes(decl, real));
+                    continue;
+                }
+                if covers(granted, &real) {
+                    dirs.push(real);
+                } else {
+                    unmet.push(Unmet::NotGranted(decl, Some(display)));
+                }
+            }
+            Access::Under(dirs)
+        };
+        match kind {
+            AllowKind::Read => narrowed.read = access,
+            AllowKind::Write => narrowed.write = access,
+        }
+    }
+    if unmet.is_empty() {
+        narrowed.declared = declared.main().cloned().collect();
+        return Ok(narrowed);
+    }
+    let interface = options.interface;
+    let all = lacking(&unmet, interface)
+        .map(|all| format!(" Everything this run lacks: `{all}`."))
+        .unwrap_or_default();
+    Err(unmet
+        .iter()
+        .map(|u| {
+            let (decl, message, fix) = describe_unmet(u, interface, &all);
+            Diagnostic::new(
+                path,
+                source,
+                ErrorId::CapabilityNotGranted,
+                decl.span,
+                message,
+                Some(fix),
+            )
+        })
+        .collect())
+}
+
+/// Whether `granted` lets the program at `real`, a resolved directory.
+fn covers(granted: &Access, real: &Path) -> bool {
+    match granted {
+        Access::Denied => false,
+        Access::Everywhere => true,
+        Access::Under(roots) => roots.iter().any(|root| {
+            root.canonicalize()
+                .map(|root| real.starts_with(root))
+                .unwrap_or(false)
+        }),
+    }
+}
+
+/// Every grant a run lacks, in one line to copy, when it lacks more than
+/// one: the CLI's flags, or the tool call's arguments with the directories
+/// of a kind in one list.
+fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
+    let missing: Vec<(AllowKind, Option<&str>)> = unmet
+        .iter()
+        .filter_map(|u| match u {
+            Unmet::NotGranted(decl, dir) => Some((decl.kind, dir.as_deref())),
+            _ => None,
+        })
+        .collect();
+    if missing.len() < 2 {
+        return None;
+    }
+    Some(match interface {
+        Interface::Cli => missing
+            .iter()
+            .map(|(kind, dir)| match dir {
+                None => format!("{}[=DIR]", kind.flag()),
+                Some(dir) => format!("{}={dir}", kind.flag()),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        Interface::Mcp => AllowKind::ALL
+            .iter()
+            .filter_map(|&kind| {
+                let of_kind: Vec<Option<&str>> = missing
+                    .iter()
+                    .filter(|(k, _)| *k == kind)
+                    .map(|(_, dir)| *dir)
+                    .collect();
+                if of_kind.is_empty() {
+                    None
+                } else if of_kind.contains(&None) {
+                    Some(format!("\"{}\": true", kind.mcp_argument()))
+                } else {
+                    let dirs: Vec<String> = of_kind
+                        .iter()
+                        .flatten()
+                        .map(|d| format!("\"{d}\""))
+                        .collect();
+                    Some(format!(
+                        "\"{}\": [{}]",
+                        kind.mcp_argument(),
+                        dirs.join(", ")
+                    ))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    })
+}
+
+fn describe_unmet<'a>(
+    unmet: &Unmet<'a>,
+    interface: Interface,
+    all: &str,
+) -> (&'a AllowDecl, String, String) {
+    match unmet {
+        Unmet::NotGranted(decl, dir) => {
+            let kind = decl.kind;
+            let fix = match (interface, dir) {
+                (Interface::Cli, None) => format!(
+                    "Run it with `{flag}` (any path) or `{flag}=DIR` (paths under DIR).{all}",
+                    flag = kind.flag(),
+                ),
+                (Interface::Cli, Some(dir)) => {
+                    format!("Run it with `{}={dir}`.{all}", kind.flag())
+                }
+                (Interface::Mcp, None) => format!(
+                    "Pass `\"{arg}\": true` (any path) or `\"{arg}\": [\"DIR\"]` (paths under DIR) in the tool call.{all}",
+                    arg = kind.mcp_argument(),
+                ),
+                (Interface::Mcp, Some(dir)) => format!(
+                    "Pass `\"{}\": [\"{dir}\"]` in the tool call.{all}",
+                    kind.mcp_argument()
+                ),
+            };
+            (
+                decl,
+                format!(
+                    "`{}` is not granted, so the program did not start",
+                    decl.text()
+                ),
+                fix,
+            )
+        }
+        Unmet::NoProgramDir(decl) => (
+            decl,
+            format!(
+                "`{}` names a directory, but this program has no directory to find it in, so it did not start",
+                decl.text()
+            ),
+            match interface {
+                Interface::Cli => format!(
+                    "Give the program a directory, or declare `@allow({})` without one.",
+                    decl.kind.name()
+                ),
+                Interface::Mcp => format!(
+                    "Pass the `root` argument, the directory the program's directories are relative to, or declare `@allow({})` without one.",
+                    decl.kind.name()
+                ),
+            },
+        ),
+        Unmet::Missing(decl, display) => (
+            decl,
+            format!(
+                "`{}` names `{display}`, which is not a directory, so the program did not start",
+                decl.text()
+            ),
+            "Create the directory, or declare one that exists.".to_string(),
+        ),
+        Unmet::Escapes(decl, real) => (
+            decl,
+            format!(
+                "`{}` leads outside the program's directory through a symbolic link, to `{}`, so the program did not start",
+                decl.text(),
+                real.display()
+            ),
+            "Declare a directory that is inside the program's directory without following links.".to_string(),
+        ),
+    }
+}
+
+// ----------------------------------------------------------------- editors
+
+/// The `@allow` declaration at `line`, `column` (1-based, columns in
+/// Unicode scalars) of the file at `path`, and what it allows, as Markdown
+/// for an editor's hover (v0.52). Only this file is read.
+pub fn allow_at(path: &str, source: &str, line: u32, column: u32) -> Option<(Span, String)> {
+    crate::on_compiler_stack(|| {
+        let lexed = lex(path, source);
+        let parsed = parse(path, source, lexed.tokens);
+        let at = Pos::new(line, column);
+        parsed.program.items.iter().find_map(|item| match item {
+            Item::Allow(decl)
+                if (decl.span.start.line, decl.span.start.column) <= (at.line, at.column)
+                    && (at.line, at.column) < (decl.span.end.line, decl.span.end.column) =>
+            {
+                Some((decl.span, hover(decl)))
+            }
+            _ => None,
+        })
+    })
+}
+
+fn hover(decl: &AllowDecl) -> String {
+    let kind = decl.kind;
+    let (verb, flag, mcp) = (kind.name(), kind.flag(), kind.mcp_argument());
+    let function = kind.function();
+    let head = format!(
+        "`{}`\n\nCode in this file may call `{function}`.",
+        decl.text()
+    );
+    match &decl.dir {
+        Some((dir, _)) => format!(
+            "{head} In the file you run, it lets the program {verb} files under `{dir}`, relative to the program's directory, and only when the run grants that directory (`{flag}`, or `{mcp}` for `sarfar mcp`); a wider grant is narrowed to it. In an imported file, the file you run must declare a directory that contains it."
+        ),
+        None => format!(
+            "{head} In the file you run, it lets the program {verb} files wherever the run's grant allows (`{flag}` or `{flag}=DIR`, or `{mcp}` for `sarfar mcp`); without a grant the program does not start. In an imported file, any `@allow({verb})` declaration of the file you run covers it."
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decls(source: &str) -> Declared {
+        let lexed = lex("t.sfr", source);
+        let parsed = parse("t.sfr", source, lexed.tokens);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        Declared::collect(&parsed.program)
+    }
+
+    #[test]
+    fn directories_are_parts_below_the_program() {
+        let parts = |dir: &str| components(dir).ok();
+        assert_eq!(parts("data"), Some(vec!["data".to_string()]));
+        assert_eq!(parts("./data//in/"), Some(vec!["data".into(), "in".into()]));
+        assert_eq!(parts("."), Some(vec![]));
+        assert!(matches!(components(""), Err(BadDir::Empty)));
+        assert!(matches!(components("/x"), Err(BadDir::Absolute)));
+        assert!(matches!(components(".."), Err(BadDir::Escapes)));
+        assert!(matches!(components("a/../.."), Err(BadDir::Escapes)));
+        assert!(matches!(components("a/../b"), Err(BadDir::DotDot)));
+    }
+
+    #[test]
+    fn scopes_contain_and_cover() {
+        let dir = |parts: &[&str]| Scope::Dir(parts.iter().map(|p| p.to_string()).collect());
+        assert!(Scope::Bare.contains(&dir(&["a"])));
+        assert!(!dir(&["a"]).contains(&Scope::Bare));
+        assert!(dir(&["a"]).contains(&dir(&["a", "b"])));
+        assert!(!dir(&["a", "b"]).contains(&dir(&["a"])));
+        assert!(!dir(&["a"]).contains(&dir(&["ab"])));
+        assert!(dir(&[]).contains(&dir(&["x"])));
+        // A library's bare declaration leaves the directory to the program.
+        assert!(dir(&["a"]).covers_import(&Scope::Bare));
+        assert!(!dir(&["a"]).covers_import(&dir(&["b"])));
+    }
+
+    #[test]
+    fn an_undeclared_kind_gets_nothing_even_when_granted() {
+        // The checker already refuses a call without a declaration; the run
+        // narrows anyway, so no grant reaches past the declarations.
+        let declared = decls("@allow(read)\n");
+        let options = RunOptions {
+            read: Access::Everywhere,
+            write: Access::Everywhere,
+            ..RunOptions::default()
+        };
+        let narrowed = grant("t.sfr", "", &declared, &options).unwrap();
+        assert!(matches!(narrowed.read, Access::Everywhere));
+        assert!(matches!(narrowed.write, Access::Denied));
+        // Without declarations, the grant is used as given.
+        let none = decls("main {\n    echo(1)\n}\n");
+        let same = grant("t.sfr", "", &none, &options).unwrap();
+        assert!(matches!(same.write, Access::Everywhere));
+    }
+}

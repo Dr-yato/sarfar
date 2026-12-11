@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.51)
+# SARFAR grammar (v0.52)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -38,7 +38,7 @@ interpolation = "{", expr, "}" ;
 
 operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">" | ".." | "..="
              | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&"
-             | "|" | "@" ;                       (* patterns only, v0.42 *)
+             | "|" | "@" ;           (* patterns, v0.42; `@allow`, v0.52 *)
 delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," | "." ;
 ```
 
@@ -64,7 +64,10 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | trait | impl | import | test | const ;
+item         = function | main | struct | enum | trait | impl | import | test | const
+             | allow ;
+allow        = "@", "allow", "(", capability, [ ":", string ], ")" ;   (* a plain string, v0.52 *)
+capability   = "read" | "write" ;                       (* plain names, not keywords *)
 const        = "const", ident, [ ":", type ], ":=", expr ;   (* a constant expression, v0.36 *)
 import       = "import", string ;                       (* a plain string, v0.20 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
@@ -792,6 +795,24 @@ import "lib/catalog.sfr"
 
 An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise). So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20. Namespaced imports (`geo.area(...)`) and visibility (`pub`) are not in v0.20.
 
+## Capabilities (v0.52)
+
+```sfr
+@allow(read: "data/")
+@allow(write)
+
+main {
+    text := read_file("data/in.txt").unwrap_or("")
+    echo(write_file("out.txt", text))
+}
+```
+
+`@allow(read)` and `@allow(write)` declare that the code of this file calls `read_file` or `write_file`; with `: "dir"`, only under that directory of the program. A declaration is a top-level item, like `import`, and declares one capability: `@allow(read, write)` is `SFR-E0005`, so a file that reads and writes has two lines. The capability is `read` or `write` (`@allow(net)` and `@allow(filesystem.read)` are `SFR-E0005`), and the directory is a plain string without interpolation, written relative to the directory of the file you run. `@allow` inside a block is `SFR-E0005`: a declaration speaks for the whole file. Comments may follow a declaration on its line.
+
+`@` starts a top-level item only as `@allow`, and a pattern never starts a top-level item, so `@allow` and the `name @ pattern` bindings of v0.42 never meet. `allow`, `read`, and `write` stay ordinary names everywhere else (a function may be called `allow`, a local `read`). The formatter writes `@allow(read: "data/")`, one per line, in the order written.
+
+A declaration grants nothing. The person who runs the program still grants file access with `--allow-read` and `--allow-write`. What the checker requires of declarations (`SFR-E0075`: every call declared in its own file, the file you run covering its imports' declarations, none unused or redundant, directories inside the program) and what a run does with them (`SFR-E0076` before it starts when a declaration is not granted; a wider grant narrowed to them) is in `docs/security.md`. A program none of whose files declares anything is checked and run as before v0.52.
+
 ## Nesting limit
 
 Expressions, blocks, `else if` chains, operator and postfix chains, string interpolations, and nested patterns (since v0.37) may nest up to 1000 levels (`sarfarc::MAX_NESTING`). Deeper input is `SFR-E0046`. The limit counts conservatively, so a struct literal inside an array inside a struct literal uses more than one level per step. The compiler runs on its own thread with a large stack, so code inside the limit never depends on the caller's stack size.
@@ -819,7 +840,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), and exactly one `main` block, which `sarfar test` does not require, nor, for a file that declares `test` blocks (v0.47), `sarfar check`. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), `@allow` declarations (v0.52), and exactly one `main` block, which `sarfar test` does not require, nor, for a file that declares `test` blocks (v0.47), `sarfar check`. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -1027,8 +1048,8 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `args()` | `[string]` | The program's arguments: everything after `--` on the `sarfar run` command line (v0.18). |
 | `read_line()` | `Option[string]` | The next line of standard input without its line ending, or `None` at the end (v0.18). |
 | `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
-| `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18), which names the `allow_read` argument instead under `sarfar mcp` (v0.47). |
-| `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
+| `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18), which names the `allow_read` argument instead under `sarfar mcp` (v0.47). Once a program declares capabilities, needs `@allow(read...)` in the calling file (v0.52). |
+| `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). Once a program declares capabilities, needs `@allow(write...)` in the calling file (v0.52). |
 | `to_float(n)` | `float` | An `int`, or (v0.30) a `decimal`, as the nearest float (v0.26). |
 | `to_int(x)` | `int` | A `float` or (v0.30) `decimal` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
 | `floor(x)`, `ceil(x)`, `round(x)` | `float` | Round down, up, or to the nearest, halves away from zero: `round(2.5)` is `3.0` (v0.26). |
@@ -1167,6 +1188,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.51 leaves out
+## What v0.52 leaves out
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

@@ -41,6 +41,17 @@ pub fn in_main_file(line: u32) -> bool {
     line < LINES_PER_FILE
 }
 
+/// Which file of the program, in load order, a line of the loaded program
+/// is in: 0 for the main file (v0.52). `None` for the prelude and for code
+/// the compiler generates.
+pub fn file_index(line: u32) -> Option<usize> {
+    if in_prelude(line) {
+        None
+    } else {
+        Some((line / LINES_PER_FILE) as usize)
+    }
+}
+
 /// Every file of one program, in load order. The first is the main file.
 pub struct SourceMap {
     files: Vec<(String, String)>,

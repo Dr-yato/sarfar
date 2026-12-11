@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
-    check_source_open, completions_at_open, definition_at_open, document_symbols, format_source,
-    prepare_rename_at_open, references_at, rename_at, type_at_open, CompletionKind, Diagnostic,
-    Pos, Span, Symbol, SymbolKind,
+    allow_at, check_source_open, completions_at_open, definition_at_open, document_symbols,
+    format_source, prepare_rename_at_open, references_at, rename_at, type_at_open, CompletionKind,
+    Diagnostic, Pos, Span, Symbol, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -263,6 +263,13 @@ impl Server {
             return Value::Null;
         };
         let path = uri_to_path(uri);
+        // An `@allow` declaration (v0.52) says what it allows.
+        if let Some((span, markdown)) = allow_at(&path, text, pos.line, pos.column) {
+            return json!({
+                "contents": {"kind": "markdown", "value": markdown},
+                "range": Lines::new(text).range(span)
+            });
+        }
         match type_at_open(&path, text, pos.line, pos.column, &self.others(uri)) {
             Some((_, ty)) => json!({
                 "contents": {"kind": "markdown", "value": format!("```sarfar\n{ty}\n```")}

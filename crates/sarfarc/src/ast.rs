@@ -33,6 +33,99 @@ pub enum Item {
     Test(TestDecl),
     /// `const NAME := expr` (v0.36): a value known before the program runs.
     Const(ConstDecl),
+    /// `@allow(read)`, `@allow(write: "out/")` (v0.52): file access the
+    /// code of this file uses. Only `crate::capabilities` reads it; the
+    /// other passes step over it.
+    Allow(AllowDecl),
+}
+
+/// What an `@allow` declaration lets a program do (v0.52).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AllowKind {
+    /// `read`: `read_file`.
+    Read,
+    /// `write`: `write_file`.
+    Write,
+}
+
+impl AllowKind {
+    /// Both kinds, in the order they are reported.
+    pub const ALL: [AllowKind; 2] = [AllowKind::Read, AllowKind::Write];
+
+    /// The word written in the declaration, `read` or `write`.
+    pub fn name(self) -> &'static str {
+        match self {
+            AllowKind::Read => "read",
+            AllowKind::Write => "write",
+        }
+    }
+
+    /// The kind `read` or `write` names.
+    pub fn from_name(name: &str) -> Option<AllowKind> {
+        match name {
+            "read" => Some(AllowKind::Read),
+            "write" => Some(AllowKind::Write),
+            _ => None,
+        }
+    }
+
+    /// The built-in that needs it.
+    pub fn builtin(self) -> Builtin {
+        match self {
+            AllowKind::Read => Builtin::ReadFile,
+            AllowKind::Write => Builtin::WriteFile,
+        }
+    }
+
+    /// The name of that built-in.
+    pub fn function(self) -> &'static str {
+        match self {
+            AllowKind::Read => "read_file",
+            AllowKind::Write => "write_file",
+        }
+    }
+
+    /// The `sarfar run` flag that grants it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            AllowKind::Read => "--allow-read",
+            AllowKind::Write => "--allow-write",
+        }
+    }
+
+    /// The `sarfar mcp` argument that grants it.
+    pub fn mcp_argument(self) -> &'static str {
+        match self {
+            AllowKind::Read => "allow_read",
+            AllowKind::Write => "allow_write",
+        }
+    }
+}
+
+/// `@allow(kind)` or `@allow(kind: "dir")` (v0.52), a top-level item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AllowDecl {
+    pub kind: AllowKind,
+    pub kind_span: Span,
+    /// The directory, as written (escapes resolved), and the span of its
+    /// string. `None` for a bare declaration.
+    pub dir: Option<(String, Span)>,
+    /// From `@` through `)`.
+    pub span: Span,
+}
+
+impl AllowDecl {
+    /// The declaration as the formatter writes it: `@allow(read: "data/")`.
+    pub fn text(&self) -> String {
+        match &self.dir {
+            Some((dir, _)) => format!(
+                "@allow({}: \"{}\")",
+                self.kind.name(),
+                crate::pretty::escape_source(dir)
+            ),
+            None => format!("@allow({})", self.kind.name()),
+        }
+    }
 }
 
 /// A top-level constant (v0.36). Its initializer is a constant expression:
@@ -914,7 +1007,8 @@ pub fn user_functions(program: &Program) -> std::collections::HashSet<String> {
             | Item::Trait(_)
             | Item::Import(_)
             | Item::Test(_)
-            | Item::Const(_) => None,
+            | Item::Const(_)
+            | Item::Allow(_) => None,
         })
         .collect()
 }

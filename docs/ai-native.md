@@ -19,11 +19,11 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Type info | Type of an expression or binding |
 | Dependencies | Lockfile, checksums, direct and transitive packages |
 | Format | The canonical printer, already available as `sarfar fmt` and the MCP tool `sarfar_fmt` |
-| Static analysis | Name, type, and capability diagnostics. Today's diagnostics are CLI JSON and the MCP tool `sarfar_check`; capability diagnostics are still planned |
+| Static analysis | Name, type, and capability diagnostics, as CLI JSON and the MCP tool `sarfar_check`. Capability diagnostics (v0.52) compare a program's `@allow(...)` declarations with its file calls (`SFR-E0075`) and with a run's grant (`SFR-E0076`) |
 | Tests | Run the package tests, not `cargo test` of this compiler. One file's tests (with its imports) run with `sarfar test` and the MCP tool `sarfar_test`; packages do not exist yet |
 | Compile | Native build, which v0.1 does not do |
 | Profiling | Measurements from a real run |
-| Security analysis | Capability use and sandbox results |
+| Security analysis | Capability use and sandbox results. `sarfar_check` lists the file access a program declares (v0.52); there is no sandbox |
 | Tool schemas | Machine-readable descriptions of these tools. The MCP tools have JSON Schemas for their input and output (v0.44) |
 
 LSP and MCP are the ways that protocol is exposed. `sarfar lsp` (v0.21) serves editors. `sarfar mcp` (v0.44) serves agents with the check, run, test, format, and explain tools; project inspection, symbols, types, dependencies, compile, profiling, and security analysis are not tools yet. The CLI JSON remains an agent interface too. Human output remains the default for people.
@@ -38,12 +38,12 @@ Around that loop: incremental compilation, an artifact cache, selective tests, a
 
 ## AI agent security (planned)
 
-Mostly not implemented. What exists: the interpreter recursion cap (default 100000 heap frames), a runaway guard; file access only by explicit grant (v0.18); a step limit for each test of `sarfar test` (v0.40); and, for `sarfar mcp` (v0.44), source passed as text, imports only under a `root` the call names, no standard input, and a step limit on every run and test. See `security.md`. None of this is an OS sandbox.
+Mostly not implemented. What exists: the interpreter recursion cap (default 100000 heap frames), a runaway guard; file access only by explicit grant (v0.18); a step limit for each test of `sarfar test` (v0.40); for `sarfar mcp` (v0.44), source passed as text, imports only under a `root` the call names, no standard input, and a step limit on every run and test; and file access declared in source with `@allow(...)` (v0.52), which the checker compares with the code, a run compares with the grant before it starts, and which narrows a wider grant. An agent can read a program's declarations from `sarfar_check` and ask the person for exactly that access. A program still never grants itself anything. See `security.md`. None of this is an OS sandbox.
 
 The design requires:
 
 - Sandboxed execution.
-- Explicit filesystem and network permissions.
+- Explicit filesystem and network permissions. Files are declared and granted since v0.52; there is no network yet.
 - Resource limits and timeouts.
 - Secret isolation.
 - Dependency verification once a package manager exists.
