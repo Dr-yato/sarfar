@@ -205,6 +205,9 @@ pub enum Type {
     Float,
     /// An exact base-10 number with up to 18 places (v0.30).
     Decimal,
+    /// An exact amount in one currency of a fixed table (v0.46). Written
+    /// `money`, a built-in type name that is not a reserved word.
+    Money,
     String,
     Bool,
     Array(Box<Type>),
@@ -235,12 +238,13 @@ pub enum Type {
 }
 
 impl Type {
-    /// `int`, `float` (v0.26), `bool`, and function values (v0.25) are copied. `string`,
-    /// `[T]`, maps, structs, and enums are moved.
+    /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`, and
+    /// function values (v0.25) are copied. `string`, `[T]`, maps, structs, and
+    /// enums are moved.
     pub fn is_copy(&self) -> bool {
         matches!(
             self,
-            Type::Int | Type::Float | Type::Decimal | Type::Bool | Type::Fn(..)
+            Type::Int | Type::Float | Type::Decimal | Type::Money | Type::Bool | Type::Fn(..)
         )
     }
 
@@ -293,6 +297,7 @@ impl Type {
             Type::Int
             | Type::Float
             | Type::Decimal
+            | Type::Money
             | Type::String
             | Type::Bool
             | Type::Param(_) => false,
@@ -306,6 +311,7 @@ impl std::fmt::Display for Type {
             Type::Int => write!(f, "int"),
             Type::Float => write!(f, "float"),
             Type::Decimal => write!(f, "decimal"),
+            Type::Money => write!(f, "money"),
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
             Type::Array(inner) => write!(f, "[{inner}]"),

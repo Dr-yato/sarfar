@@ -86,6 +86,10 @@ pub enum ErrorId {
     OrPatternBindings,
     /// A closure parameter's type cannot be inferred (v0.45).
     ClosureInference,
+    /// Money in two currencies meets in one operation (v0.46).
+    CurrencyMismatch,
+    /// Not a valid amount of money (v0.46).
+    InvalidMoney,
 }
 
 impl ErrorId {
@@ -155,6 +159,8 @@ impl ErrorId {
         ErrorId::StepLimit,
         ErrorId::OrPatternBindings,
         ErrorId::ClosureInference,
+        ErrorId::CurrencyMismatch,
+        ErrorId::InvalidMoney,
     ];
 
     pub fn code(self) -> &'static str {
@@ -224,6 +230,8 @@ impl ErrorId {
             ErrorId::StepLimit => "SFR-E0064",
             ErrorId::OrPatternBindings => "SFR-E0065",
             ErrorId::ClosureInference => "SFR-E0069",
+            ErrorId::CurrencyMismatch => "SFR-E0070",
+            ErrorId::InvalidMoney => "SFR-E0071",
         }
     }
 
@@ -294,6 +302,8 @@ impl ErrorId {
             ErrorId::StepLimit => "sfr-e0064",
             ErrorId::OrPatternBindings => "sfr-e0065",
             ErrorId::ClosureInference => "sfr-e0069",
+            ErrorId::CurrencyMismatch => "sfr-e0070",
+            ErrorId::InvalidMoney => "sfr-e0071",
         }
     }
 
@@ -360,6 +370,8 @@ impl ErrorId {
             | ErrorId::AssertFailed
             | ErrorId::Panic
             | ErrorId::StepLimit
+            | ErrorId::CurrencyMismatch
+            | ErrorId::InvalidMoney
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
         }
@@ -602,7 +614,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 65);
+        assert_eq!(seen.len(), 67);
     }
 
     #[test]

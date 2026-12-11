@@ -57,7 +57,7 @@ impl Checker {
 
     fn trait_name_taken(&mut self, decl: &TraitDecl) -> bool {
         let name = &decl.name;
-        let what = if name == "Map" || name == "Set" {
+        let what = if super::generics::is_builtin_type_name(name) {
             format!("`{name}` is a built-in type and cannot be declared again")
         } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
             format!("`{name}` is already defined as a type")
@@ -581,6 +581,8 @@ pub(super) fn builtin_impl_type(name: &str) -> Option<Type> {
         "float" => Some(Type::Float),
         "string" => Some(Type::String),
         "bool" => Some(Type::Bool),
+        // v0.46: written as a name, like a struct.
+        "money" => Some(Type::Money),
         _ => None,
     }
 }
@@ -592,6 +594,7 @@ pub(super) fn builtin_impl_name(ty: &Type) -> Option<&'static str> {
         Type::Float => Some("float"),
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
+        Type::Money => Some("money"),
         _ => None,
     }
 }

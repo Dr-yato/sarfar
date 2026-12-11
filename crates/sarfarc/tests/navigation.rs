@@ -4,7 +4,8 @@
 use std::fs;
 
 use sarfarc::{
-    completions_at, definition_at, document_symbols, Completion, CompletionKind, SymbolKind,
+    completions_at, definition_at, document_symbols, type_at, Completion, CompletionKind,
+    SymbolKind,
 };
 
 /// Line and column (1-based, in Unicode scalars) of the `nth` occurrence of
@@ -1550,4 +1551,72 @@ fn parameters_a_closure_leaves_untyped_navigate_like_typed_ones() {
     let (line, column) = pos_of(&src, "item.pr", 0, 7);
     let got = completions_at("main.sfr", &src, line, column);
     assert!(labels(&got).contains(&"price"), "{got:?}");
+}
+
+// ---------------------------------------------------------------- v0.46
+
+const MONEY: &str = "\
+trait Label {
+    label(self: &Self) -> string
+}
+
+impl Label for money {
+    label(self: &money) -> string {
+        return \"[{self}]\"
+    }
+}
+
+main {
+    total := money(100.00d, \"USD\")
+    parts := split(total, 3)
+    shares := allocate(total, [1, 2])
+    echo(total.label())
+    echo(\"{parts} {shares} {amount(total)} {currency(total)}\")
+}
+";
+
+#[test]
+fn money_built_ins_complete_and_hover_and_its_trait_methods_navigate() {
+    // The new built-ins are offered by name.
+    for name in [
+        "money",
+        "parse_money",
+        "amount",
+        "currency",
+        "allocate",
+        "convert",
+        "split",
+    ] {
+        let typed = format!("    {}", &name[..2]);
+        let src = MONEY.replace(
+            "    echo(total.label())\n",
+            &format!("    echo(total.label())\n{typed}\n"),
+        );
+        let got = complete_at_end_of(&src, &typed);
+        let found = got.iter().find(|c| c.label == name);
+        assert!(found.is_some(), "{name} missing from {:?}", labels(&got));
+        assert_eq!(found.unwrap().kind, CompletionKind::Function, "{name}");
+    }
+    // Hover gives the type of each call.
+    let at = |needle: &str, offset: u32| {
+        let (line, column) = pos_of(MONEY, needle, 0, offset);
+        type_at("main.sfr", MONEY, line, column).map(|(_, ty)| ty)
+    };
+    assert_eq!(at("money(100.00d", 0).as_deref(), Some("money"));
+    assert_eq!(at("split(total, 3)", 0).as_deref(), Some("[money]"));
+    assert_eq!(at("allocate(total", 0).as_deref(), Some("[money]"));
+    assert_eq!(at("amount(total)", 0).as_deref(), Some("decimal"));
+    assert_eq!(at("currency(total)", 0).as_deref(), Some("string"));
+    // A trait method of `money` (v0.29 rules) is found from a call, and
+    // completes after a dot, as for `int`.
+    assert_eq!(
+        def(MONEY, "total.label()", 0, 6),
+        Some(pos_of(MONEY, "label(self: &money)", 0, 0))
+    );
+    let src = MONEY.replace(
+        "    echo(total.label())\n",
+        "    echo(total.label())\n    total.la\n",
+    );
+    let got = complete_at_end_of(&src, "    total.la");
+    assert!(labels(&got).contains(&"label"), "{:?}", labels(&got));
 }

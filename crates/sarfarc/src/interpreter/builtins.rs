@@ -56,7 +56,7 @@ impl Vm<'_> {
                 };
                 let mut found = false;
                 for item in &items {
-                    if self.values_equal(item, &needle, span)? {
+                    if self.equal(item, &needle, "contains", span)? {
                         found = true;
                         break;
                     }
@@ -140,6 +140,27 @@ impl Vm<'_> {
                 if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
             {
                 let value = self.decimal_numeric(which, span)?;
+                self.stack.push(value);
+            }
+            // v0.46: the money built-ins, `split` of money (its part count is
+            // on top), and `abs`, `min`, and `max` of money.
+            Builtin::Money
+            | Builtin::ParseMoney
+            | Builtin::Amount
+            | Builtin::Currency
+            | Builtin::Allocate
+            | Builtin::Convert => {
+                let value = self.money_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::Split if matches!(self.stack.last(), Some(Value::Int(_))) => {
+                let value = self.money_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::Abs | Builtin::Min | Builtin::Max
+                if matches!(self.stack.last(), Some(Value::Money(_))) =>
+            {
+                let value = self.money_numeric(which, span)?;
                 self.stack.push(value);
             }
             Builtin::ToFloat
@@ -235,6 +256,21 @@ impl Vm<'_> {
         } else if items.iter().all(|v| matches!(v, Value::Decimal(_))) {
             items.sort_by(|a, b| match (a, b) {
                 (Value::Decimal(a), Value::Decimal(b)) => a.compare(*b),
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else if items.iter().all(|v| matches!(v, Value::Money(_))) {
+            // One currency (v0.46), checked before anything moves.
+            let mismatch = items.windows(2).find_map(|pair| match pair {
+                [Value::Money(a), Value::Money(b)] => a.compare(*b).err(),
+                _ => None,
+            });
+            if let Some(e) = mismatch {
+                return Err(self.money_error(e, "sort", span));
+            }
+            items.sort_by(|a, b| match (a, b) {
+                (Value::Money(a), Value::Money(b)) => {
+                    a.compare(*b).unwrap_or(std::cmp::Ordering::Equal)
+                }
                 _ => std::cmp::Ordering::Equal,
             });
         } else if items.iter().all(|v| matches!(v, Value::Str(_))) {

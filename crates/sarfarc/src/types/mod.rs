@@ -19,6 +19,7 @@ mod generics;
 mod lower;
 mod maps;
 mod methods;
+mod money;
 mod patterns;
 mod results;
 mod sets;
@@ -29,6 +30,7 @@ mod values;
 
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
+use money::money_fix;
 use std::collections::HashSet;
 
 /// Diagnostics plus the type of every expression, in postorder.
@@ -587,11 +589,13 @@ impl Checker {
             // Only the rewrite of a constant's use creates it.
             Expr::ConstRef { .. } => Type::Error,
             Expr::Unary { op, expr, .. } => match op {
-                // `-x` negates an `int`, a `float` (v0.26), or a `decimal` (v0.30).
+                // `-x` negates an `int`, a `float` (v0.26), a `decimal` (v0.30),
+                // or `money` (v0.46).
                 UnaryOp::Neg => match self.check_expr(expr, None) {
                     Type::Int => Type::Int,
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
+                    Type::Money => Type::Money,
                     Type::Error => Type::Error,
                     other => {
                         self.type_mismatch_text(
@@ -820,6 +824,7 @@ impl Checker {
                     Type::String => Type::String,
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
+                    Type::Money => return self.money_operand(op, left, right),
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.emit(
@@ -850,6 +855,7 @@ impl Checker {
                 let want = match l {
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
+                    Type::Money => return self.money_operand(op, left, right),
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.type_mismatch_text(
@@ -861,6 +867,19 @@ impl Checker {
                         return Type::Error;
                     }
                 };
+                // `3 * price` and `0.5d * price` scale money (v0.46).
+                if op == BinOp::Mul && matches!(l, Type::Int | Type::Decimal) {
+                    let r = self.check_expr(right, None);
+                    if r == Type::Money {
+                        return Type::Money;
+                    }
+                    let r = self.numeric_right(op, left, &want, right, r);
+                    return if l == Type::Error || r == Type::Error {
+                        Type::Error
+                    } else {
+                        want
+                    };
+                }
                 let r = self.right_operand(op, left, &want, right);
                 if l == Type::Error || r == Type::Error {
                     Type::Error
@@ -910,13 +929,16 @@ impl Checker {
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
-                let ok =
-                    l == r && matches!(l, Type::Int | Type::Float | Type::Decimal | Type::String);
+                let ok = l == r
+                    && matches!(
+                        l,
+                        Type::Int | Type::Float | Type::Decimal | Type::Money | Type::String
+                    );
                 if !ok {
                     self.emit(
                         ErrorId::TypeMismatch,
                         left.span().merge(right.span()),
-                        format!("ordered comparison expects two `int`, `float`, `decimal`, or `string` values, found `{l}` and `{r}`"),
+                        format!("ordered comparison expects two `int`, `float`, `decimal`, `money`, or `string` values, found `{l}` and `{r}`"),
                         Some("Compare two values of one of those types. Convert with `to_float(n)` or `to_int(x)` first.".into()),
                         Some("int, float, or string".into()),
                         Some(format!("{l} and {r}")),
@@ -937,6 +959,18 @@ impl Checker {
             return self.check_expr(right, Some(want));
         }
         let r = self.check_expr(right, None);
+        self.numeric_right(op, left, want, right, r)
+    }
+
+    /// [`Self::right_operand`] once the right operand's type `r` is known.
+    fn numeric_right(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        want: &Type,
+        right: &Expr,
+        r: Type,
+    ) -> Type {
         let convert = |ty: &Type| match ty {
             Type::Decimal => "to_decimal",
             _ => "to_float",
@@ -958,6 +992,8 @@ impl Checker {
             ),
             // v0.30: neither converts to the other on its own.
             (Type::Float, Type::Decimal) | (Type::Decimal, Type::Float) => "A `float` and a `decimal` do not mix. Write the float as a decimal literal, such as `1.5d`, or convert the decimal with `to_float(...)`.".to_string(),
+            // v0.46: a number is not money until it has a currency.
+            (_, Type::Money) => money_fix(op, left, want, right),
             _ if r == *want || r == Type::Error => return r,
             _ => {
                 self.type_mismatch(right.span(), want, &r);
@@ -1049,6 +1085,8 @@ impl Checker {
             }
             ("decimal", "int") => "Convert it with `to_decimal(...)`, or write a decimal literal such as `1d`.".to_string(),
             ("decimal", "float") => "Write a decimal literal such as `1.5d`. A `float` does not convert to a `decimal`, since it is not exact.".to_string(),
+            ("money", "decimal" | "int" | "float") => "Build money from a decimal amount and a currency code, for example `money(19.99d, \"USD\")`.".to_string(),
+            ("decimal", "money") => "Take the amount of money with `amount(m)`.".to_string(),
             _ => format!("Change the value so it has type `{expected}`."),
         };
         self.emit(

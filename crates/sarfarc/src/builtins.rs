@@ -20,6 +20,7 @@ pub enum Builtin {
     /// `to_string(x)`: any value, printed as `echo` prints it (v0.15).
     ToString,
     /// `split(s, sep) -> [string]`; `sep` must not be empty (v0.15).
+    /// `split(m: money, n: int) -> [money]`: `n` equal parts (v0.46).
     Split,
     /// `join(parts: [string], sep) -> string` (v0.15).
     Join,
@@ -81,6 +82,23 @@ pub enum Builtin {
     RoundTo,
     /// `parse_decimal(s) -> Result[decimal, string]` (v0.30).
     ParseDecimal,
+    /// `money(amount: decimal, code: string) -> money` (v0.46): an unknown
+    /// code, or an amount finer than the currency's minor unit, is
+    /// `SFR-E0071`.
+    Money,
+    /// `parse_money(s) -> Result[money, string]`: the printed form,
+    /// `USD 19.99`.
+    ParseMoney,
+    /// `amount(m) -> decimal` with the currency's places, and
+    /// `currency(m) -> string`.
+    Amount,
+    Currency,
+    /// `allocate(m, ratios: [int]) -> [money]`: parts that add up to `m`.
+    /// `split(m, n)` is [`Builtin::Split`] on `money`.
+    Allocate,
+    /// `convert(m, to: string, rate: decimal) -> money`, rounded half to
+    /// even.
+    Convert,
     /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
     /// trailing `\r` on each line or an empty line after a final `\n`.
     Lines,
@@ -176,6 +194,12 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::ToDecimal, "to_decimal", 1, true),
     (Builtin::RoundTo, "round_to", 2, true),
     (Builtin::ParseDecimal, "parse_decimal", 1, true),
+    (Builtin::Money, "money", 2, true),
+    (Builtin::ParseMoney, "parse_money", 1, true),
+    (Builtin::Amount, "amount", 1, true),
+    (Builtin::Currency, "currency", 1, true),
+    (Builtin::Allocate, "allocate", 2, true),
+    (Builtin::Convert, "convert", 3, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
     (Builtin::PadStart, "pad_start", 3, true),

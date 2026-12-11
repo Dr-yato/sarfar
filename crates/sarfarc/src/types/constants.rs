@@ -124,8 +124,7 @@ impl Checker {
         } else if self.structs.contains_key(name)
             || self.enums.contains_key(name)
             || self.traits.contains_key(name)
-            || name == "Map"
-            || name == "Set"
+            || super::generics::is_builtin_type_name(name)
         {
             format!("`{name}` is already defined as a type or trait")
         } else {

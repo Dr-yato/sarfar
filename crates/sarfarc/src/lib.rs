@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.45.
+//! SARFAR compiler library (`sarfarc`) v0.46.
 //!
 //! Pipeline implemented here:
 //!
@@ -20,6 +20,7 @@ pub mod decimal;
 pub mod diagnostics;
 pub mod interpreter;
 pub mod lexer;
+pub mod money;
 pub mod navigation;
 pub mod ownership;
 pub mod parser;

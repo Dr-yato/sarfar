@@ -1102,3 +1102,35 @@ fn check_reports_a_closure_parameter_nothing_types() {
     assert!(markdown.starts_with("### SFR-E0069 — "), "{markdown}");
     server.finish();
 }
+
+#[test]
+fn explain_and_run_know_the_money_ids_of_v0_46() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0070", "money in two currencies"),
+        ("SFR-E0071", "not a valid amount of money"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // At run time, the same diagnostics as `sarfar run --output json`.
+    let src = "main {\n    a := money(1.00d, \"USD\")\n    b := money(1.00d, \"EUR\")\n    echo(a + b)\n}\n";
+    let dir = temp_dir("money");
+    let file = dir.join("mixed.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["run", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_run", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result)["diagnostics"], cli["diagnostics"]);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0070");
+    let src = "main {\n    echo(money(1.999d, \"USD\"))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0071");
+    server.finish();
+}

@@ -107,6 +107,26 @@ impl Checker {
         if name == "Set" {
             return self.resolve_set(args, span, report);
         }
+        // v0.46: `money` is a built-in type, written like a declared one.
+        if name == "money" {
+            if !args.is_empty() {
+                if report {
+                    self.emit(
+                        ErrorId::GenericArgs,
+                        span,
+                        format!("`money` takes 0 type arguments, found {}", args.len()),
+                        Some(
+                            "Write `money` without `[...]`: the currency is part of each value."
+                                .into(),
+                        ),
+                        None,
+                        None,
+                    );
+                }
+                return Type::Error;
+            }
+            return Type::Money;
+        }
         let is_struct = self.structs.contains_key(name);
         if !is_struct && !self.enums.contains_key(name) {
             if report {
@@ -436,4 +456,10 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
         }
         _ => {}
     }
+}
+
+/// The built-in types written like declared ones, which no program may
+/// declare again: `Map` (v0.19), `Set` (v0.38), and `money` (v0.46).
+pub(super) fn is_builtin_type_name(name: &str) -> bool {
+    name == "Map" || name == "Set" || name == "money"
 }

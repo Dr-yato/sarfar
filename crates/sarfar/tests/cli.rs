@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.45.0"
+        "sarfar 0.46.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.45"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.46"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1110,6 +1110,51 @@ fn run_settings_example_with_defaults() {
         String::from_utf8_lossy(&output.stdout),
         "api:8080 (release, 3 retries, tags [])\napi:3000 (debug, 3 retries, tags [])\nworker:8080 (release, 10 retries, tags [\"batch\"])\napi:8080 (release, 1 retries, tags [])\n"
     );
+}
+
+#[test]
+fn run_money_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/money.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "2 x pasta @ EUR 12.50 = EUR 25.00\n1 x salad @ EUR 8.90 = EUR 8.90\n3 x water @ EUR 3.20 = EUR 9.60\nsubtotal: EUR 43.50\ntax:      EUR 3.70\ntotal:    EUR 47.20\nguest 1: EUR 15.74\nguest 2: EUR 15.73\nguest 3: EUR 15.73\ntrue\n[EUR 20.23, EUR 13.49, EUR 13.48]\nUSD 17.07\n47.20\n"
+    );
+}
+
+#[test]
+fn mixing_currencies_reports_sfr_e0070_as_json_and_keeps_output() {
+    let output = sarfar()
+        .args(["run", "--output", "json"])
+        .arg(workspace().join("examples/errors/mixed-currencies.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.stdout, "USD 10.00\n");
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0070");
+    assert_eq!(d.category, sarfarc::Category::Runtime);
+    assert_eq!((d.span.start.line, d.span.start.column), (6, 10));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0070");
+    let human = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/errors/mixed-currencies.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&human.stdout), "USD 10.00\n");
+    assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0070]"));
 }
 
 #[test]

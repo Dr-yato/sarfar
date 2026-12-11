@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.45.
+//! Interpreter for SARFAR v0.46.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -28,6 +28,7 @@ mod floats;
 mod io;
 mod maps;
 mod memory;
+mod money;
 mod ops;
 mod sets;
 mod text;
@@ -36,7 +37,8 @@ mod value;
 use compile::{compile_block, compile_constants, compile_function};
 use ops::{Loop, Op};
 use value::{
-    debug_value, display_value, values_equal, weight, Closure, Fields, MapKey, Shape, Value,
+    debug_value, display_value, values_equal, weight, Closure, Fields, MapKey, Shape, Unequal,
+    Value,
 };
 
 /// Default number of nested SARFAR calls the interpreter will run.
@@ -545,6 +547,10 @@ impl Vm<'_> {
                 Value::Decimal(d) => match d.checked_neg() {
                     Ok(d) => self.stack.push(Value::Decimal(d)),
                     Err(_) => return Err(self.overflow(span, "-")),
+                },
+                Value::Money(m) => match m.checked_neg() {
+                    Ok(m) => self.stack.push(Value::Money(m)),
+                    Err(e) => return Err(self.money_error(e, "-", span)),
                 },
                 _ => return Err(self.internal(span, "negated a value that is not a number")),
             },
@@ -1086,7 +1092,7 @@ impl Vm<'_> {
         let message = if eq {
             let right = self.pop(span)?;
             let left = self.pop(span)?;
-            if self.values_equal(&left, &right, span)? {
+            if self.equal(&left, &right, "assert_eq", span)? {
                 None
             } else {
                 Some(format!(
@@ -1120,6 +1126,12 @@ impl Vm<'_> {
 
     fn binary(&self, op: BinOp, left: Value, right: Value, span: Span) -> Rt<Value> {
         match op {
+            // v0.46: money on either side of `+`, `-`, or `*`.
+            BinOp::Add | BinOp::Sub | BinOp::Mul
+                if matches!(left, Value::Money(_)) || matches!(right, Value::Money(_)) =>
+            {
+                self.money_arith(op, left, right, span)
+            }
             BinOp::Add if matches!(left, Value::Str(_)) => match (left, right) {
                 (Value::Str(mut text), Value::Str(more)) => {
                     text.push_str(&more);
@@ -1152,10 +1164,10 @@ impl Vm<'_> {
                 let r = self.expect_int(right, span)?;
                 Ok(Value::Int(self.arith(op, l, r, span)?))
             }
-            BinOp::Eq => Ok(Value::Bool(self.values_equal(&left, &right, span)?)),
-            BinOp::NotEq => Ok(Value::Bool(!self.values_equal(&left, &right, span)?)),
+            BinOp::Eq => Ok(Value::Bool(self.equal(&left, &right, "==", span)?)),
+            BinOp::NotEq => Ok(Value::Bool(!self.equal(&left, &right, "!=", span)?)),
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
-                let ord = self.values_cmp(&left, &right, span)?;
+                let ord = self.values_cmp(&left, &right, op.symbol(), span)?;
                 let result = match op {
                     BinOp::Lt => ord.is_lt(),
                     BinOp::LtEq => ord.is_le(),
@@ -1191,16 +1203,29 @@ impl Vm<'_> {
         value.ok_or_else(|| self.overflow(span, op.symbol()))
     }
 
-    fn values_equal(&self, left: &Value, right: &Value, span: Span) -> Rt<bool> {
-        values_equal(left, right)
-            .ok_or_else(|| self.internal(span, "compared values of different types"))
+    /// `==` and everything that compares like it (`contains`, `assert_eq`),
+    /// named `what` in a diagnostic.
+    fn equal(&self, left: &Value, right: &Value, what: &str, span: Span) -> Rt<bool> {
+        values_equal(left, right).map_err(|why| match why {
+            Unequal::Kinds => self.internal(span, "compared values of different types"),
+            Unequal::Currencies(e) => self.money_error(e, what, span),
+        })
     }
 
-    fn values_cmp(&self, left: &Value, right: &Value, span: Span) -> Rt<std::cmp::Ordering> {
+    fn values_cmp(
+        &self,
+        left: &Value,
+        right: &Value,
+        what: &str,
+        span: Span,
+    ) -> Rt<std::cmp::Ordering> {
         match (left, right) {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => Ok(a.total_cmp(b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(a.compare(*b)),
+            (Value::Money(a), Value::Money(b)) => {
+                a.compare(*b).map_err(|e| self.money_error(e, what, span))
+            }
             (Value::Str(a), Value::Str(b)) => Ok(a.cmp(b)),
             _ => Err(self.internal(span, "ordered comparison of unsupported values")),
         }
