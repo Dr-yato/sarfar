@@ -54,6 +54,7 @@ use crate::builtins::Builtin;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::lexer::{lex, lex_at, StringPiece, Token, TokenKind};
 use crate::prelude::in_prelude;
+use crate::run_options::Imports;
 use crate::sources;
 use crate::span::{Pos, Span};
 
@@ -497,7 +498,8 @@ impl<'a> Search<'a> {
             if resolved(path) == home {
                 continue;
             }
-            let (loaded, map) = sources::load_with(path, text, &|p| self.files.text(p));
+            let (loaded, map) =
+                sources::load_with(path, text, &Imports::FileDir, &|p| self.files.text(p));
             let holds = map
                 .files()
                 .any(|(file, _, _)| wanted.contains(&self.files.name(file)));

@@ -20,6 +20,7 @@ use crate::builtins::Builtin;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, StringPiece, Token, TokenKind};
 use crate::parser::parse;
+use crate::run_options::Imports;
 use crate::sources::{self, SourceMap};
 use crate::span::{Pos, Span};
 
@@ -260,7 +261,7 @@ impl Analysis {
         source: &str,
         open: &dyn Fn(&Path) -> Option<String>,
     ) -> Option<(Analysis, Vec<Diagnostic>)> {
-        let (loaded, map) = sources::load_with(path, source, open);
+        let (loaded, map) = sources::load_with(path, source, &Imports::FileDir, open);
         let program = crate::prelude::with_prelude(loaded.ok()?);
         let typed = crate::types::typecheck(path, source, &program);
         let cx = Analysis {

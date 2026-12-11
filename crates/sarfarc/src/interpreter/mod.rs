@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.43.
+//! Interpreter for SARFAR v0.44.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -387,7 +387,7 @@ impl Vm<'_> {
                 "stopped after {} interpreter steps; this loop or call may never end",
                 self.max_steps
             ),
-            Some(format!("Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is {}).", crate::DEFAULT_TEST_STEPS)),
+            Some(format!("Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is {}), or for `sarfar mcp` the `max_steps` argument (the default is {}).", crate::DEFAULT_TEST_STEPS, crate::DEFAULT_MCP_STEPS)),
         ))
     }
 

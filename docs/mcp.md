@@ -1,0 +1,117 @@
+# MCP server (v0.44)
+
+`sarfar mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/specification) server. An AI agent (Claude Code, Claude Desktop, or any MCP client) starts it as a subprocess and calls its tools to check, run, test, format, and look up SARFAR code. The tools return the same diagnostics as `sarfar check --output json`, so an agent never has to scrape terminal text.
+
+It speaks MCP's stdio transport only: one JSON-RPC 2.0 message per line on stdin, one per line on stdout, and log lines on stderr. It opens no network port. It exits with status 0 when its stdin is closed, which is how clients stop it.
+
+## Register it with a client
+
+Install `sarfar` so the client can find it on `PATH`:
+
+```console
+$ cargo install --path crates/sarfar
+```
+
+Claude Code:
+
+```console
+$ claude mcp add --transport stdio sarfar -- sarfar mcp
+$ claude mcp list
+```
+
+Add `--scope project` to write it to the project's `.mcp.json` for everyone working on the project, or `--scope user` for all your projects. The `.mcp.json` entry, and the `mcpServers` entry of Claude Desktop's `claude_desktop_config.json`, look like this:
+
+```json
+{
+  "mcpServers": {
+    "sarfar": {
+      "command": "sarfar",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Any other client: run the command `sarfar` with the single argument `mcp` over stdio. It takes no options and no environment, except `SARFAR_RECURSION_LIMIT`, which works as it does for `sarfar run`.
+
+Try it by hand:
+
+```console
+$ printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"me","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi\")\n}\n"}}}' \
+  | sarfar mcp
+```
+
+## Protocol revisions
+
+The current MCP revision is **2026-07-28** (checked against the specification at modelcontextprotocol.io in December 2026). It has no handshake: every request carries its revision and the client's capabilities in `_meta`. Earlier revisions open each session with `initialize`. `sarfar mcp` speaks both, as the 2026-07-28 revision allows for a "dual-era" server:
+
+| Revision | How a client uses it |
+| --- | --- |
+| 2026-07-28 | Each request has `_meta["io.modelcontextprotocol/protocolVersion"]` and `_meta["io.modelcontextprotocol/clientCapabilities"]`. No `initialize`. `server/discover` lists the supported revisions. Results carry `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`; `tools/list` and `server/discover` also carry `ttlMs` (one hour) and `cacheScope: "public"`. |
+| 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 | `initialize` with that `protocolVersion`, then `notifications/initialized`, then requests without `_meta`. |
+
+`initialize` answers with the revision the client asked for when it is one of the four handshake revisions above. Otherwise, including when a client asks for 2026-07-28, which has no handshake, it answers with 2025-11-25, the newest one, and the client decides whether to go on. A modern request that names a revision the server does not have gets the error `-32022` (`Unsupported protocol version`) with `data.supported` and `data.requested`. `tools/list`, `tools/call`, or `server/discover` with neither `_meta` nor an earlier `initialize` gets `-32602`; `ping` is answered at any time.
+
+Methods: `initialize`, `notifications/initialized`, `ping`, `server/discover`, `tools/list`, and `tools/call`. Other notifications, such as `notifications/cancelled`, are ignored. A JSON-RPC batch (an array of messages, allowed by 2025-03-26) gets an array of replies.
+
+## Tools
+
+Every tool except `sarfar_explain` takes the program as text:
+
+| Argument | Type | Meaning |
+| --- | --- | --- |
+| `source` | string, required | The whole text of a `.sfr` file. |
+| `path` | string | A file name for diagnostics to show. Default `<source>`. It is only shown: nothing is read from it. |
+| `root` | string | The directory `import`s are resolved against. Imports must stay inside it, after resolving `..` and symbolic links. Without `root`, every import is `SFR-E0051` and no file is read. It must be an existing directory. |
+
+`sarfar_run` and `sarfar_test` also take:
+
+| Argument | Type | Meaning |
+| --- | --- | --- |
+| `max_steps` | integer, 1 to 1,000,000,000 | Interpreter steps the program, or each test, may take. Default 10,000,000. Past them, the next loop turn or call stops it with `SFR-E0064`. |
+| `allow_read` | `true`, or a list of directories | Let `read_file` open files: `true` for any path, like `sarfar run --allow-read`; each directory for paths under it, like `--allow-read=DIR`. Default: none. |
+| `allow_write` | `true`, or a list of directories | The same for `write_file`, like `--allow-write[=DIR]`. Default: none. |
+
+`sarfar_test` also takes `filter`, a string: only the tests whose name contains it run, like `sarfar test --filter`.
+
+Unknown arguments are refused, so a misspelled grant does not pass silently.
+
+| Tool | Does | Structured result |
+| --- | --- | --- |
+| `sarfar_check` | Parse, type-check, and ownership-check, as `sarfar check` does. Nothing runs. | `{ok, stdout, diagnostics}`, exactly what `sarfar check --output json` prints (`stdout` is always empty). |
+| `sarfar_run` | Check, then run `main` in the interpreter. | `{ok, exit_code, stdout, diagnostics}`. `exit_code` is the one `sarfar run` would exit with: 0, or 1 for any diagnostic. `stdout` keeps the output written before a run-time error. |
+| `sarfar_test` | Check without requiring `main`, then run each `test` block on its own, as `sarfar test` does. | The report of `sarfar test --output json` for one file: `{ok, diagnostics, tests, passed, failed, filtered_out, skipped}`, each test with `{name, ok, stdout, diagnostics}`. There is no `skip` argument, so `skipped` is 0. |
+| `sarfar_fmt` | Print the program in canonical form, as `sarfar fmt` does. Only parsing must succeed. It writes nothing; it also takes `root`, but reads no imports. | `{ok, changed, formatted, diagnostics}`. `formatted` is `null` when the source does not parse. |
+| `sarfar_explain` | Return the entry for a diagnostic id from `docs/diagnostics.md`, which is built into the binary. Takes only `id`, such as `SFR-E0008` (case and surrounding spaces do not matter). | `{id, title, markdown, docs}`. |
+
+`tools/list` gives each tool a JSON Schema (2020-12) `inputSchema` and `outputSchema`, a `title`, and `annotations`: `sarfar_check`, `sarfar_fmt`, and `sarfar_explain` are read-only; `sarfar_run` and `sarfar_test` run code that may write files when the call allows it. None reaches the network (`openWorldHint: false`). Diagnostics have the shape described in `diagnostics.md`.
+
+Each result has `structuredContent` and, for clients older than 2025-06-18, one text block holding the same JSON (a bad argument, below, has only the text).
+
+## Errors
+
+Code with problems is a successful call: the result has `isError: true` and the diagnostics in `structuredContent`, so the model sees them and can fix the code. That covers diagnostics from any phase, a failed test, a run-time error, and the step limit. A bad argument (a missing `source`, a `max_steps` of 0, a `root` that is not a directory, an unknown argument or diagnostic id) is also a result with `isError: true`, with one text block that names the argument and no structured content, as MCP asks for input-validation errors.
+
+JSON-RPC errors are for the protocol itself:
+
+| Code | When |
+| --- | --- |
+| `-32700` | A line that is not JSON. The reply's `id` is `null`, and the server reads on. |
+| `-32600` | Not a JSON-RPC 2.0 request: not an object, `jsonrpc` not `"2.0"`, no string `method`, an `id` that is `null` or not a string or number, or an empty batch. |
+| `-32601` | An unknown method. |
+| `-32602` | Bad `params`: not an object, `initialize` without `protocolVersion`, `tools/call` without a `name` or with `arguments` that are not an object, an unknown tool, a `tools/list` cursor, a modern request without client capabilities, or a request with no revision before `initialize`. |
+| `-32022` | A modern request names a revision the server does not have. |
+| `-32603` | The compiler itself failed (a bug in SARFAR). The server logs it to stderr and keeps serving. |
+
+## Sandbox and limits
+
+- **Only the protocol on stdout.** A run's output is always collected, never streamed, so nothing a program prints can reach the protocol stream, and the program has no standard input: `read_line()` returns `None` at once, and `args()` is empty.
+- **No files but the ones the call names.** The tools take source text and do not read `path`. Imports are read only under `root`. `read_file` and `write_file` return `Result.Err("permission denied: ...")` unless `allow_read` or `allow_write` grants the path, under the same rules as `sarfar run --allow-read` and `--allow-write` (see `security.md`): directories are resolved, links cannot lead out of them, writes never follow links, and only regular files of at most 64 MiB are read. Relative paths, in grants, in `root`, and in the program's own file calls, are relative to the directory the client started the server in; absolute paths avoid the question.
+- **A step limit.** 10,000,000 interpreter steps by default, at most 1,000,000,000, counted afresh for each test (see `SFR-E0064`). It is the step limit of `sarfar test` (v0.40), with its default of 50,000,000 replaced: copying a value, and a built-in that builds or reorders one, also count its size. Checking is not counted; it is bounded by the size of the program. `sarfar run` has no step limit.
+- **Output is cut at 64 KiB** per run, and per test, with a last line `[sarfar mcp: output cut after N of M bytes]`.
+- **One call at a time.** Requests are answered in order, each one to its end. A `notifications/cancelled` cannot stop a call that has started; the step limit is what bounds it.
+- **Not limited:** memory (a program can build a string or array as large as the machine allows) and wall-clock time as such: steps are counted, not seconds, and one step can take longer than another. Recursion keeps the interpreter's usual cap of 100,000 calls. There is no OS sandbox: the server has the permissions of the user who started it, so a grant is exactly as wide as the directories in it.
+- **The client decides.** Grants are arguments of each call, so they appear in the call a client shows for approval. A program cannot grant itself anything.

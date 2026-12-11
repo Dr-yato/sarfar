@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.43.0"
+        "sarfar 0.44.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.43"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.44"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1474,4 +1474,65 @@ fn run_passes_arguments_reads_stdin_and_needs_permission_for_files() {
         "[\"a\", \"b c\"]\nOption.Some(value: \"typed\")\ntrue\n"
     );
     assert!(run(&["--allow-read"]).ends_with("true\n"));
+}
+
+#[test]
+fn imports_stay_inside_the_directory_of_a_bare_file_name() {
+    // Found while adding `sarfar mcp` (v0.44): for `sarfar run main.sfr`
+    // the file's directory was the empty path, which every path starts
+    // with, so `../` led out of the program's directory.
+    let dir = temp_dir("bare-import");
+    let app = dir.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(dir.join("secret.sfr"), "f() -> int {\n    return 7\n}\n").unwrap();
+    fs::write(
+        app.join("main.sfr"),
+        "import \"../secret.sfr\"\nmain {\n    echo(f())\n}\n",
+    )
+    .unwrap();
+    for command in ["run", "check"] {
+        let output = sarfar()
+            .args([command, "main.sfr", "--output", "json"])
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics[0].id, "SFR-E0051");
+        assert!(report.diagnostics[0].message.contains("outside"));
+    }
+    // Inside is still fine.
+    fs::write(app.join("lib.sfr"), "g() -> int {\n    return 1\n}\n").unwrap();
+    fs::write(
+        app.join("main.sfr"),
+        "import \"lib.sfr\"\nmain {\n    echo(g())\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["run", "main.sfr"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n");
+    // `sarfar test` (v0.24, v0.40) loads imports the same way.
+    fs::write(
+        app.join("main.sfr"),
+        "import \"../secret.sfr\"\n\ntest \"t\" {\n    assert(f() == 7)\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["test", "main.sfr", "--output", "json"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["tests"], serde_json::json!([]));
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0051");
 }

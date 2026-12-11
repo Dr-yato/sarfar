@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.43.
+//! SARFAR compiler library (`sarfarc`) v0.44.
 //!
 //! Pipeline implemented here:
 //!
@@ -39,7 +39,7 @@ pub use navigation::{
     completions_at, definition_at, document_symbols, prepare_rename_at, references_at, rename_at,
     Completion, CompletionKind, Location, Symbol, SymbolKind, TextEdit,
 };
-pub use run_options::{Access, Input, RunOptions};
+pub use run_options::{Access, Imports, Input, RunOptions, DEFAULT_MCP_STEPS};
 pub use span::{Pos, Span};
 pub use testing::{
     FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, DEFAULT_TEST_STEPS,
@@ -82,11 +82,17 @@ pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 
 /// Lex, parse, typecheck, and move-check `source`. Does not execute it.
 pub fn check_source(path: &str, source: &str) -> Report {
-    on_compiler_stack(|| check_source_here(path, source))
+    on_compiler_stack(|| check_source_here(path, source, &Imports::FileDir))
 }
 
-fn check_source_here(path: &str, source: &str) -> Report {
-    match compile(path, source).0 {
+/// [`check_source`], with imports read as `options.imports` says (v0.44).
+/// Nothing runs, so the other options make no difference.
+pub fn check_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
+    on_compiler_stack(|| check_source_here(path, source, &options.imports))
+}
+
+fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
+    match compile_as(path, source, Mode::Program, imports).0 {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
     }
@@ -102,13 +108,14 @@ pub fn run_source(path: &str, source: &str) -> Report {
 }
 
 /// Like [`run_source`], with arguments, standard input, output streaming, and
-/// file permissions from `options` (v0.18).
+/// file permissions from `options` (v0.18), its step limit (v0.40), and where
+/// its imports come from (v0.44).
 pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
     on_compiler_stack(|| run_source_here(path, source, options))
 }
 
 fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
-    let (compiled, map) = compile(path, source);
+    let (compiled, map) = compile_as(path, source, Mode::Program, &options.imports);
     let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics),
@@ -130,7 +137,8 @@ pub fn test_source(path: &str, source: &str) -> TestReport {
 
 /// Like [`test_source`], with file permissions from `options` and only the
 /// tests whose name contains `filter`. Test output is always collected per
-/// test, never streamed.
+/// test, never streamed. `options.max_steps` limits each test on its own,
+/// and `options.imports` says where imports come from (v0.44).
 pub fn test_source_with(
     path: &str,
     source: &str,
@@ -154,7 +162,7 @@ pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> Test
 }
 
 fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
-    let (compiled, map) = compile_as(path, source, Mode::Tests);
+    let (compiled, map) = compile_as(path, source, Mode::Tests, &options.run.imports);
     let (program, types) = match compiled {
         Ok(compiled) => compiled,
         Err(diagnostics) => return TestReport::not_run(diagnostics),
@@ -409,15 +417,16 @@ enum Mode {
     Tests,
 }
 
-fn compile(path: &str, source: &str) -> (Compiled, sources::SourceMap) {
-    compile_as(path, source, Mode::Program)
-}
-
-/// Load the program and its imports (v0.20), then type- and move-check it.
-/// Diagnostics point at the file they belong to; the map does the same for
-/// run-time diagnostics later.
-fn compile_as(path: &str, source: &str, mode: Mode) -> (Compiled, sources::SourceMap) {
-    let (loaded, map) = sources::load(path, source);
+/// Load the program and its imports (v0.20), read as `imports` says (v0.44),
+/// then type- and move-check it. Diagnostics point at the file they belong
+/// to; the map does the same for run-time diagnostics later.
+fn compile_as(
+    path: &str,
+    source: &str,
+    mode: Mode,
+    imports: &Imports,
+) -> (Compiled, sources::SourceMap) {
+    let (loaded, map) = sources::load_with(path, source, imports, &|_| None);
     let program = match loaded {
         Ok(program) => prelude::with_prelude(program),
         Err(diagnostics) => return (Err(diagnostics), map),

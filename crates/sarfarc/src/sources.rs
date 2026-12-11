@@ -16,6 +16,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::lexer::lex_at;
 use crate::parser::parse;
 use crate::prelude::in_prelude;
+use crate::run_options::Imports;
 use crate::span::{Pos, Span};
 
 /// Line numbers each file gets. Files past [`MAX_FILES`] would reach the
@@ -99,25 +100,46 @@ impl SourceMap {
 /// Parse `source` (the main file at `path`) and every file it imports.
 /// On failure the diagnostics already point at the right files.
 pub fn load(path: &str, source: &str) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
-    load_with(path, source, &|_| None)
+    load_with(path, source, &Imports::FileDir, &|_| None)
 }
 
-/// Like [`load`], but an imported file for which `open` has text (an
-/// editor's unsaved buffer, v0.43) is read from there, not from disk.
-/// `open` gets the file's resolved path.
+/// Like [`load`], with imports read as `imports` says (v0.44), and an
+/// imported file for which `open` has text (an editor's unsaved buffer,
+/// v0.43) read from there, not from disk. `open` gets the file's resolved
+/// path. The file must still exist on disk, inside the allowed directory.
 pub fn load_with(
     path: &str,
     source: &str,
+    imports: &Imports,
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
     };
     let mut seen: HashSet<PathBuf> = HashSet::new();
-    seen.insert(key(Path::new(path)));
-    // Imports must stay inside the directory of the file being run, so
-    // checking an untrusted program cannot read (and echo) other files.
-    let root = key(Path::new(path).parent().unwrap_or(Path::new(".")));
+    // Imports must stay inside one directory, so checking an untrusted
+    // program cannot read (and echo) other files: the directory of the
+    // file being run, or the one the caller chose. `main_dir` is where the
+    // main file's own imports are resolved.
+    let (root, main_dir) = match imports {
+        Imports::FileDir => {
+            seen.insert(key(Path::new(path)));
+            // A bare file name has an empty parent, which every path would
+            // start with (v0.44 fix): use the working directory.
+            let dir = Path::new(path)
+                .parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            (Some(key(dir)), dir.to_path_buf())
+        }
+        Imports::Under(dir) => {
+            // As if the main file were at `path` inside `dir`, so a cycle
+            // back to it is recognised.
+            seen.insert(key(&dir.join(path)));
+            (Some(key(dir)), dir.clone())
+        }
+        Imports::Denied => (None, PathBuf::new()),
+    };
     let mut diagnostics = Vec::new();
     let mut items: Vec<Item> = Vec::new();
     let mut main_items: Vec<Item> = Vec::new();
@@ -133,16 +155,20 @@ pub fn load_with(
         }
         let parsed = parse(&file, &text, lexed.tokens);
         diagnostics.extend(parsed.diagnostics);
-        let dir = Path::new(&file)
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+        let dir = if index == 0 {
+            main_dir.clone()
+        } else {
+            Path::new(&file)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        };
         for item in parsed.program.items {
             match item {
                 Item::Import(import) => {
                     let importer = Importer {
                         dir: &dir,
-                        root: &root,
+                        root: root.as_deref(),
                         file: &file,
                         text: &text,
                     };
@@ -177,7 +203,9 @@ pub fn load_with(
 /// The file that contains an `import`.
 struct Importer<'a> {
     dir: &'a Path,
-    root: &'a Path,
+    /// The directory every import must stay inside; `None` when imports
+    /// are denied.
+    root: Option<&'a Path>,
     file: &'a str,
     text: &'a str,
 }
@@ -200,6 +228,15 @@ fn queue(
             Some(fix.to_string()),
         ))
     };
+    let Some(root) = importer.root else {
+        return Err(fail(
+            format!(
+                "cannot import `{}`: this program has no directory to import from",
+                import.path
+            ),
+            "The source was given as text, without a directory for its imports, so none are read. Give that directory (for `sarfar mcp`, the `root` argument), or put the declarations in this source.",
+        ));
+    };
     let target = match importer.dir.join(&import.path).canonicalize() {
         Ok(target) => target,
         Err(_) => {
@@ -209,7 +246,7 @@ fn queue(
             ))
         }
     };
-    if !target.starts_with(importer.root) {
+    if !target.starts_with(root) {
         return Err(fail(
             format!(
                 "cannot import `{}`: it is outside the program's directory",
