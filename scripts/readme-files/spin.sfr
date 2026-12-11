@@ -1,0 +1,14 @@
+test "counts down" {
+    mut n := 10
+    while n > 0 {
+        n = n - 1
+    }
+    assert_eq(n, 0)
+}
+
+test "never stops" {
+    mut n := 10
+    while n > 0 {
+        n = n + 1
+    }
+}

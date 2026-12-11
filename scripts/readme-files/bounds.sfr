@@ -1,0 +1,4 @@
+main {
+    scores := [95, 80, 60]
+    echo(scores[5])
+}

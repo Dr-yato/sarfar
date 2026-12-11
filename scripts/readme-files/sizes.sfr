@@ -1,0 +1,14 @@
+enum Shape {
+    Circle(r: int),
+    Square(side: int)
+}
+
+size(s: Shape) -> int {
+    return match s {
+        Circle(r) | Square(side) { r }
+    }
+}
+
+main {
+    echo(size(Shape.Circle(r: 2)))
+}

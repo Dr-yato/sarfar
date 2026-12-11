@@ -1,0 +1,4 @@
+main {
+    prices := {1.5, 2.5}
+    echo(prices)
+}
