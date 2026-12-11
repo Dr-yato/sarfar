@@ -314,11 +314,11 @@ impl Parser<'_> {
     fn parse_impl(&mut self) -> ImplBlock {
         let start = self.peek().span.start;
         self.bump();
-        let (mut type_name, mut type_span) = self.expect_ident();
+        let (mut type_name, mut type_span) = self.expect_impl_type();
         let mut trait_name = None;
         if self.eat(Tk::For) {
             trait_name = Some((type_name, type_span));
-            (type_name, type_span) = self.expect_ident();
+            (type_name, type_span) = self.expect_impl_type();
         }
         let mut methods = Vec::new();
         if !self.expect(Tk::LBrace, "`{`") {
@@ -354,6 +354,20 @@ impl Parser<'_> {
             methods,
             span: Span::new(start, self.prev_span.end),
         }
+    }
+
+    /// The type an `impl` is for: a struct or enum name, or a built-in type
+    /// `int`, `float`, `string`, or `bool` (v0.29).
+    fn expect_impl_type(&mut self) -> (String, Span) {
+        let name = match self.peek().kind {
+            TokenKind::TyInt => "int",
+            TokenKind::TyFloat => "float",
+            TokenKind::TyString => "string",
+            TokenKind::TyBool => "bool",
+            _ => return self.expect_ident(),
+        };
+        let span = self.bump().span;
+        (name.to_string(), span)
     }
 
     pub(super) fn parse_function(&mut self) -> Function {
@@ -430,21 +444,14 @@ impl Parser<'_> {
         }
         let params = self.parse_params();
         let ret = self.parse_return_type();
-        if self.at(Tk::LBrace) {
-            self.error_here(
-                "a trait method has no body",
-                Some(
-                    "Write only the signature in the trait, and the body in `impl Trait for Type`."
-                        .into(),
-                ),
-            );
-            let _ = self.parse_block();
-        }
+        // A body makes it a default method (v0.29).
+        let body = self.at(Tk::LBrace).then(|| self.parse_block());
         TraitMethod {
             name,
             name_span,
             params,
             ret,
+            body,
             span: Span::new(start, self.prev_span.end),
         }
     }

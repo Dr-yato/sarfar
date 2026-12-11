@@ -60,13 +60,15 @@ pub struct TraitDecl {
     pub span: Span,
 }
 
-/// One method signature in a trait.
+/// One method signature in a trait, with a default body when it has one
+/// (v0.29). An `impl` of the trait may leave out a method with a default.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TraitMethod {
     pub name: String,
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Type,
+    pub body: Option<Block>,
     pub span: Span,
 }
 

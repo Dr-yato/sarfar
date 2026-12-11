@@ -119,7 +119,10 @@ impl Lowering<'_> {
         match self.calls.get(&span)? {
             CallInfo::Dispatch { param, method } => match sigma.get(param)? {
                 Type::Struct(name, _) | Type::Enum(name, _) => Some(method_key(name, method)),
-                _ => None,
+                // `int.show` for an impl on a built-in type (v0.29).
+                other => {
+                    super::traits::builtin_impl_name(other).map(|name| method_key(name, method))
+                }
             },
             CallInfo::Generic { params } => {
                 self.functions.get(callee)?;
