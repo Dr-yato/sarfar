@@ -201,6 +201,7 @@ impl<'a> Rewriter<'a> {
                     .iter()
                     .map(|arm| MatchArm {
                         body: self.block(&arm.body),
+                        guard: arm.guard.as_ref().map(|g| self.expr(g)),
                         ..arm.clone()
                     })
                     .collect(),
@@ -339,6 +340,7 @@ impl<'a> Rewriter<'a> {
                     .iter()
                     .map(|arm| MatchArm {
                         body: self.block(&arm.body),
+                        guard: arm.guard.as_ref().map(|g| self.expr(g)),
                         ..arm.clone()
                     })
                     .collect(),

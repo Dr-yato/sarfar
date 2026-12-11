@@ -345,8 +345,8 @@ impl Compiler<'_> {
         tail: Option<Use>,
     ) {
         let enum_name = match self.types.get(&subject.span()).map(Type::referent) {
-            Some(Type::Enum(name, _)) => name.clone(),
-            _ => String::new(),
+            Some(Type::Enum(name, _)) => Some(name.clone()),
+            _ => None,
         };
         self.expr(subject, Use::Read);
         self.enter();
@@ -356,12 +356,26 @@ impl Compiler<'_> {
         });
         let mut ends = Vec::new();
         for arm in arms {
-            self.load_match_slot(span);
-            self.code.push(Op::IsVariant {
-                key: variant_key(&enum_name, &arm.variant),
-                span,
-            });
-            let skip = self.emit(Op::JumpIfFalse { target: 0, span });
+            // The pattern: a variant, a literal (v0.27), or a name, which
+            // matches anything.
+            let skip = if let Some(literal) = &arm.literal {
+                self.load_match_slot(span);
+                self.expr(literal, Use::Read);
+                self.code.push(Op::Binary {
+                    op: BinOp::Eq,
+                    span,
+                });
+                Some(self.emit(Op::JumpIfFalse { target: 0, span }))
+            } else if let Some(enum_name) = &enum_name {
+                self.load_match_slot(span);
+                self.code.push(Op::IsVariant {
+                    key: variant_key(enum_name, &arm.variant),
+                    span,
+                });
+                Some(self.emit(Op::JumpIfFalse { target: 0, span }))
+            } else {
+                None
+            };
             self.enter();
             for binding in &arm.bindings {
                 self.load_match_slot(span);
@@ -374,11 +388,30 @@ impl Compiler<'_> {
                     mutable: false,
                 });
             }
+            if arm.binds_value(enum_name.is_some()) {
+                self.load_match_slot(span);
+                self.code.push(Op::Bind {
+                    name: arm.variant.clone(),
+                    mutable: false,
+                });
+            }
+            let guard_fails = arm.guard.as_ref().map(|guard| {
+                self.expr(guard, Use::Read);
+                self.emit(Op::JumpIfFalse { target: 0, span })
+            });
             self.stmts_with_tail(&arm.body.stmts, tail);
             self.exit();
             ends.push(self.emit(Op::Jump(0)));
+            // A failed guard leaves the arm's scope, then tries the next arm.
+            if let Some(jump) = guard_fails {
+                let leave = self.code.len();
+                self.code.push(Op::Exit);
+                self.patch_jump_if_false(jump, leave);
+            }
             let next = self.code.len();
-            self.patch_jump_if_false(skip, next);
+            if let Some(skip) = skip {
+                self.patch_jump_if_false(skip, next);
+            }
         }
         match else_arm {
             Some(block) => self.branch(block, tail),

@@ -353,14 +353,30 @@ pub enum Stmt {
     },
 }
 
-/// `Variant(field, field: name) { ... }` inside a `match`.
+/// One arm of a `match`: `Variant(field, field: name) { ... }` on an enum.
+/// On an `int`, `string`, or `bool` (v0.27) it is a literal, `0 { ... }`,
+/// with `literal` set and `variant` empty, or a name that binds the value,
+/// `n { ... }`, held in `variant`. Any arm may have a guard, `if cond`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub variant: String,
     pub variant_span: Span,
     pub bindings: Vec<PatBinding>,
+    /// A literal pattern: an `int` (possibly negated), a plain `string`, or
+    /// a `bool` (v0.27).
+    pub literal: Option<Expr>,
+    /// `if cond` after the pattern (v0.27). The arm runs only when its
+    /// pattern matches and `cond` holds; otherwise the next arm is tried.
+    pub guard: Option<Expr>,
     pub body: Block,
     pub span: Span,
+}
+
+impl MatchArm {
+    /// An arm that binds the whole value of a non-enum subject (v0.27).
+    pub fn binds_value(&self, enum_subject: bool) -> bool {
+        !enum_subject && self.literal.is_none() && !self.variant.is_empty()
+    }
 }
 
 /// `field` binds the field to a local of the same name; `field: name` renames it.

@@ -452,7 +452,8 @@ fn a_match_expression_checks_its_arms_like_the_statement() {
         "SFR-E0043",
     );
     assert_static(
-        "main {\n    x := match 5 {\n        else { 0 }\n    }\n    echo(x)\n}\n",
+        // `match 5` is fine since v0.27; a float subject is not.
+        "main {\n    x := match 5.0 {\n        else { 0 }\n    }\n    echo(x)\n}\n",
         "SFR-E0043",
     );
     assert_static(

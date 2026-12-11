@@ -190,7 +190,7 @@ Category `runtime`. The interpreter hit a state the checker should have rejected
 <a id="sfr-e0026"></a>
 ### SFR-E0026 — if condition is not bool
 
-Category `type`. An `if` condition was not `bool`. `expected_type` is `bool` and `actual_type` is the type that was found. `!`, `&&`, and `||` still report a non-bool operand as `SFR-E0008`.
+Category `type`. An `if` or `while` condition, or a `match` guard (v0.27), was not `bool`. `expected_type` is `bool` and `actual_type` is the type that was found. `!`, `&&`, and `||` still report a non-bool operand as `SFR-E0008`.
 
 <a id="sfr-e0027"></a>
 ### SFR-E0027 — repeat count is not int
@@ -230,7 +230,7 @@ Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a
 <a id="sfr-e0034"></a>
 ### SFR-E0034 — move out of a borrow
 
-Category `ownership`. A `string` or array that is only borrowed was moved: passed by value, bound with `:=`, returned, or looped over with `for v in p`. The same applies to the loop variable of `for v in &xs`. `expected_type` is the owned type and `actual_type` is the borrow type. Use `clone(p)` for an owned copy, pass it on as `&p`, or loop over `&p`. `int` and `bool` read through a borrow are copies and do not produce this error.
+Category `ownership`. A `string` or array that is only borrowed was moved: passed by value, bound with `:=`, returned, or looped over with `for v in p`. The same applies to the loop variable of `for v in &xs`. `expected_type` is the owned type and `actual_type` is the borrow type. Use `clone(p)` for an owned copy, pass it on as `&p`, or loop over `&p`. `int` and `bool` read through a borrow are copies and do not produce this error. Since v0.27 this is also a move inside a `match` guard, which may only read.
 
 <a id="sfr-e0035"></a>
 ### SFR-E0035 — conflicting use of a borrowed value
@@ -285,12 +285,12 @@ Category `structure`. A struct holds itself through its fields, directly (`struc
 <a id="sfr-e0043"></a>
 ### SFR-E0043 — invalid `match` arm
 
-Category `type`. This covers a `match` on a value that is not an enum, an arm naming a variant the enum does not have, two arms for one variant, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
+Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, or `bool` (v0.27 added the last three), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
 
 <a id="sfr-e0044"></a>
 ### SFR-E0044 — `match` does not cover every variant
 
-Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`.
+Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`. An arm with a guard (v0.27) covers nothing, since it may not run. A `match` on an `int` or `string` needs `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also cover every value.
 
 <a id="sfr-e0045"></a>
 ### SFR-E0045 — invalid `self` parameter

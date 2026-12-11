@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.26 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.27 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 541 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 566 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.26.0.
+All of the output shown in this README comes from actually running `sarfar` 0.27.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.26 |
+| Command | What it does in v0.27 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.26.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.27.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.26. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.27. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -418,6 +418,101 @@ Op.Print
 ```
 
 A `match` must cover every variant or end with `else { ... }`. Arms bind fields by name (`Circle(r)`, or `Rect(h: height)` to rename). An enum may refer to itself when some variant does not, which is how `Expr` above builds trees.
+
+### Matching values and guards
+
+[`examples/patterns.sfr`](examples/patterns.sfr):
+
+```sfr
+// Patterns (v0.27): `match` on strings, ints, and bools, names that bind the
+// value, and `if` guards. A tiny stack calculator runs a list of commands.
+
+enum Step {
+    Push(n: int),
+    Run(op: string),
+    Bad(word: string)
+}
+
+parse(word: string) -> Step {
+    return match parse_int(word) {
+        Ok(value) { Step.Push(n: value) }
+        Err(error) { if len(word) == 1 { Step.Run(op: word) } else { Step.Bad(word: word) } }
+    }
+}
+
+describe(n: int) -> string {
+    return match n {
+        0 { "zero" }
+        1 { "one" }
+        x if x < 0 { "negative" }
+        x if x % 2 == 0 { "even" }
+        else { "odd" }
+    }
+}
+
+main {
+    mut stack: [int] := []
+    for word in split("4 5 + 3 * -2 x pow 9 / 0 / + 0 -7 8 1", " ") {
+        match parse(word) {
+            Push(n) {
+                push(&mut stack, n)
+            }
+            Run(op) if len(stack) < 2 {
+                echo("`{op}` needs two numbers")
+            }
+            Run(op) {
+                b := pop(&mut stack)
+                a := pop(&mut stack)
+                result := match op {
+                    "+" { a + b }
+                    "-" { a - b }
+                    "*" { a * b }
+                    "/" if b != 0 { a / b }
+                    "/" {
+                        echo("cannot divide {a} by zero")
+                        a
+                    }
+                    other {
+                        echo("unknown operator `{other}`")
+                        a
+                    }
+                }
+                push(&mut stack, result)
+            }
+            Bad(word) {
+                echo("skipping `{word}`")
+            }
+        }
+    }
+    for n in &stack {
+        echo("{n} is {describe(n)}")
+    }
+    match len(stack) == 1 {
+        true {
+            echo("one result")
+        }
+        false {
+            echo("{len(stack)} results")
+        }
+    }
+}
+```
+
+```console
+$ sarfar run examples/patterns.sfr
+unknown operator `x`
+skipping `pow`
+cannot divide 3 by zero
+`+` needs two numbers
+3 is odd
+0 is zero
+-7 is negative
+8 is even
+1 is one
+5 results
+```
+
+Since v0.27 a `match` also takes an `int`, a `string`, or a `bool`. An arm is a literal (`0`, `-1`, `"+"`, `true`), or a name such as `x` or `other` that matches any value and binds a copy of it. Any arm can add a guard, `pattern if cond`, and then runs only when `cond` holds; otherwise the next arm is tried, as `Run(op) if len(stack) < 2` and `"/" if b != 0` do above. A guarded arm does not count toward covering every case, so a `match` on an `int` or `string` needs `else` or an unguarded name arm (`SFR-E0044`), and an arm that can never run is `SFR-E0043`. Guards only read; moving a value in one is `SFR-E0034`.
 
 ### `if` and `match` as values
 
@@ -1420,7 +1515,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -1439,8 +1534,9 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Canonical formatter (`sarfar fmt`) | ✅ Implemented and tested (keeps comments, idempotent) |
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
 | Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested |
-| Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (no pattern guards or nested patterns yet) |
-| `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation; no `match` on `int` or `string` yet) |
+| Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27; no nested patterns yet) |
+| `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested (no nested patterns, or-patterns, or ranges yet) |
+| `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation) |
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (traits: see the next row) |
 | Generic functions, structs, enums, and methods with inferred type arguments (v0.16) | ✅ Implemented and tested (bounds: see the next row) |
 | Traits: `trait`, `impl Trait for Type`, and bounds on type parameters `[T: Trait]`, with static dispatch (v0.23) | ✅ Implemented and tested (no trait objects, default methods, or traits for built-in types yet) |
@@ -1484,7 +1580,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), and [v0.26](docs/v0.26-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), and [v0.27](docs/v0.27-verification.md).
 
 ## Documentation
 

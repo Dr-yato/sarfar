@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.26)
+# SARFAR grammar (v0.27)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -92,7 +92,9 @@ stmt         = let | assign | echo | return | if | repeat | for | while
              | break | continue | match | block | expr ;
 match        = "match", expr, "{", { newline },
                { arm, { newline } }, [ "else", block, { newline } ], "}" ;
-arm          = ident, [ "(", binding, { ",", binding }, ")" ], block ;
+arm          = pattern, [ "if", expr ], block ;               (* guard: v0.27 *)
+pattern      = ident, [ "(", binding, { ",", binding }, ")" ]
+             | [ "-" ], int | string | "true" | "false" ;    (* literals: v0.27 *)
 binding      = ident, [ ":", ident ] ;
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr ;
 assign       = ident, "=", expr
@@ -198,7 +200,7 @@ An enum is declared at the top level and has at least one variant. A variant has
 
 A value names its enum: `Shape.Empty`, `Shape.Circle(r: 2)`. A variant with fields is built with every field named once, like a struct (`SFR-E0041`). `Shape.Circle`, `Shape.Circle(2)`, and `Shape.Empty()` are `SFR-E0041`. An unknown variant is `SFR-E0040`. A local with the enum's name hides the enum for the rest of its block.
 
-`match subject { ... }` is a statement. The subject must be an enum value or a borrow of one (`SFR-E0043`). Each arm names a variant of that enum, without the enum prefix, and may bind fields: `Circle(r)` binds field `r` to a local `r`, and `Rect(h: height)` binds it to `height`. An arm does not have to bind every field. Bindings are immutable copies. `else { ... }` matches every variant without an arm and must come last. A `match` without `else` must have an arm for every variant (`SFR-E0044`). A variant listed twice, an unknown variant, or an unknown field is `SFR-E0043`.
+`match subject { ... }` is a statement. The subject must be an enum value or a borrow of one (`SFR-E0043`), or since v0.27 an `int`, `string`, or `bool` (see "Matching values and guards"). Each arm names a variant of that enum, without the enum prefix, and may bind fields: `Circle(r)` binds field `r` to a local `r`, and `Rect(h: height)` binds it to `height`. An arm does not have to bind every field. Bindings are immutable copies. `else { ... }` matches every variant without an arm and must come last. A `match` without `else` must have an arm for every variant (`SFR-E0044`). A variant listed twice, an unknown variant, or an unknown field is `SFR-E0043`.
 
 A `match` returns on every path when it covers every variant and every arm returns. `break` and `continue` inside an arm act on the enclosing loop.
 
@@ -207,6 +209,38 @@ A `match` returns on every path when it covers every variant and every arm retur
 An enum may contain itself, for example `enum List { Cons(head: int, tail: List), Nil }`, as long as some variant can be built without it. `enum Loop { More(next: Loop) }` cannot be built and is `SFR-E0042`.
 
 `enum` and `match` are reserved words since v0.13.
+
+## Matching values and guards (v0.27)
+
+```sfr
+describe(n: int) -> string {
+    return match n {
+        0 { "zero" }
+        -1 { "minus one" }
+        x if x % 2 == 0 { "even" }
+        else { "odd" }
+    }
+}
+
+size(o: Option[int]) -> string {
+    return match o {
+        Some(value) if value > 10 { "big" }
+        Some(value) { "small" }
+        None { "nothing" }
+    }
+}
+```
+
+A `match` takes an enum, an `int`, a `string`, or a `bool` (a borrow of one reads as the value). Matching a `float`, an array, a map, or a struct is `SFR-E0043`; use `if` / `else if`.
+
+On an `int`, `string`, or `bool`, each arm is one of:
+
+- a **literal** of the subject's type: an integer (`0`, `-1`), a plain string without interpolation (`"quit"`), or `true` / `false`. A literal of another type is `SFR-E0008`; anything that is not a single literal (`1 + 1`, `"{x}"`) is `SFR-E0043`. The arm runs when the subject equals it, as by `==`.
+- a **name**, `n { ... }`, which matches every value and binds an immutable copy of it to `n` for the arm.
+
+Any arm, on any subject, may have a **guard**: `pattern if cond { ... }`. The arm runs only when its pattern matches and `cond`, a `bool` (`SFR-E0026`), is true; otherwise the next arm is tried. Guards run in order, only after their pattern matched, and see the arm's bindings. A guard only reads: moving a value inside one is `SFR-E0034` (pass `&x` or `clone(x)`).
+
+Exhaustiveness: a guarded arm covers nothing, since it may not run. A `match` on an enum still needs an unguarded arm for every variant or an `else`. On an `int` or `string` it needs an `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also do (`SFR-E0044`). A value listed twice without a guard on the first, or any arm after a name arm without a guard (which matches everything), is `SFR-E0043`.
 
 ## `if` and `match` as expressions (v0.22)
 
@@ -624,6 +658,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.26 leaves out
+## What v0.27 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

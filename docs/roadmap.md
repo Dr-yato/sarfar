@@ -54,6 +54,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.26:** `float`, a 64-bit binary floating-point number that is always finite: literals `1.5`, `2e10`; arithmetic and comparison on two floats, never mixed with `int` (`to_float`, `to_int`); and `floor`, `ceil`, `round`, `sqrt`, `parse_float`, `to_fixed`, with `abs`, `min`, `max`, `pow`, and `sort` working on floats too. Division by zero, overflow to infinity, and NaN are runtime errors, so `==` and `<` are total. An exact decimal type for money stays on the enterprise track.
 
+**v0.27:** `match` on `int`, `string`, and `bool` values with literal arms (`0`, `-1`, `"quit"`, `true`) and name arms that bind the value, and `if` guards on any arm, including enum arms. Guarded arms do not count toward exhaustiveness, guards only read, and unreachable or duplicate arms are `SFR-E0043`. Nested patterns, or-patterns, and ranges remain.
+
 **v0.17:** a prelude with `Option[T]` and `Result[T, E]`, the `?` operator (propagate, or stop `main` with `SFR-E0050`), `parse_int`, and `find`. `&self` methods accept temporaries. New ids `SFR-E0049` and `SFR-E0050`.
 
 **v0.16:** generic functions, structs, and enums (`first[T]`, `Pair[A, B]`, `Option[T]`) with inferred type arguments, methods on generic types, and no bounds yet (bounds arrived in v0.23). A type argument may not be a borrow, which keeps references second-class. New id `SFR-E0048`.

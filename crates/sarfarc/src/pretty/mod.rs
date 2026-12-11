@@ -202,22 +202,7 @@ impl Printer {
         let mut prev = subject.span().start.line;
         for arm in arms {
             self.emit_gap(prev, arm.span.start.line);
-            let mut header = arm.variant.clone();
-            if !arm.bindings.is_empty() {
-                let bindings = arm
-                    .bindings
-                    .iter()
-                    .map(|b| {
-                        if b.name == b.field {
-                            b.field.clone()
-                        } else {
-                            format!("{}: {}", b.field, b.name)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                header.push_str(&format!("({bindings})"));
-            }
+            let header = values::arm_header(arm);
             self.print_header_block(&header, &arm.body);
             prev = last_line(arm.body.span);
         }
