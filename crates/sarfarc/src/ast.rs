@@ -173,6 +173,8 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
+    /// A 64-bit binary floating-point number that is always finite (v0.26).
+    Float,
     String,
     Bool,
     Array(Box<Type>),
@@ -198,10 +200,10 @@ pub enum Type {
 }
 
 impl Type {
-    /// `int`, `bool`, and function values (v0.25) are copied. `string`,
+    /// `int`, `float` (v0.26), `bool`, and function values (v0.25) are copied. `string`,
     /// `[T]`, maps, structs, and enums are moved.
     pub fn is_copy(&self) -> bool {
-        matches!(self, Type::Int | Type::Bool | Type::Fn(..))
+        matches!(self, Type::Int | Type::Float | Type::Bool | Type::Fn(..))
     }
 
     /// The type a value of this type reads as. A borrow reads as its referent.
@@ -236,6 +238,7 @@ impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Type::Int => write!(f, "int"),
+            Type::Float => write!(f, "float"),
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
             Type::Array(inner) => write!(f, "[{inner}]"),
@@ -412,6 +415,11 @@ pub enum Expr {
         value: i64,
         span: Span,
     },
+    /// A `float` literal (v0.26). Never negative: `-1.5` is a negation.
+    Float {
+        value: f64,
+        span: Span,
+    },
     Bool {
         value: bool,
         span: Span,
@@ -554,6 +562,7 @@ impl Expr {
     pub fn span(&self) -> Span {
         match self {
             Expr::Int { span, .. }
+            | Expr::Float { span, .. }
             | Expr::Bool { span, .. }
             | Expr::Str { span, .. }
             | Expr::Name { span, .. }

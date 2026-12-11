@@ -109,6 +109,25 @@ impl Vm<'_> {
                 let value = self.io_builtin(which, span)?;
                 self.stack.push(value);
             }
+            Builtin::ToFloat
+            | Builtin::ToInt
+            | Builtin::Floor
+            | Builtin::Ceil
+            | Builtin::Round
+            | Builtin::Sqrt
+            | Builtin::ParseFloat
+            | Builtin::ToFixed => {
+                let value = self.float_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            // On floats (v0.26) when the last argument is one; the checker
+            // made every argument the same type.
+            Builtin::Abs | Builtin::Min | Builtin::Max | Builtin::Pow
+                if matches!(self.stack.last(), Some(Value::Float(_))) =>
+            {
+                let value = self.float_numeric(which, span)?;
+                self.stack.push(value);
+            }
             other => {
                 let value = self.text_or_number(other, span)?;
                 self.stack.push(value);
@@ -140,6 +159,12 @@ impl Vm<'_> {
             items.sort_by_key(|v| match v {
                 Value::Int(n) => *n,
                 _ => 0,
+            });
+        } else if items.iter().all(|v| matches!(v, Value::Float(_))) {
+            // Floats are finite (v0.26), so this order is total.
+            items.sort_by(|a, b| match (a, b) {
+                (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+                _ => std::cmp::Ordering::Equal,
             });
         } else if items.iter().all(|v| matches!(v, Value::Str(_))) {
             // Unicode scalar order, the same as `<` on strings.

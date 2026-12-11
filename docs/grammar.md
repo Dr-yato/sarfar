@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.25)
+# SARFAR grammar (v0.26)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -8,7 +8,7 @@ The parser is recursive descent over this grammar. It is not ambiguous on purpos
 
 ```ebnf
 source       = { token } ;
-token        = newline | comment | ident | keyword | int | string
+token        = newline | comment | ident | keyword | int | float | string
              | operator | delimiter ;      (* "?" is an operator since v0.17 *)
 
 comment      = "//", { any character except newline } ;
@@ -21,9 +21,12 @@ ident continue = ident start | "0"…"9" ;
 keyword      = "main" | "mut" | "if" | "else" | "repeat" | "for" | "in"
              | "while" | "break" | "continue" | "struct" | "enum" | "match" | "impl" | "trait" | "import" | "fn"
              | "return" | "echo" | "clone" | "true" | "false"
-             | "int" | "string" | "bool" ;
+             | "int" | "float" | "string" | "bool" ;
 
 int          = digit, { digit } ;
+float        = digit, { digit },                         (* v0.26 *)
+               ( ".", digit, { digit }, [ exponent ] | exponent ) ;
+exponent     = ( "e" | "E" ), [ "+" | "-" ], digit, { digit } ;
 digit        = "0"…"9" ;
 
 string       = '"', { string item }, '"' ;
@@ -77,7 +80,7 @@ type params  = "[", type param, { ",", type param }, "]" ;          (* v0.16 *)
 type param   = ident, [ ":", ident, { "+", ident } ] ;               (* a bound: functions only, v0.23 *)
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
-type         = "int" | "string" | "bool" | "[", type, "]"
+type         = "int" | "float" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
@@ -119,7 +122,7 @@ index        = "[", expr, "]" ;
 field        = ".", ident ;
 field list   = ident, ":", expr, { ",", ident, ":", expr } ;   (* struct literal *)
 arg list     = expr, { ",", expr } ;
-primary      = int | string | "true" | "false" | ident
+primary      = int | float | string | "true" | "false" | ident
              | "(", expr, ")" | array
              | "clone", "(", expr, ")"
              | map
@@ -529,6 +532,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | Type | Values |
 | --- | --- |
 | `int` | Signed 64-bit integer, from `-9223372036854775808` to `9223372036854775807` |
+| `float` | A 64-bit binary floating-point number (IEEE 754 double) that is always finite (v0.26) |
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
@@ -539,9 +543,9 @@ Precedence, tightest first:
 
 | Operators | Associativity | Result |
 | --- | --- | --- |
-| unary `-` `!` | — | `int` or `bool` |
-| `*` `/` `%` | left | `int` |
-| `+` `-` | left | `int` |
+| unary `-` `!` | — | `int`, `float`, or `bool` |
+| `*` `/` `%` | left | `int` or `float` |
+| `+` `-` | left | `int`, `float`, or `string` (`+` only) |
 | `<` `<=` `>` `>=` | left | `bool` |
 | `==` `!=` | left | `bool` |
 | `&&` | left | `bool` |
@@ -549,9 +553,19 @@ Precedence, tightest first:
 
 `&&` and `||` evaluate the right operand only when the left does not decide the result. Comparisons do not chain: `1 < 2 < 3` is parsed as `(1 < 2) < 3` and rejected by the type checker.
 
-Ordered comparison accepts two `int`s or two `string`s. String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
+Ordered comparison accepts two `int`s, two `float`s, or two `string`s. String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
 
 Integer division truncates toward zero. The sign of `%` follows the dividend, so `-5 / 2` is `-2` and `-5 % 2` is `-1`. Division by zero, remainder by zero, and any operation that does not fit in `int` are runtime errors. They do not wrap.
+
+### Floats (v0.26)
+
+A `float` literal has a `.` with digits on both sides (`1.5`, `0.25`), an exponent (`2e10`, `1E-3`), or both (`2.5e-3`). `1.` and `.5` are not floats, and a literal too large to be finite is `SFR-E0004`. A literal is never negative: `-1.5` negates `1.5`.
+
+Arithmetic takes two `int`s or two `float`s, never one of each (`SFR-E0008`): the left operand decides, and `1 + 2.0` is an error whose suggested fix is `to_float(1)`. `to_float(n)` and `to_int(x)` convert explicitly, `to_int` dropping the fraction. `%` on floats keeps the sign of the dividend, like on `int`s.
+
+A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a result too large to represent is `SFR-E0020`, and a result that would not be a number (`sqrt(-1.0)`, `pow(-8.0, 0.5)`) is `SFR-E0047`. So there is no infinity and no NaN: `==` is exact and reflexive, `<` is a total order, and `sort` works on `[float]`. `-0.0 == 0.0`. Floats are binary, so `0.1 + 0.2 == 0.3` is `false`; compare with a tolerance, or use `to_fixed` to show a rounded value.
+
+`echo`, interpolation, and `to_string` write the shortest text that reads back as the same float, always with a `.` or an exponent: `1.0`, `0.1`, `0.30000000000000004`, `1e20`, `1.5e-7`. The formatter writes literals the same way, so `1.50` becomes `1.5` and `1e3` becomes `1000.0`. Floats are copied like `int`s. A map key cannot be a `float`. `float` is a reserved word since v0.26.
 
 ## Statements that run
 
@@ -578,7 +592,7 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
 | `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
 | `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
-| `sort(&mut xs)` | `int` | Sorts an `[int]` or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
+| `sort(&mut xs)` | `int` | Sorts an `[int]`, `[float]` (v0.26), or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
 | `reverse(&mut xs)` | `int` | Reverses an array in place and returns the length (v0.15). |
 | `to_string(x)` | `string` | Any value, written as `echo` writes it (v0.15). |
 | `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. |
@@ -588,8 +602,8 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `upper(s)`, `lower(s)` | `string` | Unicode case mapping. `upper("ß")` is `"SS"`. |
 | `starts_with(s, p)`, `ends_with(s, p)` | `bool` | Whether `s` begins or ends with `p`. |
 | `replace(s, from, to)` | `string` | Every occurrence of `from` replaced. An empty `from` is `SFR-E0047`. |
-| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` | `abs` of the smallest `int` is `SFR-E0020`. |
-| `pow(base, exp)` | `int` | Checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. |
+| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`. `abs` of the smallest `int` is `SFR-E0020`. |
+| `pow(base, exp)` | `int` or `float` | On `int`s, checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. On `float`s (v0.26), an infinite result is `SFR-E0020` and a negative base with a fractional exponent `SFR-E0047`. |
 | `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
 | `find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the first occurrence of `part` (v0.17). |
 | `args()` | `[string]` | The program's arguments: everything after `--` on the `sarfar run` command line (v0.18). |
@@ -597,6 +611,12 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `print(x)` | `int` | Writes `x` like `echo`, without the newline; returns the number of scalars written (v0.18). |
 | `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18). |
 | `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). |
+| `to_float(n)` | `float` | The `int` `n` as a float; beyond 2^53, the nearest one (v0.26). |
+| `to_int(x)` | `int` | `x` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
+| `floor(x)`, `ceil(x)`, `round(x)` | `float` | Round down, up, or to the nearest, halves away from zero: `round(2.5)` is `3.0` (v0.26). |
+| `sqrt(x)` | `float` | Square root. A negative `x` is `SFR-E0047` (v0.26). |
+| `parse_float(s)` | `Result[float, string]` | The float `s` spells like a literal, with an optional `-`: `"2.5"`, `"-3"`, `"1e3"`. No spaces, `+`, `inf`, or `nan` (v0.26). |
+| `to_fixed(x, digits)` | `string` | `x` rounded, halves away from zero, to `digits` decimals (0 to 17, else `SFR-E0047`) and written with exactly that many: `to_fixed(2.5, 0)` is `"3"` (v0.26). |
 | `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
 | `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
 
@@ -604,6 +624,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.25 leaves out
+## What v0.26 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no decimal type, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no pattern guards or nested patterns, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

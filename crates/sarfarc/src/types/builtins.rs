@@ -78,6 +78,22 @@ impl Checker {
                 let _ = self.check_expr(&args[0], None);
                 Type::Int
             }
+            // `int` or `float` (v0.26); every argument has the first one's type.
+            Builtin::Abs | Builtin::Min | Builtin::Max | Builtin::Pow => {
+                let first = self.check_expr(&args[0], None);
+                let ty = match first {
+                    Type::Int | Type::Float | Type::Error => first,
+                    other => {
+                        self.builtin_mismatch(&args[0], name, "`int` or `float`", &other);
+                        Type::Error
+                    }
+                };
+                let want = (ty != Type::Error).then(|| ty.clone());
+                for arg in &args[1..] {
+                    let _ = self.check_expr(arg, want.as_ref());
+                }
+                ty
+            }
             // v0.24. `assert_eq` compares like `==`: two values of one type.
             Builtin::Assert => {
                 let _ = self.check_expr(&args[0], Some(&Type::Bool));
@@ -140,12 +156,13 @@ impl Checker {
                     }
                     Builtin::Pop => elem.unwrap_or(Type::Error),
                     Builtin::Sort => {
-                        if let Some(elem) = elem.filter(|e| !matches!(e, Type::Int | Type::String))
+                        if let Some(elem) =
+                            elem.filter(|e| !matches!(e, Type::Int | Type::Float | Type::String))
                         {
                             self.builtin_mismatch(
                                 &args[0],
                                 name,
-                                "`&mut [int]` or `&mut [string]`",
+                                "`&mut [int]`, `&mut [float]`, or `&mut [string]`",
                                 &Type::RefMut(Box::new(Type::Array(Box::new(elem)))),
                             );
                         }
@@ -206,8 +223,17 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         Builtin::Chars => (vec![string()], strings()),
         Builtin::StartsWith | Builtin::EndsWith => (vec![string(), string()], Type::Bool),
         Builtin::Replace => (vec![string(), string(), string()], string()),
-        Builtin::Abs => (vec![Type::Int], Type::Int),
-        Builtin::Min | Builtin::Max | Builtin::Pow => (vec![Type::Int, Type::Int], Type::Int),
+        // Floats (v0.26).
+        Builtin::ToFloat => (vec![Type::Int], Type::Float),
+        Builtin::ToInt => (vec![Type::Float], Type::Int),
+        Builtin::Floor | Builtin::Ceil | Builtin::Round | Builtin::Sqrt => {
+            (vec![Type::Float], Type::Float)
+        }
+        Builtin::ParseFloat => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Float, Type::String]),
+        ),
+        Builtin::ToFixed => (vec![Type::Float, Type::Int], string()),
         // The prelude's types (v0.17).
         Builtin::ParseInt => (
             vec![string()],

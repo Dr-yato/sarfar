@@ -388,6 +388,7 @@ impl<'a> Rewriter<'a> {
                 span: *span,
             },
             Expr::Int { .. }
+            | Expr::Float { .. }
             | Expr::Bool { .. }
             | Expr::Name { .. }
             | Expr::FuncRef { .. }

@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.25.0"
+        "sarfar 0.26.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.25"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.26"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -314,6 +314,24 @@ fn run_closures_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "12: working age, even\n18: adult, working age, even\n40: adult, working age, even\n71: adult\n[108, 72, 41]\n221\ntrue\n"
+    );
+}
+
+#[test]
+fn run_stats_example_with_floats() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/stats.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "readings: [12.5, 9.75, 14.0, 11.25, 10.5]\nmin 9.75, max 14.0\nmean: 11.60\nstd dev: 1.505\nabove the mean: [12.5, 14.0]\n40% of readings are above the mean\nResult.Ok(value: 2500.0)\n"
     );
 }
 

@@ -134,6 +134,10 @@ impl Parser<'_> {
                     Expr::Error { span: tok.span }
                 }
             },
+            TokenKind::Float(value) => Expr::Float {
+                value,
+                span: tok.span,
+            },
             TokenKind::True => Expr::Bool {
                 value: true,
                 span: tok.span,

@@ -35,7 +35,8 @@ pub enum Builtin {
     EndsWith,
     /// `replace(s, from, to)`: every occurrence; `from` must not be empty (v0.15).
     Replace,
-    /// `abs(n)`, `min(a, b)`, `max(a, b)`, `pow(base, exp)` on `int` (v0.15).
+    /// `abs(n)`, `min(a, b)`, `max(a, b)`, `pow(base, exp)` on `int` (v0.15),
+    /// and on `float` since v0.26.
     Abs,
     Min,
     Max,
@@ -60,6 +61,19 @@ pub enum Builtin {
     /// `write_file(path, text) -> Result[int, string]`: bytes written (v0.18).
     /// Needs write access.
     WriteFile,
+    /// `to_float(n: int) -> float` (v0.26).
+    ToFloat,
+    /// `to_int(x: float) -> int`: toward zero; outside `int` is `SFR-E0020`.
+    ToInt,
+    /// `floor`, `ceil`, `round` (half away from zero), and `sqrt` on `float`.
+    Floor,
+    Ceil,
+    Round,
+    Sqrt,
+    /// `parse_float(s) -> Result[float, string]` (v0.26).
+    ParseFloat,
+    /// `to_fixed(x: float, digits: int) -> string`: `digits` decimals.
+    ToFixed,
     /// `assert(cond) -> bool`: stop with `SFR-E0059` unless `cond` holds
     /// (v0.24). Returns `true`.
     Assert,
@@ -107,6 +121,14 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Print, "print", 1, true),
     (Builtin::ReadFile, "read_file", 1, true),
     (Builtin::WriteFile, "write_file", 2, true),
+    (Builtin::ToFloat, "to_float", 1, true),
+    (Builtin::ToInt, "to_int", 1, true),
+    (Builtin::Floor, "floor", 1, true),
+    (Builtin::Ceil, "ceil", 1, true),
+    (Builtin::Round, "round", 1, true),
+    (Builtin::Sqrt, "sqrt", 1, true),
+    (Builtin::ParseFloat, "parse_float", 1, true),
+    (Builtin::ToFixed, "to_fixed", 2, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
