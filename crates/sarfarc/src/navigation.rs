@@ -9,15 +9,23 @@
 //!
 //! Definitions inside the prelude (`Option`, `Result`, `map`, ...) have no
 //! file to go to, so they are not found.
+//!
+//! Find references and rename (v0.43) are in [`references`].
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::ast::*;
 use crate::builtins::Builtin;
+use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, StringPiece, Token, TokenKind};
 use crate::parser::parse;
 use crate::sources::{self, SourceMap};
 use crate::span::{Pos, Span};
+
+mod references;
+
+pub use references::{prepare_rename_at, references_at, rename_at, TextEdit};
 
 /// Where something is declared: a file and the span of its name there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,14 +250,25 @@ fn type_name(ty: &Type) -> Option<&str> {
 
 impl Analysis {
     fn new(path: &str, source: &str) -> Option<Analysis> {
-        let (loaded, map) = sources::load(path, source);
+        Analysis::load(path, source, &|_| None).map(|(cx, _)| cx)
+    }
+
+    /// Like [`Analysis::new`], with imported files that `open` has text for
+    /// read from there (v0.43), and the type pass's diagnostics.
+    fn load(
+        path: &str,
+        source: &str,
+        open: &dyn Fn(&Path) -> Option<String>,
+    ) -> Option<(Analysis, Vec<Diagnostic>)> {
+        let (loaded, map) = sources::load_with(path, source, open);
         let program = crate::prelude::with_prelude(loaded.ok()?);
         let typed = crate::types::typecheck(path, source, &program);
-        Some(Analysis {
+        let cx = Analysis {
             program,
             map,
             types: typed.types_by_span,
-        })
+        };
+        Some((cx, typed.diagnostics))
     }
 
     /// The span of the declaration the word names.

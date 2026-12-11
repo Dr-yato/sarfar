@@ -82,6 +82,15 @@ impl SourceMap {
         Some((path.clone(), local))
     }
 
+    /// Every file in load order (the main file first), with its text and
+    /// the line its first line has in the loaded program (v0.43).
+    pub fn files(&self) -> impl Iterator<Item = (&str, &str, u32)> {
+        self.files
+            .iter()
+            .enumerate()
+            .map(|(i, (path, text))| (path.as_str(), text.as_str(), i as u32 * LINES_PER_FILE + 1))
+    }
+
     pub fn fix_all(&self, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
         diags.into_iter().map(|d| self.fix(d)).collect()
     }
@@ -90,6 +99,17 @@ impl SourceMap {
 /// Parse `source` (the main file at `path`) and every file it imports.
 /// On failure the diagnostics already point at the right files.
 pub fn load(path: &str, source: &str) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
+    load_with(path, source, &|_| None)
+}
+
+/// Like [`load`], but an imported file for which `open` has text (an
+/// editor's unsaved buffer, v0.43) is read from there, not from disk.
+/// `open` gets the file's resolved path.
+pub fn load_with(
+    path: &str,
+    source: &str,
+    open: &dyn Fn(&Path) -> Option<String>,
+) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
     };
@@ -126,7 +146,7 @@ pub fn load(path: &str, source: &str) -> (Result<Program, Vec<Diagnostic>>, Sour
                         file: &file,
                         text: &text,
                     };
-                    if let Err(diag) = queue(&mut map, &mut seen, &importer, &import) {
+                    if let Err(diag) = queue(&mut map, &mut seen, &importer, &import, open) {
                         diagnostics.push(*diag);
                     }
                 }
@@ -168,6 +188,7 @@ fn queue(
     seen: &mut HashSet<PathBuf>,
     importer: &Importer<'_>,
     import: &ImportDecl,
+    open: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<(), Box<Diagnostic>> {
     let fail = |message: String, fix: &str| {
         Box::new(Diagnostic::new(
@@ -206,12 +227,15 @@ fn queue(
             "Combine some files.",
         ));
     }
-    let text = std::fs::read_to_string(&target).map_err(|_| {
-        fail(
-            format!("cannot import `{}`: not a readable text file", import.path),
-            "Import a `.sfr` source file.",
-        )
-    })?;
+    let text = match open(&target) {
+        Some(text) => text,
+        None => std::fs::read_to_string(&target).map_err(|_| {
+            fail(
+                format!("cannot import `{}`: not a readable text file", import.path),
+                "Import a `.sfr` source file.",
+            )
+        })?,
+    };
     if text.lines().count() >= LINES_PER_FILE as usize {
         return Err(fail(
             format!(
