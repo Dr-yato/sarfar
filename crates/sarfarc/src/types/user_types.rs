@@ -326,14 +326,33 @@ impl Checker {
         };
         if !fields.is_empty() {
             let example = example_fields(&fields);
+            // Where a function is expected, a variant is not one (v0.50):
+            // say how to make one.
+            let wants_fn = matches!(expected.map(Type::referent), Some(Type::Fn(..)));
+            let closure = if wants_fn {
+                let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                let inits: Vec<String> = names.iter().map(|n| format!("{n}: {n}")).collect();
+                format!(
+                    " A variant is not a function value; to pass a function that builds one, write a closure: `fn({}) {{ {enum_name}.{variant}({}) }}`.",
+                    names.join(", "),
+                    inits.join(", ")
+                )
+            } else {
+                String::new()
+            };
             self.emit(
                 ErrorId::StructLiteral,
                 span,
                 format!("variant `{enum_name}.{variant}` has fields, so it needs them"),
-                Some(format!("Write `{enum_name}.{variant}({example})`.")),
+                Some(format!(
+                    "Write `{enum_name}.{variant}({example})`.{closure}"
+                )),
                 None,
                 None,
             );
+            if wants_fn {
+                return Type::Error;
+            }
         }
         // No fields to learn type arguments from: they come from the
         // expected type, as in `x: Option[int] := Option.None` (v0.16).

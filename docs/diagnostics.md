@@ -104,6 +104,8 @@ Category `type`. `expected_type` and `actual_type` are set. Arithmetic wants `in
 
 Since v0.37 this also covers a tuple pattern, in a `match` arm, after `field:`, in `for (a, b) in ...`, or in `(a, b) := ...`, for a value that is not a tuple of exactly that many elements (`expected_type` is then `(_, _)` with one `_` per element), and `for (k, v) in &m` over a map, whose keys are not tuples (the fix suggests `for k, v in &m`).
 
+Since v0.50 it also covers a function or method named as a value (`Counter.bump`, `reset`) that takes a parameter as `&mut T` where the expected function type takes it by value, `T`, as in `map(&counters, Counter.bump)`: the function would change a copy, and the change would be lost. The message names the `&mut` parameter; `expected_type` is the expected function type, with `_` for a part not known yet, and `actual_type` the function's own type. A generic function or method named where a function type of another arity is expected is this code too.
+
 <a id="sfr-e0009"></a>
 ### SFR-E0009 — wrong number of arguments
 
@@ -112,7 +114,7 @@ Category `type`. The call does not pass one argument per parameter. Type fields 
 <a id="sfr-e0010"></a>
 ### SFR-E0010 — not a function
 
-Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a generic function and a built-in are not: `f := first` for `first[T]`, or `f := len`, is this error. Wrap them in a closure instead. Calling a constant (v0.36), `X(2)` for `const X := 1`, is this error too, and so is calling a built-in whose name a constant took, `max(1, 2)` beside `const max := 10`. `actual_type` describes what was found.
+Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a built-in is not: `f := len` is this error. Since v0.50 a generic function, or a method or associated function of a generic type (`Pair.swap`, `Option.is_some`), is a value only where the expected function type fixes every type parameter, as in `map(&pairs, Pair.swap)` or `f: fn(int) -> int := same`; where nothing fixes them, as in `f := same` for `same[T]`, or the expected type leaves one open, it is this error, and the message names them (`actual_type` is `generic function`, `generic method`, or `generic associated function`). A function or method with trait bounds is never a value (`actual_type` is `function with bounds`): it is copied per type before the program runs. Wrap such a function in a closure instead. Calling a constant (v0.36), `X(2)` for `const X := 1`, is this error too, and so is calling a built-in whose name a constant took, `max(1, 2)` beside `const max := 10`. `actual_type` describes what was found.
 
 <a id="sfr-e0011"></a>
 ### SFR-E0011 — value is not an array
@@ -221,7 +223,7 @@ Category `ownership`. A `string` or array declared outside `repeat` or `for` was
 <a id="sfr-e0031"></a>
 ### SFR-E0031 — reference type outside a parameter
 
-Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), or inside another type (`[&int]`, `-> [&int]`). Since v0.6 a function may return `&T` or `&mut T` as its whole return type, and since v0.7 a local may hold one. A `mut` borrow local (`mut r := &x`) is also this code: a borrow local cannot be re-pointed. `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value.
+Category `type`. A borrow type `&T` or `&mut T` was written somewhere other than the whole type of a function parameter: on a local binding (`x: &int := ...`), or inside another type (`[&int]`, `-> [&int]`). Since v0.6 a function may return `&T` or `&mut T` as its whole return type, and since v0.7 a local may hold one. A `mut` borrow local (`mut r := &x`) is also this code: a borrow local cannot be re-pointed. `expected_type` is `parameter type` and `actual_type` is the type that was written. Borrows are second-class in v0.4 so that a loan can never outlive the call that made it. Use the owned type, or `clone` the value. A function value never returns a borrow (v0.25), so naming a function or method that returns one as a value, `f := Bag.first` for `first(self: &Bag) -> &int` (v0.50), is this code too.
 
 <a id="sfr-e0032"></a>
 ### SFR-E0032 — borrow in the wrong place
@@ -276,12 +278,14 @@ Category `name`. A type position (a parameter, a return type, a local's annotati
 <a id="sfr-e0040"></a>
 ### SFR-E0040 — no such field
 
-Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. So is calling a method on a type parameter that none of its bounds declares (v0.23), or one that two of its bounds both declare, and `t.2` on a tuple of two elements (v0.32). The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
+Category `type`. `value.field` read or assigned a field the struct does not declare, `value.name(...)` or `Type.name(...)` called a method or associated function the type does not have (v0.14), or used `.` on a value that is not a struct (`int`, `string`, `bool`, an array, or an enum value, whose fields are read with `match`). `Enum.Variant` naming a variant the enum does not have is also this code. So is calling a method on a type parameter that none of its bounds declares (v0.23), or one that two of its bounds both declare, and `t.2` on a tuple of two elements (v0.32). Since v0.50 `Type.name` without a call, naming a method or associated function that the struct or built-in type does not have (`Point.nope`, `int.nope`), is this code too. The suggestion lists the struct's fields. `actual_type` is the field name, or the value's type when it is not a struct.
 
 <a id="sfr-e0041"></a>
 ### SFR-E0041 — invalid struct literal
 
 Category `type`. A struct literal must name every declared field exactly once: `Point(x: 1, y: 2)`. This code covers a missing field, a field given twice, a field the struct does not have, positional arguments to a struct (`Point(1, 2)`, `Point()`), and named arguments to a function (`add(a: 1, b: 2)`). A field value of the wrong type is `SFR-E0008`. Since v0.41 a field with a default value may be left out, and so may every field when the literal ends with `..base`. This code then also covers a default that is not a constant expression, by the rule for a constant's value (`SFR-E0062`): a call (`panic(...)` too), a function, a closure, `if`, `match`, `?`, or a name that is not a constant, including as `..base`, reported at the first such part; a default for a field whose type depends on a type parameter, a struct literal inside a default that leaves out fields, and `..base` on an enum variant.
+
+`Enum.Variant` without a call, for a variant that has fields, is this code: the fields are needed. A variant is not a function value (v0.50), so where a function type is expected, as in `make: fn(int) -> Shape := Shape.Circle`, the fix writes the closure that builds it, `fn(r) { Shape.Circle(r: r) }`.
 
 <a id="sfr-e0042"></a>
 ### SFR-E0042 — struct contains itself
@@ -385,7 +389,7 @@ Category `runtime`. `panic(message)` ran, or `expect(message)` (v0.35) found `No
 <a id="sfr-e0062"></a>
 ### SFR-E0062 — a constant's value is not known before the program runs
 
-Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value, a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Since v0.41 a struct literal in a constant may end with `..base`, which must be a constant expression too, and the defaults it leaves out count as part of the value, so `const X := C()` where `C`'s field has the default `X.n` is a cycle. A default value that is not a constant expression is `SFR-E0041`, not this code. Compute such values in a function instead, and pass them where they are needed.
+Category `structure`. A `const` (v0.36) has a value that is not a constant expression, or constants depend on each other in a cycle. A constant's value may use literals, other constants, unary and binary operators, string interpolation, and arrays, tuples, maps, sets (v0.38), struct literals, and enum variants built from them, plus an element or field of those. A call (including a built-in such as `len`), a function named as a value (or, since v0.50, a method, `Point.norm`), a closure, `if`, `match`, `?`, and any name that is not a constant are reported here, at the first such part, with the reason in the message. A cycle, such as `const A := B + 1` and `const B := A * 2`, or `const A := A`, is reported at the constant where the cycle closes. Since v0.41 a struct literal in a constant may end with `..base`, which must be a constant expression too, and the defaults it leaves out count as part of the value, so `const X := C()` where `C`'s field has the default `X.n` is a cycle. A default value that is not a constant expression is `SFR-E0041`, not this code. Compute such values in a function instead, and pass them where they are needed.
 
 <a id="sfr-e0064"></a>
 ### SFR-E0064 — step limit reached
@@ -411,6 +415,11 @@ Category `runtime`. Two `money` values (v0.46) in different currencies met where
 ### SFR-E0071 — not a valid amount of money
 
 Category `runtime`. `money(amount, code)` or `convert(m, to, rate)` (v0.46) was given a currency code that is not in the fixed currency table of `docs/grammar.md` (codes are upper case, so `"usd"` is this error, with `"USD"` as the fix), or `money` was given an amount finer than the currency's minor unit, such as `money(19.999d, "USD")` or `money(0.5d, "JPY")`. Money never rounds on its own. Round the amount first, `money(round_to(x, 2), "USD")`, or multiply money by a `decimal`, which rounds half to even. For a code or an amount that comes from outside the program, use `parse_money`, which returns a `Result` instead of stopping.
+
+<a id="sfr-e0073"></a>
+### SFR-E0073 — a method taken from a value without a call
+
+Category `type`. `value.name` without a call names a method or associated function of the value's type (v0.50), as `p.norm` for `p: Point`. That would be a method with its receiver already given, a bound method, which SARFAR does not have. A method value is named through its type, `Point.norm`, and takes the receiver as its first parameter, typed as `self` is: `Point.norm(&p)`. The suggested fix writes that call, and, unless the method takes `self: &mut T`, the closure that does what `p.norm` would mean, with the method's other parameters typed: `fn() { p.norm() }`, `fn(k: int) { p.scaled(k) }`. A closure keeps a copy of what it captures and gets a fresh one per call, so it could not change `p` for a `&mut self` method. For an associated function, `p.origin`, the fix is `Point.origin`. The same holds for the trait methods of a built-in type (`n.label` for an `int` `n`, named `int.label`), for a method of a type parameter's bound (`x.describe` for `x: T`, where only the closure fits), and for the built-in methods of a map or set (`m.get`), where the fix calls it or wraps it in a closure, or, for a method that changes the map or set, only calls it. A struct field of that name is read as a field, as before. `actual_type` is the method's function type with the receiver's type arguments, or `null` for a map or set method; `expected_type` is `null`.
 
 ## `sarfar test` report
 

@@ -91,6 +91,8 @@ pub enum ErrorId {
     CurrencyMismatch,
     /// Not a valid amount of money (v0.46).
     InvalidMoney,
+    /// A method taken from a value without a call (v0.50).
+    BoundMethodValue,
 }
 
 impl ErrorId {
@@ -162,6 +164,7 @@ impl ErrorId {
         ErrorId::ClosureInference,
         ErrorId::CurrencyMismatch,
         ErrorId::InvalidMoney,
+        ErrorId::BoundMethodValue,
     ];
 
     pub fn code(self) -> &'static str {
@@ -233,6 +236,7 @@ impl ErrorId {
             ErrorId::ClosureInference => "SFR-E0069",
             ErrorId::CurrencyMismatch => "SFR-E0070",
             ErrorId::InvalidMoney => "SFR-E0071",
+            ErrorId::BoundMethodValue => "SFR-E0073",
         }
     }
 
@@ -305,6 +309,7 @@ impl ErrorId {
             ErrorId::ClosureInference => "sfr-e0069",
             ErrorId::CurrencyMismatch => "sfr-e0070",
             ErrorId::InvalidMoney => "sfr-e0071",
+            ErrorId::BoundMethodValue => "sfr-e0073",
         }
     }
 
@@ -332,7 +337,8 @@ impl ErrorId {
             | ErrorId::TryMisuse
             | ErrorId::NoArmValue
             | ErrorId::UnsatisfiedBound
-            | ErrorId::ClosureInference => Category::Type,
+            | ErrorId::ClosureInference
+            | ErrorId::BoundMethodValue => Category::Type,
             ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
             ErrorId::RecursiveStruct
             | ErrorId::MatchNotExhaustive
@@ -602,7 +608,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 67);
+        assert_eq!(seen.len(), 68);
     }
 
     #[test]

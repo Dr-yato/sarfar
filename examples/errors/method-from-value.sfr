@@ -1,0 +1,18 @@
+// A method taken from a value without a call stops with SFR-E0073: name it
+// through its type, `Point.norm`, or wrap the call in a closure.
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+main {
+    p := Point(x: 3, y: 4)
+    measure := p.norm
+    echo(measure(&p))
+}

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.49)
+# SARFAR grammar (v0.50)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -149,7 +149,8 @@ primary      = int | float | decimal | string | "true" | "false" | ident
              | "clone", "(", expr, ")"
              | map | set
              | if expr | match expr                        (* v0.22 *)
-             | closure ;                                   (* v0.25 *)
+             | closure                                     (* v0.25 *)
+             | ( "int" | "float" | "string" | "bool" ), ? followed by "." ? ;   (* `int.label`, v0.50 *)
 closure      = "fn", "(", [ closure param, { ",", closure param } ], ")",
                [ "->", type ], block ;                    (* types optional: v0.45 *)
 closure param = ident, [ ":", type ] ;
@@ -605,9 +606,9 @@ A **closure** is written `fn(params) -> type { body }`, with its parameter and r
 
 A closure may use the locals and parameters around it: its **captures**. Each capture is copied into the closure (for `int`, `bool`, and function values) or moved into it (anything else) when the closure is made, so a captured `string` is gone from the outer code afterwards (`SFR-E0028`; capture a `clone` to keep it), and capturing an outer value inside a loop is `SFR-E0030`. Every call starts from a fresh copy of the captures, so the body may read or move them, but it cannot assign them (`SFR-E0012`) or lend them as `&mut` (`SFR-E0033`): the change would be lost. A closure cannot capture a borrow, such as a `&T` parameter, `self` in a method, a borrow local, or the variable of `for v in &xs` (`SFR-E0060`); copy what it needs into a local first.
 
-A **declared function** is a value of its function type when named without a call: `apply(inc, 1)`. A generic function and a built-in are not values (`SFR-E0010`); wrap them in a closure. A function that returns a borrow is not one either (`SFR-E0031`).
+A **declared function** is a value of its function type when named without a call: `apply(inc, 1)`. A built-in is not a value (`SFR-E0010`); wrap it in a closure. A function that returns a borrow is not one either (`SFR-E0031`). Since v0.50 a generic function is a value where the expected function type fixes its type parameters, and a method or associated function is one too, named through its type: see "Methods as values (v0.50)" below.
 
-A call `f(args)` calls the local `f` when there is one of a function type, which takes precedence over a function or built-in of the same name; otherwise the function `f`. Any expression of a function type can be called: `adder(5)(10)`, `steps[0](1)`, and, when a struct has no method of that name, a field: `button.on_press(1)`. Calling a value of another type is `SFR-E0010`, with the wrong number of arguments `SFR-E0009`. Function values cannot be compared with `==`, `!=`, `assert_eq`, or `contains` (`SFR-E0008`). `echo` prints a function value as `<fn>`, or `<fn name>` for a declared function.
+A call `f(args)` calls the local `f` when there is one of a function type, which takes precedence over a function or built-in of the same name; otherwise the function `f`. Any expression of a function type can be called: `adder(5)(10)`, `steps[0](1)`, and, when a struct has no method of that name, a field: `button.on_press(1)`. Calling a value of another type is `SFR-E0010`, with the wrong number of arguments `SFR-E0009`. Function values cannot be compared with `==`, `!=`, `assert_eq`, or `contains` (`SFR-E0008`). `echo` prints a function value as `<fn>`, or `<fn name>` for a declared function (`<fn Point.norm>` for a method, v0.50).
 
 `fn` is a reserved word since v0.25.
 
@@ -654,6 +655,53 @@ A closure may leave out the type of any parameter, `fn(x) { ... }`, and its resu
 A left-out parameter type comes from the function type the closure is expected to have where it is written: the parameter type of the function or method it is passed to (`map(&xs, fn(x) { ... })`, `opt.map(fn(n) { ... })`), a `:=` with a declared function type, the variable it is assigned to, the return type of the function it is returned from, a struct field of function type, or an element of a typed array or map. When the function called is generic, its type parameters come from the other arguments, as described in `types.md`. A written parameter type must be the one the expected type gives (`SFR-E0008`), and a closure with a type left out must have one parameter per parameter of the expected type (`SFR-E0009`). Where no function type is expected, as for `f := fn(x) { x }` or a closure called where it is written, or where the expected type leaves a parameter's type undetermined, the closure is `SFR-E0069`; write the type.
 
 A left-out result type is the expected one when that is known, and the body must have it. Otherwise it is inferred from the body, as for the branches of an `if` or `match` used as a value: the first `return` value or the body's value sets it, and every other one must agree (`SFR-E0008`). So `fn(x: int) { x * 3 }` needs no expected type at all. The formatter prints a closure as it is written, without the inferred types.
+
+### Methods as values (v0.50)
+
+```sfr
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+
+    closer(self: &Point, other: &Point) -> bool {
+        return self.norm() < other.norm()
+    }
+}
+
+main {
+    make := Point.origin                       (* fn() -> Point *)
+    mut points := [Point(x: 3, y: 4), make()]
+    norm := Point.norm                         (* fn(&Point) -> int *)
+    echo(norm(&points[0]))                     (* 25 *)
+    echo(map(&points, Point.norm))             (* [25, 0] *)
+    sort_by(&mut points, Point.closer)
+    nums := [1, 2]
+    echo(map(&nums, int.label))                (* a trait method of `int` *)
+}
+```
+
+`Type.name` without a call, where `name` is a method or associated function of `Type`, is a function value. An associated function has its own type: `Point.origin` is a `fn() -> Point`. A method takes its receiver as its first parameter, typed as `self` is, so `Point.norm` is a `fn(&Point) -> int` and a `shift(self: &mut Point, dx: int)` is a `fn(&mut Point, int) -> int`. Calling the value is calling the method with the receiver written first: `norm(&p)` is `p.norm()`. The receivers that work are the types an `impl` can name: a struct or an enum of the program (an enum's variant of the same name cannot exist, `SFR-E0007`, so `Shape.Empty` stays the variant), including the prelude's `Option` and `Result`; and, for the methods of their trait impls, `int`, `float`, `string`, `bool` (written as the keyword, `int.label`, which also allows the call `int.label(&n)`), and `money`. A trait's method is named through a type that implements it, `Square.describe`, and that includes a default method the impl does not replace. A trait itself (`Describe.describe`), a type parameter, `decimal`, arrays, maps, and sets have no method values. A local of the same name as the type hides it, as for `Type.name(...)`. An unknown name is `SFR-E0040`.
+
+A method value is a function value like any other: it can be passed, returned, stored, and captured, and the rules of function values hold (no comparison, and a closure still cannot capture a borrow, `SFR-E0060`). It is not a constant (`SFR-E0062`).
+
+Two rules make the common uses work:
+
+- **Lending.** Where the expected function type takes a parameter by value, `T`, and the function named takes it as `&T`, the value is used at the expected type: it takes its argument like a `fn(T)` and lends it for the call. So `map(&points, Point.norm)` works, though `map` calls its `f: fn(T) -> U` with a copy of each element, and so does `sort_by(&mut people, Person.older)` for `older(self: &Person, other: &Person)`. This holds for any declared function named as a value (`map(&points, size)` for `size(p: &Point)`), not for a local or a closure, whose type is fixed. A `&mut T` parameter is never lent this way, as a change to the copy would be lost: `map(&counters, Counter.bump)` for `bump(self: &mut Counter)` is `SFR-E0008`; loop with `for c in &mut counters` instead.
+- **Type arguments.** A generic function, or a method of a generic type (`Pair.swap`, `Option.is_some`), takes its type arguments from the function type expected where it is named, as `Option.None` does: `map(&pairs, Pair.swap)`, or `flip: fn(Pair[int, string]) -> Pair[string, int] := Pair.swap`. Where nothing fixes them, as in `f := Pair.swap` or `f := same` for `same[T]`, it is `SFR-E0010`. A function or method with trait bounds is never a value (`SFR-E0010`): it is copied for each type before the program runs.
+
+A by-value `self` method consumes its argument when the value is called, as the method call does: after `pair := Point.into_pair` and `pair(p)`, `p` is moved. A method that returns a borrow is not a value (`SFR-E0031`).
+
+`value.method` without a call is not a value, as there are no bound methods: `f := p.norm` is `SFR-E0073`, with a fix that names it through its type, `Point.norm(&p)`, or wraps the call in a closure, `fn() { p.norm() }`. A struct field of function type is still read as `button.on_press`. A variant with fields is not a function value either: `make: fn(int) -> Shape := Shape.Circle` is `SFR-E0041`, with the closure `fn(r) { Shape.Circle(r: r) }` as the fix.
 
 ## Tests (v0.24)
 
@@ -1105,6 +1153,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.49 leaves out
+## What v0.50 leaves out
 
-The grammar has no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

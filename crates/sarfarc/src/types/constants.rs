@@ -183,8 +183,19 @@ impl Checker {
                 fields.iter().map(|f| &f.value).chain(base.as_deref()),
                 consts,
             ),
-            // `Color.Red` names a variant; `ORIGIN.x` reads a field.
-            Expr::Field { recv, .. } => match recv.as_ref() {
+            // `Color.Red` names a variant; `ORIGIN.x` reads a field. A
+            // method or associated function named as a value (v0.50) is a
+            // function, like `inc`.
+            Expr::Field {
+                recv, field, span, ..
+            } => match recv.as_ref() {
+                Expr::Name { name, .. }
+                    if !consts.contains(name.as_str())
+                        && self.functions.contains_key(&method_key(name, field))
+                        && self.method_path(recv, field).is_some() =>
+                {
+                    Some((*span, format!("`{name}.{field}` is a function")))
+                }
                 Expr::Name { name, .. }
                     if self.enums.contains_key(name) && !consts.contains(name.as_str()) =>
                 {

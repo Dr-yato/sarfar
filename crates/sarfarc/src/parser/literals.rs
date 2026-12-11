@@ -170,6 +170,23 @@ impl Parser<'_> {
                 name,
                 span: tok.span,
             },
+            // `int.label` (v0.50): a built-in type that can implement a
+            // trait, named before `.` to reach its methods. The type
+            // checker resolves the name; anywhere else it is a type.
+            TokenKind::TyInt | TokenKind::TyFloat | TokenKind::TyString | TokenKind::TyBool
+                if self.at(Tk::Dot) =>
+            {
+                let name = match tok.kind {
+                    TokenKind::TyInt => "int",
+                    TokenKind::TyFloat => "float",
+                    TokenKind::TyString => "string",
+                    _ => "bool",
+                };
+                Expr::Name {
+                    name: name.to_string(),
+                    span: tok.span,
+                }
+            }
             TokenKind::LParen => {
                 let expr = self.parse_expr();
                 // `(a, b)` (v0.32); `(a)` only groups.

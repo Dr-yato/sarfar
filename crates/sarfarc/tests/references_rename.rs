@@ -1290,3 +1290,99 @@ fn a_constant_in_an_imported_file_is_renamed_there_too() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+// ---------------------------------------------------------------- v0.50
+
+const METHOD_VALUES: &str = "\
+trait Label {
+    label(self: &Self) -> string
+}
+
+impl Label for int {
+    label(self: &int) -> string {
+        return \"#{self}\"
+    }
+}
+
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+main {
+    p := Point(x: 3, y: 4)
+    echo(p.norm())
+    points := [Point.origin(), clone(p)]
+    echo(map(&points, Point.norm))
+    measure := Point.norm
+    echo(measure(&p))
+    make := Point.origin
+    echo(make())
+    nums := [1, 2]
+    echo(map(&nums, int.label))
+    echo(int.label(&nums[0]))
+}
+";
+
+#[test]
+fn references_of_a_method_include_its_uses_as_a_value() {
+    let src = METHOD_VALUES;
+    let norm = all_at(
+        src,
+        &[
+            ("norm(self", 0, 0),
+            ("p.norm()", 0, 2),
+            ("Point.norm))", 0, 6),
+            ("Point.norm\n", 0, 6),
+        ],
+    );
+    // From the declaration, a call, and a use as a value alike.
+    assert_eq!(refs(src, "norm(self", 0, 0, true), norm);
+    assert_eq!(refs(src, "p.norm()", 0, 2, true), norm);
+    assert_eq!(refs(src, "Point.norm))", 0, 6, true), norm);
+    assert_eq!(
+        refs(src, "make := Point.origin", 0, 14, false),
+        all_at(src, &[("Point.origin()", 0, 6), ("Point.origin\n", 0, 6)])
+    );
+    // A trait method of `int` named through the type.
+    assert_eq!(
+        refs(src, "int.label))", 0, 4, true),
+        all_at(
+            src,
+            &[
+                ("label(self: &int)", 0, 0),
+                ("int.label))", 0, 4),
+                ("int.label(&", 0, 4),
+            ]
+        )
+    );
+}
+
+#[test]
+fn renaming_a_method_renames_its_uses_as_a_value() {
+    let out = renamed(METHOD_VALUES, "norm(self", 0, 0, "length");
+    assert!(out.contains("length(self: &Point) -> int"), "{out}");
+    assert!(out.contains("echo(p.length())"), "{out}");
+    assert!(out.contains("echo(map(&points, Point.length))"), "{out}");
+    assert!(out.contains("measure := Point.length\n"), "{out}");
+    let out = renamed(METHOD_VALUES, "make := Point.origin", 0, 14, "zero");
+    assert!(out.contains("    zero() -> Point {"), "{out}");
+    assert!(out.contains("make := Point.zero\n"), "{out}");
+    assert!(out.contains("[Point.zero(), clone(p)]"), "{out}");
+    // A trait method renames in the trait, the impl, and every use.
+    let out = renamed(METHOD_VALUES, "int.label))", 0, 4, "tag");
+    assert!(out.contains("    tag(self: &Self) -> string\n"), "{out}");
+    assert!(out.contains("    tag(self: &int) -> string {"), "{out}");
+    assert!(out.contains("echo(map(&nums, int.tag))"), "{out}");
+    assert!(out.contains("echo(int.tag(&nums[0]))"), "{out}");
+}

@@ -567,15 +567,13 @@ impl Analysis {
     }
 
     /// `recv.field`: a variant or associated function of a type named
-    /// `recv`, or a field or method of the value's type.
+    /// `recv`, or a field or method of the value's type. A built-in type
+    /// named before the dot, `int.label` (v0.50), has its trait methods.
     fn member(&self, recv: &Expr, field: &str) -> Option<Span> {
-        if let Expr::Name { name, span } = recv {
-            let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
-            if !shadowed && self.is_type(name) {
-                return self
-                    .variant(name, field)
-                    .or_else(|| self.method(name, field));
-            }
+        if let Some(name) = self.type_named(recv) {
+            return self
+                .variant(name, field)
+                .or_else(|| self.method(name, field));
         }
         let ty = self.types.get(&recv.span())?.referent().clone();
         match &ty {
@@ -586,6 +584,17 @@ impl Analysis {
             Type::Param(param) => self.bound_method(param, field, recv.span().start),
             other => self.method(builtin_name(other)?, field),
         }
+    }
+
+    /// The struct, enum, or built-in type (`int.label`, `money.label`,
+    /// v0.50) that `recv` names when it is a bare name no local hides.
+    fn type_named<'e>(&self, recv: &'e Expr) -> Option<&'e str> {
+        let Expr::Name { name, span } = recv else {
+            return None;
+        };
+        let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
+        let builtin = matches!(name.as_str(), "int" | "float" | "string" | "bool" | "money");
+        (!shadowed && (builtin || self.is_type(name))).then_some(name.as_str())
     }
 
     fn is_type(&self, name: &str) -> bool {
@@ -1376,13 +1385,10 @@ impl Analysis {
         let Some(recv) = recv else {
             return Vec::new();
         };
-        if let Expr::Name { name, span } = recv {
-            let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
-            if !shadowed && self.is_type(name) {
-                let mut out = self.variants_of(name);
-                out.extend(self.functions_of(name, true));
-                return out;
-            }
+        if let Some(name) = self.type_named(recv) {
+            let mut out = self.variants_of(name);
+            out.extend(self.functions_of(name, true));
+            return out;
         }
         match self.types.get(&recv.span()) {
             Some(ty) => self.members_of(ty, pos),

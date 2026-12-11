@@ -296,12 +296,14 @@ impl<'a> Rewriter<'a> {
         // its captures (v0.25).
         // An empty `{}` where a `Set` was expected becomes a set (v0.38). A
         // struct literal that leaves out fields with defaults gets them
-        // written in (v0.41).
+        // written in (v0.41). `Type.name` without a call becomes a
+        // `FuncRef` too (v0.50).
         if let Expr::Call { span, .. }
         | Expr::Name { span, .. }
         | Expr::Lambda { span, .. }
         | Expr::MapLit { span, .. }
-        | Expr::Struct { span, .. } = expr
+        | Expr::Struct { span, .. }
+        | Expr::Field { span, .. } = expr
         {
             if let Some(plain) = self.calls.get(span) {
                 // The plain call's arguments may hold method calls of their own.

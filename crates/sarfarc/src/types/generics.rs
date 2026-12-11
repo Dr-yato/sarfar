@@ -308,6 +308,10 @@ impl Checker {
         if super::closures::infers(value) {
             return self.check_lambda_against(value, pattern, subst);
         }
+        // So does a function or method named as a value (v0.50).
+        if self.names_fn_value(value) {
+            return self.check_fn_value_against(value, pattern, subst);
+        }
         let actual = self.check_expr(value, None);
         let before: HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {

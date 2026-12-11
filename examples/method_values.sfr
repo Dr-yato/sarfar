@@ -1,0 +1,135 @@
+// Methods and associated functions as values (v0.50): `Type.name` without a
+// call is a function, with the receiver as its first parameter, typed as
+// `self` is. `Point.norm` is a `fn(&Point) -> int`.
+
+trait Describe {
+    describe(self: &Self) -> string
+}
+
+trait Label {
+    label(self: &Self) -> string
+}
+
+impl Label for int {
+    label(self: &int) -> string {
+        return "#{self}"
+    }
+}
+
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+
+    closer(self: &Point, other: &Point) -> bool {
+        return self.norm() < other.norm()
+    }
+
+    into_pair(self: Point) -> (int, int) {
+        return (self.x, self.y)
+    }
+}
+
+impl Describe for Point {
+    describe(self: &Point) -> string {
+        return "({self.x}, {self.y})"
+    }
+}
+
+struct Person {
+    name: string,
+    age: int
+}
+
+impl Person {
+    older(self: Person, other: Person) -> bool {
+        return self.age > other.age
+    }
+}
+
+enum Shape {
+    Circle(r: int),
+    Square(side: int),
+    Empty
+}
+
+impl Shape {
+    area(self: &Shape) -> int {
+        return match self {
+            Circle(r) { 3 * r * r }
+            Square(side) { side * side }
+            Empty { 0 }
+        }
+    }
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B
+}
+
+impl Pair {
+    swap(self: Pair[A, B]) -> Pair[B, A] {
+        return Pair(first: clone(self.second), second: clone(self.first))
+    }
+}
+
+total[T](xs: &[T], measure: fn(T) -> int) -> int {
+    mut sum := 0
+    for x in &xs {
+        sum = sum + measure(clone(x))
+    }
+    return sum
+}
+
+main {
+    // An associated function: `fn() -> Point`.
+    make := Point.origin
+    echo(make())
+
+    // `map` passes each element by value, and `Point.norm` borrows its
+    // argument: the method value lends each copy for the call.
+    mut points := [Point(x: 3, y: 4), Point(x: 1, y: 0), make()]
+    echo(map(&points, Point.norm))
+    echo(count(&points, fn(p) { p.norm() > 0 }))
+    sort_by(&mut points, Point.closer)
+    echo(map(&points, Point.describe))
+
+    // Called directly, the receiver comes first, borrowed as `self` is.
+    norm := Point.norm
+    echo(norm(&points[2]))
+
+    // A by-value `self` takes its argument: `pair(p)` moves `p`.
+    pair := Point.into_pair
+    last := Point(x: 7, y: 8)
+    echo(pair(last))
+
+    people := [Person(name: "ada", age: 36), Person(name: "bo", age: 41)]
+    mut sorted := clone(people)
+    sort_by(&mut sorted, Person.older)
+    echo(map(&sorted, fn(p) { clone(p.name) }))
+
+    // An enum's method, passed to a generic function of ours.
+    shapes := [Shape.Circle(r: 1), Shape.Square(side: 2), Shape.Empty]
+    echo(total(&shapes, Shape.area))
+
+    // A generic type's method takes its type arguments from where it goes.
+    pairs := [Pair(first: 1, second: "one"), Pair(first: 2, second: "two")]
+    flipped := map(&pairs, Pair.swap)
+    echo(flipped[0].first)
+    flip: fn(Pair[string, bool]) -> Pair[bool, string] := Pair.swap
+    echo(flip(Pair(first: "yes", second: true)).first)
+
+    // A trait method of a built-in type, through the type's name.
+    nums := [1, 2, 3]
+    echo(map(&nums, int.label))
+}

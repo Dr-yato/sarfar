@@ -84,6 +84,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `E.V(f: e, ...)` | `E`. The variant's fields, checked like a struct literal |
 | `v.m(a, ...)` | Return type of method `m` of `v`'s struct or enum. Typed as `T.m(&v, a, ...)`, `T.m(&mut v, a, ...)`, or `T.m(v, a, ...)` by the `self` type, then rewritten into that call for the later passes (v0.14) |
 | `T.f(a, ...)` | Return type of the associated function `f` of `T` |
+| `T.m`, `T.f` | A function value (v0.50): `fn(&T, A, ...) -> R` for a method `m(self: &T, a: A, ...) -> R`, with the receiver first and its borrow kind kept, and `fn(A, ...) -> R` for an associated function. `T` is a struct, an enum (where no variant is named `m`), or, for the methods of trait impls, `int`, `float`, `string`, `bool`, or `money`. Unknown: `SFR-E0040`. See "Method values" below |
+| `v.m` | `SFR-E0073` when `m` is a method or associated function of `v`'s type and not a field: there are no bound methods (v0.50) |
 | `e?` | `T` for `e: Option[T]` or `e: Result[T, E]`. The enclosing function must return `Option[...]`, or `Result[..., E]` (`SFR-E0049`); `main` accepts any (v0.17) |
 | `{k: v, ...}` | `Map[K, V]` from the entries or the expected type. Keys `int` or `string`; `{}` needs an expected type (`SFR-E0048`) |
 | `{a, b, ...}` | `Set[T]` from the values or the expected type (v0.38). Values `int` or `string`; `{}` is an empty set where a `Set` is expected |
@@ -125,9 +127,20 @@ After checking, the interpreter's program is built by [`types/lower.rs`](../crat
 
 ### Function types (v0.25)
 
-A closure `fn(x: int) -> int { ... }` has the type its signature spells, `fn(int) -> int`; its body is checked like a function body whose last expression, if any, must have the return type. A declared, non-generic function named without a call has its signature's type. A call checks each argument against the parameter type, lending as the parameter says, and has the result type. Function types take part in inference like any other type: `apply_twice[T](f: fn(T) -> T, x: T)` learns `T` from either argument, and `map(&nums, fn(n: int) -> string { ... })` gives `[string]`. A type argument may be a function type, including one with a borrow parameter, since a function value holds no loan.
+A closure `fn(x: int) -> int { ... }` has the type its signature spells, `fn(int) -> int`; its body is checked like a function body whose last expression, if any, must have the return type. A declared, non-generic function named without a call has its signature's type (and, since v0.50, may lend its borrow parameters or take type arguments from the expected type: see "Method values" below). A call checks each argument against the parameter type, lending as the parameter says, and has the result type. Function types take part in inference like any other type: `apply_twice[T](f: fn(T) -> T, x: T)` learns `T` from either argument, and `map(&nums, fn(n: int) -> string { ... })` gives `[string]`. A type argument may be a function type, including one with a borrow parameter, since a function value holds no loan.
 
 Inside a closure, an outer binding the body uses is recorded as a capture and reads as immutable. A capture of a borrow is `SFR-E0060`. `==` and `!=` on a function type, and `assert_eq` or `contains` with one, are `SFR-E0008`.
+
+### Method values (v0.50)
+
+`T.m` without a call is recorded as a reference to the function `T.m`, as `inc` is to `inc`, so a method value is a plain function value in every later pass. Its own type, the one hover shows, is the signature with `self` as the first parameter.
+
+A function or method named as a value (a declared function, `T.m`, or `T.f`) is checked against the function type expected where it is named, if any, with two adaptations. Neither applies to a local or a closure, whose type is fixed.
+
+1. **Type arguments.** When the function has type parameters, its own type is matched against the expected one: each parameter, then the result, and a part that does not match is skipped (the whole type is compared afterwards). A `&X` parameter against an expected owned parameter learns from `X`, as rule 2 will use it. A type argument that would be or hold a borrow, or that is not fully known, does not count. When every type parameter is fixed, the function has its type with those arguments; otherwise it is `SFR-E0010`, naming the type parameters nothing fixed, and so it is with no expected type at all (`f := same`). An argument of a generic call is checked against the parameter type with the type parameters known so far, the unknown parts left open, and then teaches the call's type parameters like any argument, so `map(&pairs, Pair.swap)` fixes `T` from `&pairs` and then `U` from `Pair.swap`'s result. A function or method with trait bounds is never a value (`SFR-E0010`). An expected function type of another arity is `SFR-E0008`.
+2. **Lending.** Where the expected type takes a parameter by value, `X`, and the function takes it as `&X`, the value has the expected parameter type there, so `Point.norm` is a `fn(Point) -> int` inside `map(&points, Point.norm)`. A call of the value then passes the argument by value, and the function reads it through a borrow for the call, as a temporary receiver is lent (v0.17). A `&mut X` parameter against `X` is `SFR-E0008`, as the change would be lost.
+
+A function whose result is a borrow is not a value (`SFR-E0031`). A method value is never a constant (`SFR-E0062`).
 
 ### Closures with inferred signatures (v0.45)
 
