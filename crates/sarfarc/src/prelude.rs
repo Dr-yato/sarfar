@@ -1,9 +1,12 @@
-//! The prelude (v0.17): `Option` and `Result` with their methods, written in
-//! SARFAR (`prelude.sfr`) and declared before every program.
+//! The prelude (v0.17): `Option` and `Result` with their methods, and since
+//! v0.25 `map`, `filter`, `fold`, `any`, and `all`, written in SARFAR
+//! (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
 //! spans can equal a span of the program. Passes key types and rewrites by
 //! span, and analysis output leaves the prelude out by line.
+
+use std::collections::HashSet;
 
 use crate::ast::{Item, Program};
 use crate::lexer::lex_at;
@@ -14,7 +17,10 @@ pub const PRELUDE_FIRST_LINE: u32 = 1_000_000_000;
 
 const SOURCE: &str = include_str!("prelude.sfr");
 
-/// `program` with the prelude's items in front.
+/// `program` with the prelude's items in front. A prelude function whose
+/// name the program declares itself, as a function, type, or trait, is left
+/// out, so adding one to the prelude never breaks a program (v0.25). The
+/// prelude's types, `Option` and `Result`, are always there.
 pub fn with_prelude(program: Program) -> Program {
     let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
     let parsed = parse("<prelude>", SOURCE, lexed.tokens);
@@ -22,7 +28,23 @@ pub fn with_prelude(program: Program) -> Program {
         lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
         "the prelude must parse"
     );
-    let mut items: Vec<Item> = parsed.program.items;
+    let taken: HashSet<&str> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Function(f) => Some(f.name.as_str()),
+            Item::Struct(s) => Some(s.name.as_str()),
+            Item::Enum(e) => Some(e.name.as_str()),
+            Item::Trait(t) => Some(t.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut items: Vec<Item> = parsed
+        .program
+        .items
+        .into_iter()
+        .filter(|item| !matches!(item, Item::Function(f) if taken.contains(f.name.as_str())))
+        .collect();
     items.extend(program.items);
     Program { items }
 }

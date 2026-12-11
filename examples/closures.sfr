@@ -1,0 +1,36 @@
+// Closures (v0.25): functions are values. A closure copies or moves in the
+// values it uses when it is made; `map`, `filter`, and `fold` come from the
+// prelude.
+
+struct Rule {
+    name: string,
+    check: fn(int) -> bool
+}
+
+at_least(min: int) -> fn(int) -> bool {
+    return fn(n: int) -> bool { n >= min }
+}
+
+below(max: int) -> fn(int) -> bool {
+    return fn(n: int) -> bool { n < max }
+}
+
+is_even(n: int) -> bool {
+    return n % 2 == 0
+}
+
+main {
+    rules := [Rule(name: "adult", check: at_least(18)), Rule(name: "working age", check: below(67)), Rule(name: "even", check: is_even)]
+    for age in [12, 18, 40, 71] {
+        passed := filter(&rules, fn(r: Rule) -> bool { r.check(age) })
+        names := map(&passed, fn(r: Rule) -> string { clone(r.name) })
+        echo("{age}: {join(names, ", ")}")
+    }
+
+    prices := [120, 80, 45]
+    discount := 10
+    sale := map(&prices, fn(p: int) -> int { p - p * discount / 100 })
+    echo(sale)
+    echo(fold(&sale, 0, fn(sum: int, p: int) -> int { sum + p }))
+    echo(any(&sale, fn(p: int) -> bool { p > 100 }))
+}

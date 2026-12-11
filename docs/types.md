@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, and traits in v0.23)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, and function types in v0.25)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -17,6 +17,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
 | `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
 | `T` | A type parameter, inside the generic item that declares it (v0.16). Opaque: moved, borrowed, compared with `==`, printed. Never a borrow |
+| `fn(A, B) -> R` | A function value (v0.25): a declared function or a closure. Copied, never moved. A parameter may be a whole borrow; the result holds none. Two function types are equal when their parameter and result types are |
 | `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4), return type (v0.6), or local (v0.7). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
@@ -106,9 +107,15 @@ Method resolution on a value of a known struct or enum type is unchanged from v0
 
 After checking, the interpreter's program is built by [`types/lower.rs`](../crates/sarfarc/src/types/lower.rs): every function with bounds is copied for each list of type arguments it is called with, starting from `main` and the functions without bounds, and in a copy each call through a bound is renamed to `Type.method` for the type that copy was made for. The move checker reads the program before this step, on the generic function as written.
 
+### Function types (v0.25)
+
+A closure `fn(x: int) -> int { ... }` has the type its signature spells, `fn(int) -> int`; its body is checked like a function body whose last expression, if any, must have the return type. A declared, non-generic function named without a call has its signature's type. A call checks each argument against the parameter type, lending as the parameter says, and has the result type. Function types take part in inference like any other type: `apply_twice[T](f: fn(T) -> T, x: T)` learns `T` from either argument, and `map(&nums, fn(n: int) -> string { ... })` gives `[string]`. A type argument may be a function type, including one with a borrow parameter, since a function value holds no loan.
+
+Inside a closure, an outer binding the body uses is recorded as a capture and reads as immutable. A capture of a borrow is `SFR-E0060`. `==` and `!=` on a function type, and `assert_eq` or `contains` with one, are `SFR-E0008`.
+
 ## What this pass does not do
 
-Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. No closures. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
+Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. Closures arrived in v0.25, with written parameter and return types. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).
 
 ## Type names (v0.12)
 

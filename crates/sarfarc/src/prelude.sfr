@@ -91,3 +91,51 @@ impl Result {
         }
     }
 }
+
+// Functions over arrays (v0.25). Each borrows the array and calls `f` on a
+// copy of each element. A program that declares a function, type, or trait
+// with one of these names uses its own instead.
+
+map[T, U](xs: &[T], f: fn(T) -> U) -> [U] {
+    mut out: [U] := []
+    for x in &xs {
+        push(&mut out, f(clone(x)))
+    }
+    return out
+}
+
+filter[T](xs: &[T], keep: fn(T) -> bool) -> [T] {
+    mut out: [T] := []
+    for x in &xs {
+        if keep(clone(x)) {
+            push(&mut out, clone(x))
+        }
+    }
+    return out
+}
+
+fold[T, A](xs: &[T], init: A, step: fn(A, T) -> A) -> A {
+    mut acc := init
+    for x in &xs {
+        acc = step(clone(acc), clone(x))
+    }
+    return acc
+}
+
+any[T](xs: &[T], test: fn(T) -> bool) -> bool {
+    for x in &xs {
+        if test(clone(x)) {
+            return true
+        }
+    }
+    return false
+}
+
+all[T](xs: &[T], test: fn(T) -> bool) -> bool {
+    for x in &xs {
+        if !test(clone(x)) {
+            return false
+        }
+    }
+    return true
+}

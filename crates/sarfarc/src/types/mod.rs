@@ -12,6 +12,7 @@ use crate::ast::*;
 
 mod builtins;
 mod calls;
+mod closures;
 mod desugar;
 mod generics;
 mod lower;
@@ -90,6 +91,9 @@ fn typecheck_with(file: &str, source: &str, program: &Program, require_main: boo
         tail_ok: false,
         diverged_tail: false,
         require_main,
+        lambdas: std::cell::RefCell::new(Vec::new()),
+        lambda_top: false,
+        generic_fns: HashSet::new(),
     };
     cx.register(program);
     cx.check_items(program);
@@ -183,6 +187,14 @@ struct Checker {
     diverged_tail: bool,
     /// `SFR-E0013` when there is no `main`; off for `sarfar test` (v0.24).
     require_main: bool,
+    /// Closures being checked, innermost last, with the outer bindings each
+    /// one uses (v0.25). A cell because [`Checker::lookup`] records them.
+    lambdas: std::cell::RefCell<Vec<closures::LambdaCx>>,
+    /// Set right before checking a closure's body: a body without a value
+    /// is `SFR-E0015`, as for a function. `check_block_impl` consumes it.
+    lambda_top: bool,
+    /// Functions with type parameters, which cannot be used as values.
+    generic_fns: HashSet<String>,
 }
 
 impl Checker {
@@ -259,6 +271,9 @@ impl Checker {
                             None,
                         );
                     } else {
+                        if !func.type_params.is_empty() {
+                            self.generic_fns.insert(func.name.clone());
+                        }
                         let names: Vec<String> =
                             func.type_params.iter().map(|(n, _)| n.clone()).collect();
                         let (params, ret) = self.with_type_scope(&names, |cx| {
@@ -432,16 +447,9 @@ impl Checker {
                     // A borrow reads as the value it points at.
                     return binding.ty.referent().clone();
                 }
+                // A declared function is a value of a `fn` type (v0.25).
                 if self.functions.contains_key(name) {
-                    self.emit(
-                        ErrorId::NotAFunction,
-                        *span,
-                        format!("function `{name}` cannot be used as a value"),
-                        Some(format!("Call it with `{name}(...)`.")),
-                        None,
-                        Some("function".into()),
-                    );
-                    return Type::Error;
+                    return self.synth_func_ref(name, *span);
                 }
                 if self.structs.contains_key(name) || self.enums.contains_key(name) {
                     let (kind, fix) = if self.structs.contains_key(name) {
@@ -468,9 +476,22 @@ impl Checker {
                     );
                     return Type::Error;
                 }
+                if Builtin::from_name(name).is_some() {
+                    self.builtin_as_value(name, *span);
+                    return Type::Error;
+                }
                 self.undefined(name, *span);
                 Type::Error
             }
+            Expr::Lambda {
+                params,
+                ret,
+                body,
+                span,
+                ..
+            } => self.synth_lambda(params, ret, body, *span),
+            Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
+            Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
             Expr::Unary { op, expr, .. } => match op {
                 UnaryOp::Neg => {
                     let ty = self.check_expr(expr, Some(&Type::Int));
@@ -500,6 +521,9 @@ impl Checker {
                         let ret = match &plain {
                             Expr::Call { callee, args, .. } => {
                                 self.synth_call(callee, args, *span, expected)
+                            }
+                            Expr::Apply { callee, args, .. } => {
+                                self.synth_apply(callee, args, *span)
                             }
                             _ => Type::Error,
                         };
@@ -717,6 +741,10 @@ impl Checker {
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
+                let symbol = format!("`{}`", op.symbol());
+                if self.reject_fn_compare(left.span().merge(right.span()), &l, &symbol) {
+                    return Type::Error;
+                }
                 if l != r {
                     self.emit(
                         ErrorId::TypeMismatch,
@@ -777,10 +805,16 @@ impl Checker {
         }
     }
 
+    /// The binding `name` refers to. Inside a closure, a binding from
+    /// outside it is recorded as a capture and reads as immutable (v0.25).
     fn lookup(&self, name: &str) -> Option<Binding> {
-        for scope in self.scopes.iter().rev() {
+        for (depth, scope) in self.scopes.iter().enumerate().rev() {
             if let Some(binding) = scope.get(name) {
-                return Some(binding.clone());
+                let mut binding = binding.clone();
+                if self.note_capture(name, depth, &binding.ty) {
+                    binding.mutable = false;
+                }
+                return Some(binding);
             }
         }
         None

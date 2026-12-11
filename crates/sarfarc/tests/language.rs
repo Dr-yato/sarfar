@@ -372,7 +372,8 @@ main {
 ",
         "SFR-E0009",
     );
-    assert_static(
+    // A function is a value since v0.25; a generic one is not.
+    assert_run(
         "\
 add(a: int, b: int) -> int {
     return a + b
@@ -380,6 +381,18 @@ add(a: int, b: int) -> int {
 
 main {
     echo(add)
+}
+",
+        "<fn add>\n",
+    );
+    assert_static(
+        "\
+same[T](a: T) -> T {
+    return a
+}
+
+main {
+    echo(same)
 }
 ",
         "SFR-E0010",

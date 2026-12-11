@@ -78,6 +78,7 @@ pub enum ErrorId {
     UnsatisfiedBound,
     TooManyInstances,
     AssertFailed,
+    InvalidCapture,
 }
 
 impl ErrorId {
@@ -141,6 +142,7 @@ impl ErrorId {
         ErrorId::UnsatisfiedBound,
         ErrorId::TooManyInstances,
         ErrorId::AssertFailed,
+        ErrorId::InvalidCapture,
     ];
 
     pub fn code(self) -> &'static str {
@@ -204,6 +206,7 @@ impl ErrorId {
             ErrorId::UnsatisfiedBound => "SFR-E0057",
             ErrorId::TooManyInstances => "SFR-E0058",
             ErrorId::AssertFailed => "SFR-E0059",
+            ErrorId::InvalidCapture => "SFR-E0060",
         }
     }
 
@@ -268,6 +271,7 @@ impl ErrorId {
             ErrorId::UnsatisfiedBound => "sfr-e0057",
             ErrorId::TooManyInstances => "sfr-e0058",
             ErrorId::AssertFailed => "sfr-e0059",
+            ErrorId::InvalidCapture => "sfr-e0060",
         }
     }
 
@@ -310,7 +314,8 @@ impl ErrorId {
             | ErrorId::BorrowMutability
             | ErrorId::MoveOutOfBorrow
             | ErrorId::BorrowConflict
-            | ErrorId::ReturnedBorrowOrigin => Category::Ownership,
+            | ErrorId::ReturnedBorrowOrigin
+            | ErrorId::InvalidCapture => Category::Ownership,
             ErrorId::MissingMain
             | ErrorId::DuplicateMain
             | ErrorId::MissingReturn
@@ -569,7 +574,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 59);
+        assert_eq!(seen.len(), 60);
     }
 
     #[test]

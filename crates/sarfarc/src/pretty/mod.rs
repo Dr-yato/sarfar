@@ -17,7 +17,7 @@ use crate::span::Span;
 
 mod values;
 
-use values::{fmt_if_value, fmt_match_value};
+use values::{fmt_if_value, fmt_lambda, fmt_match_value};
 
 const UNARY_PREC: u8 = 7;
 const POSTFIX_PREC: u8 = 8;
@@ -733,7 +733,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
                 fmt_expr(right, prec + 1)
             )
         }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, .. } | Expr::Apply { callee, args, .. } => {
             let rendered = args
                 .iter()
                 .map(|arg| fmt_expr(arg, 0))
@@ -797,6 +797,10 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             else_arm,
             ..
         } => fmt_match_value(subject, arms, else_arm),
+        Expr::Lambda {
+            params, ret, body, ..
+        } => fmt_lambda(&param_list(params), ret, body),
+        Expr::FuncRef { name, .. } => name.clone(),
         Expr::Error { .. } => "<error>".to_string(),
     };
     if prec < min {
@@ -810,12 +814,15 @@ fn expr_prec(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => op.precedence(),
         Expr::Unary { .. } | Expr::Borrow { .. } => UNARY_PREC,
-        Expr::Call { .. } | Expr::Index { .. } | Expr::Field { .. } | Expr::Try { .. } => {
-            POSTFIX_PREC
-        }
+        Expr::Call { .. }
+        | Expr::Apply { .. }
+        | Expr::Index { .. }
+        | Expr::Field { .. }
+        | Expr::Try { .. } => POSTFIX_PREC,
         // Parenthesized as an operand, so a line never starts with an `if`
-        // that is really the left side of an operator.
-        Expr::If { .. } | Expr::Match { .. } => 0,
+        // that is really the left side of an operator. A closure called on
+        // the spot is parenthesized the same way (v0.25).
+        Expr::If { .. } | Expr::Match { .. } | Expr::Lambda { .. } => 0,
         _ => 9,
     }
 }

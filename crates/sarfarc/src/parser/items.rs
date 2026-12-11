@@ -450,7 +450,7 @@ impl Parser<'_> {
     }
 
     /// `(name: type, ...)`.
-    fn parse_params(&mut self) -> Vec<Param> {
+    pub(super) fn parse_params(&mut self) -> Vec<Param> {
         self.expect(Tk::LParen, "`(`");
         let mut params = Vec::new();
         if !self.at(Tk::RParen) && !self.at(Tk::Eof) {
@@ -488,7 +488,7 @@ impl Parser<'_> {
     }
 
     /// `-> type`.
-    fn parse_return_type(&mut self) -> Type {
+    pub(super) fn parse_return_type(&mut self) -> Type {
         if !self.eat(Tk::Arrow) {
             self.error_here(
                 "expected `->` and a return type",

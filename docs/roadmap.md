@@ -36,6 +36,8 @@ Functions, `if` / `else`, `repeat`, arrays, and `for`.
 
 **v0.1:** implemented in the interpreter for the forms in `grammar.md`. Tested. No closures, no methods, no `break`.
 
+**v0.25:** functions are values. Function types `fn(int) -> int`, closures `fn(x: int) -> int { x * 2 }` that copy or move in what they capture, declared functions passed by name, calls of any expression of a function type, and the prelude's `map`, `filter`, `fold`, `any`, and `all`. A closure never holds a loan (`SFR-E0060`), so references stay second-class. Closures with inferred signatures, closures that change their captures, and methods as values remain.
+
 ### 6. Static typing and inference
 
 Reject type errors before execution. Infer local bindings. Require explicit types on function signatures.

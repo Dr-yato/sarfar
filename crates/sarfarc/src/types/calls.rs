@@ -173,6 +173,14 @@ impl Checker {
                     Some("&mut".into()),
                     Some("&".into()),
                 ),
+                _ if !binding.mutable && self.is_capture(name) => self.emit(
+                    ErrorId::BorrowMutability,
+                    span,
+                    format!("cannot borrow `{name}` as mutable inside a closure that captured it"),
+                    Some(format!("A closure gets its own copy of `{name}` on every call, so a change would be lost. Pass the value in as a `&mut` parameter instead.")),
+                    Some("mut binding".into()),
+                    Some("captured value".into()),
+                ),
                 _ if !binding.mutable => self.emit(
                     ErrorId::BorrowMutability,
                     span,
@@ -199,39 +207,36 @@ impl Checker {
                 return self.positional_variant(&enum_name, field, args, span);
             }
         }
+        // Any other callee is a function value (v0.25): `make()(1)`, `fs[0](1)`.
         let Expr::Name {
             name,
             span: name_span,
         } = callee
         else {
-            let actual = self.check_expr(callee, None);
-            self.emit(
-                ErrorId::NotAFunction,
-                callee.span(),
-                "call target is not a function",
-                Some("Call a function by name, for example `add(1, 2)`.".into()),
-                None,
-                Some(actual.to_string()),
-            );
-            for arg in args {
-                let _ = self.check_expr(arg, None);
-            }
-            return Type::Error;
+            return self.synth_apply(callee, args, span);
         };
 
         if let Some(which) = Builtin::from_name(name) {
             // A declared function or struct takes the name from the built-in,
             // matching `ast::builtin_target`, which the later passes use.
-            if !self.functions.contains_key(name)
-                && !self.structs.contains_key(name)
-                && !self.enums.contains_key(name)
-                && self.lookup(name).is_none()
+            // Prelude code always means the built-in (v0.25).
+            let in_prelude = crate::prelude::in_prelude(name_span.start.line);
+            if in_prelude
+                || (!self.functions.contains_key(name)
+                    && !self.structs.contains_key(name)
+                    && !self.enums.contains_key(name)
+                    && self.lookup(name).is_none())
             {
                 return self.synth_builtin(which, args, span);
             }
         }
 
         if let Some(binding) = self.lookup(name) {
+            // A local of a `fn` type is called like a function (v0.25). It
+            // takes precedence over a function or built-in of the same name.
+            if matches!(binding.ty.referent(), Type::Fn(..)) {
+                return self.synth_apply(callee, args, span);
+            }
             self.emit(
                 ErrorId::NotAFunction,
                 *name_span,

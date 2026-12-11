@@ -29,6 +29,9 @@ pub(super) enum Value {
     },
     /// `Map[K, V]` (v0.19), kept in key order.
     Map(BTreeMap<MapKey, Value>),
+    /// A function value (v0.25): a declared function, or a closure with the
+    /// values it captured. Immutable, so copies share it.
+    Func(Rc<Closure>),
     /// A loan of the binding `name` in `scopes[scope]`, or of the part at
     /// `path` inside it (array elements and struct fields, by position). Only
     /// ever stored in a parameter slot, a borrow local, or a `&mut` loop
@@ -40,6 +43,16 @@ pub(super) enum Value {
         name: String,
         path: Vec<usize>,
     },
+}
+
+/// What a function value calls: the compiled function at `func`, with
+/// `captured` bound before the arguments. Every call binds a fresh copy of
+/// the captured values.
+pub(super) struct Closure {
+    pub(super) func: usize,
+    pub(super) captured: Vec<Value>,
+    /// The declared function's name; `None` for a closure.
+    pub(super) name: Option<String>,
 }
 
 /// A map key. `int` and `string` only, so keys have an order.
@@ -120,6 +133,7 @@ impl Clone for Value {
                     Value::Int(n) => done.push(Value::Int(*n)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
+                    Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
                     Value::Ref { scope, name, path } => done.push(Value::Ref {
                         scope: *scope,
                         name: name.clone(),
@@ -169,6 +183,16 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
             (Value::Int(_), Value::Int(_))
             | (Value::Bool(_), Value::Bool(_))
             | (Value::Str(_), Value::Str(_)) => {}
+            // Only reached through a struct or array that holds functions:
+            // two function values are equal when they are the same function
+            // with no captures, or one closure value and its copies.
+            (Value::Func(a), Value::Func(b)) => {
+                let same = Rc::ptr_eq(a, b)
+                    || (a.func == b.func && a.captured.is_empty() && b.captured.is_empty());
+                if !same {
+                    return Some(false);
+                }
+            }
             (Value::Array(a), Value::Array(b)) => {
                 if a.len() != b.len() {
                     return Some(false);
@@ -279,6 +303,10 @@ fn render(root: &Value, nested: bool) -> String {
                     }
                 }
             }
+            Value::Func(closure) => match &closure.name {
+                Some(name) => out.push_str(&format!("<fn {name}>")),
+                None => out.push_str("<fn>"),
+            },
             // Loads always follow a loan to its owner, so a loan is never printed.
             Value::Ref { name, .. } => out.push_str(&format!("<loan of {name}>")),
         }

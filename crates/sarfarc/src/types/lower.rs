@@ -44,6 +44,7 @@ fn type_size(ty: &Type) -> usize {
             args.iter().map(type_size).sum()
         }
         Type::Map(key, value) => type_size(key) + type_size(value),
+        Type::Fn(params, ret) => params.iter().map(type_size).sum::<usize>() + type_size(ret),
         _ => 0,
     }
 }
