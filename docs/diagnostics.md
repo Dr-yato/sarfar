@@ -102,6 +102,8 @@ Category `name`. The same name is declared twice in one scope, or two functions 
 
 Category `type`. `expected_type` and `actual_type` are set. Arithmetic wants `int`. `if` and `&&` / `||` / `!` want `bool`. `==` and `!=` want two equal types. `<`, `<=`, `>`, `>=` want two `int`s or two `string`s.
 
+Since v0.37 this also covers a tuple pattern, in a `match` arm, after `field:`, in `for (a, b) in ...`, or in `(a, b) := ...`, for a value that is not a tuple of exactly that many elements (`expected_type` is then `(_, _)` with one `_` per element), and `for (k, v) in &m` over a map, whose keys are not tuples (the fix suggests `for k, v in &m`).
+
 <a id="sfr-e0009"></a>
 ### SFR-E0009 — wrong number of arguments
 
@@ -230,7 +232,7 @@ Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a
 <a id="sfr-e0034"></a>
 ### SFR-E0034 — move out of a borrow
 
-Category `ownership`. A `string` or array that is only borrowed was moved: passed by value, bound with `:=`, returned, or looped over with `for v in p`. The same applies to the loop variable of `for v in &xs`. `expected_type` is the owned type and `actual_type` is the borrow type. Use `clone(p)` for an owned copy, pass it on as `&p`, or loop over `&p`. `int` and `bool` read through a borrow are copies and do not produce this error. Since v0.27 this is also a move inside a `match` guard, which may only read.
+Category `ownership`. A `string` or array that is only borrowed was moved: passed by value, bound with `:=`, returned, or looped over with `for v in p`. Since v0.37 that includes a borrowed tuple taken apart with `(a, b) := p`, and a borrowed array looped over with `for (a, b) in p`. The same applies to the loop variable of `for v in &xs`. `expected_type` is the owned type and `actual_type` is the borrow type. Use `clone(p)` for an owned copy, pass it on as `&p`, or loop over `&p`. `int` and `bool` read through a borrow are copies and do not produce this error. Since v0.27 this is also a move inside a `match` guard, which may only read.
 
 <a id="sfr-e0035"></a>
 ### SFR-E0035 — conflicting use of a borrowed value
@@ -285,12 +287,12 @@ Category `structure`. A struct holds itself through its fields, directly (`struc
 <a id="sfr-e0043"></a>
 ### SFR-E0043 — invalid `match` arm
 
-Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, or `bool` (v0.27 added the last three), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.31 it also covers a nested pattern that does not fit its field (an unknown variant, a variant of another enum, a struct pattern with another name, or a literal for a field that is not an `int`, `string`, or `bool`), and an arm for a variant after an arm that matches all of that variant. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
+Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, `bool`, or tuple (v0.27 added `int`, `string`, and `bool`, v0.37 tuples), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.31 it also covers a nested pattern that does not fit its field (an unknown variant, a variant of another enum, a struct pattern with another name, or a literal for a field that is not an `int`, `string`, or `bool`), and an arm for a variant after an arm that matches all of that variant. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Since v0.37 it also covers a tuple arm in a `match` that is not on a tuple, a literal or variant arm in a `match` on a tuple, an arm or `else` after an unguarded tuple arm that matches every tuple, a literal, variant, or struct pattern inside the pattern of `for (a, b) in ...` or `(a, b) := ...` (which must match every value), and a tuple pattern in a `for` loop over `&mut`. Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
 
 <a id="sfr-e0044"></a>
 ### SFR-E0044 — `match` does not cover every variant
 
-Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`. An arm with a guard (v0.27) covers nothing, since it may not run. Nested patterns (v0.31) cover what they match: arms whose patterns only match some values of a variant leave the rest uncovered. A `match` on an `int` or `string` needs `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also cover every value.
+Category `structure`. A `match` without an `else` arm must have an arm for every variant of the enum. `actual_type` lists the missing variants. Add those arms, or end the `match` with `else { ... }`. An arm with a guard (v0.27) covers nothing, since it may not run. Nested patterns (v0.31) cover what they match: arms whose patterns only match some values of a variant leave the rest uncovered. A `match` on an `int` or `string` needs `else` or a name arm without a guard; on a `bool`, unguarded `true` and `false` arms also cover every value. A `match` on a tuple (v0.37) needs `else`, a name arm without a guard, or unguarded tuple arms that together cover every value; `actual_type` is then one value no arm matches, written as a pattern, such as `(false, _)`, with an `int` or `string` that no arm lists shown as one, such as `(1, 1)`. Since v0.37 arms may also cover an enum variant together through several fields.
 
 <a id="sfr-e0045"></a>
 ### SFR-E0045 — invalid `self` parameter
@@ -299,7 +301,7 @@ Category `structure`. In an `impl T` block, a parameter named `self` must be the
 <a id="sfr-e0046"></a>
 ### SFR-E0046 — nested too deeply
 
-Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1 + ...`), postfix chains (`a.b().c[0]...`), or string interpolations are nested more than 1000 levels deep. The lexer or parser stops at the limit and reports this once, so no later pass sees a tree that deep and the compiler never runs out of stack. Split the code, for example by binding parts of an expression to locals. The limit is `sarfarc::MAX_NESTING`.
+Category `parse`. Expressions, blocks, `else if` chains, operator chains (`1 + 1 + ...`), postfix chains (`a.b().c[0]...`), string interpolations, or (since v0.37) patterns are nested more than 1000 levels deep. The lexer or parser stops at the limit and reports this once, so no later pass sees a tree that deep and the compiler never runs out of stack. Split the code, for example by binding parts of an expression to locals. The limit is `sarfarc::MAX_NESTING`.
 
 <a id="sfr-e0047"></a>
 ### SFR-E0047 — invalid argument to a built-in

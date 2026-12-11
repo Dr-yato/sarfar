@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.36.0"
+        "sarfar 0.37.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.36"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.37"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -539,6 +539,49 @@ fn a_constant_example_with_a_call_reports_sfr_e0062() {
         .unwrap();
     assert_eq!(human.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0062]"));
+}
+
+#[test]
+fn run_tuple_patterns_example() {
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples/tuple_patterns.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz\n1. apples: 3 at 50c\n2. pears: 0 at 75c\n3. plums: 12 at 25c\nworth 450c\nmost: 12 plums\nout of pears\ngo\nwait for the walkers\nstop\n"
+    );
+}
+
+#[test]
+fn check_json_names_a_missing_tuple_case() {
+    let dir = temp_dir("tuplecase");
+    let file = dir.join("lights.sfr");
+    fs::write(
+        &file,
+        "main {\n    p := (true, false)\n    match p {\n        (true, _) {\n            echo(1)\n        }\n        (_, true) {\n            echo(2)\n        }\n    }\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0044");
+    assert_eq!(d.actual_type.as_deref(), Some("(false, false)"));
+    assert_eq!(d.span.start.line, 3);
+    assert!(output.stderr.is_empty());
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

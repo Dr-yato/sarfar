@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.36 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.37 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 714 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 752 tests passing
 
 ---
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.36.0.
+All of the output shown in this README comes from actually running `sarfar` 0.37.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.36 |
+| Command | What it does in v0.37 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -106,14 +106,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.36.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.37.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.36. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.37. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -474,7 +474,7 @@ range -2..15
 (3, 0)
 ```
 
-A tuple, `(int, string)`, groups two or more values. `t.0` reads an element and `t.0 = v` writes one, and `(a, b) := t` takes it apart. Tuples move like structs and compare element by element.
+A tuple, `(int, string)`, groups two or more values. `t.0` reads an element and `t.0 = v` writes one, and `(a, b) := t` takes it apart. Tuples move like structs and compare element by element. Since v0.37 `for` and `match` take tuples apart too; see [Tuple patterns](#tuple-patterns).
 
 ### Enums and `match`
 
@@ -708,6 +708,98 @@ x * (0 + 0)  =>  0
 ```
 
 Since v0.31, after `field:` a pattern can hold a literal (`n: 0`), a variant of the field's enum (`left: Num(n: a)`, or a unit variant such as `value: None`), or a struct pattern (`center: Point(x: 0, y)`), to any depth. Exhaustiveness looks inside them, so `Some(value: Some(value: n))`, `Some(value: None)`, and `None` together need no `else`, and an arm that can never run is an error.
+
+### Tuple patterns
+
+[`examples/tuple_patterns.sfr`](examples/tuple_patterns.sfr):
+
+```sfr
+// Tuple patterns (v0.37): take tuples apart in `for` loops and with `:=`,
+// and `match` on several values at once.
+
+// Every case of the two remainders, with `_` for "anything".
+fizz(n: int) -> string {
+    return match (n % 3, n % 5) {
+        (0, 0) { "FizzBuzz" }
+        (0, _) { "Fizz" }
+        (_, 0) { "Buzz" }
+        _ { to_string(n) }
+    }
+}
+
+// The arms cover all four cases between them, so there is no `else`.
+crossing(green: bool, walkers: bool) -> string {
+    return match (green, walkers) {
+        (true, false) { "go" }
+        (true, true) { "wait for the walkers" }
+        (false, _) { "stop" }
+    }
+}
+
+main {
+    mut words: [string] := []
+    for n in 1..=15 {
+        push(&mut words, fizz(n))
+    }
+    echo(join(words, " "))
+
+    // (fruit, (count, cents)): the loop borrows `stock`, and the names are
+    // copies of each part.
+    stock := [("apples", (3, 50)), ("pears", (0, 75)), ("plums", (12, 25))]
+    for i, (fruit, (count, cents)) in &stock {
+        echo("{i + 1}. {fruit}: {count} at {cents}c")
+    }
+
+    mut total := 0
+    for (_, (count, cents)) in &stock {
+        total = total + count * cents
+    }
+    echo("worth {total}c")
+
+    (fruit, (count, _)) := clone(stock[2])
+    echo("most: {count} {fruit}")
+
+    // Without `&`, the loop takes `stock` and each name owns its part.
+    for (fruit, (count, _)) in stock {
+        if count == 0 {
+            echo("out of {fruit}")
+        }
+    }
+
+    echo(crossing(true, false))
+    echo(crossing(true, true))
+    echo(crossing(false, true))
+}
+```
+
+```console
+$ sarfar run examples/tuple_patterns.sfr
+1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz
+1. apples: 3 at 50c
+2. pears: 0 at 75c
+3. plums: 12 at 25c
+worth 450c
+most: 12 plums
+out of pears
+go
+wait for the walkers
+stop
+```
+
+v0.37 adds tuple patterns. `for (a, b) in xs` and `for i, (a, b) in xs` take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). Over `&stock` each name is a copy of its part and `stock` stays usable; over `stock` the loop takes the array and each name owns its part. `(a, (b, _)) := t` nests, and `_` matches anything and binds nothing. In `for` and `:=` a pattern must match every value, so a literal such as `(0, b)` there is `SFR-E0043`. `match` takes a tuple, or a borrow of one, with tuple arms such as `(0, _)`, name arms, `_`, and guards, and a tuple written as the subject, `match (green, walkers)`, only reads its parts, so they stay usable afterwards. Arms may cover every case between them, as the three arms of `crossing` do, so it needs no `else`. A `match` that misses a case is `SFR-E0044`, which names one value no arm matches. Without the `(false, _)` arm:
+
+```console
+$ sarfar check crossing.sfr
+error[SFR-E0044]: `match` on `(bool, bool)` does not cover: (false, _)
+  --> crossing.sfr:2:18
+  |
+2 |     return match (green, walkers) {
+  |                  ^^^^^^^^^^^^^^^^
+   |
+   = actual type: (false, _)
+   = suggested fix: Add an arm for `(false, _)`, an arm that binds every element, such as `(a, b)`, or an `else { ... }` arm at the end.
+   = docs: docs/diagnostics.md#sfr-e0044
+```
 
 ### `if` and `match` as values
 
@@ -2079,7 +2171,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested and tuple patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs
@@ -2087,7 +2179,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2107,9 +2199,10 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 | Variables, `mut`, `int` / `string` / `bool` / arrays | ✅ Implemented and tested |
 | Top-level constants: `const NAME := value` and `const NAME: type := value`, in any file and any order, computed once before the program starts and copied at each use; `SFR-E0062` for a value that is not constant (v0.36) | ✅ Implemented and tested (no calls in constants, and no constants inside blocks) |
 | Structs: declarations, named-field literals, field reads and writes, field borrows (v0.12) | ✅ Implemented and tested |
-| Tuples: `(int, string)`, `t.0`, `(a, b) := t` (v0.32) | ✅ Implemented and tested (no tuple patterns yet) |
+| Tuples: `(int, string)`, `t.0`, `(a, b) := t` (v0.32) | ✅ Implemented and tested (tuple patterns since v0.37) |
 | Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27, nested patterns since v0.31) |
 | Nested patterns: literals, variants, and structs after `field:`, with exhaustiveness (v0.31) | ✅ Implemented and tested (no or-patterns or positional fields yet) |
+| Tuple patterns: `for (a, b) in xs`, `(a, (b, _)) := t`, `match` on a tuple with arms like `(0, _)`, and `_`; exhaustiveness across several fields, with `SFR-E0044` naming a missing case (v0.37) | ✅ Implemented and tested (no struct or variant patterns in `for` or `:=`, and no or-patterns, ranges, or `@` bindings yet) |
 | `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested (no nested patterns, or-patterns, or ranges yet) |
 | `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation) |
 | `impl` blocks: methods (`self: T` / `&T` / `&mut T`) and associated functions (v0.14) | ✅ Implemented and tested (traits: see the next row) |
@@ -2160,7 +2253,7 @@ A clean program returns `{ "ok": true, "stdout": "", "diagnostics": [] }`. The f
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), and [v0.36](docs/v0.36-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), and [v0.37](docs/v0.37-verification.md).
 
 ## Documentation
 

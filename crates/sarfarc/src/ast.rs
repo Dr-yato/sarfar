@@ -355,10 +355,14 @@ pub enum Stmt {
     },
     /// `for x in xs { ... }`. With `index` set, `for i, x in xs`: `i` is
     /// the element's position (v0.28). `iter` may be an [`Expr::Range`].
+    /// With `pattern` set, `for (a, b) in xs` (v0.37): each element is bound
+    /// to a hidden `name`, spanning the pattern, and taken apart into the
+    /// pattern's names.
     For {
         name: String,
         name_span: Span,
         index: Option<(String, Span)>,
+        pattern: Option<Pattern>,
         iter: Expr,
         body: Block,
         span: Span,
@@ -387,10 +391,12 @@ pub enum Stmt {
         span: Span,
     },
     /// `(a, b) := tuple` (v0.32): one immutable binding per element, or
-    /// mutable ones with `mut (a, b) := ...`.
+    /// mutable ones with `mut (a, b) := ...`. `pattern` is a
+    /// [`Pattern::Tuple`]; since v0.37 its elements may be `_` or tuple
+    /// patterns themselves, `(a, (b, _)) := t`.
     LetTuple {
         mutable: bool,
-        names: Vec<(String, Span)>,
+        pattern: Pattern,
         init: Expr,
         span: Span,
     },
@@ -418,14 +424,22 @@ pub struct MatchArm {
     /// `if cond` after the pattern (v0.27). The arm runs only when its
     /// pattern matches and `cond` holds; otherwise the next arm is tried.
     pub guard: Option<Expr>,
+    /// A tuple arm, `(0, y) { ... }` (v0.37): the span of the pattern, whose
+    /// elements are `bindings`, named `0`, `1`, .... `variant` is empty.
+    pub tuple: Option<Span>,
     pub body: Block,
     pub span: Span,
 }
 
 impl MatchArm {
     /// An arm that binds the whole value of a non-enum subject (v0.27).
+    /// `_ { ... }` matches it too, but binds nothing (v0.37).
     pub fn binds_value(&self, enum_subject: bool) -> bool {
-        !enum_subject && self.literal.is_none() && !self.variant.is_empty()
+        !enum_subject
+            && self.literal.is_none()
+            && self.tuple.is_none()
+            && !self.variant.is_empty()
+            && self.variant != "_"
     }
 }
 
@@ -441,9 +455,11 @@ pub struct PatBinding {
     pub sub: Option<Pattern>,
 }
 
-/// A nested pattern, after `field:` (v0.31). A bare name there is a
-/// [`PatBinding`] without `sub`, unless the field's enum has a unit variant
-/// of that name, which the type checker turns into `Fields` with no fields.
+/// A nested pattern, after `field:` (v0.31) or in a tuple pattern (v0.37).
+/// A bare name there is a [`PatBinding`] without `sub`, unless the field's
+/// enum has a unit variant of that name, which the type checker turns into
+/// `Fields` with no fields. In `for` and `:=`, which must match every value,
+/// a bare name is always a binding.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `0`, `-1`, `"quit"`, `true`.
@@ -456,6 +472,32 @@ pub enum Pattern {
         span: Span,
         fields: Vec<PatBinding>,
     },
+    /// `(p, p, ...)` (v0.37): one pattern per element of a tuple, held as
+    /// field patterns named `0`, `1`, ....
+    Tuple { elems: Vec<PatBinding>, span: Span },
+    /// `_` (v0.37): matches anything and binds nothing.
+    Wildcard(Span),
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Literal(literal) => literal.span(),
+            Pattern::Fields { span, .. }
+            | Pattern::Tuple { span, .. }
+            | Pattern::Wildcard(span) => *span,
+        }
+    }
+}
+
+/// Every name a pattern binds, nested ones included (v0.37).
+pub fn pattern_names(pattern: &Pattern) -> Vec<(&str, Span)> {
+    match pattern {
+        Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. } => {
+            pattern_binds(fields)
+        }
+        Pattern::Literal(_) | Pattern::Wildcard(_) => Vec::new(),
+    }
 }
 
 /// Every name a list of field patterns binds, nested ones included, with
@@ -465,8 +507,7 @@ pub fn pattern_binds(bindings: &[PatBinding]) -> Vec<(&str, Span)> {
     for binding in bindings {
         match &binding.sub {
             None => out.push((binding.name.as_str(), binding.name_span)),
-            Some(Pattern::Fields { fields, .. }) => out.extend(pattern_binds(fields)),
-            Some(Pattern::Literal(_)) => {}
+            Some(pattern) => out.extend(pattern_names(pattern)),
         }
     }
     out

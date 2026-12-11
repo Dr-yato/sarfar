@@ -91,7 +91,8 @@ impl<'a> Rewriter<'a> {
     }
 
     /// Field patterns with each name the checker found to be a unit
-    /// variant written as that variant's pattern (v0.31).
+    /// variant written as that variant's pattern (v0.31), inside tuple
+    /// patterns too (v0.37).
     fn bindings(&self, bindings: &[PatBinding]) -> Vec<PatBinding> {
         bindings
             .iter()
@@ -108,6 +109,10 @@ impl<'a> Rewriter<'a> {
                         name: name.clone(),
                         span: *span,
                         fields: self.bindings(fields),
+                    }),
+                    Some(Pattern::Tuple { elems, span }) => Some(Pattern::Tuple {
+                        elems: self.bindings(elems),
+                        span: *span,
                     }),
                     other => other.clone(),
                 };
@@ -179,12 +184,12 @@ impl<'a> Rewriter<'a> {
             },
             Stmt::LetTuple {
                 mutable,
-                names,
+                pattern,
                 init,
                 span,
             } => Stmt::LetTuple {
                 mutable: *mutable,
-                names: names.clone(),
+                pattern: pattern.clone(),
                 init: self.expr(init),
                 span: *span,
             },
@@ -219,6 +224,7 @@ impl<'a> Rewriter<'a> {
                 name,
                 name_span,
                 index,
+                pattern,
                 iter,
                 body,
                 span,
@@ -226,6 +232,7 @@ impl<'a> Rewriter<'a> {
                 name: name.clone(),
                 name_span: *name_span,
                 index: index.clone(),
+                pattern: pattern.clone(),
                 iter: self.expr(iter),
                 body: self.block(body),
                 span: *span,

@@ -1,0 +1,56 @@
+// Tuple patterns (v0.37): take tuples apart in `for` loops and with `:=`,
+// and `match` on several values at once.
+
+// Every case of the two remainders, with `_` for "anything".
+fizz(n: int) -> string {
+    return match (n % 3, n % 5) {
+        (0, 0) { "FizzBuzz" }
+        (0, _) { "Fizz" }
+        (_, 0) { "Buzz" }
+        _ { to_string(n) }
+    }
+}
+
+// The arms cover all four cases between them, so there is no `else`.
+crossing(green: bool, walkers: bool) -> string {
+    return match (green, walkers) {
+        (true, false) { "go" }
+        (true, true) { "wait for the walkers" }
+        (false, _) { "stop" }
+    }
+}
+
+main {
+    mut words: [string] := []
+    for n in 1..=15 {
+        push(&mut words, fizz(n))
+    }
+    echo(join(words, " "))
+
+    // (fruit, (count, cents)): the loop borrows `stock`, and the names are
+    // copies of each part.
+    stock := [("apples", (3, 50)), ("pears", (0, 75)), ("plums", (12, 25))]
+    for i, (fruit, (count, cents)) in &stock {
+        echo("{i + 1}. {fruit}: {count} at {cents}c")
+    }
+
+    mut total := 0
+    for (_, (count, cents)) in &stock {
+        total = total + count * cents
+    }
+    echo("worth {total}c")
+
+    (fruit, (count, _)) := clone(stock[2])
+    echo("most: {count} {fruit}")
+
+    // Without `&`, the loop takes `stock` and each name owns its part.
+    for (fruit, (count, _)) in stock {
+        if count == 0 {
+            echo("out of {fruit}")
+        }
+    }
+
+    echo(crossing(true, false))
+    echo(crossing(true, true))
+    echo(crossing(false, true))
+}

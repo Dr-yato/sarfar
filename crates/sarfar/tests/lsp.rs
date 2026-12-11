@@ -271,6 +271,50 @@ fn hover_and_formatting_understand_traits() {
 }
 
 #[test]
+fn hover_and_formatting_understand_tuple_patterns() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/tuples.sfr";
+    open(
+        &mut client,
+        uri,
+        "main {\n    people := [(\"ada\", 36)]\n    for (name,age) in &people {\n        echo(match (age,name) {\n            (36,_) { name }\n            _ { \"?\" }\n        })\n    }\n}\n",
+    );
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Over `name` (line 2, column 9) and `age` (line 2, column 14) in the
+    // `for` pattern: the types of the parts.
+    let hover = |client: &mut Client, line: u32, character: u32| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(hover(&mut client, 2, 9), "```sarfar\nstring\n```");
+    assert_eq!(hover(&mut client, 2, 14), "```sarfar\nint\n```");
+    // Over the parentheses: the element the pattern takes apart.
+    assert_eq!(hover(&mut client, 2, 8), "```sarfar\n&(string, int)\n```");
+    let reply = client.request(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    let edits = reply["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "{reply}");
+    let new_text = edits[0]["newText"].as_str().unwrap();
+    for line in [
+        "    for (name, age) in &people {\n",
+        "        echo(match (age, name) {\n",
+        "            (36, _) { name }\n",
+    ] {
+        assert!(new_text.contains(line), "{new_text}");
+    }
+    client.finish();
+}
+
+#[test]
 fn an_unsatisfied_bound_is_published_as_a_diagnostic() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/bound.sfr";

@@ -231,11 +231,12 @@ impl Checker<'_> {
                     });
                 }
             }
-            // `(a, b) := t` (v0.32): the tuple moves, each name owns its part.
-            Stmt::LetTuple { names, init, .. } => {
+            // `(a, b) := t` (v0.32): the tuple moves, each name owns its part,
+            // nested ones included (v0.37).
+            Stmt::LetTuple { pattern, init, .. } => {
                 self.expr(init, Mode::Move);
-                for (name, span) in names {
-                    let ty = self.ty(*span);
+                for (name, span) in pattern_names(pattern) {
+                    let ty = self.ty(span);
                     self.define(name, ty);
                 }
             }
@@ -299,6 +300,7 @@ impl Checker<'_> {
                 name,
                 name_span,
                 index,
+                pattern,
                 iter,
                 body,
                 ..
@@ -354,6 +356,14 @@ impl Checker<'_> {
                     self.define(index, ty);
                 }
                 self.define(name, elem);
+                // `for (a, b) in ...` (v0.37): each name owns a copy of its
+                // part of the element, even when the loop borrows.
+                if let Some(pattern) = pattern {
+                    for (name, span) in pattern_names(pattern) {
+                        let ty = self.ty(span);
+                        self.define(name, ty);
+                    }
+                }
                 self.stmts(&body.stmts);
                 self.pop_scope();
                 self.loop_depth -= 1;
@@ -415,9 +425,24 @@ impl Checker<'_> {
         self.merge(&then_state, &else_state);
     }
 
+    /// A `match` subject: read, and a tuple written in place read part by
+    /// part, since the arms bind copies (v0.37).
+    fn read_subject(&mut self, subject: &Expr) {
+        match subject {
+            Expr::Tuple { elems, .. } => {
+                for elem in elems {
+                    self.read_subject(elem);
+                }
+            }
+            _ => self.expr(subject, Mode::Read),
+        }
+    }
+
     /// `match` reads its subject, like an `if` condition. Each arm is a branch
     /// that starts from the same state; afterwards a binding is live only if
     /// it is live at the end of every arm. Bindings are owned copies.
+    /// A tuple written as the subject, `match (a, b)`, reads each part
+    /// (v0.37).
     ///
     /// With `tail` set (a `match` used as a value, v0.22) the last expression
     /// of each arm is used as that mode.
@@ -428,7 +453,7 @@ impl Checker<'_> {
         else_arm: &Option<Block>,
         tail: Option<Mode>,
     ) {
-        self.expr(subject, Mode::Read);
+        self.read_subject(subject);
         let subject_ty = self.ty(subject.span()).referent().clone();
         let enum_subject = matches!(subject_ty, Type::Enum(..));
         let before = self.snapshot();
