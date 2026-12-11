@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.32.
+//! Interpreter for SARFAR v0.33.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -326,6 +326,19 @@ impl Vm<'_> {
                     path: resolved,
                 });
             }
+            Op::ReadPlace { name, path, span } => {
+                let indexes = self.pop_indexes(&path, span)?;
+                let Some(scope) = self.find_slot(&name) else {
+                    return Err(self.internal(span, &format!("read of unknown name `{name}`")));
+                };
+                let (scope, owner, mut resolved) = self.owner(scope, &name);
+                self.resolve_path(scope, &owner, &mut resolved, &path, &indexes, span)?;
+                let value = self
+                    .value_at(scope, &owner, &resolved)
+                    .cloned()
+                    .ok_or_else(|| self.internal(span, &format!("use of moved value `{owner}`")))?;
+                self.stack.push(value);
+            }
             Op::Assign { name, span } => {
                 let value = self.pop(span)?;
                 self.assign(&name, value, span)?;
@@ -610,6 +623,32 @@ impl Vm<'_> {
                                 index: 0,
                                 name,
                                 index_name,
+                                keys: None,
+                            });
+                    }
+                }
+                // A map (v0.33), copied or moved in: its keys, or its keys
+                // and values, in key order.
+                Value::Map(map) => {
+                    if map.is_empty() {
+                        self.set_ip(after);
+                    } else {
+                        let (items, keys) = if index_name.is_some() {
+                            let keys = map.keys().map(MapKey::to_value).collect();
+                            (map.into_values().collect(), Some(keys))
+                        } else {
+                            (map.keys().map(MapKey::to_value).collect(), None)
+                        };
+                        self.frames
+                            .last_mut()
+                            .expect("frame")
+                            .loops
+                            .push(Loop::For {
+                                items,
+                                index: 0,
+                                name,
+                                index_name,
+                                keys,
                             });
                     }
                 }
@@ -654,10 +693,17 @@ impl Vm<'_> {
                             index,
                             name,
                             index_name,
+                            keys,
                         }) => (
                             name.clone(),
                             items[*index].clone(),
-                            index_name.clone().map(|n| (n, *index)),
+                            index_name.clone().map(|n| {
+                                let position = match keys {
+                                    Some(keys) => keys[*index].clone(),
+                                    None => Value::Int(*index as i64),
+                                };
+                                (n, position)
+                            }),
                         ),
                         Some(Loop::ForLoan {
                             scope,
@@ -677,7 +723,7 @@ impl Vm<'_> {
                                     name: owner.clone(),
                                     path,
                                 },
-                                index_name.clone().map(|n| (n, *index)),
+                                index_name.clone().map(|n| (n, Value::Int(*index as i64))),
                             )
                         }
                         Some(Loop::Range { current, name, .. }) => {
@@ -687,9 +733,7 @@ impl Vm<'_> {
                     };
                 // `for i, x in xs` (v0.28): the position first.
                 if let Some((index_name, position)) = position {
-                    let position =
-                        i64::try_from(position).map_err(|_| self.overflow(span, "for"))?;
-                    self.bind(&index_name, Value::Int(position), false);
+                    self.bind(&index_name, position, false);
                 }
                 self.bind(&name, item, false);
             }

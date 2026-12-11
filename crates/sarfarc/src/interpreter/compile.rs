@@ -562,6 +562,44 @@ impl Compiler<'_> {
         }
     }
 
+    /// A place rooted in a variable whose index expressions cannot change
+    /// anything, so reading it straight from the variable gives the same
+    /// value, in the same order, as copying the variable first would.
+    fn direct_read(&self, expr: &Expr) -> bool {
+        let Some((root, root_span, steps)) = place_parts(expr) else {
+            return false;
+        };
+        // `Enum.Variant` has a type, not a variable, as its root.
+        if !self.types.contains_key(&root_span) || root.starts_with('$') {
+            return false;
+        }
+        steps.iter().all(|step| match step {
+            PlaceStep::Index(index) => no_effects(index),
+            PlaceStep::Field(..) => true,
+        })
+    }
+
+    fn read_place(&mut self, expr: &Expr, span: Span) {
+        let Some((name, _, steps)) = place_parts(expr) else {
+            return;
+        };
+        let mut ops = Vec::with_capacity(steps.len());
+        for step in &steps {
+            match step {
+                PlaceStep::Index(index) => {
+                    self.expr(index, Use::Move);
+                    ops.push(PathOp::Index);
+                }
+                PlaceStep::Field(field, _) => ops.push(PathOp::Field(field.to_string())),
+            }
+        }
+        self.code.push(Op::ReadPlace {
+            name: name.to_string(),
+            path: ops,
+            span,
+        });
+    }
+
     fn load_match_slot(&mut self, span: Span) {
         self.code.push(Op::Load {
             name: MATCH_SLOT.to_string(),
@@ -813,6 +851,10 @@ impl Compiler<'_> {
                     self.code.push(Op::Deref { span: *span });
                 }
             }
+            // `xs[i]` and `p.f` on a named value copy just that part (v0.33).
+            Expr::Index { span, .. } | Expr::Field { span, .. } if self.direct_read(expr) => {
+                self.read_place(expr, *span);
+            }
             Expr::Index { recv, index, span } => {
                 let recv_mode = if is_place(recv) { Use::Read } else { Use::Move };
                 self.expr(recv, recv_mode);
@@ -960,5 +1002,18 @@ impl Compiler<'_> {
         if let Op::JumpIfTrue { target: slot, .. } = &mut self.code[index] {
             *slot = target;
         }
+    }
+}
+
+/// An expression that reads only: no call can run inside it, so evaluating
+/// it cannot change a variable.
+fn no_effects(expr: &Expr) -> bool {
+    match expr {
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Name { .. } => true,
+        Expr::Unary { expr, .. } => no_effects(expr),
+        Expr::Binary { left, right, .. } => no_effects(left) && no_effects(right),
+        Expr::Index { recv, index, .. } => no_effects(recv) && no_effects(index),
+        Expr::Field { recv, .. } => no_effects(recv),
+        _ => false,
     }
 }

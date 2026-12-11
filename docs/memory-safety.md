@@ -286,7 +286,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.
 - Only a place (a name and indexes) can be borrowed. `&(expr)` and `&f()` are rejected; bind a local first.
 - Element loans are not split: two loans of different elements of one array in the same call conflict.
-- `echo`, interpolation, comparisons, and element reads copy. They are not loans. The interpreter still deep-copies an array to read one element; that is a cost of the prototype interpreter, not the language.
+- `echo`, interpolation, comparisons, and element reads copy. They are not loans. Since v0.33 the interpreter copies only the element read from a variable (`xs[i]`, `p.f`); an element of a temporary still copies the temporary.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.

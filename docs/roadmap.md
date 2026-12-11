@@ -46,6 +46,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.2:** a dedicated pass in `crates/sarfarc/src/types.rs` types every expression before `check` or `run` will execute. Locals are inferred. Function signatures stay explicit. Rules are in `docs/types.md`. This is not a general inference engine, and a failed check does not run the program.
 
+**v0.33:** loops over maps, `for key in &m` and `for key, value in &m`; the prelude's `count`, `position`, and stable `sort_by`; and, in the interpreter, reading `xs[i]` or `p.f` from a variable now copies only that element instead of the whole value. Looping over `&mut m` remains.
+
 **v0.32:** tuples: `(int, string)` types, `(1, "a")` values, `t.0` reads, writes, and borrows, and `(a, b) := t` to take one apart. Tuples move like structs. Tuple patterns in `match` and `for` remain.
 
 **v0.12:** structs. `struct Point { x: int, y: int }`, named-field literals `Point(x: 1, y: 2)`, field reads `p.x`, and field writes through any place (`shape.corners[0].y = 1`). Structs move like arrays, and a field loan is a loan of the whole value, so the borrow rules carry over unchanged. New ids `SFR-E0039` to `SFR-E0042`. Methods and generics remain.

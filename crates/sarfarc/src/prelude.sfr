@@ -139,3 +139,60 @@ all[T](xs: &[T], test: fn(T) -> bool) -> bool {
     }
     return true
 }
+
+// More functions over arrays (v0.33).
+
+// How many elements pass `test`.
+count[T](xs: &[T], test: fn(T) -> bool) -> int {
+    mut n := 0
+    for x in &xs {
+        if test(clone(x)) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// The position of the first element that passes `test`.
+position[T](xs: &[T], test: fn(T) -> bool) -> Option[int] {
+    for i, x in &xs {
+        if test(clone(x)) {
+            return Option.Some(value: i)
+        }
+    }
+    return Option.None
+}
+
+// Sort in place so that `before(a, b)` holds for no `b` ahead of `a`.
+// Stable: equal elements keep their order. A bottom-up merge sort, so
+// O(n log n) calls of `before`. Returns the length.
+sort_by[T](xs: &mut [T], before: fn(T, T) -> bool) -> int {
+    n := len(xs)
+    mut items := clone(xs)
+    mut width := 1
+    while width < n {
+        mut merged: [T] := []
+        mut start := 0
+        while start < n {
+            mid := min(start + width, n)
+            end := min(start + 2 * width, n)
+            mut i := start
+            mut j := mid
+            while i < mid || j < end {
+                take_left := j >= end || (i < mid && !before(clone(items[j]), clone(items[i])))
+                if take_left {
+                    push(&mut merged, clone(items[i]))
+                    i = i + 1
+                } else {
+                    push(&mut merged, clone(items[j]))
+                    j = j + 1
+                }
+            }
+            start = end
+        }
+        items = merged
+        width = width * 2
+    }
+    xs = items
+    return n
+}

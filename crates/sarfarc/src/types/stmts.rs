@@ -322,39 +322,64 @@ impl Checker {
                 self.allow_borrow = borrowed.is_some();
                 let iter_ty = self.check_expr(iter, None);
                 self.allow_borrow = false;
+                // The type of the first name of `for i, x in ...`: a position.
+                let mut index_ty = Type::Int;
                 let elem = match iter_ty.referent().clone() {
                     Type::Array(inner) => match borrowed {
                         Some(true) => Type::RefMut(inner),
                         Some(false) => Type::Ref(inner),
                         None => *inner,
                     },
+                    // A map (v0.33): `for key in &m`, or `for key, value in &m`
+                    // with the value borrowed as the map is.
+                    Type::Map(key, value) => {
+                        if borrowed == Some(true) {
+                            self.emit(
+                                ErrorId::NotIndexable,
+                                iter.span(),
+                                "a `for` loop cannot change a map's values in place",
+                                Some("Loop over `&m` and write changes with `m.insert(...)` after the loop, or build a new map.".into()),
+                                Some("&map".into()),
+                                Some("&mut map".into()),
+                            );
+                        }
+                        index_ty = *key.clone();
+                        match (index.is_some(), borrowed) {
+                            (false, _) => *key,
+                            (true, Some(_)) => Type::Ref(value),
+                            (true, None) => *value,
+                        }
+                    }
                     Type::Error => Type::Error,
                     other => {
                         self.emit(
                             ErrorId::NotIndexable,
                             iter.span(),
-                            format!("`for` expects an array, found `{other}`"),
+                            format!("`for` expects an array or a map, found `{other}`"),
                             Some(
-                                "Iterate an array, for example `for x in [1, 2, 3] { ... }`."
+                                "Iterate an array, for example `for x in [1, 2, 3] { ... }`, or a range, `for i in 0..n`."
                                     .into(),
                             ),
-                            Some("array".into()),
+                            Some("array or map".into()),
                             Some(other.to_string()),
                         );
                         Type::Error
                     }
                 };
-                // `for i, x in xs` (v0.28): `i` is the position, an `int`.
+                // `for i, x in xs` (v0.28): `i` is the position, an `int`;
+                // for a map (v0.33), the key.
                 let mut seeds = Vec::new();
                 if let Some((index, index_span)) = index {
-                    self.types_by_span.insert(*index_span, Type::Int);
+                    self.types_by_span.insert(*index_span, index_ty.clone());
                     seeds.push(Seed {
                         name: index.clone(),
-                        ty: Type::Int,
+                        ty: index_ty,
                         mutable: false,
                         span: *index_span,
                     });
                 }
+                // The move checker reads the element's type from here.
+                self.types_by_span.insert(*name_span, elem.clone());
                 seeds.push(Seed {
                     name: name.clone(),
                     ty: elem,
