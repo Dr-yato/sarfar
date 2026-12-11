@@ -599,6 +599,7 @@ fn completion_kind(kind: CompletionKind) -> u32 {
         CompletionKind::Keyword => 14,
         CompletionKind::Variant => 20,
         CompletionKind::Constant => 21,
+        CompletionKind::Module => 9,
         CompletionKind::Struct => 22,
     }
 }

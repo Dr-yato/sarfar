@@ -25,8 +25,9 @@ pub enum Item {
     /// `trait Name { method(self: &Self) -> T ... }` (v0.23). The type
     /// checker drops it after checking; later passes never see it.
     Trait(TraitDecl),
-    /// `import "file.sfr"` (v0.20). Loading replaces it with that file's
-    /// items, so later passes never see it.
+    /// `import "file.sfr"` (v0.20), or `import "file.sfr" as name` (v0.53).
+    /// Loading replaces it with that file's items, so later passes never
+    /// see it.
     Import(ImportDecl),
     /// `test "name" { ... }` (v0.24): a block that `sarfar test` runs on its
     /// own, like a small `main`. `check` and `run` check it but never run it.
@@ -138,6 +139,8 @@ pub struct ConstDecl {
     pub ty: Option<Type>,
     pub init: Expr,
     pub span: Span,
+    /// `pub const` (v0.53): usable through an import alias.
+    pub public: bool,
 }
 
 /// The start of every [`const_slot`].
@@ -164,6 +167,10 @@ pub struct ImportDecl {
     /// As written, relative to the importing file's directory.
     pub path: String,
     pub span: Span,
+    /// `as name` (v0.53): the file's items stay out of the importer's
+    /// namespace and are reached as `name.item`. `None` is the v0.20
+    /// import, whose items join the program's one shared namespace.
+    pub alias: Option<(String, Span)>,
 }
 
 /// A set of method signatures a type can implement (v0.23). Every method
@@ -174,6 +181,8 @@ pub struct TraitDecl {
     pub name_span: Span,
     pub methods: Vec<TraitMethod>,
     pub span: Span,
+    /// `pub trait` (v0.53): usable through an import alias.
+    pub public: bool,
 }
 
 /// One method signature in a trait, with a default body when it has one
@@ -188,7 +197,9 @@ pub struct TraitMethod {
     pub span: Span,
 }
 
-/// `T: Trait` in a function's type parameters (v0.23). `T: A + B` is two bounds.
+/// `T: Trait` in a function's type parameters (v0.23). `T: A + B` is two
+/// bounds. The trait may be written `alias.Trait` (v0.53) until loading
+/// resolves it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bound {
     pub param: String,
@@ -200,7 +211,8 @@ pub struct Bound {
 /// `self: T`, `self: &T`, or `self: &mut T` is a method, called `value.name()`;
 /// any other is an associated function, called `T.name()`. With
 /// `trait_name` set (`impl Trait for T`, v0.23) the block implements that
-/// trait for `T`.
+/// trait for `T`. Either name may be written `alias.Name` (v0.53) until
+/// loading resolves it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplBlock {
     pub trait_name: Option<(String, Span)>,
@@ -224,6 +236,8 @@ pub struct EnumDecl {
     pub type_params: Vec<(String, Span)>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
+    /// `pub enum` (v0.53): usable through an import alias.
+    pub public: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,6 +258,9 @@ pub struct StructDecl {
     pub type_params: Vec<(String, Span)>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
+    /// `pub struct` (v0.53): usable through an import alias, with all its
+    /// fields.
+    pub public: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +293,9 @@ pub struct Function {
     pub ret: Type,
     pub body: Block,
     pub span: Span,
+    /// `pub name(...)` (v0.53): a top-level function usable through an
+    /// import alias. Always false for a method.
+    pub public: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -309,6 +329,8 @@ pub enum Type {
     /// A type written by name in source, with any type arguments
     /// (`Pair[int, string]`). The parser cannot tell a struct from an enum or a
     /// type parameter; the type checker resolves it, or reports `SFR-E0039`.
+    /// `shapes.Circle` (v0.53) names a type through an import alias; loading
+    /// replaces it with the type's name in the program.
     Named(String, Vec<Type>),
     /// A declared struct (v0.12) and its type arguments (v0.16).
     Struct(String, Vec<Type>),
@@ -811,6 +833,9 @@ pub enum Expr {
     },
     /// `Name(field: value, ...)` (v0.12), or an enum variant
     /// `Enum.Variant(field: value, ...)` (v0.13) when `enum_name` is set.
+    /// Through an import alias (v0.53), `shapes.Circle(...)` is parsed with
+    /// `enum_name` `shapes` and `shapes.Shape.Square(...)` with `enum_name`
+    /// `shapes.Shape`; loading resolves both.
     /// Fields are evaluated in the order written, which may differ from the
     /// declaration order.
     Struct {
@@ -1037,6 +1062,14 @@ pub fn struct_fields(program: &Program) -> std::collections::HashMap<String, Vec
 /// `Enum.Variant`: how a variant is named at run time and printed.
 pub fn variant_key(enum_name: &str, variant: &str) -> String {
     format!("{enum_name}.{variant}")
+}
+
+/// The name an item was declared with. An item of a file reached only
+/// through an import alias (v0.53) is named `prefix.name` in the loaded
+/// program, where `prefix` is that file's alias; any other item's name is
+/// its declared name. Never applied to method or variant keys.
+pub fn declared_name(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
 }
 
 /// The built-in a call targets, unless a user function with that name exists.

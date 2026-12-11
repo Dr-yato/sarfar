@@ -1,0 +1,7 @@
+// `round` in geo/shapes.sfr is not `pub`, so it cannot be used through
+// the alias.
+import "examples/namespaces/geo/shapes.sfr" as shapes
+
+main {
+    echo(shapes.round(3.14159))
+}

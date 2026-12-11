@@ -110,6 +110,10 @@ An `if` or `match` used as a value is checked exactly like the statement form, w
 
 Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.bump(x.value())` is `SFR-E0035`. The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
 
+### Namespaced imports (v0.53)
+
+These add no rule. An alias only changes which item a name stands for, and that is settled when the files are loaded, before this pass runs: `shapes.area(&c)` is a plain call that lends `c`, `shapes.Circle(r: 2.0)` builds a struct that moves like any other, and a method of an imported type takes its receiver as its `self` type says. A value of a type from another file moves, copies, and is borrowed exactly as it would in one file, and `pub` decides only who may name an item, never who may own or borrow a value.
+
 ### Guards (v0.27)
 
 A `match` guard runs before its arm is chosen, and a failed guard moves on to the next arm, so a move inside a guard would happen even when its arm is not taken. Guards therefore only read: moving a value in one is `SFR-E0034`. A name arm on an `int`, `string`, or `bool` binds an owned copy of the value, which the arm's body may move.

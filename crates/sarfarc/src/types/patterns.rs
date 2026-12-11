@@ -564,7 +564,10 @@ impl Checker {
             return Shape::Variant(name.to_string(), shapes);
         }
         if let Some((struct_name, struct_fields)) = self.pattern_struct_fields(ty) {
-            if struct_name == name {
+            // The field's type says which struct it is, so a struct of a
+            // file reached through an import alias (v0.53) is named as it
+            // was declared, like a variant.
+            if struct_name == name || declared_name(&struct_name) == name {
                 let shapes = self.check_field_patterns(name, &struct_fields, fields, seeds);
                 return Shape::Struct(shapes);
             }

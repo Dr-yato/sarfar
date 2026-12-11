@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.52)
+# SARFAR grammar (v0.53)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -64,17 +64,18 @@ A break between a binary operator and its operand is not a continuation. Put the
 
 ```ebnf
 program      = { newline }, { item, { newline } } ;
-item         = function | main | struct | enum | trait | impl | import | test | const
-             | allow ;
+item         = [ "pub" ], ( function | struct | enum | trait | const )   (* "pub": v0.53 *)
+             | main | impl | import | test | allow ;
 allow        = "@", "allow", "(", capability, [ ":", string ], ")" ;   (* a plain string, v0.52 *)
 capability   = "read" | "write" ;                       (* plain names, not keywords *)
 const        = "const", ident, [ ":", type ], ":=", expr ;   (* a constant expression, v0.36 *)
-import       = "import", string ;                       (* a plain string, v0.20 *)
+import       = "import", string, [ "as", ident ] ;      (* a plain string, v0.20; alias: v0.53 *)
+path         = ident, [ ".", ident ] ;                  (* `alias.Name`, v0.53 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
 signature    = ident, "(", [ param list ], ")", "->", type, [ block ] ;          (* a block: default, v0.29 *)
-impl         = "impl", [ ident, "for" ], impl type, "{", { newline }, { function, { newline } }, "}" ;
-impl type    = ident | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29; `money` is an ident, v0.46 *)
+impl         = "impl", [ path, "for" ], impl type, "{", { newline }, { function, { newline } }, "}" ;
+impl type    = path | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29; `money` is an ident, v0.46 *)
 main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
@@ -86,14 +87,14 @@ enum         = "enum", ident, [ type params ], "{", { newline },
 variant      = ident, [ "(", field decl, { ",", field decl }, ")" ] ;
 function     = ident, [ type params ], "(", [ param list ], ")", "->", type, block ;
 type params  = "[", type param, { ",", type param }, "]" ;          (* v0.16 *)
-type param   = ident, [ ":", ident, { "+", ident } ] ;               (* a bound: functions only, v0.23 *)
+type param   = ident, [ ":", path, { "+", path } ] ;                 (* a bound: functions only, v0.23 *)
 param list   = param, { ",", param } ;
 param        = ident, ":", type ;
 type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | "(", type, ",", type, { ",", type }, ")"             (* tuple, v0.32 *)
-             | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
+             | path, [ "[", type, { ",", type }, "]" ] ;  (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -793,7 +794,40 @@ import "lib/catalog.sfr"
 
 `import "path"` makes the structs, enums, `impl` blocks, and functions of another file part of the program. The path is a plain string, relative to the directory of the file that contains the `import`. Imports may appear in any file, and each file is loaded once however many files import it, so chains, diamonds, and cycles are fine. Every item shares one namespace: the same name in two files is `SFR-E0007`. Only the file you run may have `main`. A missing file, or a `main` in an imported file, is `SFR-E0051`. Errors in an imported file name that file and its own line numbers.
 
-An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise). So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20. Namespaced imports (`geo.area(...)`) and visibility (`pub`) are not in v0.20.
+An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise). So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20.
+
+## Namespaced imports and `pub` (v0.53)
+
+```sfr
+import "geo/shapes.sfr" as shapes
+import "land.sfr" as land
+
+area(x: int) -> int {          // the program's own `area`
+    return x * x
+}
+
+main {
+    c: shapes.Circle := shapes.Circle(r: 2.0)
+    s := shapes.Shape.Square(side: 1.5)
+    echo(shapes.area(&s))      // shapes.sfr's `area`
+    p := land.Plot(width: 4, depth: 3)
+    echo(land.area(&p))        // land.sfr's `area`
+    echo(area(6))
+    echo(shapes.PI)
+}
+```
+
+`import "path" as name` loads the file as a plain import does, with the same path rules, root, and `SFR-E0051`, but reaches its items only through the alias: `shapes.area(c)` calls a function, `shapes.Circle(r: 2)` builds a struct, `shapes.Shape.Square(side: 1)` builds a variant (`shapes.Shape.Empty` for a unit variant), `shapes.PI` reads a constant, and `shapes.Circle.unit()` calls an associated function. In a type, a bound, and an `impl` header the alias is written the same way: `c: shapes.Circle`, `[T: shapes.Area]`, `impl shapes.Area for Square`, `impl Describe for shapes.Circle`. A path has at most the alias and one name; a third part after a type is its variant or associated function, so `shapes.Shape.Square` is never ambiguous. The alias is a name in its own file only. `as` is special only after the path of an `import`, and stays an ordinary name everywhere else.
+
+**Visibility.** An item reached through an alias must be marked `pub`: `pub` goes before a top-level function, struct, enum, trait, or constant (`pub area(...)`, `pub struct Circle`, `pub const PI := 3.14`). Using one that is not `pub` is `SFR-E0077`; a name the file does not declare is `SFR-E0006`. A `pub` struct brings all its fields, an enum all its variants, and a type all its methods and associated functions, wherever the type itself is reachable: fields, variants, and methods have no `pub` of their own, and `pub` before one is `SFR-E0005`, as is `pub` before `main`, a test, an `impl`, or an `import`. `pub` is special only at the start of a top-level item and followed on its line by something other than `(` or `[`, so `pub(x: int) -> int` is still a function named `pub` and `pub := 1` a local. A plain `import "file.sfr"` ignores `pub` and keeps exactly its v0.20 meaning; so does the file you run.
+
+**Namespaces.** The file you run, and every file that some file imports without an alias, form the program's one shared namespace, as in v0.20. A file that is only ever imported with an alias has a namespace of its own: two such files may each declare `area`, and so may the program, without `SFR-E0007`. Its items never become bare names elsewhere (`area(c)` in the program is not shapes.sfr's), and two items of one name inside one file are still `SFR-E0007`. Inside such a file, a bare name means a local first, then the file's own items, then the shared namespace, the prelude, and the built-ins. So a library calls its own helpers without an alias, and a library spread over several files imports its own helper files with aliases (`import "util.sfr" as util`); a plain import inside a library adds that file to the program's shared namespace. One file imported under two aliases, or by two files, is loaded once, and every alias reaches the same items.
+
+**Aliases.** An alias may not be the name of an item its file can use by a bare name (of the shared namespace, the prelude, or, in an aliased file, one of its own), of a built-in function or type (`len`, `Map`, `money`), or `self` / `Self`; it may not name two different files in one file (the same file twice is fine), nor be the name of a local, parameter, closure parameter, loop variable, or pattern binding in its file; and it is not a value by itself (`x := shapes`). Each is `SFR-E0078`. So `alias.name` always means the alias.
+
+**Methods and traits.** An `impl` block is not named, so methods and trait implementations are global, as in v0.20: an `impl` in any loaded file applies wherever its type is used, and a file may write an `impl` for a type or trait of another file through an alias. Coherence is the v0.20 rule: one `impl` of a trait per type, and one method of a name per type, across the whole program (`SFR-E0007` otherwise). Patterns name variants and structs by their declared names (`Square(side)`, `Circle(r)`), because the type of the matched value already says which enum or struct they belong to.
+
+**Names in messages and output.** Diagnostics name an item of an aliased file through its alias (`expected shapes.Circle`), and errors inside such a file point at that file's own lines. A suggested fix for code inside such a file is an edit to that file, where the alias is not a name, so it writes the file's own items by their bare names (`Circle.area(&c)`). When two different files are imported under one alias by different files, the second is shown as `util#2.value`. Printed values use the declared name (`Circle(r: 2.0)`, `Shape.Empty`), so a library's output does not depend on how it was imported. Ownership, borrowing, generics, and static dispatch are unchanged: an aliased item is an ordinary item with a longer name.
 
 ## Capabilities (v0.52)
 
@@ -840,7 +874,7 @@ Without a type, the binding takes the type of its initializer. An empty array ha
 
 Names are block-scoped. An inner block may shadow an outer name. Two bindings with the same name in one block are an error. Function parameters are immutable and live in a scope just outside the function body, so the body may shadow a parameter.
 
-Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), `@allow` declarations (v0.52), and exactly one `main` block, which `sarfar test` does not require, nor, for a file that declares `test` blocks (v0.47), `sarfar check`. Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
+Top-level items are structs, enums, traits, `impl` blocks, functions, imports, tests (v0.24), constants (v0.36), `@allow` declarations (v0.52), and exactly one `main` block, which `sarfar test` does not require, nor, for a file that declares `test` blocks (v0.47), `sarfar check`. Functions, structs, enums, traits, and constants may be marked `pub` (v0.53). Functions may be declared before or after `main`. A non-generic function is also a value of a function type (v0.25). `main` does not take parameters and does not return a value. `return` is only legal inside a function, and every path through a function must return.
 
 Type rules for this grammar are in `docs/types.md`. The checker is a separate pass from parsing and from execution.
 
@@ -1188,6 +1222,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.52 leaves out
+## What v0.53 leaves out
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

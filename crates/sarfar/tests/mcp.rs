@@ -639,6 +639,107 @@ fn imports_need_a_root_and_stay_inside_it() {
 }
 
 #[test]
+fn import_aliases_need_the_same_root_and_report_items_that_are_not_pub() {
+    let dir = temp_dir("aliases");
+    fs::write(
+        dir.join("land.sfr"),
+        "pub area(w: int) -> int {\n    return w * w\n}\n\nhelper() -> int {\n    return 1\n}\n",
+    )
+    .unwrap();
+    let mut server = Server::ready();
+    let source = "import \"land.sfr\" as land\n\nmain {\n    echo(land.helper())\n}\n";
+    // Without `root`, an aliased import is refused like any other.
+    let result = server.call("sarfar_check", json!({"source": source}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0051");
+    // With it, the item that is not `pub` is SFR-E0077.
+    let result = server.call("sarfar_check", json!({"source": source, "root": lit(&dir)}));
+    assert_eq!(result["isError"], true, "{result}");
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0077");
+    assert_eq!(diag["file"], "<source>");
+    assert_eq!(diag["span"]["start"]["line"], 4);
+    let ok = source.replace("land.helper()", "land.area(6)");
+    let result = server.call("sarfar_run", json!({"source": ok, "root": lit(&dir)}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "36\n");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0078"}));
+    assert_eq!(result["isError"], false, "{result}");
+    server.finish();
+}
+
+#[test]
+fn aliased_imports_stay_under_root_and_keep_their_declarations() {
+    // v0.44's `root` rule, v0.52's declarations, and v0.53's aliases
+    // together: an aliased import cannot leave `root`, by `..` or by a
+    // link, and a library imported with an alias keeps its `@allow` line,
+    // which the program covers and the call's argument grants.
+    let dir = temp_dir("alias-root");
+    let root = dir.join("app");
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(root.join("data/in.txt"), "inside\n").unwrap();
+    fs::write(dir.join("out.sfr"), "pub one() -> int {\n    return 1\n}\n").unwrap();
+    fs::write(
+        root.join("reader.sfr"),
+        "@allow(read: \"data/\")\n\npub first(path: string) -> string {\n    return trim(read_file(path).unwrap_or(\"refused\"))\n}\n",
+    )
+    .unwrap();
+    let mut server = Server::ready();
+    let mut escapes = vec!["../out.sfr"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("out.sfr"), root.join("link.sfr")).unwrap();
+        escapes.push("link.sfr");
+    }
+    for path in escapes {
+        let source = format!("import \"{path}\" as out\n\nmain {{\n    echo(out.one())\n}}\n");
+        let result = server.call(
+            "sarfar_check",
+            json!({"source": source, "root": lit(&root)}),
+        );
+        let diag = first_diagnostic(&result);
+        assert_eq!(diag["id"], "SFR-E0051", "{path}: {result}");
+        assert!(
+            diag["message"].as_str().unwrap().contains("outside"),
+            "{path}: {diag}"
+        );
+    }
+    let source = format!(
+        "import \"reader.sfr\" as reader\n\n@allow(read: \"data/\")\n\nmain {{\n    echo(reader.first(\"{}\"))\n}}\n",
+        lit(&root.join("data/in.txt"))
+    );
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": source, "root": lit(&root)}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let listed = &structured(&result)["capabilities"];
+    assert_eq!(listed[0]["path"], lit(&root.join("data")), "{listed}");
+    // Not granted: the fix names the argument, and nothing runs.
+    let result = server.call("sarfar_run", json!({"source": source, "root": lit(&root)}));
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0076");
+    let fix = diag["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("\"allow_read\""), "{fix}");
+    assert!(!fix.contains("--allow"), "{fix}");
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": source, "root": lit(&root), "allow_read": true}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "inside\n");
+    // Without the program's declaration, the library's is not covered.
+    let bare = source.replace("@allow(read: \"data/\")\n\n", "");
+    let result = server.call("sarfar_check", json!({"source": bare, "root": lit(&root)}));
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0075");
+    assert!(
+        diag["file"].as_str().unwrap().ends_with("reader.sfr"),
+        "{diag}"
+    );
+    server.finish();
+}
+
+#[test]
 fn the_step_limit_stops_endless_programs() {
     let endless = "main {\n    echo(\"spinning\")\n    mut i := 0\n    while true {\n        i = i + 1\n    }\n}\n";
     let mut server = Server::ready();

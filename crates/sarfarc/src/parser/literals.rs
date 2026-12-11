@@ -40,6 +40,29 @@ impl Parser<'_> {
                 }
                 (field.clone(), *field_span)
             }
+            // `shapes.Shape.Square(side: 1)` (v0.53): a variant of an enum
+            // reached through an import alias. The enum is kept as one
+            // dotted name, which loading resolves.
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                ..
+            } if matches!(recv.as_ref(), Expr::Field { recv: inner, .. } if matches!(inner.as_ref(), Expr::Name { .. })) =>
+            {
+                if let Expr::Field {
+                    recv: inner,
+                    field: enum_field,
+                    field_span: enum_span,
+                    ..
+                } = recv.as_ref()
+                {
+                    if let Expr::Name { name, span } = inner.as_ref() {
+                        enum_name = Some((format!("{name}.{enum_field}"), span.merge(*enum_span)));
+                    }
+                }
+                (field.clone(), *field_span)
+            }
             other => {
                 self.error(
                     other.span(),

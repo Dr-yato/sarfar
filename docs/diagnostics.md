@@ -108,17 +108,17 @@ Category `lex`. Integers are signed 64-bit. The positive magnitude `922337203685
 <a id="sfr-e0005"></a>
 ### SFR-E0005 — syntax error
 
-Category `parse`. The tokens are not a sentence of `docs/grammar.md`. The message names the token that was found and the token that was expected. Semicolons, trailing commas, and two statements on one line are this error.
+Category `parse`. The tokens are not a sentence of `docs/grammar.md`. The message names the token that was found and the token that was expected. Semicolons, trailing commas, and two statements on one line are this error. Since v0.53, so is `pub` before something that cannot be `pub`: `main`, a test, an `impl`, an `import`, a struct field, or a method in an `impl` or a trait, which are visible wherever their type is.
 
 <a id="sfr-e0006"></a>
 ### SFR-E0006 — undefined name
 
-Category `name`. The name is not a local binding or a top-level function.
+Category `name`. The name is not a local binding or a top-level function. Since v0.53 this is also a name after an import alias that the aliased file does not declare, `shapes.volume` (the suggestion lists the names the alias can reach), and a bare name for an item of a file imported only with an alias: such items are reached as `alias.name`.
 
 <a id="sfr-e0007"></a>
 ### SFR-E0007 — duplicate definition
 
-Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error. A `match` arm's pattern binds each name once (v0.31), counting `name @` bindings (v0.42), so `x @ Some(value: x)` is this error; so is a name bound twice in one alternative of an or-pattern. Declaring a struct, enum, trait, or constant named `Map`, (v0.38) `Set`, or (v0.46) `money`, which are built-in types, is also this error. Constants (v0.36) share the namespace of functions, structs, enums, and traits, so `const go := 1` beside a function `go`, or two constants named `A`, is this error.
+Category `name`. The same name is declared twice in one scope, or two functions share a name. An inner block may shadow an outer name; that is not this error. A `match` arm's pattern binds each name once (v0.31), counting `name @` bindings (v0.42), so `x @ Some(value: x)` is this error; so is a name bound twice in one alternative of an or-pattern. Declaring a struct, enum, trait, or constant named `Map`, (v0.38) `Set`, or (v0.46) `money`, which are built-in types, is also this error. Constants (v0.36) share the namespace of functions, structs, enums, and traits, so `const go := 1` beside a function `go`, or two constants named `A`, is this error. A file imported only with an alias (v0.53) has a namespace of its own: two such files, or such a file and the program, may each declare `area`, but two items of one name in one file are still this error, and so is such a file declaring `Map`, `Set`, or `money`. The message names an item of such a file with its alias, `shapes.area`.
 
 <a id="sfr-e0008"></a>
 ### SFR-E0008 — type mismatch
@@ -357,7 +357,7 @@ Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopp
 <a id="sfr-e0051"></a>
 ### SFR-E0051 — import problem
 
-Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. Source given to `sarfar mcp` as text (v0.44) has no directory of its own: its imports are resolved against the call's `root` and must stay inside it, and without a `root` every import is refused, with the message ``cannot import `lib.sfr`: this program has no directory to import from``, and nothing is read. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items. In the language server (v0.47) a file open in the editor is imported from its text, saved or not, so a new file that is open but was never saved is not this error; `sarfar run`, `check`, and `test`, and `sarfar mcp`, read the disk only.
+Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. Source given to `sarfar mcp` as text (v0.44) has no directory of its own: its imports are resolved against the call's `root` and must stay inside it, and without a `root` every import is refused, with the message ``cannot import `lib.sfr`: this program has no directory to import from``, and nothing is read. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items. In the language server (v0.47) a file open in the editor is imported from its text, saved or not, so a new file that is open but was never saved is not this error; `sarfar run`, `check`, and `test`, and `sarfar mcp`, read the disk only. An aliased import, `import "path" as name` (v0.53), is loaded and confined the same way, and from the editor's text too; problems with the alias itself are `SFR-E0078`.
 
 <a id="sfr-e0052"></a>
 ### SFR-E0052 — no value from an `if` or `match` branch
@@ -468,6 +468,16 @@ Category `capability`. Reported by `run`, `test`, and the `sarfar_run` and `sarf
 - A program given to `sarfar mcp` as text has a directory only through `root`, so a declared directory without `root` is this error. A bare declaration does not need one.
 
 Failing before the start is deliberate: a program stopped halfway may already have written some of its files, and the declarations are known before anything runs. A grant wider than the declarations is not an error; it is narrowed to them (see `security.md`).
+
+<a id="sfr-e0077"></a>
+### SFR-E0077 — item is not `pub`
+
+Category `name`. A name reached through an import alias (v0.53), as `shapes.helper` after `import "geo/shapes.sfr" as shapes`, names an item of that file that is not marked `pub`. Only `pub` functions, structs, enums, traits, and constants can be used through an alias, in an expression, a type (`c: shapes.Circle`), an `impl` header (`impl shapes.Area for Square`), or a bound (`[T: shapes.Area]`). A `pub` struct brings all its fields, an enum all its variants, and a type all its methods: those have no `pub` of their own. Write `pub` before the item's declaration, `pub helper() -> int { ... }`, or use another item. The diagnostic points at the item's name after the alias, in the importing file. A plain `import "file.sfr"` (v0.20) ignores `pub`: its items join the program's shared namespace as before. A name the file does not declare at all is `SFR-E0006`, whose suggestion lists the file's `pub` items.
+
+<a id="sfr-e0078"></a>
+### SFR-E0078 — import alias clashes or stands alone
+
+Category `name`. An import alias (v0.53), `import "path" as name`, is only a prefix for the items of that file, so it must not mean anything else in the file that declares it. This error covers an alias that is already the name of an item the file sees (a function, struct, enum, trait, or constant of the program's shared namespace or of the prelude, or, in a file only imported with an alias, one of its own), of a built-in function or type (`len`, `Map`), or `self` / `Self`; one alias given to two different files in one file (the same file twice under one alias is fine); a local, a parameter, a closure parameter, a loop variable, or a name a pattern binds with the alias's name, anywhere in that file; and the alias used alone, as a value, `x := shapes`. The diagnostic points at the alias in the `import` line, or at the local, or at the use. Import the file under another name, `import "geo/shapes.sfr" as geo`, or rename the local. Aliases of other files do not count: each file has its own.
 
 ## `sarfar test` report
 

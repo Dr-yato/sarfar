@@ -168,7 +168,9 @@ A reproducible suite against optimized Rust. Publish a result only after the sui
 
 ### 13. Package manager
 
-**v0.20:** the first step: `import "file.sfr"` builds one program from several files, each loaded once, with errors reported against the file they are in. Namespaces, visibility, packages, and lockfiles remain.
+**v0.20:** the first step: `import "file.sfr"` builds one program from several files, each loaded once, with errors reported against the file they are in. Packages and lockfiles remain; namespaces and visibility arrived in v0.53.
+
+**v0.53:** namespaced imports and `pub`. `import "geo/shapes.sfr" as shapes` reaches that file's items as `shapes.area(c)`, `shapes.Circle(r: 2)`, `shapes.Shape.Square(side: 1)`, and `shapes.PI`, and its types as `shapes.Circle` in signatures, annotations, bounds, and `impl` headers. A file only ever imported with an alias keeps its own namespace, so two libraries and the program may each declare `area`; inside it a bare name means its own item first. Only `pub` functions, structs, enums, traits, and constants can be used through an alias (`SFR-E0077`); a `pub` type brings its fields, variants, and methods, and a plain `import` keeps its v0.20 meaning and ignores `pub`. An alias that clashes with a name its file sees, with a local of that file, or with another alias, or one used as a value, is `SFR-E0078`. Methods and trait impls stay global, with v0.20's coherence rule. Names are resolved when the files are loaded, so the type checker, the ownership checker, and the interpreter need no new rules; printed values keep their declared names. Go to definition, hover, completion after `shapes.` (the `pub` items only), references, and rename work through aliases, including renaming the alias itself, and `sarfar_check` reports the new ids under the same `root` rule. Re-exports, importing single names (`import ... { area }`), private fields and methods, packages, and lockfiles remain. New ids `SFR-E0077` and `SFR-E0078`.
 
 Packages, lockfiles, and checksums. `sarfar test` runs a program's tests, which is separate from `cargo test` on this compiler.
 

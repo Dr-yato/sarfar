@@ -62,7 +62,7 @@ impl Printer {
             Item::Main(main) => self.print_header_block("main", &main.body),
             // `const NAME: type := value` (v0.36).
             Item::Const(decl) => {
-                let mut line = format!("const {}", decl.name);
+                let mut line = format!("{}const {}", pub_prefix(decl.public), decl.name);
                 if let Some(ty) = &decl.ty {
                     line.push_str(&format!(": {ty}"));
                 }
@@ -77,6 +77,10 @@ impl Printer {
                 self.write_indent();
                 self.out
                     .push_str(&format!("import \"{}\"", escape_source(&import.path)));
+                // `as name` (v0.53).
+                if let Some((alias, _)) = &import.alias {
+                    self.out.push_str(&format!(" as {alias}"));
+                }
                 self.append_trailing_line(import.span.start.line);
                 self.out.push('\n');
             }
@@ -109,7 +113,8 @@ impl Printer {
             Item::Trait(decl) => self.print_trait(decl),
             Item::Function(func) => {
                 let header = format!(
-                    "{}{}({}) -> {}",
+                    "{}{}{}({}) -> {}",
+                    pub_prefix(func.public),
                     func.name,
                     bounded_type_params(&func.type_params, &func.bounds),
                     param_list(&func.params),
@@ -129,7 +134,11 @@ impl Printer {
     /// One signature per line.
     fn print_trait(&mut self, decl: &TraitDecl) {
         self.write_indent();
-        self.out.push_str(&format!("trait {} {{", decl.name));
+        self.out.push_str(&format!(
+            "{}trait {} {{",
+            pub_prefix(decl.public),
+            decl.name
+        ));
         self.append_trailing_line(decl.span.start.line);
         self.out.push('\n');
         self.indent += 1;
@@ -166,7 +175,8 @@ impl Printer {
     fn print_enum(&mut self, decl: &EnumDecl) {
         self.write_indent();
         self.out.push_str(&format!(
-            "enum {}{} {{",
+            "{}enum {}{} {{",
+            pub_prefix(decl.public),
             decl.name,
             type_params(&decl.type_params)
         ));
@@ -237,7 +247,8 @@ impl Printer {
     fn print_struct(&mut self, decl: &StructDecl) {
         self.write_indent();
         self.out.push_str(&format!(
-            "struct {}{} {{",
+            "{}struct {}{} {{",
+            pub_prefix(decl.public),
             decl.name,
             type_params(&decl.type_params)
         ));
@@ -670,6 +681,15 @@ fn item_bounds(item: &Item) -> (u32, u32) {
 }
 
 /// `[A, B]`, or nothing for a non-generic item.
+/// `pub ` before a public item (v0.53), or nothing.
+fn pub_prefix(public: bool) -> &'static str {
+    if public {
+        "pub "
+    } else {
+        ""
+    }
+}
+
 fn type_params(params: &[(String, Span)]) -> String {
     if params.is_empty() {
         return String::new();

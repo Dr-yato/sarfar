@@ -1,0 +1,16 @@
+// Plots of land, measured in whole metres.
+
+pub struct Plot {
+    width: int,
+    depth: int
+}
+
+pub area(p: &Plot) -> int {
+    return p.width * p.depth
+}
+
+impl Plot {
+    describe(self: &Plot) -> string {
+        return "{self.width} m x {self.depth} m"
+    }
+}
