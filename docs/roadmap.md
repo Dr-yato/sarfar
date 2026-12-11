@@ -12,6 +12,8 @@ Workspace, CLI, diagnostics, examples, and the decision that `sarfarc` is a libr
 
 **v0.1:** the workspace, CLI, and docs exist. `build` and `test` are stubs. The pipeline stops at a tree-walking interpreter. There is no IR and no object file.
 
+**v0.47:** known gaps from v0.37 to v0.46, fixed. A lone `\r` ends a line everywhere a position is computed, as in the lexer and LSP: one line index (`sarfarc::lines`) now serves diagnostics' snippets, the formatter, navigation, references and rename, and the language server's UTF-16 positions. An argument that is not UTF-8 no longer panics the CLI: a path is `SFR-E0024` (exit 3), anything else a usage error (exit 2). `cargo build` and `clippy` print no manifest warnings (the unused `workspace.package.description` and `serde_json` dependency of `sarfarc` are gone). Under `sarfar mcp` a refused `read_file` or `write_file` names the `allow_read` / `allow_write` argument, not the CLI flag (`RunOptions::interface`). In the language server an import that is open in the editor is read from its text, also when it was never saved; opening, changing, or closing a file checks the open files that import it again; and files are compared by resolved path but answered with the editor's URIs, so a workspace behind a symbolic link works. Hover on a closure's `fn` or parameter list shows the closure, also over several lines. A file with `test` blocks and no `main` is a test file, which `check`, the language server, and `sarfar_check` accept; `run` still reports `SFR-E0013`, pointing at `sarfar test`. No new ids.
+
 ### 2. Lexer
 
 Turn source into tokens with stable spans.
@@ -192,7 +194,7 @@ Specified in `ai-native.md`. v0.1 ships the pieces an agent can already use: a f
 | Piece | v0.1 |
 | --- | --- |
 | SARFAR Agent Protocol (inspect, symbols, types, deps, analysis, tests, compile, profile, security, tool schemas) | Partly: JSON diagnostics, `fmt`, and, since v0.44, MCP tools with schemas for analysis, running, tests, formatting, and diagnostic lookup. Inspect, symbols, types, deps, compile, profile, and security not started |
-| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover; v0.39: go to definition, completion, and document symbols; v0.43: find references and rename (see `editors.md`). v0.44: `sarfar mcp`, an MCP server over stdio with check, run, test, fmt, and explain tools (see `mcp.md`) |
+| LSP and MCP integration | v0.21: `sarfar lsp` with diagnostics, formatting, and hover; v0.39: go to definition, completion, and document symbols; v0.43: find references and rename (see `editors.md`); v0.47: unsaved imports read from the editor, lone `\r` line ends, and workspaces behind symbolic links. v0.44: `sarfar mcp`, an MCP server over stdio with check, run, test, fmt, and explain tools (see `mcp.md`) |
 | Fast agent loop, incremental compilation, artifact cache, selective tests, deterministic native builds | Not started |
 | Agent security: sandbox, filesystem and network permissions, resource limits, timeouts, secret isolation, dependency verification, audit log, human approval for dangerous actions | Partly: the recursion cap, file grants (v0.18), a step limit for each test of `sarfar test` (v0.40), and for `sarfar mcp` (v0.44) a step limit, no input, and imports and files only where the call grants them. No OS sandbox, memory limit, timeout, secret isolation, audit log, or approvals |
 | SARFAR AI framework (models, tools, MCP, workflows, memory, RAG, human-in-the-loop), kept out of the compiler | Not started |

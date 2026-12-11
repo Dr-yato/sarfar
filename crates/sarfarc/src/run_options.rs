@@ -32,6 +32,23 @@ pub struct RunOptions {
     /// Where `import`s are read from (v0.44). Also used by
     /// [`crate::check_source_with`].
     pub imports: Imports,
+    /// The interface the program is run through (v0.47), whose words a
+    /// message uses for what to do next: the CLI's flags and commands, or
+    /// the arguments and tools of `sarfar mcp`. Only wording depends on it,
+    /// never what is allowed.
+    pub interface: Interface,
+}
+
+/// Who runs a program (v0.47), for the advice in messages: a refused
+/// `read_file` names `--allow-read` or the `allow_read` argument, and
+/// running a test file names `sarfar test` or the `sarfar_test` tool.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Interface {
+    /// The `sarfar` command line, and library callers. The default.
+    #[default]
+    Cli,
+    /// The tools of `sarfar mcp`.
+    Mcp,
 }
 
 /// The steps `sarfar mcp` gives a run, or each test, when the call sets no

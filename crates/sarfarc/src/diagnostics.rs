@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lines::LineIndex;
 use crate::span::Span;
 
 /// Cap per compiler phase so a broken file cannot emit an unbounded report.
@@ -500,27 +501,14 @@ pub fn report_exit_code(report: &Report) -> i32 {
     }
 }
 
+/// The line of `source` that holds `span.start`, without its line break;
+/// empty when there is no such line. `\n`, `\r\n`, and a lone `\r` end
+/// lines (v0.47), as in the lexer.
 pub fn snippet_line(source: &str, span: Span) -> String {
-    let mut line_no = 1u32;
-    let mut current = String::new();
-    for c in source.chars() {
-        if c == '\n' {
-            if line_no == span.start.line {
-                return current;
-            }
-            line_no += 1;
-            current.clear();
-            continue;
-        }
-        if c != '\r' {
-            current.push(c);
-        }
-    }
-    if line_no == span.start.line {
-        current
-    } else {
-        String::new()
-    }
+    LineIndex::new(source)
+        .line(span.start.line)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Render diagnostics for a terminal. Program stdout is not included.

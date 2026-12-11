@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.46.0"
+        "sarfar 0.47.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.46"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.47"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1606,4 +1606,139 @@ fn imports_stay_inside_the_directory_of_a_bare_file_name() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["tests"], serde_json::json!([]));
     assert_eq!(report["diagnostics"][0]["id"], "SFR-E0051");
+}
+
+/// v0.47: a path that is not valid UTF-8 is a clean `SFR-E0024`, exit 3,
+/// for every command that takes one, never a panic; any other argument that
+/// is not UTF-8 is a usage error, exit 2.
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_argument_is_a_clean_error_not_a_panic() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = temp_dir("non-utf8");
+    // `caf\xe9.sfr`: Latin-1, not UTF-8.
+    let mut bytes = dir.to_str().unwrap().as_bytes().to_vec();
+    bytes.extend_from_slice(b"/caf\xe9.sfr");
+    let path = OsString::from_vec(bytes);
+    let shown = format!("{}/caf\u{fffd}.sfr", dir.display());
+    let hello = workspace().join("examples/hello.sfr");
+
+    let cases: Vec<Vec<OsString>> = vec![
+        vec!["check".into(), path.clone()],
+        vec!["run".into(), path.clone()],
+        vec!["test".into(), path.clone()],
+        vec!["fmt".into(), path.clone()],
+        vec!["fmt".into(), "--check".into(), path.clone()],
+        vec!["test".into(), path.clone(), "--list".into()],
+    ];
+    for args in &cases {
+        let output = sarfar().args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {stderr}");
+        assert!(stderr.contains("error[SFR-E0024]"), "{args:?}: {stderr}");
+        assert!(stderr.contains("not valid UTF-8"), "{args:?}: {stderr}");
+        assert!(stderr.contains(&shown), "{args:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+    }
+
+    // JSON output is the usual report.
+    for command in ["check", "run", "test"] {
+        let output = sarfar()
+            .arg(command)
+            .arg(&path)
+            .args(["--output", "json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|e| panic!("{command}: {e}: {:?}", output.stdout));
+        assert_eq!(report.diagnostics[0].id, "SFR-E0024", "{command}");
+        assert_eq!(report.diagnostics[0].file, shown, "{command}");
+    }
+
+    // A directory to grant is a path too.
+    let mut grant = b"--allow-read=".to_vec();
+    grant.extend_from_slice(path.as_encoded_bytes());
+    let output = sarfar()
+        .arg("run")
+        .arg(OsString::from_vec(grant))
+        .arg(&hello)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0024]"));
+
+    // Anything else is a usage error: a program argument (`args()` gives
+    // strings), a filter, a command.
+    let bad = OsString::from_vec(b"caf\xe9".to_vec());
+    let usage: Vec<Vec<OsString>> = vec![
+        vec!["run".into(), hello.clone().into(), "--".into(), bad.clone()],
+        vec![
+            "test".into(),
+            hello.clone().into(),
+            "--filter".into(),
+            bad.clone(),
+        ],
+        vec![
+            "test".into(),
+            hello.clone().into(),
+            "--skip".into(),
+            bad.clone(),
+        ],
+        vec![bad.clone()],
+        vec!["new".into(), bad.clone()],
+        vec!["mcp".into(), bad.clone()],
+        vec!["lsp".into(), bad.clone()],
+    ];
+    for args in &usage {
+        let output = sarfar().args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("not valid UTF-8"), "{args:?}: {stderr}");
+        assert!(stderr.contains("caf\u{fffd}"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// v0.47: a file with `test` blocks and no `main` is a test file. `check`
+/// accepts it, `test` runs it, and `run` says to use `sarfar test`.
+#[test]
+fn a_test_file_checks_and_run_points_at_sarfar_test() {
+    let dir = temp_dir("test-file");
+    let file = dir.join("adds.sfr");
+    fs::write(
+        &file,
+        "add(a: int, b: int) -> int {\n    return a + b\n}\n\ntest \"adds\" {\n    assert_eq(add(1, 2), 3)\n}\n",
+    )
+    .unwrap();
+    let output = sarfar().arg("check").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let output = sarfar().arg("test").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let output = sarfar()
+        .arg("run")
+        .arg(&file)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1, "{report:?}");
+    assert_eq!(report.diagnostics[0].id, "SFR-E0013");
+    let fix = report.diagnostics[0].suggested_fix.clone().unwrap();
+    assert!(
+        fix.contains(&format!("`sarfar test {}`", file.display())),
+        "{fix}"
+    );
+    // Neither tests nor `main`: `check` still wants `main`.
+    let lib = dir.join("lib.sfr");
+    fs::write(&lib, "add(a: int, b: int) -> int {\n    return a + b\n}\n").unwrap();
+    let output = sarfar().arg("check").arg(&lib).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0013]"));
+    let _ = fs::remove_dir_all(dir);
 }

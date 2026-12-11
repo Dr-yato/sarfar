@@ -1010,3 +1010,51 @@ test \"a few calls\" {
     let report = test_source_opts("t.sfr", src, &limited(10_000_000));
     assert!(report.tests[1].ok, "{:?}", report.tests[1]);
 }
+
+#[test]
+fn hover_on_a_closure_that_spans_lines_shows_the_closure() {
+    // v0.47: the expression under the cursor is the innermost one that
+    // holds it, not the one that spans the fewest columns: the call around
+    // a closure spans as many lines as the closure does.
+    let src = "\
+main {
+    nums := [1, 2]
+    doubled := map(&nums, fn(x) {
+        y := x * 2
+        y + 1
+    })
+    total := fold(&doubled, 0, fn(acc: int, n: int) -> int {
+        acc + n
+    })
+    found := Option.Some(value: 3).map(fn(n) {
+        n > 2
+    })
+    echo(total)
+    echo(found)
+}
+";
+    let ty = |line: u32, column: u32| type_at("test.sfr", src, line, column).map(|(_, ty)| ty);
+    // `fn`, `(` and `)` of the parameter list, and the `{` of the body.
+    for column in [27, 29, 31, 33] {
+        assert_eq!(
+            ty(3, column).as_deref(),
+            Some("fn(int) -> int"),
+            "column {column}"
+        );
+    }
+    // A parameter is still its own type, and the body its own expressions.
+    assert_eq!(ty(3, 30).as_deref(), Some("int"));
+    assert_eq!(ty(4, 14).as_deref(), Some("int"));
+    // The call itself, at its name.
+    assert_eq!(ty(3, 16).as_deref(), Some("[int]"));
+    // Written types and a return type.
+    for column in [32, 34, 51, 53, 56, 60] {
+        assert_eq!(
+            ty(7, column).as_deref(),
+            Some("fn(int, int) -> int"),
+            "column {column}"
+        );
+    }
+    // A closure passed to a method.
+    assert_eq!(ty(10, 40).as_deref(), Some("fn(int) -> bool"));
+}

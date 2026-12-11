@@ -19,6 +19,7 @@ use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, StringPiece, Token, TokenKind};
+use crate::lines::LineIndex;
 use crate::parser::parse;
 use crate::run_options::Imports;
 use crate::sources::{self, SourceMap};
@@ -26,7 +27,9 @@ use crate::span::{Pos, Span};
 
 mod references;
 
-pub use references::{prepare_rename_at, references_at, rename_at, TextEdit};
+pub use references::{
+    prepare_rename_at, prepare_rename_at_open, references_at, rename_at, TextEdit,
+};
 
 /// Where something is declared: a file and the span of its name there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,12 +109,25 @@ const PLACEHOLDER: &str = "__sarfar_complete__";
 /// Nothing for a keyword, or a word in a comment or in the text of a
 /// string; an interpolation is code.
 pub fn definition_at(path: &str, source: &str, line: u32, column: u32) -> Option<Location> {
+    definition_at_open(path, source, line, column, &[])
+}
+
+/// [`definition_at`] with the files the editor has open, as (path, text)
+/// (v0.47): an imported file that is open is read from its text, saved or
+/// not, even when it is not on disk yet.
+pub fn definition_at_open(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Option<Location> {
     crate::on_compiler_stack(|| {
         let word = word_at(source, line, column)?;
         if !ident_starts_at(&lex(path, source).tokens, word.start) {
             return None;
         }
-        let cx = Analysis::new(path, source)?;
+        let cx = Analysis::open(path, source, open)?;
         let span = cx.resolve(&word)?;
         let (file, span) = cx.map.locate(span)?;
         Some(Location { file, span })
@@ -122,7 +138,19 @@ pub fn definition_at(path: &str, source: &str, line: u32, column: u32) -> Option
 /// partial name before the cursor, or after `.`, the members of the value
 /// or type before the dot.
 pub fn completions_at(path: &str, source: &str, line: u32, column: u32) -> Vec<Completion> {
-    crate::on_compiler_stack(|| completions_here(path, source, line, column))
+    completions_at_open(path, source, line, column, &[])
+}
+
+/// [`completions_at`] with the files the editor has open (v0.47), as for
+/// [`definition_at_open`].
+pub fn completions_at_open(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Vec<Completion> {
+    crate::on_compiler_stack(|| completions_here(path, source, line, column, open))
 }
 
 /// The top-level declarations of one file, with their fields, variants,
@@ -169,7 +197,7 @@ struct Word {
 }
 
 fn word_at(source: &str, line: u32, column: u32) -> Option<Word> {
-    let text = source.lines().nth(line.checked_sub(1)? as usize)?;
+    let text = LineIndex::new(source).line(line)?;
     let chars: Vec<char> = text.chars().collect();
     let mut i = column.checked_sub(1)? as usize;
     if i >= chars.len() || !is_ident(chars[i]) {
@@ -250,11 +278,14 @@ fn type_name(ty: &Type) -> Option<&str> {
 }
 
 impl Analysis {
-    fn new(path: &str, source: &str) -> Option<Analysis> {
-        Analysis::load(path, source, &|_| None).map(|(cx, _)| cx)
+    /// The program of `path`, with imported files that the editor has open
+    /// read from their text (v0.47).
+    fn open(path: &str, source: &str, open: &[(String, String)]) -> Option<Analysis> {
+        let buffers = sources::Buffers::new(open);
+        Analysis::load(path, source, &|p| buffers.text(p)).map(|(cx, _)| cx)
     }
 
-    /// Like [`Analysis::new`], with imported files that `open` has text for
+    /// Like [`Analysis::open`], with imported files that `open` has text for
     /// read from there (v0.43), and the type pass's diagnostics.
     fn load(
         path: &str,
@@ -1180,13 +1211,19 @@ fn builtin_name(ty: &Type) -> Option<&'static str> {
 
 // ---------------------------------------------------------------- completion
 
-fn completions_here(path: &str, source: &str, line: u32, column: u32) -> Vec<Completion> {
+fn completions_here(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Vec<Completion> {
     // Line and column 0 are not positions: both count from 1.
     let (Some(line_index), Some(column_index)) = (line.checked_sub(1), column.checked_sub(1))
     else {
         return Vec::new();
     };
-    let Some(text) = source.lines().nth(line_index as usize) else {
+    let Some(text) = LineIndex::new(source).line(line_index + 1) else {
         return Vec::new();
     };
     let chars: Vec<char> = text.chars().collect();
@@ -1203,11 +1240,11 @@ fn completions_here(path: &str, source: &str, line: u32, column: u32) -> Vec<Com
     let mut cx = if after_dot && prefix.is_empty() {
         None
     } else {
-        Analysis::new(path, source)
+        Analysis::open(path, source, open)
     };
     if cx.is_none() {
         let patched = insert_at(source, line, cursor, PLACEHOLDER);
-        cx = Analysis::new(path, &patched);
+        cx = Analysis::open(path, &patched, open);
     }
     let Some(cx) = cx else {
         return Vec::new();
@@ -1225,20 +1262,17 @@ fn completions_here(path: &str, source: &str, line: u32, column: u32) -> Vec<Com
         .collect()
 }
 
-/// `source` with `text` inserted at scalar `index` of line `line`.
+/// `source` with `text` inserted at scalar `index` of line `line`, before
+/// the line's break.
 fn insert_at(source: &str, line: u32, index: usize, text: &str) -> String {
+    let column = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+    let Some(at) = LineIndex::new(source).offset(Pos::new(line, column)) else {
+        return source.to_string();
+    };
     let mut out = String::with_capacity(source.len() + text.len());
-    for (i, l) in source.split_inclusive('\n').enumerate() {
-        if i + 1 == line as usize {
-            let split = l.char_indices().nth(index).map_or(l.len(), |(b, _)| b);
-            // Keep a line ending after the insertion point.
-            out.push_str(&l[..split]);
-            out.push_str(text);
-            out.push_str(&l[split..]);
-        } else {
-            out.push_str(l);
-        }
-    }
+    out.push_str(&source[..at]);
+    out.push_str(text);
+    out.push_str(&source[at..]);
     out
 }
 
