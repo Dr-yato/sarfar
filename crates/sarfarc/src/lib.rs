@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.38.
+//! SARFAR compiler library (`sarfarc`) v0.39.
 //!
 //! Pipeline implemented here:
 //!
@@ -20,6 +20,7 @@ pub mod decimal;
 pub mod diagnostics;
 pub mod interpreter;
 pub mod lexer;
+pub mod navigation;
 pub mod ownership;
 pub mod parser;
 pub mod prelude;
@@ -33,6 +34,10 @@ pub mod types;
 pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
+};
+pub use navigation::{
+    completions_at, definition_at, document_symbols, Completion, CompletionKind, Location, Symbol,
+    SymbolKind,
 };
 pub use run_options::{Access, Input, RunOptions};
 pub use span::{Pos, Span};
@@ -59,7 +64,7 @@ const COMPILER_STACK_BYTES: usize = 256 * 1024 * 1024;
 
 /// Run `work` on a thread with [`COMPILER_STACK_BYTES`] of stack, as rustc
 /// does, so deep but legal programs do not depend on the caller's stack size.
-fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("sarfarc".into())

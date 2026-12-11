@@ -1,4 +1,5 @@
 //! v0.21: `sarfar lsp`, a Language Server Protocol server over stdio.
+//! v0.39: go to definition, completion, and document symbols.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -112,6 +113,12 @@ fn initialized() -> Client {
     assert_eq!(caps["textDocumentSync"], json!(1));
     assert_eq!(caps["hoverProvider"], json!(true));
     assert_eq!(caps["documentFormattingProvider"], json!(true));
+    assert_eq!(caps["definitionProvider"], json!(true));
+    assert_eq!(
+        caps["completionProvider"]["triggerCharacters"],
+        json!(["."])
+    );
+    assert_eq!(caps["documentSymbolProvider"], json!(true));
     client.notify("initialized", json!({}));
     client
 }
@@ -380,6 +387,19 @@ fn bad_input_never_stops_the_server() {
 }
 
 #[test]
+fn a_huge_content_length_does_not_crash_the_server() {
+    // Found in review: the body buffer was allocated up front from the
+    // header, so an absurd length aborted the server instead of reading
+    // until input ends.
+    let mut client = Client::start();
+    client.send_raw("Content-Length: 18446744073709551615\r\n\r\n{}");
+    drop(client.child.stdin.take());
+    let status = client.child.wait().unwrap();
+    // Input ended before `shutdown`: exit code 1, as for any early end.
+    assert_eq!(status.code(), Some(1), "{status}");
+}
+
+#[test]
 fn the_lifecycle_is_enforced() {
     let mut client = Client::start();
     let reply = client.request("textDocument/hover", json!({}));
@@ -408,5 +428,450 @@ fn formatting_replaces_exactly_the_document() {
         json!({"line": 2, "character": 1}),
         "{reply}"
     );
+    client.finish();
+}
+
+/// The LSP position of the `nth` occurrence of `needle` in `text`, moved
+/// `offset` scalars into it: a 0-based line and a column in UTF-16 units.
+fn lsp_pos(text: &str, needle: &str, nth: usize, offset: usize) -> Value {
+    let index = text.match_indices(needle).nth(nth).expect(needle).0;
+    let index = index
+        + needle
+            .chars()
+            .take(offset)
+            .map(char::len_utf8)
+            .sum::<usize>();
+    let before = &text[..index];
+    let line = before.matches('\n').count();
+    let character = before.rsplit('\n').next().unwrap().encode_utf16().count();
+    json!({"line": line, "character": character})
+}
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sarfar-lsp-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn definition_goes_to_the_declaration_in_utf16_columns() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/definition.sfr";
+    // Two emoji before `k`: each is one scalar but two UTF-16 units, so
+    // columns read as scalars would land two to the right, on `*`.
+    let text = "double(n: int) -> int {\n    return n * 2\n}\n\nmain {\n    t := (\"😀😀\", fn(k: int) -> int { k * 2 })\n    echo(double(t.0))\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "k * 2", 0, 0)}),
+    );
+    assert_eq!(reply["result"]["uri"], uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"],
+        json!({"start": lsp_pos(text, "k: int", 0, 0), "end": lsp_pos(text, "k: int", 0, 1)}),
+        "{reply}"
+    );
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "double(t.0)", 0, 2)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        json!({"line": 0, "character": 0}),
+        "{reply}"
+    );
+    // A keyword is not a name.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "echo", 0, 1)}),
+    );
+    assert_eq!(reply["result"], Value::Null, "{reply}");
+    client.finish();
+}
+
+#[test]
+fn definition_in_an_imported_file_names_that_files_uri() {
+    let dir = temp_dir("import");
+    std::fs::write(
+        dir.join("geo.sfr"),
+        "struct Disk {\n    r: int\n}\n\nimpl Disk {\n    area(self: &Disk) -> int {\n        return 3 * self.r * self.r\n    }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.sfr");
+    let text = "import \"geo.sfr\"\n\nmain {\n    d := Disk(r: 2)\n    echo(d.area())\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = format!("file://{}", main.display());
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let _ = client.diagnostics_for(&uri);
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area()", 0, 0)}),
+    );
+    let target = reply["result"]["uri"].as_str().unwrap_or_default();
+    assert!(
+        target.starts_with("file://") && target.ends_with("/geo.sfr"),
+        "{reply}"
+    );
+    assert_eq!(
+        reply["result"]["range"],
+        json!({"start": {"line": 5, "character": 4}, "end": {"line": 5, "character": 8}}),
+        "{reply}"
+    );
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn completion_after_a_dot_lists_fields_and_methods() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/complete.sfr";
+    let text = "struct Point {\n    x: int,\n    y: int\n}\n\nimpl Point {\n    sum(self: &Point) -> int {\n        return self.x + self.y\n    }\n}\n\nmain {\n    p := Point(x: 1, y: 2)\n    echo(\"😀😀\" + to_string(p.))\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "p.))", 0, 2)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    let mut got: Vec<(&str, i64)> = items
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap(),
+                item["kind"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort_unstable();
+    // Field = 5, Method = 2.
+    assert_eq!(got, [("sum", 2), ("x", 5), ("y", 5)], "{reply}");
+    let sum = items.iter().find(|item| item["label"] == "sum").unwrap();
+    assert_eq!(sum["detail"], "sum(self: &Point) -> int");
+    // Names: a keyword (14) and a function (3) by prefix.
+    let text2 = "main {\n    wh\n}\n";
+    open(
+        &mut client,
+        "file:///tmp/sarfar-lsp-demo/complete2.sfr",
+        text2,
+    );
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": "file:///tmp/sarfar-lsp-demo/complete2.sfr"}, "position": {"line": 1, "character": 6}}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "while" && item["kind"] == 14),
+        "{reply}"
+    );
+    assert!(items
+        .iter()
+        .all(|item| item["label"].as_str().unwrap().starts_with("wh")));
+    client.finish();
+}
+
+#[test]
+fn document_symbols_are_nested_with_utf16_ranges() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/symbols.sfr";
+    let text = "struct Point {\n    x: int\n}\n\nenum Mood {\n    Happy,\n    Sad\n}\n\nimpl Point {\n    norm(self: &Point) -> int {\n        return self.x\n    }\n}\n\ntest \"😀 adds\" {\n    assert(true)\n}\n\nmain {\n    echo(1)\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let symbols = reply["result"].as_array().expect("symbols");
+    let top: Vec<(&str, i64)> = symbols
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["kind"].as_i64().unwrap()))
+        .collect();
+    // Struct = 23, Enum = 10, Object = 19 (an impl), Function = 12.
+    assert_eq!(
+        top,
+        [
+            ("Point", 23),
+            ("Mood", 10),
+            ("impl Point", 19),
+            ("test \"😀 adds\"", 12),
+            ("main", 12),
+        ],
+        "{reply}"
+    );
+    let point = &symbols[0];
+    assert_eq!(
+        point["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 1}})
+    );
+    assert_eq!(
+        point["selectionRange"],
+        json!({"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 12}})
+    );
+    // Field = 8, EnumMember = 22, Method = 6.
+    assert_eq!(point["children"][0]["name"], "x");
+    assert_eq!(point["children"][0]["kind"], 8);
+    assert_eq!(point["children"][0]["detail"], "int");
+    assert_eq!(symbols[1]["children"][1]["name"], "Sad");
+    assert_eq!(symbols[1]["children"][1]["kind"], 22);
+    assert_eq!(symbols[2]["children"][0]["name"], "norm");
+    assert_eq!(symbols[2]["children"][0]["kind"], 6);
+    // The test's name holds an emoji: its end is counted in UTF-16 units.
+    assert_eq!(
+        symbols[3]["selectionRange"],
+        json!({"start": lsp_pos(text, "\"😀 adds\"", 0, 0), "end": lsp_pos(text, "\"😀 adds\"", 0, 8)}),
+        "{reply}"
+    );
+    // A document that does not parse has no symbols.
+    let broken = "file:///tmp/sarfar-lsp-demo/broken.sfr";
+    open(&mut client, broken, "main {\n    x := (\n}\n");
+    let _ = client.diagnostics_for(broken);
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": broken}}),
+    );
+    assert_eq!(reply["result"], Value::Null, "{reply}");
+    client.finish();
+}
+
+/// A `file://` URI for `path`, with every byte outside the unreserved set
+/// and `/` percent-encoded, as editors send them.
+fn file_uri(path: &std::path::Path) -> String {
+    let mut out = String::from("file://");
+    for byte in path.to_str().unwrap().bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+#[test]
+fn constants_navigate_across_imports_in_paths_that_need_escaping() {
+    // A space and a non-ASCII letter in the directory: both are escaped in
+    // the URIs the editor sends and the server returns.
+    let dir = temp_dir("const dir ä").canonicalize().unwrap();
+    let config = dir.join("config.sfr");
+    std::fs::write(&config, "// settings\nconst PORT: int := 8080\n").unwrap();
+    let main = dir.join("main.sfr");
+    let text = "import \"config.sfr\"\n\nconst HOST := \"😀\"\n\nmain {\n    echo(\"{HOST}:{PORT}\")\n    echo(HO)\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    assert!(uri.contains("const%20dir%20%C3%A4"), "{uri}");
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let _ = client.diagnostics_for(&uri);
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "PORT}", 0, 1)}),
+    );
+    assert_eq!(
+        reply["result"],
+        json!({"uri": file_uri(&config), "range": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 10}}}),
+        "{reply}"
+    );
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "HOST}", 0, 0)}),
+    );
+    assert_eq!(
+        reply["result"],
+        json!({"uri": uri, "range": {"start": {"line": 2, "character": 6}, "end": {"line": 2, "character": 10}}}),
+        "{reply}"
+    );
+    // Constant = 21 in completion, with the type as the detail.
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "HO)", 0, 2)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    let host = items.iter().find(|item| item["label"] == "HOST");
+    assert_eq!(
+        host,
+        Some(&json!({"label": "HOST", "kind": 21, "detail": "string"})),
+        "{reply}"
+    );
+    // Constant = 14 in document symbols.
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let host = &reply["result"][0];
+    assert_eq!(host["name"], "HOST", "{reply}");
+    assert_eq!(host["kind"], 14, "{reply}");
+    assert_eq!(
+        host["range"],
+        json!({"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 18}}),
+        "{reply}"
+    );
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn malformed_navigation_requests_get_null_and_the_server_goes_on() {
+    // Found in review: a line past `u32::MAX - 1` overflowed (a panic that
+    // stopped the server) or wrapped around to the first line.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/malformed.sfr";
+    let text = "double(n: int) -> int {\n    return n * 2\n}\n\nmain {\n    echo(double(1))\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let doc = json!({"uri": uri});
+    for method in [
+        "textDocument/definition",
+        "textDocument/completion",
+        "textDocument/hover",
+    ] {
+        for params in [
+            json!({"textDocument": doc, "position": {"line": 4294967295u64, "character": 2}}),
+            json!({"textDocument": doc, "position": {"line": 4294967296u64, "character": 2}}),
+            json!({"textDocument": doc, "position": {"line": -1, "character": 2}}),
+            json!({"textDocument": doc, "position": {"line": "0", "character": 2}}),
+            json!({"textDocument": doc}),
+            json!({"textDocument": {"uri": "file:///tmp/sarfar-lsp-demo/not-open.sfr"}, "position": {"line": 0, "character": 2}}),
+            json!([1, 2]),
+            Value::Null,
+        ] {
+            let reply = client.request(method, params.clone());
+            assert_eq!(reply["result"], Value::Null, "{method} {params}: {reply}");
+            assert!(reply.get("error").is_none(), "{method} {params}: {reply}");
+        }
+    }
+    for params in [
+        json!({}),
+        json!({"textDocument": {"uri": 3}}),
+        json!({"textDocument": {"uri": "file:///tmp/sarfar-lsp-demo/not-open.sfr"}}),
+    ] {
+        let reply = client.request("textDocument/documentSymbol", params.clone());
+        assert_eq!(reply["result"], Value::Null, "{params}: {reply}");
+    }
+    // Still serving.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": doc, "position": lsp_pos(text, "double(1)", 0, 0)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        json!({"line": 0, "character": 0}),
+        "{reply}"
+    );
+    client.finish();
+}
+
+#[test]
+fn windows_line_endings_keep_positions() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/crlf.sfr";
+    let lf = "struct P {\n    v: int\n}\n\nmain {\n    x := P(v: 1)\n    t := (\"😀\", x.v)\n    echo(t.1)\n}\n";
+    let text = lf.replace('\n', "\r\n");
+    open(&mut client, uri, &text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(lf, "x.v", 0, 2)}),
+    );
+    assert_eq!(
+        reply["result"]["range"],
+        json!({"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 5}}),
+        "{reply}"
+    );
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    assert_eq!(
+        reply["result"][0]["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 1}}),
+        "{reply}"
+    );
+    // The end of the last line of `main`, not past a `\r`.
+    assert_eq!(
+        reply["result"][1]["range"]["end"],
+        json!({"line": 8, "character": 1}),
+        "{reply}"
+    );
+    client.finish();
+}
+
+#[test]
+fn navigation_understands_tuple_patterns_and_sets() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/patterns.sfr";
+    let text = "main {\n    pairs := [(1, \"a\")]\n    for (n, name) in &pairs {\n        match (n, name) {\n            (1, s) { echo(s) }\n            _ { echo(n) }\n        }\n    }\n    (q, _) := (2, 3)\n    tags := {\"red\", \"blue\"}\n    for t in &tags {\n        echo(t)\n    }\n    echo(tags.len() + q)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let definition = |client: &mut Client, needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["range"]["start"].clone()
+    };
+    // Names bound by `for (n, name)`, a tuple arm, and `(q, _) :=`.
+    assert_eq!(
+        definition(&mut client, "n, name) {", 0),
+        lsp_pos(text, "n, name) in", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "echo(s)", 5),
+        lsp_pos(text, "s) {", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "echo(n)", 5),
+        lsp_pos(text, "n, name) in", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "+ q)", 2),
+        lsp_pos(text, "q, _)", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "echo(t)", 5),
+        lsp_pos(text, "t in &tags", 0, 0)
+    );
+    // After `tags.`: the set methods (Method = 2).
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "tags.len", 0, 5)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    let mut got: Vec<&str> = items
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            "difference",
+            "has",
+            "insert",
+            "intersection",
+            "len",
+            "remove",
+            "union",
+            "values"
+        ],
+        "{reply}"
+    );
+    assert!(items.iter().all(|item| item["kind"] == 2), "{reply}");
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    assert_eq!(reply["result"][0]["name"], "main", "{reply}");
     client.finish();
 }

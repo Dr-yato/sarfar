@@ -1,0 +1,1618 @@
+//! Editor navigation (v0.39): go to definition, completion, and document
+//! symbols, for `sarfar lsp`.
+//!
+//! Positions are 1-based lines and columns in Unicode scalars, as in every
+//! span. Definition and completion load the program with its imports and
+//! run the type pass, so they work on programs with type errors as long as
+//! every file parses; otherwise they find nothing. Document symbols only
+//! parse the one file.
+//!
+//! Definitions inside the prelude (`Option`, `Result`, `map`, ...) have no
+//! file to go to, so they are not found.
+
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::builtins::Builtin;
+use crate::lexer::{lex, StringPiece, Token, TokenKind};
+use crate::parser::parse;
+use crate::sources::{self, SourceMap};
+use crate::span::{Pos, Span};
+
+/// Where something is declared: a file and the span of its name there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub file: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Keyword,
+    Function,
+    Method,
+    Field,
+    Variable,
+    Struct,
+    Enum,
+    Variant,
+    Trait,
+    /// A top-level `const` (v0.36).
+    Constant,
+}
+
+/// One completion: the text to insert, what it is, and a short detail such
+/// as a signature or a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    pub label: String,
+    pub kind: CompletionKind,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolKind {
+    Function,
+    Method,
+    Struct,
+    Field,
+    Enum,
+    Variant,
+    Trait,
+    Impl,
+    Main,
+    Test,
+    /// A top-level `const` (v0.36).
+    Constant,
+}
+
+/// A declaration in a file, with the declarations inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The whole declaration.
+    pub span: Span,
+    /// The name, or the keyword that stands for it (`main`).
+    pub name_span: Span,
+    pub detail: Option<String>,
+    pub children: Vec<Symbol>,
+}
+
+/// Keywords, offered by completion. `test` is not one: it is only special
+/// before a string at the top level.
+const KEYWORDS: &[&str] = &[
+    "main", "mut", "if", "else", "repeat", "while", "break", "continue", "struct", "enum", "match",
+    "impl", "trait", "import", "fn", "const", "for", "in", "return", "echo", "clone", "true",
+    "false", "int", "float", "decimal", "string", "bool",
+];
+
+/// Offered by completion in addition to [`KEYWORDS`].
+const CONTEXTUAL: &[&str] = &["test"];
+
+/// A name used as a placeholder at the cursor, so that `p.` parses.
+const PLACEHOLDER: &str = "__sarfar_complete__";
+
+/// The declaration of the name at `line`, `column` (1-based, scalars).
+/// Nothing for a keyword, or a word in a comment or in the text of a
+/// string; an interpolation is code.
+pub fn definition_at(path: &str, source: &str, line: u32, column: u32) -> Option<Location> {
+    crate::on_compiler_stack(|| {
+        let word = word_at(source, line, column)?;
+        if !ident_starts_at(&lex(path, source).tokens, word.start) {
+            return None;
+        }
+        let cx = Analysis::new(path, source)?;
+        let span = cx.resolve(&word)?;
+        let (file, span) = cx.map.locate(span)?;
+        Some(Location { file, span })
+    })
+}
+
+/// What may be written at `line`, `column`: names that start with the
+/// partial name before the cursor, or after `.`, the members of the value
+/// or type before the dot.
+pub fn completions_at(path: &str, source: &str, line: u32, column: u32) -> Vec<Completion> {
+    crate::on_compiler_stack(|| completions_here(path, source, line, column))
+}
+
+/// The top-level declarations of one file, with their fields, variants,
+/// and methods. `None` when the file does not parse.
+pub fn document_symbols(path: &str, source: &str) -> Option<Vec<Symbol>> {
+    crate::on_compiler_stack(|| {
+        let lexed = lex(path, source);
+        if !lexed.diagnostics.is_empty() {
+            return None;
+        }
+        let parsed = parse(path, source, lexed.tokens);
+        if !parsed.diagnostics.is_empty() {
+            return None;
+        }
+        Some(
+            parsed
+                .program
+                .items
+                .iter()
+                .filter_map(item_symbol)
+                .collect(),
+        )
+    })
+}
+
+// ---------------------------------------------------------------- positions
+
+fn key(pos: Pos) -> (u32, u32) {
+    (pos.line, pos.column)
+}
+
+fn contains(span: Span, pos: Pos) -> bool {
+    key(span.start) <= key(pos) && key(pos) < key(span.end)
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The name under the cursor, or just before it.
+struct Word {
+    text: String,
+    start: Pos,
+}
+
+fn word_at(source: &str, line: u32, column: u32) -> Option<Word> {
+    let text = source.lines().nth(line.checked_sub(1)? as usize)?;
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = column.checked_sub(1)? as usize;
+    if i >= chars.len() || !is_ident(chars[i]) {
+        if i == 0 || i > chars.len() || !is_ident(chars[i - 1]) {
+            return None;
+        }
+        i -= 1;
+    }
+    let mut start = i;
+    while start > 0 && is_ident(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = i;
+    while end < chars.len() && is_ident(chars[end]) {
+        end += 1;
+    }
+    let text: String = chars[start..end].iter().collect();
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(Word {
+        text,
+        start: Pos::new(line, start as u32 + 1),
+    })
+}
+
+/// True when a name token starts at `pos`, also inside an interpolation.
+/// Keywords, comments, and the text of strings are not names.
+fn ident_starts_at(tokens: &[Token], pos: Pos) -> bool {
+    tokens.iter().any(|token| match &token.kind {
+        TokenKind::Ident(_) => token.span.start == pos,
+        TokenKind::String(pieces) => {
+            contains(token.span, pos)
+                && pieces.iter().any(|piece| match piece {
+                    StringPiece::Expr(inner) => ident_starts_at(inner, pos),
+                    StringPiece::Text(_) => false,
+                })
+        }
+        _ => false,
+    })
+}
+
+// ---------------------------------------------------------------- analysis
+
+/// A loaded program with the prelude, its source map, and the type of
+/// every expression the type pass reached.
+struct Analysis {
+    program: Program,
+    map: SourceMap,
+    types: HashMap<Span, Type>,
+}
+
+/// A name bound in a function body, with its type when that is known.
+struct Binding {
+    name: String,
+    span: Span,
+    ty: Option<Type>,
+}
+
+impl Binding {
+    fn detail(&self) -> String {
+        self.ty.as_ref().map(Type::to_string).unwrap_or_default()
+    }
+}
+
+/// Whose fields the field names of a pattern are. The elements of a tuple
+/// pattern (v0.37) have no written field names.
+enum Owner<'a> {
+    Variant(&'a str, &'a str),
+    Struct(&'a str),
+    Tuple,
+}
+
+/// The name of the struct or enum a type is, through a borrow.
+fn type_name(ty: &Type) -> Option<&str> {
+    match ty.referent() {
+        Type::Named(name, _) | Type::Struct(name, _) | Type::Enum(name, _) => Some(name),
+        _ => None,
+    }
+}
+
+impl Analysis {
+    fn new(path: &str, source: &str) -> Option<Analysis> {
+        let (loaded, map) = sources::load(path, source);
+        let program = crate::prelude::with_prelude(loaded.ok()?);
+        let typed = crate::types::typecheck(path, source, &program);
+        Some(Analysis {
+            program,
+            map,
+            types: typed.types_by_span,
+        })
+    }
+
+    /// The span of the declaration the word names.
+    fn resolve(&self, word: &Word) -> Option<Span> {
+        let pos = word.start;
+        if let Some(found) = self.declared_at(pos) {
+            return Some(found);
+        }
+        if let Some(found) = self.syntactic(pos) {
+            return found;
+        }
+        let locals = self.bindings_at(pos);
+        if let Some(local) = locals.iter().rev().find(|b| b.name == word.text) {
+            return Some(local.span);
+        }
+        self.item(&word.text)
+    }
+
+    /// The name of a declaration at `pos`: an item, a method, a field, or a
+    /// variant names itself there, even when another item shares the name.
+    fn declared_at(&self, pos: Pos) -> Option<Span> {
+        let mut names: Vec<Span> = Vec::new();
+        for item in &self.program.items {
+            match item {
+                Item::Function(f) => names.push(f.name_span),
+                Item::Impl(block) => names.extend(block.methods.iter().map(|m| m.name_span)),
+                Item::Trait(t) => {
+                    names.push(t.name_span);
+                    names.extend(t.methods.iter().map(|m| m.name_span));
+                }
+                Item::Struct(s) => {
+                    names.push(s.name_span);
+                    names.extend(s.fields.iter().map(|f| f.name_span));
+                }
+                Item::Enum(e) => {
+                    names.push(e.name_span);
+                    for v in &e.variants {
+                        names.push(v.name_span);
+                        names.extend(v.fields.iter().map(|f| f.name_span));
+                    }
+                }
+                Item::Const(c) => names.push(c.name_span),
+                Item::Main(_) | Item::Test(_) | Item::Import(_) => {}
+            }
+        }
+        names.into_iter().find(|span| contains(*span, pos))
+    }
+
+    /// The name at `pos` when it is a member: a field after a dot, also in
+    /// an assignment; a name or field in a struct or variant literal; or a
+    /// variant or field in a `match` pattern. `Some(None)` is a member
+    /// that resolves to nothing, which is then not taken for a local.
+    fn syntactic(&self, pos: Pos) -> Option<Option<Span>> {
+        let mut found = None;
+        visit_program(&self.program, &mut |node| {
+            if found.is_none() {
+                found = match node {
+                    Node::Expr(expr) => self.in_expr(expr, pos),
+                    Node::Place {
+                        name,
+                        name_span,
+                        path,
+                    } => self.in_place(name, name_span, path, pos),
+                    Node::Arm { subject, arm } => self.in_arm(subject, arm, pos),
+                };
+            }
+        });
+        found
+    }
+
+    fn in_expr(&self, expr: &Expr, pos: Pos) -> Option<Option<Span>> {
+        match expr {
+            Expr::Field {
+                recv,
+                field,
+                field_span,
+                ..
+            } if contains(*field_span, pos) => Some(self.member(recv, field)),
+            Expr::Struct {
+                enum_name,
+                name,
+                name_span,
+                fields,
+                ..
+            } => {
+                if let Some((enum_name, enum_span)) = enum_name {
+                    if contains(*enum_span, pos) {
+                        return Some(self.type_decl(enum_name));
+                    }
+                }
+                if contains(*name_span, pos) {
+                    return Some(match enum_name {
+                        Some((enum_name, _)) => self.variant(enum_name, name),
+                        None => self.type_decl(name),
+                    });
+                }
+                let init = fields.iter().find(|init| contains(init.name_span, pos))?;
+                Some(match enum_name {
+                    Some((enum_name, _)) => self.variant_field(enum_name, name, &init.name),
+                    None => self.struct_field(name, &init.name),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// A field in `name.field[i].field = value`, from the type of `name`.
+    fn in_place(
+        &self,
+        name: &str,
+        name_span: Span,
+        path: &[Step],
+        pos: Pos,
+    ) -> Option<Option<Span>> {
+        let at = path
+            .iter()
+            .position(|step| matches!(step, Step::Field { span, .. } if contains(*span, pos)))?;
+        let Step::Field { name: field, .. } = &path[at] else {
+            return None;
+        };
+        let ty = self.place_type(name, name_span, &path[..at]);
+        Some(ty.and_then(|ty| self.struct_field(type_name(&ty)?, field)))
+    }
+
+    /// The type of `name` followed by `steps`, from the local's type.
+    fn place_type(&self, name: &str, name_span: Span, steps: &[Step]) -> Option<Type> {
+        let local = self
+            .bindings_at(name_span.start)
+            .into_iter()
+            .rev()
+            .find(|b| b.name == name)?;
+        steps
+            .iter()
+            .try_fold(local.ty?, |ty, step| self.step_type(&ty, step))
+    }
+
+    /// The type of `ty[i]` or `ty.field`.
+    fn step_type(&self, ty: &Type, step: &Step) -> Option<Type> {
+        match step {
+            Step::Field { name, .. } => {
+                Some(self.struct_field_decl(type_name(ty)?, name)?.ty.clone())
+            }
+            Step::Index(_) => match ty.referent() {
+                Type::Array(elem) | Type::Map(_, elem) => Some((**elem).clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The variant an arm names, its fields, and nested patterns (v0.31).
+    /// An arm of a `match` on an `int`, `string`, or `bool` has none.
+    fn in_arm(&self, subject: &Expr, arm: &MatchArm, pos: Pos) -> Option<Option<Span>> {
+        // A tuple arm, `(Circle(r), _)` (v0.37): its elements are patterns.
+        if arm.tuple.is_some() {
+            return self.in_patterns(&Owner::Tuple, &arm.bindings, pos);
+        }
+        let Some(Type::Enum(enum_name, _)) = self.types.get(&subject.span()).map(Type::referent)
+        else {
+            return None;
+        };
+        if contains(arm.variant_span, pos) {
+            return Some(self.variant(enum_name, &arm.variant));
+        }
+        self.in_patterns(&Owner::Variant(enum_name, &arm.variant), &arm.bindings, pos)
+    }
+
+    fn in_patterns(
+        &self,
+        owner: &Owner,
+        bindings: &[PatBinding],
+        pos: Pos,
+    ) -> Option<Option<Span>> {
+        for binding in bindings {
+            // `Circle(r)` binds `r`, and `r` is also the field's name.
+            if contains(binding.field_span, pos) {
+                match owner {
+                    Owner::Variant(enum_name, variant) => {
+                        return Some(self.variant_field(enum_name, variant, &binding.field))
+                    }
+                    Owner::Struct(name) => return Some(self.struct_field(name, &binding.field)),
+                    Owner::Tuple => {}
+                }
+            }
+            match &binding.sub {
+                // `value: None` names a unit variant; any other name is a local.
+                None if contains(binding.name_span, pos) => {
+                    return self.unit_variant(binding).map(Some);
+                }
+                Some(Pattern::Fields { name, span, fields }) => {
+                    let ty = self.types.get(span).map(Type::referent);
+                    let (inner, here) = match ty {
+                        Some(Type::Enum(enum_name, _)) => (
+                            Owner::Variant(enum_name, name),
+                            self.variant(enum_name, name),
+                        ),
+                        Some(Type::Struct(struct_name, _)) => {
+                            (Owner::Struct(struct_name), self.type_decl(struct_name))
+                        }
+                        _ if contains(*span, pos) => return Some(None),
+                        _ => continue,
+                    };
+                    if contains(*span, pos) {
+                        return Some(here);
+                    }
+                    if let Some(found) = self.in_patterns(&inner, fields, pos) {
+                        return Some(found);
+                    }
+                }
+                // `from: (x, Circle(r))` (v0.37).
+                Some(Pattern::Tuple { elems, .. }) => {
+                    if let Some(found) = self.in_patterns(&Owner::Tuple, elems, pos) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The declaration of the unit variant a pattern names after `field:`,
+    /// when it names one (v0.31), not a new binding.
+    fn unit_variant(&self, binding: &PatBinding) -> Option<Span> {
+        if binding.sub.is_some() || binding.name_span == binding.field_span {
+            return None;
+        }
+        let Some(Type::Enum(enum_name, _)) = self.types.get(&binding.name_span).map(Type::referent)
+        else {
+            return None;
+        };
+        let decl = self.variant_decl(enum_name, &binding.name)?;
+        decl.fields.is_empty().then_some(decl.name_span)
+    }
+
+    /// The names a pattern binds, without the unit variants it names.
+    fn pattern_names<'p>(&self, bindings: &'p [PatBinding], out: &mut Vec<(&'p str, Span)>) {
+        for binding in bindings {
+            match &binding.sub {
+                None if self.unit_variant(binding).is_none() => {
+                    out.push((&binding.name, binding.name_span))
+                }
+                Some(Pattern::Fields { fields, .. } | Pattern::Tuple { elems: fields, .. }) => {
+                    self.pattern_names(fields, out)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `recv.field`: a variant or associated function of a type named
+    /// `recv`, or a field or method of the value's type.
+    fn member(&self, recv: &Expr, field: &str) -> Option<Span> {
+        if let Expr::Name { name, span } = recv {
+            let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
+            if !shadowed && self.is_type(name) {
+                return self
+                    .variant(name, field)
+                    .or_else(|| self.method(name, field));
+            }
+        }
+        let ty = self.types.get(&recv.span())?.referent().clone();
+        match &ty {
+            Type::Struct(name, _) => self
+                .struct_field(name, field)
+                .or_else(|| self.method(name, field)),
+            Type::Enum(name, _) => self.method(name, field),
+            Type::Param(param) => self.bound_method(param, field, recv.span().start),
+            other => self.method(builtin_name(other)?, field),
+        }
+    }
+
+    fn is_type(&self, name: &str) -> bool {
+        self.program.items.iter().any(|item| {
+            matches!(item, Item::Struct(s) if s.name == name)
+                || matches!(item, Item::Enum(e) if e.name == name)
+        })
+    }
+
+    /// A function, struct, enum, trait, or constant by name.
+    fn item(&self, name: &str) -> Option<Span> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Function(f) if f.name == name => Some(f.name_span),
+            Item::Struct(s) if s.name == name => Some(s.name_span),
+            Item::Enum(e) if e.name == name => Some(e.name_span),
+            Item::Trait(t) if t.name == name => Some(t.name_span),
+            Item::Const(c) if c.name == name => Some(c.name_span),
+            _ => None,
+        })
+    }
+
+    fn type_decl(&self, name: &str) -> Option<Span> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Struct(s) if s.name == name => Some(s.name_span),
+            Item::Enum(e) if e.name == name => Some(e.name_span),
+            _ => None,
+        })
+    }
+
+    fn variant(&self, enum_name: &str, variant: &str) -> Option<Span> {
+        self.variant_decl(enum_name, variant).map(|v| v.name_span)
+    }
+
+    fn variant_decl(&self, enum_name: &str, variant: &str) -> Option<&VariantDecl> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Enum(e) if e.name == enum_name => e.variants.iter().find(|v| v.name == variant),
+            _ => None,
+        })
+    }
+
+    fn variant_field(&self, enum_name: &str, variant: &str, field: &str) -> Option<Span> {
+        let decl = self.variant_decl(enum_name, variant)?;
+        decl.fields
+            .iter()
+            .find(|f| f.name == field)
+            .map(|f| f.name_span)
+    }
+
+    fn struct_field(&self, struct_name: &str, field: &str) -> Option<Span> {
+        self.struct_field_decl(struct_name, field)
+            .map(|f| f.name_span)
+    }
+
+    fn struct_field_decl(&self, struct_name: &str, field: &str) -> Option<&FieldDecl> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Struct(s) if s.name == struct_name => s.fields.iter().find(|f| f.name == field),
+            _ => None,
+        })
+    }
+
+    /// A function of an `impl` of `type_name`, or a default method of a
+    /// trait the type implements without writing it (v0.29).
+    fn method(&self, type_name: &str, method: &str) -> Option<Span> {
+        let mut traits = Vec::new();
+        for item in &self.program.items {
+            if let Item::Impl(block) = item {
+                if block.type_name != type_name {
+                    continue;
+                }
+                if let Some(f) = block.methods.iter().find(|m| m.name == method) {
+                    return Some(f.name_span);
+                }
+                if let Some((trait_name, _)) = &block.trait_name {
+                    traits.push(trait_name.clone());
+                }
+            }
+        }
+        traits
+            .iter()
+            .find_map(|t| {
+                self.trait_decl(t)?
+                    .methods
+                    .iter()
+                    .find(|m| m.name == method)
+            })
+            .map(|m| m.name_span)
+    }
+
+    fn trait_decl(&self, name: &str) -> Option<&TraitDecl> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Trait(t) if t.name == name => Some(t),
+            _ => None,
+        })
+    }
+
+    /// A method called on a value of type parameter `param` at `pos`: from
+    /// the traits that bound it there, or the first trait that declares it.
+    fn bound_method(&self, param: &str, method: &str, pos: Pos) -> Option<Span> {
+        let bounds = self.bounds_at(param, pos);
+        let traits = self.program.items.iter().filter_map(|item| match item {
+            Item::Trait(t) => Some(t),
+            _ => None,
+        });
+        let (bound, other): (Vec<&TraitDecl>, Vec<&TraitDecl>) =
+            traits.partition(|t| bounds.contains(&t.name.as_str()));
+        bound
+            .into_iter()
+            .chain(other)
+            .find_map(|t| t.methods.iter().find(|m| m.name == method))
+            .map(|m| m.name_span)
+    }
+
+    /// The traits `param` is bounded by at `pos`. Inside a trait's default
+    /// method (v0.29), `Self` is bounded by that trait.
+    fn bounds_at<'a>(&'a self, param: &str, pos: Pos) -> Vec<&'a str> {
+        let of = |f: &'a Function| -> Vec<&'a str> {
+            f.bounds
+                .iter()
+                .filter(|b| b.param == param)
+                .map(|b| b.trait_name.as_str())
+                .collect()
+        };
+        for item in &self.program.items {
+            match item {
+                Item::Function(f) if contains(f.span, pos) => return of(f),
+                Item::Impl(block) => {
+                    if let Some(f) = block.methods.iter().find(|f| contains(f.span, pos)) {
+                        return of(f);
+                    }
+                }
+                Item::Trait(t) if contains(t.span, pos) => return vec![t.name.as_str()],
+                _ => {}
+            }
+        }
+        Vec::new()
+    }
+
+    /// Whether an arm of `subject` names a variant, rather than binding
+    /// the value of an `int`, `string`, or `bool` (v0.27). By the subject's
+    /// type, or when that is unknown, by the name.
+    fn names_variant(&self, subject: &Expr, arm: &MatchArm) -> bool {
+        match self.types.get(&subject.span()).map(Type::referent) {
+            Some(Type::Enum(..)) => true,
+            Some(Type::Int | Type::String | Type::Bool | Type::Tuple(_)) => false,
+            _ => self.program.items.iter().any(|item| {
+                matches!(item, Item::Enum(e) if e.variants.iter().any(|v| v.name == arm.variant))
+            }),
+        }
+    }
+
+    // ------------------------------------------------------------ scopes
+
+    /// Every local and parameter in scope at `pos`, outermost first, so the
+    /// last one with a name is the one that name means there.
+    fn bindings_at(&self, pos: Pos) -> Vec<Binding> {
+        let mut out = Vec::new();
+        let mut scope = Scope {
+            pos,
+            out: &mut out,
+            cx: self,
+        };
+        for item in &self.program.items {
+            match item {
+                Item::Function(f) if contains(f.span, pos) => scope.function(&f.params, &f.body),
+                Item::Impl(block) => {
+                    for f in &block.methods {
+                        if contains(f.span, pos) {
+                            scope.function(&f.params, &f.body);
+                        }
+                    }
+                }
+                Item::Trait(t) => {
+                    for m in &t.methods {
+                        if let Some(body) = &m.body {
+                            if contains(m.span, pos) {
+                                scope.function(&m.params, body);
+                            }
+                        }
+                    }
+                }
+                Item::Main(m) if contains(m.body.span, pos) => scope.block(&m.body),
+                Item::Test(t) if contains(t.body.span, pos) => scope.block(&t.body),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// Collects the bindings visible at one position.
+struct Scope<'a> {
+    pos: Pos,
+    out: &'a mut Vec<Binding>,
+    cx: &'a Analysis,
+}
+
+impl Scope<'_> {
+    fn push(&mut self, name: &str, span: Span, ty: Option<Type>) {
+        self.out.push(Binding {
+            name: name.to_string(),
+            span,
+            ty,
+        });
+    }
+
+    fn function(&mut self, params: &[Param], body: &Block) {
+        for p in params {
+            self.push(&p.name, p.name_span, Some(p.ty.clone()));
+        }
+        if contains(body.span, self.pos) {
+            self.block(body);
+        }
+    }
+
+    /// The type the type pass gave the expression or binding at `span`.
+    fn type_at(&self, span: Span) -> Option<Type> {
+        self.cx
+            .types
+            .get(&span)
+            .filter(|t| **t != Type::Error)
+            .map(|t| t.referent().clone())
+    }
+
+    fn block(&mut self, block: &Block) {
+        for stmt in &block.stmts {
+            if key(stmt.span().start) > key(self.pos) {
+                break;
+            }
+            let here = contains(stmt.span(), self.pos);
+            match stmt {
+                Stmt::Let {
+                    name,
+                    name_span,
+                    ty,
+                    init,
+                    ..
+                } => {
+                    if here && !contains(*name_span, self.pos) {
+                        self.expr(init);
+                    } else {
+                        let ty = ty.clone().or_else(|| self.type_at(init.span()));
+                        self.push(name, *name_span, ty);
+                    }
+                }
+                // `(a, (b, _)) := t`: every name binds (v0.37).
+                Stmt::LetTuple { pattern, init, .. } => {
+                    let names = crate::ast::pattern_names(pattern);
+                    if here && !names.iter().any(|(_, s)| contains(*s, self.pos)) {
+                        self.expr(init);
+                    } else {
+                        for (name, span) in names {
+                            self.push(name, span, self.type_at(span));
+                        }
+                    }
+                }
+                _ if !here => {}
+                Stmt::For {
+                    name,
+                    name_span,
+                    index,
+                    pattern,
+                    iter,
+                    body,
+                    ..
+                } => {
+                    let names_here = contains(*name_span, self.pos)
+                        || index.as_ref().is_some_and(|(_, s)| contains(*s, self.pos));
+                    if contains(body.span, self.pos) || names_here {
+                        if let Some((index, span)) = index {
+                            self.push(index, *span, self.type_at(*span));
+                        }
+                        match pattern {
+                            // `for (a, b) in xs` (v0.37) binds the pattern's
+                            // names, not the element's hidden name.
+                            Some(pattern) => {
+                                for (name, span) in crate::ast::pattern_names(pattern) {
+                                    self.push(name, span, self.type_at(span));
+                                }
+                            }
+                            None => self.push(name, *name_span, self.type_at(*name_span)),
+                        }
+                        self.block(body);
+                    } else {
+                        self.expr(iter);
+                    }
+                }
+                Stmt::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    self.expr(cond);
+                    self.nested(then_branch);
+                    match else_branch {
+                        Some(ElseBranch::Block(b)) => self.nested(b),
+                        Some(ElseBranch::If(inner)) => self.block(&Block {
+                            stmts: vec![(**inner).clone()],
+                            span: inner.span(),
+                        }),
+                        None => {}
+                    }
+                }
+                Stmt::While { cond, body, .. } => {
+                    self.expr(cond);
+                    self.nested(body);
+                }
+                Stmt::Repeat { count, body, .. } => {
+                    self.expr(count);
+                    self.nested(body);
+                }
+                Stmt::Block { body, .. } => self.nested(body),
+                Stmt::Match {
+                    subject,
+                    arms,
+                    else_arm,
+                    ..
+                } => self.arms(subject, arms, else_arm),
+                Stmt::Assign { value, .. }
+                | Stmt::Echo { value, .. }
+                | Stmt::Return { value, .. }
+                | Stmt::Expr { expr: value, .. } => self.expr(value),
+                Stmt::PlaceAssign { path, value, .. } => {
+                    for step in path {
+                        if let Step::Index(index) = step {
+                            self.expr(index);
+                        }
+                    }
+                    self.expr(value);
+                }
+                Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            }
+        }
+    }
+
+    fn nested(&mut self, block: &Block) {
+        if contains(block.span, self.pos) {
+            self.block(block);
+        }
+    }
+
+    fn arms(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
+        self.expr(subject);
+        for arm in arms {
+            if !contains(arm.span, self.pos) {
+                continue;
+            }
+            let mut names = Vec::new();
+            self.cx.pattern_names(&arm.bindings, &mut names);
+            for (name, span) in names {
+                self.push(name, span, self.type_at(span));
+            }
+            // `n { ... }` on an `int`, `string`, or `bool` binds the value (v0.27).
+            if arm.binds_value(self.cx.names_variant(subject, arm)) {
+                self.push(&arm.variant, arm.variant_span, self.type_at(subject.span()));
+            }
+            if let Some(guard) = &arm.guard {
+                self.expr(guard);
+            }
+            self.nested(&arm.body);
+        }
+        if let Some(block) = else_arm {
+            self.nested(block);
+        }
+    }
+
+    /// Bindings made inside an expression: closures, and `if` / `match`
+    /// branches used as values.
+    fn expr(&mut self, expr: &Expr) {
+        if !contains(expr.span(), self.pos) {
+            return;
+        }
+        match expr {
+            Expr::Lambda { params, body, .. } => {
+                for p in params {
+                    self.push(&p.name, p.name_span, Some(p.ty.clone()));
+                }
+                self.nested(body);
+            }
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.nested(then_branch);
+                if let Some(b) = else_branch {
+                    self.nested(b);
+                }
+            }
+            Expr::Match {
+                subject,
+                arms,
+                else_arm,
+                ..
+            } => self.arms(subject, arms, else_arm),
+            other => for_each_child(other, &mut |child| self.expr(child)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- walking
+
+/// What a walk over the program meets: every expression, and the names
+/// the parser keeps outside expressions.
+#[derive(Clone, Copy)]
+enum Node<'a> {
+    Expr(&'a Expr),
+    /// The target of `name.field[i] = value`.
+    Place {
+        name: &'a str,
+        name_span: Span,
+        path: &'a [Step],
+    },
+    /// One arm of a `match` on `subject`.
+    Arm {
+        subject: &'a Expr,
+        arm: &'a MatchArm,
+    },
+}
+
+/// Every node of the program, parents before children.
+fn visit_program<'a>(program: &'a Program, f: &mut dyn FnMut(Node<'a>)) {
+    for item in &program.items {
+        match item {
+            Item::Function(func) => visit_block(&func.body, f),
+            Item::Impl(block) => {
+                for method in &block.methods {
+                    visit_block(&method.body, f);
+                }
+            }
+            Item::Trait(t) => {
+                for method in &t.methods {
+                    if let Some(body) = &method.body {
+                        visit_block(body, f);
+                    }
+                }
+            }
+            Item::Main(m) => visit_block(&m.body, f),
+            Item::Test(t) => visit_block(&t.body, f),
+            // A constant's value (v0.36): struct and variant literals.
+            Item::Const(c) => visit_expr(&c.init, f),
+            Item::Struct(_) | Item::Enum(_) | Item::Import(_) => {}
+        }
+    }
+}
+
+fn visit_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
+    for stmt in &block.stmts {
+        visit_stmt(stmt, f);
+    }
+}
+
+fn visit_stmt<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(Node<'a>)) {
+    match stmt {
+        Stmt::Let { init: e, .. }
+        | Stmt::LetTuple { init: e, .. }
+        | Stmt::Assign { value: e, .. }
+        | Stmt::Echo { value: e, .. }
+        | Stmt::Return { value: e, .. }
+        | Stmt::Expr { expr: e, .. } => visit_expr(e, f),
+        Stmt::PlaceAssign {
+            name,
+            name_span,
+            path,
+            value,
+            ..
+        } => {
+            f(Node::Place {
+                name,
+                name_span: *name_span,
+                path,
+            });
+            for step in path {
+                if let Step::Index(index) = step {
+                    visit_expr(index, f);
+                }
+            }
+            visit_expr(value, f);
+        }
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            visit_expr(cond, f);
+            visit_block(then_branch, f);
+            match else_branch {
+                Some(ElseBranch::Block(b)) => visit_block(b, f),
+                Some(ElseBranch::If(inner)) => visit_stmt(inner, f),
+                None => {}
+            }
+        }
+        Stmt::Repeat { count: e, body, .. }
+        | Stmt::For { iter: e, body, .. }
+        | Stmt::While { cond: e, body, .. } => {
+            visit_expr(e, f);
+            visit_block(body, f);
+        }
+        Stmt::Block { body, .. } => visit_block(body, f),
+        Stmt::Match {
+            subject,
+            arms,
+            else_arm,
+            ..
+        } => visit_arms(subject, arms, else_arm, f),
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+    }
+}
+
+fn visit_arms<'a>(
+    subject: &'a Expr,
+    arms: &'a [MatchArm],
+    else_arm: &'a Option<Block>,
+    f: &mut dyn FnMut(Node<'a>),
+) {
+    visit_expr(subject, f);
+    for arm in arms {
+        f(Node::Arm { subject, arm });
+        if let Some(guard) = &arm.guard {
+            visit_expr(guard, f);
+        }
+        visit_block(&arm.body, f);
+    }
+    if let Some(block) = else_arm {
+        visit_block(block, f);
+    }
+}
+
+fn visit_expr<'a>(expr: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
+    f(Node::Expr(expr));
+    match expr {
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            visit_expr(cond, f);
+            visit_block(then_branch, f);
+            if let Some(b) = else_branch {
+                visit_block(b, f);
+            }
+        }
+        Expr::Match {
+            subject,
+            arms,
+            else_arm,
+            ..
+        } => visit_arms(subject, arms, else_arm, f),
+        Expr::Lambda { body, .. } => visit_block(body, f),
+        other => for_each_child(other, &mut |child| visit_expr(child, f)),
+    }
+}
+
+/// The direct sub-expressions of an expression that holds no block.
+fn for_each_child<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
+    match expr {
+        Expr::Str { parts, .. } => {
+            for part in parts {
+                if let StrPart::Expr(e) = part {
+                    f(e);
+                }
+            }
+        }
+        Expr::Unary { expr: e, .. }
+        | Expr::Try { expr: e, .. }
+        | Expr::TempRef { expr: e, .. }
+        | Expr::Clone { expr: e, .. }
+        | Expr::Borrow { expr: e, .. }
+        | Expr::Field { recv: e, .. } => f(e),
+        Expr::Binary { left, right, .. }
+        | Expr::Index {
+            recv: left,
+            index: right,
+            ..
+        }
+        | Expr::Range {
+            start: left,
+            end: right,
+            ..
+        } => {
+            f(left);
+            f(right);
+        }
+        Expr::Call { callee, args, .. } | Expr::Apply { callee, args, .. } => {
+            f(callee);
+            for a in args {
+                f(a);
+            }
+        }
+        Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
+            for e in elems {
+                f(e);
+            }
+        }
+        Expr::Struct { fields, .. } => {
+            for init in fields {
+                f(&init.value);
+            }
+        }
+        Expr::MapLit { entries, .. } => {
+            for (k, v) in entries {
+                f(k);
+                f(v);
+            }
+        }
+        Expr::If { .. }
+        | Expr::Match { .. }
+        | Expr::Lambda { .. }
+        | Expr::Int { .. }
+        | Expr::Float { .. }
+        | Expr::Decimal { .. }
+        | Expr::Bool { .. }
+        | Expr::Name { .. }
+        | Expr::FuncRef { .. }
+        | Expr::ConstRef { .. }
+        | Expr::Error { .. } => {}
+    }
+}
+
+/// The name a built-in type's trait methods are registered under (v0.29).
+fn builtin_name(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Int => Some("int"),
+        Type::Float => Some("float"),
+        Type::String => Some("string"),
+        Type::Bool => Some("bool"),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- completion
+
+fn completions_here(path: &str, source: &str, line: u32, column: u32) -> Vec<Completion> {
+    // Line and column 0 are not positions: both count from 1.
+    let (Some(line_index), Some(column_index)) = (line.checked_sub(1), column.checked_sub(1))
+    else {
+        return Vec::new();
+    };
+    let Some(text) = source.lines().nth(line_index as usize) else {
+        return Vec::new();
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let cursor = (column_index as usize).min(chars.len());
+    let mut start = cursor;
+    while start > 0 && is_ident(chars[start - 1]) {
+        start -= 1;
+    }
+    let prefix: String = chars[start..cursor].iter().collect();
+    let after_dot = start > 0 && chars[start - 1] == '.';
+    // `p.` alone does not parse: complete as if a name followed the dot.
+    let mut cx = if after_dot && prefix.is_empty() {
+        None
+    } else {
+        Analysis::new(path, source)
+    };
+    if cx.is_none() {
+        let patched = insert_at(source, line, cursor, PLACEHOLDER);
+        cx = Analysis::new(path, &patched);
+    }
+    let Some(cx) = cx else {
+        return Vec::new();
+    };
+    let at = Pos::new(line, start as u32 + 1);
+    let all = if after_dot {
+        cx.members_at(at)
+    } else {
+        cx.names_at(at)
+    };
+    let mut seen = std::collections::HashSet::new();
+    all.into_iter()
+        .filter(|c| c.label.starts_with(&prefix) && c.label != PLACEHOLDER)
+        .filter(|c| seen.insert(c.label.clone()))
+        .collect()
+}
+
+/// `source` with `text` inserted at scalar `index` of line `line`.
+fn insert_at(source: &str, line: u32, index: usize, text: &str) -> String {
+    let mut out = String::with_capacity(source.len() + text.len());
+    for (i, l) in source.split_inclusive('\n').enumerate() {
+        if i + 1 == line as usize {
+            let split = l.char_indices().nth(index).map_or(l.len(), |(b, _)| b);
+            // Keep a line ending after the insertion point.
+            out.push_str(&l[..split]);
+            out.push_str(text);
+            out.push_str(&l[split..]);
+        } else {
+            out.push_str(l);
+        }
+    }
+    out
+}
+
+fn completion(label: &str, kind: CompletionKind, detail: String) -> Completion {
+    Completion {
+        label: label.to_string(),
+        kind,
+        detail,
+    }
+}
+
+impl Analysis {
+    /// Locals first, then the program's items, built-ins, and keywords.
+    fn names_at(&self, pos: Pos) -> Vec<Completion> {
+        let mut out: Vec<Completion> = self
+            .bindings_at(pos)
+            .into_iter()
+            .rev()
+            .map(|b| completion(&b.name, CompletionKind::Variable, b.detail()))
+            .collect();
+        for item in &self.program.items {
+            match item {
+                Item::Function(f) => out.push(completion(
+                    &f.name,
+                    CompletionKind::Function,
+                    function_signature(f),
+                )),
+                Item::Struct(s) => {
+                    out.push(completion(&s.name, CompletionKind::Struct, "struct".into()))
+                }
+                Item::Enum(e) => out.push(completion(&e.name, CompletionKind::Enum, "enum".into())),
+                Item::Trait(t) => {
+                    out.push(completion(&t.name, CompletionKind::Trait, "trait".into()))
+                }
+                Item::Const(c) => out.push(completion(
+                    &c.name,
+                    CompletionKind::Constant,
+                    self.const_type(c),
+                )),
+                _ => {}
+            }
+        }
+        for builtin in Builtin::all().filter(|b| !b.is_map() && !b.is_set()) {
+            out.push(completion(
+                builtin.name(),
+                CompletionKind::Function,
+                "built-in".into(),
+            ));
+        }
+        for word in KEYWORDS.iter().chain(CONTEXTUAL) {
+            out.push(completion(word, CompletionKind::Keyword, String::new()));
+        }
+        out
+    }
+
+    /// A constant's type: as written, or as the type pass found it.
+    fn const_type(&self, c: &ConstDecl) -> String {
+        match &c.ty {
+            Some(ty) => ty.to_string(),
+            None => match self.types.get(&c.init.span()) {
+                Some(ty) if *ty != Type::Error => ty.to_string(),
+                _ => String::new(),
+            },
+        }
+    }
+
+    /// After `recv.`: the variants and functions of a type named `recv`,
+    /// or the fields and methods of the value's type. Also after a dot in
+    /// the target of an assignment, `p.x = ...`.
+    fn members_at(&self, pos: Pos) -> Vec<Completion> {
+        let mut recv = None;
+        let mut place = None;
+        visit_program(&self.program, &mut |node| {
+            if recv.is_some() || place.is_some() {
+                return;
+            }
+            match node {
+                Node::Expr(Expr::Field {
+                    recv: r,
+                    field_span,
+                    ..
+                }) if contains(*field_span, pos) => recv = Some(r.as_ref()),
+                Node::Place {
+                    name,
+                    name_span,
+                    path,
+                } => {
+                    let at = path.iter().position(
+                        |step| matches!(step, Step::Field { span, .. } if contains(*span, pos)),
+                    );
+                    if let Some(at) = at {
+                        place = Some(self.place_type(name, name_span, &path[..at]));
+                    }
+                }
+                _ => {}
+            }
+        });
+        if let Some(ty) = place {
+            return ty.map_or_else(Vec::new, |ty| self.members_of(&ty, pos));
+        }
+        let Some(recv) = recv else {
+            return Vec::new();
+        };
+        if let Expr::Name { name, span } = recv {
+            let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
+            if !shadowed && self.is_type(name) {
+                let mut out = self.variants_of(name);
+                out.extend(self.functions_of(name, true));
+                return out;
+            }
+        }
+        match self.types.get(&recv.span()) {
+            Some(ty) => self.members_of(ty, pos),
+            None => Vec::new(),
+        }
+    }
+
+    /// The fields and methods of a value of type `ty` at `pos`.
+    fn members_of(&self, ty: &Type, pos: Pos) -> Vec<Completion> {
+        match ty.referent() {
+            Type::Map(..) => Builtin::all()
+                .filter_map(|b| b.name().strip_prefix("Map."))
+                .map(|m| completion(m, CompletionKind::Method, "map method".into()))
+                .collect(),
+            Type::Set(_) => Builtin::all()
+                .filter_map(|b| b.name().strip_prefix("Set."))
+                .map(|m| completion(m, CompletionKind::Method, "set method".into()))
+                .collect(),
+            Type::Tuple(elems) => elems
+                .iter()
+                .enumerate()
+                .map(|(i, t)| completion(&i.to_string(), CompletionKind::Field, t.to_string()))
+                .collect(),
+            Type::Param(param) => {
+                let mut out = Vec::new();
+                for name in self.bounds_at(param, pos) {
+                    if let Some(decl) = self.trait_decl(name) {
+                        out.extend(decl.methods.iter().map(trait_method_completion));
+                    }
+                }
+                out
+            }
+            other => {
+                let name = match type_name(other) {
+                    Some(name) => name,
+                    None => match builtin_name(other) {
+                        Some(name) => name,
+                        None => return Vec::new(),
+                    },
+                };
+                let mut out = self.fields_of(name);
+                out.extend(self.functions_of(name, false));
+                out
+            }
+        }
+    }
+
+    fn variants_of(&self, enum_name: &str) -> Vec<Completion> {
+        let mut out = Vec::new();
+        for item in &self.program.items {
+            if let Item::Enum(e) = item {
+                if e.name == enum_name {
+                    for v in &e.variants {
+                        out.push(completion(
+                            &v.name,
+                            CompletionKind::Variant,
+                            variant_text(&e.name, v),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn fields_of(&self, struct_name: &str) -> Vec<Completion> {
+        let mut out = Vec::new();
+        for item in &self.program.items {
+            if let Item::Struct(s) = item {
+                if s.name == struct_name {
+                    for f in &s.fields {
+                        out.push(completion(&f.name, CompletionKind::Field, f.ty.to_string()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The `impl` functions of a type, with the default methods of the
+    /// traits it implements. Methods only, unless `all`.
+    fn functions_of(&self, type_name: &str, all: bool) -> Vec<Completion> {
+        let mut out = Vec::new();
+        let mut traits = Vec::new();
+        for item in &self.program.items {
+            if let Item::Impl(block) = item {
+                if block.type_name != type_name {
+                    continue;
+                }
+                for f in &block.methods {
+                    let is_method = f.params.first().is_some_and(|p| p.name == "self");
+                    if is_method || all {
+                        let kind = if is_method {
+                            CompletionKind::Method
+                        } else {
+                            CompletionKind::Function
+                        };
+                        out.push(completion(&f.name, kind, function_signature(f)));
+                    }
+                }
+                if let Some((trait_name, _)) = &block.trait_name {
+                    traits.push(trait_name.clone());
+                }
+            }
+        }
+        for t in traits {
+            if let Some(decl) = self.trait_decl(&t) {
+                out.extend(decl.methods.iter().map(trait_method_completion));
+            }
+        }
+        out
+    }
+}
+
+fn trait_method_completion(m: &TraitMethod) -> Completion {
+    completion(
+        &m.name,
+        CompletionKind::Method,
+        signature(&m.name, &[], &[], &m.params, &m.ret),
+    )
+}
+
+// ---------------------------------------------------------------- symbols
+
+fn signature(
+    name: &str,
+    type_params: &[(String, Span)],
+    bounds: &[Bound],
+    params: &[Param],
+    ret: &Type,
+) -> String {
+    let mut out = name.to_string();
+    if !type_params.is_empty() {
+        let shown: Vec<String> = type_params
+            .iter()
+            .map(|(p, _)| {
+                let traits: Vec<&str> = bounds
+                    .iter()
+                    .filter(|b| b.param == *p)
+                    .map(|b| b.trait_name.as_str())
+                    .collect();
+                if traits.is_empty() {
+                    p.clone()
+                } else {
+                    format!("{p}: {}", traits.join(" + "))
+                }
+            })
+            .collect();
+        out.push_str(&format!("[{}]", shown.join(", ")));
+    }
+    let params: Vec<String> = params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, p.ty))
+        .collect();
+    out.push_str(&format!("({}) -> {ret}", params.join(", ")));
+    out
+}
+
+fn function_signature(f: &Function) -> String {
+    signature(&f.name, &f.type_params, &f.bounds, &f.params, &f.ret)
+}
+
+fn variant_text(enum_name: &str, v: &VariantDecl) -> String {
+    if v.fields.is_empty() {
+        return format!("{enum_name}.{}", v.name);
+    }
+    let fields: Vec<String> = v
+        .fields
+        .iter()
+        .map(|f| format!("{}: {}", f.name, f.ty))
+        .collect();
+    format!("{enum_name}.{}({})", v.name, fields.join(", "))
+}
+
+fn method_symbol(f: &Function) -> Symbol {
+    let is_method = f.params.first().is_some_and(|p| p.name == "self");
+    Symbol {
+        name: f.name.clone(),
+        kind: if is_method {
+            SymbolKind::Method
+        } else {
+            SymbolKind::Function
+        },
+        span: f.span,
+        name_span: f.name_span,
+        detail: Some(function_signature(f)),
+        children: Vec::new(),
+    }
+}
+
+fn item_symbol(item: &Item) -> Option<Symbol> {
+    let symbol = match item {
+        Item::Function(f) => Symbol {
+            kind: SymbolKind::Function,
+            ..method_symbol(f)
+        },
+        Item::Struct(s) => Symbol {
+            name: s.name.clone(),
+            kind: SymbolKind::Struct,
+            span: s.span,
+            name_span: s.name_span,
+            detail: None,
+            children: s
+                .fields
+                .iter()
+                .map(|f| Symbol {
+                    name: f.name.clone(),
+                    kind: SymbolKind::Field,
+                    span: f.span,
+                    name_span: f.name_span,
+                    detail: Some(f.ty.to_string()),
+                    children: Vec::new(),
+                })
+                .collect(),
+        },
+        Item::Enum(e) => Symbol {
+            name: e.name.clone(),
+            kind: SymbolKind::Enum,
+            span: e.span,
+            name_span: e.name_span,
+            detail: None,
+            children: e
+                .variants
+                .iter()
+                .map(|v| Symbol {
+                    name: v.name.clone(),
+                    kind: SymbolKind::Variant,
+                    span: v.span,
+                    name_span: v.name_span,
+                    detail: Some(variant_text(&e.name, v)),
+                    children: Vec::new(),
+                })
+                .collect(),
+        },
+        Item::Trait(t) => Symbol {
+            name: t.name.clone(),
+            kind: SymbolKind::Trait,
+            span: t.span,
+            name_span: t.name_span,
+            detail: None,
+            children: t
+                .methods
+                .iter()
+                .map(|m| Symbol {
+                    name: m.name.clone(),
+                    kind: SymbolKind::Method,
+                    span: m.span,
+                    name_span: m.name_span,
+                    detail: Some(signature(&m.name, &[], &[], &m.params, &m.ret)),
+                    children: Vec::new(),
+                })
+                .collect(),
+        },
+        Item::Impl(block) => Symbol {
+            name: match &block.trait_name {
+                Some((t, _)) => format!("impl {t} for {}", block.type_name),
+                None => format!("impl {}", block.type_name),
+            },
+            kind: SymbolKind::Impl,
+            span: block.span,
+            name_span: block.type_span,
+            detail: None,
+            children: block.methods.iter().map(method_symbol).collect(),
+        },
+        Item::Main(m) => Symbol {
+            name: "main".into(),
+            kind: SymbolKind::Main,
+            span: Span::new(m.span.start, m.body.span.end),
+            name_span: m.span,
+            detail: None,
+            children: Vec::new(),
+        },
+        Item::Test(t) => Symbol {
+            name: format!("test \"{}\"", t.name),
+            kind: SymbolKind::Test,
+            span: Span::new(t.span.start, t.body.span.end),
+            name_span: t.name_span,
+            detail: None,
+            children: Vec::new(),
+        },
+        Item::Const(c) => Symbol {
+            name: c.name.clone(),
+            kind: SymbolKind::Constant,
+            span: c.span,
+            name_span: c.name_span,
+            detail: c.ty.as_ref().map(Type::to_string),
+            children: Vec::new(),
+        },
+        Item::Import(_) => return None,
+    };
+    Some(symbol)
+}

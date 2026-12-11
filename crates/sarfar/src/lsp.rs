@@ -1,6 +1,7 @@
 //! `sarfar lsp` (v0.21): a Language Server Protocol server over stdin and
 //! stdout, so editors show SARFAR errors as you type, format documents, and
-//! show the type under the cursor.
+//! show the type under the cursor. Since v0.39 it also goes to definitions,
+//! completes names and members, and lists a document's symbols.
 //!
 //! Positions: SARFAR spans are 1-based with columns in Unicode scalars; LSP
 //! positions are 0-based with columns in UTF-16 code units. `utf16_column`
@@ -10,9 +11,12 @@
 //! error (-32700) and the server reads the next one.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
-use sarfarc::{check_source, format_source, type_at, Diagnostic};
+use sarfarc::{
+    check_source, completions_at, definition_at, document_symbols, format_source, type_at,
+    CompletionKind, Diagnostic, Pos, Span, Symbol, SymbolKind,
+};
 use serde_json::{json, Value};
 
 /// JSON-RPC and LSP error codes.
@@ -88,6 +92,9 @@ impl Server {
             }
             "textDocument/hover" => reply(id, self.hover(params)),
             "textDocument/formatting" => reply(id, self.format(params)),
+            "textDocument/definition" => reply(id, self.definition(params)),
+            "textDocument/completion" => reply(id, self.completion(params)),
+            "textDocument/documentSymbol" => reply(id, self.symbols(params)),
             _ => send_error(id, METHOD_NOT_FOUND, &format!("method not found: {method}")),
         }
     }
@@ -174,6 +181,69 @@ impl Server {
         }
     }
 
+    /// The declaration of the name under the cursor, in this file or in a
+    /// file it imports (v0.39).
+    fn definition(&self, params: &Value) -> Value {
+        let Some((uri, text, line, character)) = self.position(params) else {
+            return Value::Null;
+        };
+        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
+        let path = uri_to_path(uri);
+        let Some(found) = definition_at(&path, text, line as u32 + 1, column + 1) else {
+            return Value::Null;
+        };
+        // An imported file is read from disk, as the definition was found
+        // there: its text gives the UTF-16 columns.
+        let (target, target_text) = if found.file == path {
+            (uri.to_string(), text.to_string())
+        } else {
+            let on_disk = std::fs::read_to_string(&found.file).unwrap_or_default();
+            (path_to_uri(&found.file), on_disk)
+        };
+        json!({"uri": target, "range": Lines::new(&target_text).range(found.span)})
+    }
+
+    /// Names that fit at the cursor, or members after a `.` (v0.39).
+    fn completion(&self, params: &Value) -> Value {
+        let Some((uri, text, line, character)) = self.position(params) else {
+            return Value::Null;
+        };
+        let column = scalar_column(text.lines().nth(line).unwrap_or_default(), character);
+        let items: Vec<Value> =
+            completions_at(&uri_to_path(uri), text, line as u32 + 1, column + 1)
+                .into_iter()
+                .map(|item| {
+                    let mut out = json!({"label": item.label, "kind": completion_kind(item.kind)});
+                    if !item.detail.is_empty() {
+                        out["detail"] = json!(item.detail);
+                    }
+                    out
+                })
+                .collect();
+        json!(items)
+    }
+
+    /// The document's declarations, nested (v0.39). `null` when it does
+    /// not parse.
+    fn symbols(&self, params: &Value) -> Value {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return Value::Null;
+        };
+        let Some(text) = self.docs.get(uri) else {
+            return Value::Null;
+        };
+        match document_symbols(&uri_to_path(uri), text) {
+            Some(symbols) => {
+                let lines = Lines::new(text);
+                json!(symbols
+                    .iter()
+                    .map(|s| symbol_json(s, &lines))
+                    .collect::<Vec<_>>())
+            }
+            None => Value::Null,
+        }
+    }
+
     fn format(&self, params: &Value) -> Value {
         let Some(uri) = params["textDocument"]["uri"].as_str() else {
             return Value::Null;
@@ -195,7 +265,10 @@ impl Server {
     fn position<'a>(&'a self, params: &Value) -> Option<(&'a str, &'a str, usize, u32)> {
         let uri = params["textDocument"]["uri"].as_str()?;
         let (uri, text) = self.docs.get_key_value(uri)?;
-        let line = usize::try_from(params["position"]["line"].as_u64()?).ok()?;
+        // Below `u32::MAX`, so the 1-based line SARFAR uses fits in a `u32`.
+        let line = u32::try_from(params["position"]["line"].as_u64()?)
+            .ok()
+            .filter(|line| *line < u32::MAX)? as usize;
         let character = u32::try_from(params["position"]["character"].as_u64()?).ok()?;
         Some((uri.as_str(), text.as_str(), line, character))
     }
@@ -206,7 +279,10 @@ fn initialize_result() -> Value {
         "capabilities": {
             "textDocumentSync": 1,
             "hoverProvider": true,
-            "documentFormattingProvider": true
+            "documentFormattingProvider": true,
+            "definitionProvider": true,
+            "completionProvider": {"triggerCharacters": ["."]},
+            "documentSymbolProvider": true
         },
         "serverInfo": {"name": "sarfar", "version": sarfarc::VERSION}
     })
@@ -252,6 +328,76 @@ fn to_lsp(diag: &Diagnostic, doc: Option<&str>) -> Value {
         "source": "sarfar",
         "message": message
     })
+}
+
+/// The lines of a text, to turn spans into LSP ranges.
+struct Lines<'a>(Vec<&'a str>);
+
+impl<'a> Lines<'a> {
+    fn new(text: &'a str) -> Lines<'a> {
+        Lines(text.lines().collect())
+    }
+
+    fn position(&self, pos: Pos) -> Value {
+        let line = pos.line.saturating_sub(1);
+        let text = self.0.get(line as usize).copied().unwrap_or_default();
+        json!({"line": line, "character": utf16_column(text, pos.column)})
+    }
+
+    fn range(&self, span: Span) -> Value {
+        json!({"start": self.position(span.start), "end": self.position(span.end)})
+    }
+}
+
+/// An LSP `CompletionItemKind`.
+fn completion_kind(kind: CompletionKind) -> u32 {
+    match kind {
+        CompletionKind::Method => 2,
+        CompletionKind::Function => 3,
+        CompletionKind::Field => 5,
+        CompletionKind::Variable => 6,
+        CompletionKind::Trait => 8,
+        CompletionKind::Enum => 13,
+        CompletionKind::Keyword => 14,
+        CompletionKind::Variant => 20,
+        CompletionKind::Constant => 21,
+        CompletionKind::Struct => 22,
+    }
+}
+
+/// An LSP `SymbolKind`. An `impl` block is an object; `main` and tests
+/// are functions.
+fn symbol_kind(kind: SymbolKind) -> u32 {
+    match kind {
+        SymbolKind::Method => 6,
+        SymbolKind::Field => 8,
+        SymbolKind::Enum => 10,
+        SymbolKind::Trait => 11,
+        SymbolKind::Function | SymbolKind::Main | SymbolKind::Test => 12,
+        SymbolKind::Constant => 14,
+        SymbolKind::Impl => 19,
+        SymbolKind::Variant => 22,
+        SymbolKind::Struct => 23,
+    }
+}
+
+/// An LSP `DocumentSymbol`.
+fn symbol_json(symbol: &Symbol, lines: &Lines<'_>) -> Value {
+    let mut out = json!({
+        "name": symbol.name,
+        "kind": symbol_kind(symbol.kind),
+        "range": lines.range(symbol.span),
+        "selectionRange": lines.range(symbol.name_span),
+        "children": symbol
+            .children
+            .iter()
+            .map(|child| symbol_json(child, lines))
+            .collect::<Vec<_>>()
+    });
+    if let Some(detail) = &symbol.detail {
+        out["detail"] = json!(detail);
+    }
+    out
 }
 
 /// UTF-16 offset of the 1-based scalar column `column` in `line`.
@@ -371,9 +517,12 @@ fn read_message(input: &mut impl BufRead) -> Frame {
     let Some(length) = length else {
         return Frame::Bad;
     };
-    let mut body = vec![0; length];
-    if input.read_exact(&mut body).is_err() {
-        return Frame::End;
+    // Read what arrives rather than allocating `length` bytes up front, so a
+    // huge length cannot abort the server.
+    let mut body = Vec::new();
+    match input.take(length as u64).read_to_end(&mut body) {
+        Ok(read) if read == length => {}
+        _ => return Frame::End,
     }
     match serde_json::from_slice(&body) {
         Ok(message) => Frame::Message(message),

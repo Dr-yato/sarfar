@@ -16,6 +16,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::lexer::lex_at;
 use crate::parser::parse;
 use crate::prelude::in_prelude;
+use crate::span::{Pos, Span};
 
 /// Line numbers each file gets. Files past [`MAX_FILES`] would reach the
 /// prelude's range.
@@ -63,6 +64,22 @@ impl SourceMap {
             .unwrap_or("")
             .to_string();
         diag
+    }
+
+    /// The file a span of the loaded program is in, and the span with that
+    /// file's own line numbers (v0.39). `None` for the prelude.
+    pub fn locate(&self, span: Span) -> Option<(String, Span)> {
+        if in_prelude(span.start.line) {
+            return None;
+        }
+        let index = (span.start.line / LINES_PER_FILE) as usize;
+        let (path, _) = self.files.get(index)?;
+        let base = index as u32 * LINES_PER_FILE;
+        let local = Span::new(
+            Pos::new(span.start.line - base, span.start.column),
+            Pos::new(span.end.line.saturating_sub(base), span.end.column),
+        );
+        Some((path.clone(), local))
     }
 
     pub fn fix_all(&self, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {

@@ -210,6 +210,11 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
 ];
 
 impl Builtin {
+    /// Every built-in, in table order (v0.39: editor completion).
+    pub fn all() -> impl Iterator<Item = Builtin> {
+        TABLE.iter().map(|row| row.0)
+    }
+
     pub fn from_name(name: &str) -> Option<Builtin> {
         TABLE.iter().find(|row| row.1 == name).map(|row| row.0)
     }
