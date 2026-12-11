@@ -1,0 +1,61 @@
+// Money (v0.46): an invoice with tax, split three ways. A `money` value is
+// an exact amount in one currency. Two currencies never mix by accident, and
+// `split` and `allocate` hand out every cent, so the parts add up exactly.
+
+struct Line {
+    item: string,
+    price: money,
+    qty: int
+}
+
+impl Line {
+    total(self: &Line) -> money {
+        return self.price * self.qty
+    }
+}
+
+struct Invoice {
+    currency: string,
+    lines: [Line],
+    tax_rate: decimal
+}
+
+impl Invoice {
+    subtotal(self: &Invoice) -> money {
+        return fold(&self.lines, money(0d, self.currency), fn(sum: money, l: Line) -> money { sum + l.total() })
+    }
+
+    // Rounded to the cent, half to even.
+    tax(self: &Invoice) -> money {
+        return self.subtotal() * self.tax_rate
+    }
+
+    total(self: &Invoice) -> money {
+        return self.subtotal() + self.tax()
+    }
+}
+
+main {
+    invoice := Invoice(currency: "EUR", lines: [Line(item: "pasta", price: money(12.50d, "EUR"), qty: 2), Line(item: "salad", price: money(8.90d, "EUR"), qty: 1), Line(item: "water", price: money(3.20d, "EUR"), qty: 3)], tax_rate: 0.085d)
+    for l in &invoice.lines {
+        echo("{l.qty} x {l.item} @ {l.price} = {l.total()}")
+    }
+    total := invoice.total()
+    echo("subtotal: {invoice.subtotal()}")
+    echo("tax:      {invoice.tax()}")
+    echo("total:    {total}")
+
+    // Three equal shares: the first share takes the cent left over.
+    shares := split(total, 3)
+    for i, share in &shares {
+        echo("guest {i + 1}: {share}")
+    }
+    echo(shares[0] + shares[1] + shares[2] == total)
+
+    // Shares of 3:2:2, by largest remainder.
+    echo(allocate(total, [3, 2, 2]))
+
+    // One guest pays in dollars, at a rate the program is given.
+    echo(convert(shares[0], "USD", 1.0842d))
+    echo(amount(total))
+}

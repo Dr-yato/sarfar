@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, and or-, range, and `@` patterns in v0.42, and closures with inferred signatures in v0.45)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, or-, range, and `@` patterns in v0.42, closures with inferred signatures in v0.45, and `money` in v0.46)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -13,6 +13,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `int` | Signed 64-bit integer |
 | `float` | 64-bit binary floating point, always finite (v0.26). Copied |
 | `decimal` | Exact base 10, up to 18 places (v0.30). Copied |
+| `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type |
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
@@ -32,6 +33,8 @@ A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"
 A call to a function returning `&T` has type `T` where it is read, and `&T` where it is passed straight to a `&T` parameter, returned again, or bound with `:=` and no annotation (a borrow local). Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
 
 Arithmetic (`+ - * / %`), unary `-`, and ordered comparison take two operands of one numeric type, `int`, `float` (v0.26), or `decimal` (v0.30); the left operand decides, and the right is checked against it. `abs`, `min`, `max`, and `pow` take arguments of one numeric type and return it. There is no implicit conversion between `int`, `float`, and `decimal`; `to_decimal` goes from `int` to `decimal`, and `to_float` and `to_int` also take a `decimal`. Between `int` and `float`: `to_float` and `to_int` are the only way across, and a mismatch between the two is `SFR-E0008` with that conversion as the suggested fix.
+
+`money` (v0.46) has its own operator rules: `+` and `-` take two `money` values, `*` takes `money` and an `int` or a `decimal` in either order, unary `-` and ordered comparison take `money`, and `abs`, `min`, `max`, and `sort` accept it. `money * money`, a number added to or compared with money, `/`, and `%` are `SFR-E0008`. Which currency a value has is only known at run time, so two currencies meeting is the run-time error `SFR-E0070`, not a type error. `money` is written as a name, like `Map`, and resolves to the built-in type; declaring a struct, enum, trait, or constant named `money` is `SFR-E0007`, and `money[...]` is `SFR-E0048`. See "Money (v0.46)" in `grammar.md`.
 
 There is no implicit conversion between `int`, `string`, and `bool`. The one exception is string interpolation: `"n {expr}"` is a `string`, and `expr` keeps its own type. The interpreter prints that value inside the string. It does not change the type of `+` or of a binding.
 

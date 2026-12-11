@@ -8,7 +8,7 @@ The pass is `crates/sarfarc/src/ownership/` (`mod.rs`, with loan conflicts in `l
 
 | Type | Semantics |
 | --- | --- |
-| `int`, `bool` | Copy. Passing, assigning, or reading one leaves the original usable. |
+| `int`, `bool`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46) | Copy. Passing, assigning, or reading one leaves the original usable. |
 | `string` | Move. The source binding is empty after the move. |
 | `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
 | An enum value (v0.13) | Move, like a struct, even for a variant without fields. |

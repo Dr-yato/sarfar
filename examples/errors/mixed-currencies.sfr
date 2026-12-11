@@ -1,0 +1,7 @@
+// Adding euros to dollars stops the program with SFR-E0070: convert first.
+main {
+    dollars := money(10d, "USD")
+    euros := money(5d, "EUR")
+    echo(dollars)
+    echo(dollars + euros)
+}

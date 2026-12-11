@@ -1165,13 +1165,15 @@ fn for_each_child<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
-/// The name a built-in type's trait methods are registered under (v0.29).
+/// The name a built-in type's trait methods are registered under (v0.29),
+/// `money` included (v0.46).
 fn builtin_name(ty: &Type) -> Option<&'static str> {
     match ty {
         Type::Int => Some("int"),
         Type::Float => Some("float"),
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
+        Type::Money => Some("money"),
         _ => None,
     }
 }

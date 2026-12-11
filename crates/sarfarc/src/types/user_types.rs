@@ -31,7 +31,7 @@ impl Checker {
                 Item::Enum(decl) => (&decl.name, decl.name_span),
                 _ => continue,
             };
-            if name == "Map" || name == "Set" {
+            if super::generics::is_builtin_type_name(name) {
                 self.emit(
                     ErrorId::DuplicateDef,
                     span,

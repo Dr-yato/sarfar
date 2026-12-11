@@ -963,6 +963,52 @@ fn renaming_a_parameter_a_closure_leaves_untyped() {
     assert!(message.contains("cannot rename `t` to `tags`"), "{message}");
 }
 
+// ---------------------------------------------------------------- v0.46
+
+const MONEY: &str = "\
+trait Label {
+    label(self: &Self) -> string
+}
+
+impl Label for money {
+    label(self: &money) -> string {
+        return \"[{self}]\"
+    }
+}
+
+main {
+    total := money(100.00d, \"USD\")
+    parts := split(total, 3)
+    echo(total.label())
+    for part in &parts {
+        echo(part.label())
+    }
+}
+";
+
+#[test]
+fn a_trait_method_of_money_is_found_and_renamed_at_its_calls() {
+    // On a value of type `money`: the method of `impl Label for money`.
+    let all = all_at(
+        MONEY,
+        &[
+            ("label(self: &money)", 0, 0),
+            ("label())", 0, 0),
+            ("label())", 1, 0),
+        ],
+    );
+    assert_eq!(refs(MONEY, "total.label()", 0, 6, true), all);
+    // Renaming it renames the trait's method too, so the impl still matches.
+    let out = renamed(MONEY, "part.label()", 0, 5, "tag");
+    assert!(out.contains("echo(total.tag())"), "{out}");
+    assert!(out.contains("echo(part.tag())"), "{out}");
+    assert!(out.contains("tag(self: &money) -> string"), "{out}");
+    assert!(out.contains("tag(self: &Self) -> string"), "{out}");
+    // `total` itself is a local like any other.
+    let out = renamed(MONEY, "total := money", 0, 0, "sum");
+    assert!(out.contains("parts := split(sum, 3)"), "{out}");
+}
+
 // ---------------------------------------------------------------- consistency
 
 fn names(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
@@ -983,7 +1029,7 @@ fn names(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
 
 #[test]
 fn references_are_exactly_the_places_whose_definition_is_the_declaration() {
-    for src in [SHAPES, SHADOW, TRAITS, CONSTANTS, PATTERNS, CLOSURES] {
+    for src in [SHAPES, SHADOW, TRAITS, CONSTANTS, PATTERNS, CLOSURES, MONEY] {
         let mut tokens = Vec::new();
         names(&lex("main.sfr", src).tokens, &mut tokens);
         let mut by_decl: HashMap<(u32, u32), BTreeSet<(u32, u32)>> = HashMap::new();

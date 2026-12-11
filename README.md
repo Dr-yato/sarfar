@@ -2,9 +2,9 @@
 
 **A fast, safe, simple, AI-native programming language. Early prototype, written in Rust.**
 
-> **Status: v0.45 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.46 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend and no benchmark data. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1094 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1133 tests passing
 
 ---
 
@@ -16,7 +16,7 @@ These are the project's long-term goals. Most of them are **not built yet**; the
 - **Safe:** memory safety through ownership, borrowing, and regions, with no mandatory garbage collector. Arithmetic is checked, arrays are bounds-checked, and unsafe code is kept behind explicit boundaries.
 - **Simple:** one obvious way to write each thing, no semicolons, inferred local types, and very little boilerplate.
 - **AI-native:** a formal grammar, stable diagnostic IDs, machine-readable JSON errors, and a canonical formatter, so coding agents never have to scrape terminal output. See [docs/ai-native.md](docs/ai-native.md).
-- **Enterprise-ready:** a future track for exact decimal/money types, databases, HTTP, auth, and an ERP-capable framework. These will be libraries on top of a small core, not features hidden in the compiler.
+- **Enterprise-ready:** exact `decimal` (v0.30) and `money` (v0.46) types are in the core; databases, HTTP, auth, and an ERP-capable framework are a future track. These will be libraries on top of a small core, not features hidden in the compiler.
 
 ## A quick taste
 
@@ -73,7 +73,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.45.0.
+All of the output shown in this README comes from actually running `sarfar` 0.46.0.
 
 ## Install and build from source
 
@@ -98,7 +98,7 @@ cargo run -p sarfar -- run examples/hello.sfr
 
 ## CLI usage
 
-| Command | What it does in v0.45 |
+| Command | What it does in v0.46 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running |
@@ -107,14 +107,14 @@ cargo run -p sarfar -- run examples/hello.sfr
 | `sarfar new <name>` | Create `<name>/main.sfr` |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.45.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.46.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
 
 ## Language tour
 
-Every snippet below was run against v0.45. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.46. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -134,7 +134,7 @@ main {
 
 ### Types and inference
 
-The types are `int` (signed 64-bit), `float` (64-bit, always finite, v0.26), `decimal` (exact, v0.30), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
+The types are `int` (signed 64-bit), `float` (64-bit, always finite, v0.26), `decimal` (exact, v0.30), `money` (an exact amount in a currency, v0.46), `string`, `bool`, and arrays `[T]`. Local types are inferred, and function signatures are written out. Type errors are caught **before the program runs**. See [docs/types.md](docs/types.md).
 
 ```sfr
 identity(n: int) -> int {
@@ -1590,6 +1590,122 @@ true
 
 `decimal` is exact base-10 arithmetic: a literal ends in `d` (`19.99d`, `5d`), `0.1d + 0.2d == 0.3d`, and a value keeps the places it was written with, so `3.40d * 3d` prints `10.20`. `/` rounds to 18 places, and `round_to(d, places)` rounds half away from zero. Overflow and division by zero stop the program, as for `int`. A `decimal` never mixes with `int` or `float`: `to_decimal(n)`, `to_int(d)`, and `to_float(d)` convert, and there is deliberately no conversion from `float`.
 
+### Money with currencies
+
+[`examples/money.sfr`](examples/money.sfr):
+
+```sfr
+// Money (v0.46): an invoice with tax, split three ways. A `money` value is
+// an exact amount in one currency. Two currencies never mix by accident, and
+// `split` and `allocate` hand out every cent, so the parts add up exactly.
+
+struct Line {
+    item: string,
+    price: money,
+    qty: int
+}
+
+impl Line {
+    total(self: &Line) -> money {
+        return self.price * self.qty
+    }
+}
+
+struct Invoice {
+    currency: string,
+    lines: [Line],
+    tax_rate: decimal
+}
+
+impl Invoice {
+    subtotal(self: &Invoice) -> money {
+        return fold(&self.lines, money(0d, self.currency), fn(sum: money, l: Line) -> money { sum + l.total() })
+    }
+
+    // Rounded to the cent, half to even.
+    tax(self: &Invoice) -> money {
+        return self.subtotal() * self.tax_rate
+    }
+
+    total(self: &Invoice) -> money {
+        return self.subtotal() + self.tax()
+    }
+}
+
+main {
+    invoice := Invoice(currency: "EUR", lines: [Line(item: "pasta", price: money(12.50d, "EUR"), qty: 2), Line(item: "salad", price: money(8.90d, "EUR"), qty: 1), Line(item: "water", price: money(3.20d, "EUR"), qty: 3)], tax_rate: 0.085d)
+    for l in &invoice.lines {
+        echo("{l.qty} x {l.item} @ {l.price} = {l.total()}")
+    }
+    total := invoice.total()
+    echo("subtotal: {invoice.subtotal()}")
+    echo("tax:      {invoice.tax()}")
+    echo("total:    {total}")
+
+    // Three equal shares: the first share takes the cent left over.
+    shares := split(total, 3)
+    for i, share in &shares {
+        echo("guest {i + 1}: {share}")
+    }
+    echo(shares[0] + shares[1] + shares[2] == total)
+
+    // Shares of 3:2:2, by largest remainder.
+    echo(allocate(total, [3, 2, 2]))
+
+    // One guest pays in dollars, at a rate the program is given.
+    echo(convert(shares[0], "USD", 1.0842d))
+    echo(amount(total))
+}
+```
+
+```console
+$ sarfar run examples/money.sfr
+2 x pasta @ EUR 12.50 = EUR 25.00
+1 x salad @ EUR 8.90 = EUR 8.90
+3 x water @ EUR 3.20 = EUR 9.60
+subtotal: EUR 43.50
+tax:      EUR 3.70
+total:    EUR 47.20
+guest 1: EUR 15.74
+guest 2: EUR 15.73
+guest 3: EUR 15.73
+true
+[EUR 20.23, EUR 13.49, EUR 13.48]
+USD 17.07
+47.20
+```
+
+A `money` value is an exact amount in one currency. `money(19.99d, "USD")` builds one from a `decimal` and an ISO 4217 code taken from a fixed table of 33 currencies, each with its number of minor units: `JPY` has 0 places, `USD` and `EUR` have 2, and `KWD` has 3. Nothing is ever rounded on the way in. An unknown code (`"usd"` included) or an amount finer than the currency allows, such as `money(1.999d, "USD")`, stops the program with `SFR-E0071`. `parse_money("USD 19.99")` returns a `Result` for text that comes from outside the program. `+`, `-`, and comparisons work within one currency. `*` by an `int` is exact, and `*` by a `decimal` rounds to the currency's minor units, half to even: the tax above, 43.50 × 0.085 = 3.6975, is `EUR 3.70`, and `money(0.25d, "USD") * 0.5d` is `USD 0.12`. `split(m, n)` and `allocate(m, ratios)` hand out every minor unit, by largest remainder, so the parts always add up to `m`. `convert(m, to, rate)` takes the rate from the program: SARFAR has no exchange rates.
+
+Two currencies never meet silently. Adding, comparing, sorting, or `assert_eq` across currencies stops the program with `SFR-E0070`:
+
+[`examples/errors/mixed-currencies.sfr`](examples/errors/mixed-currencies.sfr):
+
+```sfr
+// Adding euros to dollars stops the program with SFR-E0070: convert first.
+main {
+    dollars := money(10d, "USD")
+    euros := money(5d, "EUR")
+    echo(dollars)
+    echo(dollars + euros)
+}
+```
+
+```console
+$ sarfar run examples/errors/mixed-currencies.sfr
+USD 10.00
+error[SFR-E0070]: `+` needs money in one currency, found `USD` and `EUR`
+  --> examples/errors/mixed-currencies.sfr:6:10
+  |
+6 |     echo(dollars + euros)
+  |          ^^^^^^^^^^^^^^^
+   |
+   = suggested fix: SARFAR never converts on its own. Convert one side first with a rate you supply, for example `convert(m, "USD", rate)`, or keep the currencies apart.
+   = docs: docs/diagnostics.md#sfr-e0070
+```
+
+`money * money`, a number added to money, `/`, and `%` are type errors (`SFR-E0008`), each with a fix. Money is copied like a `decimal`. It works in arrays, maps (as a value), structs, closures with inferred types (`sort_by(&mut prices, fn(a, b) { a < b })`), and `impl Trait for money`. It is not a set value, a map key, or a `match` scrutinee. A constant or a struct field default cannot hold it, because building one is a call.
+
 ### Constants
 
 [`examples/constants.sfr`](examples/constants.sfr):
@@ -2632,8 +2748,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.45.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.45.0"}}}
+sarfar mcp 0.46.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.46.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -2666,17 +2782,18 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested and tuple patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), patterns.rs (nested and tuple patterns), closures.rs (function values), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
-│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
+│       │   ├── money.rs       the currency table and money arithmetic, split, and allocate (v0.46)
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
 │       │   ├── navigation/    references.rs: find references and rename (v0.43)
 │       │   ├── diagnostics.rs
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -2737,8 +2854,9 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
 | Capability permissions (`@allow(...)`), OS sandbox | 🗓️ Planned |
 | Package manager, lockfiles | 🗓️ Planned |
-| Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no currencies or arbitrary precision yet) |
-| Money type with currencies, database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
+| Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no arbitrary precision yet) |
+| `money`: an exact amount in a currency from a fixed table of 33 ISO 4217 codes, `money(19.99d, "USD")`, `parse_money`, `+ - *` and comparisons within one currency, half-to-even rounding, `split` / `allocate` whose parts add up exactly, `convert` with a given rate, `SFR-E0070` for two currencies and `SFR-E0071` for an invalid amount (v0.46) | ✅ Implemented and tested (no money literals or constants, no exchange rates, no currencies beyond the table) |
+| Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43) | ✅ Implemented and tested (no workspace symbols or signature help yet; references and rename reach only open files and their imports) |
 | MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
 | Agent protocol beyond MCP (inspect, symbols, types, dependencies) | 🗓️ Planned |
@@ -2754,7 +2872,7 @@ The client and protocol revisions it speaks, the schemas, and the limits are in 
 6. 🗓️ Reproducible benchmarks, package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), and [v0.45](docs/v0.45-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), and [v0.46](docs/v0.46-verification.md).
 
 ## Documentation
 

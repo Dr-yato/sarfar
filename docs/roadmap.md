@@ -76,6 +76,8 @@ Reject type errors before execution. Infer local bindings. Require explicit type
 
 **v0.30:** `decimal`, an exact base-10 number for money: literals `19.99d`, exact `+ - * %` that keep their places, `/` rounded to 18 places, checked overflow and division by zero, `to_decimal`, `round_to`, `parse_decimal`, and `abs` / `min` / `max` / `sort`. It never mixes with `int` or `float`. Arbitrary precision and a money type with currencies remain.
 
+**v0.46:** `money`, an exact amount in one currency from a fixed table written from ISO 4217 (33 currencies, from `JPY` with 0 places to `KWD`, `BHD`, and `TND` with 3; not live ISO data). `money(amount, code)` never rounds: an unknown code or an amount finer than the minor unit stops the program with `SFR-E0071`, and `parse_money` reads `USD 19.99` text into a `Result`. `+` and `-` within one currency, `*` by an `int` (exact) or a `decimal` (half to even), comparison, `abs`, `min`, `max`, and `sort`; two currencies meeting is `SFR-E0070` at run time. `split(m, n)` and `allocate(m, ratios)` (largest remainder) give parts that always add up to the whole, negative amounts included; `convert(m, to, rate)` takes the rate from the program. `amount`, `currency`, printing as `USD 5.00`, copy semantics, and trait impls like `int`. Money literals, money in constants, exchange-rate data, and a currency table that can grow without a release remain. New ids `SFR-E0070` and `SFR-E0071`.
+
 **v0.26:** `float`, a 64-bit binary floating-point number that is always finite: literals `1.5`, `2e10`; arithmetic and comparison on two floats, never mixed with `int` (`to_float`, `to_int`); and `floor`, `ceil`, `round`, `sqrt`, `parse_float`, `to_fixed`, with `abs`, `min`, `max`, `pow`, and `sort` working on floats too. Division by zero, overflow to infinity, and NaN are runtime errors, so `==` and `<` are total. An exact decimal type for money stays on the enterprise track.
 
 **v0.31:** nested patterns after `field:`: literals, variants (including unit variants by name), and struct patterns, to any depth, with exhaustiveness that looks inside them. Or-patterns, `@` bindings, and positional fields remain.
@@ -174,7 +176,7 @@ These are libraries and tools on top of the language, not secret compiler featur
 
 | Piece | v0.1 |
 | --- | --- |
-| Exact decimal / money types | v0.30: `decimal`, exact base 10 with up to 18 places, checked; currencies and a money type remain |
+| Exact decimal / money types | v0.30: `decimal`, exact base 10 with up to 18 places, checked. v0.46: `money` with a fixed ISO 4217 currency table, exact allocation, and half-even rounding; exchange-rate data remains |
 | Database access | Not started |
 | HTTP | Not started |
 | Authentication | Not started |

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.45)
+# SARFAR grammar (v0.46)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -69,7 +69,7 @@ test         = "test", string, block ;                  (* a plain, non-empty st
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
 signature    = ident, "(", [ param list ], ")", "->", type, [ block ] ;          (* a block: default, v0.29 *)
 impl         = "impl", [ ident, "for" ], impl type, "{", { newline }, { function, { newline } }, "}" ;
-impl type    = ident | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29 *)
+impl type    = ident | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29; `money` is an ident, v0.46 *)
 main         = "main", block ;
 struct       = "struct", ident, [ type params ], "{", { newline },
                field decl, { { newline }, ",", { newline }, field decl },
@@ -88,7 +88,7 @@ type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | "(", type, ",", type, { ",", type }, ")"             (* tuple, v0.32 *)
-             | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter *)
+             | ident, [ "[", type, { ",", type }, "]" ] ; (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -797,6 +797,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `int` | Signed 64-bit integer, from `-9223372036854775808` to `9223372036854775807` |
 | `float` | A 64-bit binary floating-point number (IEEE 754 double) that is always finite (v0.26) |
 | `decimal` | An exact base-10 number with up to 18 places after the point (v0.30) |
+| `money` | An exact amount in one currency of a fixed table (v0.46) |
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
@@ -828,6 +829,79 @@ A `decimal` literal is digits, optionally `.` and more digits, then `d`: `19.99d
 A value keeps the places it was written with, and `echo` shows them all without the `d`: `4.50d` prints `4.50`. `+` and `-` keep the larger number of places, `*` adds them (`19.99d * 3d` is `59.97`, `1.5d * 1.5d` is `2.25`), and `%` is exact with the sign of the dividend. `/` is rounded to 18 places, half away from zero, then written without trailing zeros: `1d / 4d` is `0.25`, `2d / 3d` is `0.666666666666666667`. `==` and `<` compare values, so `1.50d == 1.5d`. A result that does not fit is `SFR-E0020`, and dividing by zero is `SFR-E0019`.
 
 A `decimal` never mixes with an `int` or a `float` (`SFR-E0008`). Convert with `to_decimal(n)` from an `int`, `to_int(d)` (toward zero), or `to_float(d)` (the nearest float). There is no conversion from `float` to `decimal`, because the float is already inexact: write a decimal literal, or `parse_decimal` some text. `round_to(d, places)` rounds half away from zero, or pads with zeros, to exactly `places` (0 to 18) places. `abs`, `min`, `max`, and `sort` take decimals. A map key cannot be a `decimal`. `decimal` is a reserved word since v0.30.
+
+### Money (v0.46)
+
+```sfr
+main {
+    price := money(19.99d, "USD")
+    total := price * 3 + money(5d, "USD")
+    echo(total)                          (* USD 64.97 *)
+    echo(total * 0.085d)                 (* USD 5.52, rounded half to even *)
+    echo(split(total, 3))                (* [USD 21.66, USD 21.66, USD 21.65] *)
+    echo(allocate(total, [1, 2]))        (* [USD 21.66, USD 43.31] *)
+    echo(convert(price, "EUR", 0.92d))   (* EUR 18.39 *)
+}
+```
+
+`money` is an exact amount and a currency. `money(amount, code)` builds one from a `decimal` and a currency code from the table below. The amount keeps exactly the currency's places, so `money(5d, "USD")` is `USD 5.00` and `money(500d, "JPY")` is `JPY 500`. An unknown code (`"XYZ"`, or `"usd"`: codes are upper case) or an amount finer than the currency's minor unit (`money(19.999d, "USD")`, `money(0.5d, "JPY")`) stops the program with `SFR-E0071`: money is never rounded on its own. Trailing zeros are fine (`money(5.000d, "USD")`). Round first with `round_to(x, 2)` when the amount comes from a computation. `parse_money("USD 19.99")` reads the printed form, a code, one space, and an amount as `parse_decimal` reads it, and returns `Result[money, string]`: use it for text from outside the program, where a bad code is not a bug. A program that has a code and an amount apart can call `parse_money("{code} {amount}")`.
+
+`amount(m)` is the amount as a `decimal`, with the currency's places, and `currency(m)` is the code. `echo`, interpolation, and `to_string` write the code, a space, and every place: `USD 19.99`, `USD -5.00`, `JPY 500`, `KWD 1.250`.
+
+Arithmetic:
+
+- `+` and `-` take two `money` values, and `-m` negates one. They are exact.
+- `*` takes `money` and an `int` (`price * qty`, `qty * price`), which is exact, or `money` and a `decimal` (`price * 0.085d`), which is rounded to the currency's minor unit **half to even** (banker's rounding): `USD 0.05 * 0.5d` is `USD 0.02`, `USD 0.15 * 0.5d` is `USD 0.08`, and `JPY 5 * 0.5d` is `JPY 2`. Ties go to the even last digit, so rounding many amounts does not drift upward. This differs from `round_to`, which rounds half away from zero; for that, write `money(round_to(amount(m) * x, 2), currency(m))`.
+- Two currencies meeting in `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `min`, `max`, `sort`, `contains`, or `assert_eq` stop the program with `SFR-E0070`. The currency is part of the value, not of the type, so this is a run-time check. `==` on arrays, tuples, structs, and maps compares their parts first to last and stops at the first that differs, so it reports `SFR-E0070` only when no earlier part differs. Nothing is converted on its own.
+- `money * money`, a number added to money (`m + 1d`), `/`, and `%` are `SFR-E0008`. Divide with `split` and `allocate`, which lose nothing.
+
+Splitting:
+
+- `split(m, n)` gives `n` equal parts (1 to 1,000,000, else `SFR-E0047`). When the amount does not divide evenly, the first parts are one minor unit larger: `split(money(100d, "USD"), 3)` is `[USD 33.34, USD 33.33, USD 33.33]`.
+- `allocate(m, ratios)` gives one part per ratio, in proportion, by the **largest-remainder method**: each part gets the whole minor units of its exact share, and the units left over go one each to the parts whose shares had the largest remainders, the earlier part first on a tie. `allocate(money(1d, "USD"), [1, 2])` is `[USD 0.33, USD 0.67]`. A ratio of zero gets nothing. No ratios, a negative ratio, or only zeros is `SFR-E0047`.
+- The parts always add up exactly to `m`. A negative amount is split as its absolute value and every part negated, so `split(money(-0.05d, "USD"), 3)` is `[USD -0.02, USD -0.02, USD -0.01]`.
+
+`convert(m, to, rate)` gives `rate` units of the currency `to` for each unit of `m`, rounded half to even to `to`'s minor unit: `convert(money(100d, "USD"), "JPY", 151.235d)` is `JPY 15124`. The rate is a `decimal` above zero (`SFR-E0047` otherwise), and an unknown `to` is `SFR-E0071`. SARFAR has no exchange rates of its own: the program supplies the rate.
+
+`abs`, `min`, `max`, and `sort` take money. A result that does not fit (about 38 digits of minor units) is `SFR-E0020`. Money is copied like a `decimal`. It is not a map key, and it cannot be matched with `match` (use `if`). It can implement a trait, like `int` (v0.29): `impl Label for money { ... }`. `money` is a built-in type name, not a reserved word: a local may be called `money`, but a struct, enum, trait, or constant may not (`SFR-E0007`). A constant cannot hold money, since building one is a call (`SFR-E0062`); a constant rate such as `const RATE := 0.92d` is fine. For the same reason a struct field's default (v0.41) cannot be money (`SFR-E0041`); give the field a `decimal` default and build the money where it is used. A `Set` (v0.38) cannot hold money (`SFR-E0008`). Under a step limit (v0.40), `split` and `allocate` count a step for each part they make.
+
+The currency table is fixed and part of SARFAR. It was written from ISO 4217; it is not live ISO data, so a currency that is added or changes needs a new SARFAR release.
+
+| Code | Places | Currency |
+| --- | --- | --- |
+| `AED` | 2 | UAE dirham |
+| `AUD` | 2 | Australian dollar |
+| `BHD` | 3 | Bahraini dinar |
+| `BRL` | 2 | Brazilian real |
+| `CAD` | 2 | Canadian dollar |
+| `CHF` | 2 | Swiss franc |
+| `CNY` | 2 | Chinese yuan |
+| `CZK` | 2 | Czech koruna |
+| `DKK` | 2 | Danish krone |
+| `EGP` | 2 | Egyptian pound |
+| `EUR` | 2 | Euro |
+| `GBP` | 2 | Pound sterling |
+| `HKD` | 2 | Hong Kong dollar |
+| `ILS` | 2 | Israeli new shekel |
+| `INR` | 2 | Indian rupee |
+| `JOD` | 3 | Jordanian dinar |
+| `JPY` | 0 | Japanese yen |
+| `KRW` | 0 | South Korean won |
+| `KWD` | 3 | Kuwaiti dinar |
+| `MAD` | 2 | Moroccan dirham |
+| `MXN` | 2 | Mexican peso |
+| `NOK` | 2 | Norwegian krone |
+| `NZD` | 2 | New Zealand dollar |
+| `OMR` | 3 | Omani rial |
+| `PLN` | 2 | Polish zloty |
+| `QAR` | 2 | Qatari riyal |
+| `SAR` | 2 | Saudi riyal |
+| `SEK` | 2 | Swedish krona |
+| `SGD` | 2 | Singapore dollar |
+| `TND` | 3 | Tunisian dinar |
+| `TRY` | 2 | Turkish lira |
+| `USD` | 2 | US dollar |
+| `ZAR` | 2 | South African rand |
 
 ### Floats (v0.26)
 
@@ -872,17 +946,17 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
 | `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
 | `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
-| `sort(&mut xs)` | `int` | Sorts an `[int]`, `[float]` (v0.26), or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
+| `sort(&mut xs)` | `int` | Sorts an `[int]`, `[float]` (v0.26), `[decimal]` (v0.30), `[money]` (v0.46, one currency, else `SFR-E0070`), or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
 | `reverse(&mut xs)` | `int` | Reverses an array in place and returns the length (v0.15). |
 | `to_string(x)` | `string` | Any value, written as `echo` writes it (v0.15). |
-| `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. |
+| `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. On `money`, see `split(m, n)`. |
 | `join(parts, sep)` | `string` | The strings of `parts: [string]` with `sep` between them. |
 | `trim(s)` | `string` | `s` without leading and trailing Unicode whitespace. |
 | `chars(s)` | `[string]` | One one-scalar string per Unicode scalar of `s`. |
 | `upper(s)`, `lower(s)` | `string` | Unicode case mapping. `upper("ß")` is `"SS"`. |
 | `starts_with(s, p)`, `ends_with(s, p)` | `bool` | Whether `s` begins or ends with `p`. |
 | `replace(s, from, to)` | `string` | Every occurrence of `from` replaced. An empty `from` is `SFR-E0047`. |
-| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`. `abs` of the smallest `int` is `SFR-E0020`. |
+| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`, or (v0.30) `decimal`, or (v0.46) `money` in one currency (`SFR-E0070` otherwise). `abs` of the smallest `int` is `SFR-E0020`. |
 | `pow(base, exp)` | `int` or `float` | On `int`s, checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. On `float`s (v0.26), an infinite result is `SFR-E0020` and a negative base with a fractional exponent `SFR-E0047`. |
 | `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
 | `find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the first occurrence of `part` (v0.17). |
@@ -909,6 +983,12 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `to_decimal(n)` | `decimal` | The `int` `n` as a decimal (v0.30). |
 | `round_to(d, places)` | `decimal` | `d` with exactly `places` places (0 to 18, else `SFR-E0047`), rounded half away from zero or padded: `round_to(2.345d, 2)` is `2.35` (v0.30). |
 | `parse_decimal(s)` | `Result[decimal, string]` | The decimal `s` spells: an optional `-`, digits, and an optional `.digits`. No exponent, no `d` (v0.30). |
+| `money(amount, code)` | `money` | `amount: decimal` in the currency `code: string`. An unknown code or an amount finer than the currency's minor unit is `SFR-E0071`; see "Money" (v0.46). |
+| `parse_money(s)` | `Result[money, string]` | The money `s` spells as `echo` writes it: a code, one space, and an amount, `"USD 19.99"` (v0.46). |
+| `amount(m)`, `currency(m)` | `decimal`, `string` | The amount, with the currency's places, and the currency code (v0.46). |
+| `split(m, n)` | `[money]` | `n` equal parts (1 to 1,000,000, else `SFR-E0047`) that add up to `m`, the first ones a minor unit larger when needed (v0.46). |
+| `allocate(m, ratios)` | `[money]` | Parts in proportion to `ratios: [int]` that add up to `m`, by largest remainder. No ratios, a negative one, or only zeros is `SFR-E0047` (v0.46). |
+| `convert(m, to, rate)` | `money` | `m` in the currency `to` at `rate: decimal` (above zero, else `SFR-E0047`), rounded half to even. An unknown `to` is `SFR-E0071` (v0.46). |
 | `panic(message)` | any | Stops the program with `SFR-E0061`; see "Option and Result combinators, and `panic`" (v0.35). |
 | `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
 | `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
@@ -1023,6 +1103,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.45 leaves out
+## What v0.46 leaves out
 
-The grammar has no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities, no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

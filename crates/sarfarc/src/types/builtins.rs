@@ -92,10 +92,16 @@ impl Checker {
                 let first = self.check_expr(&args[0], None);
                 let ty = match first {
                     Type::Int | Type::Float | Type::Error => first,
-                    // v0.30: `abs`, `min`, and `max`, but no `pow`.
-                    Type::Decimal if which != Builtin::Pow => first,
+                    // v0.30: `abs`, `min`, and `max`, but no `pow`; the same
+                    // for `money` (v0.46).
+                    Type::Decimal | Type::Money if which != Builtin::Pow => first,
                     other => {
-                        self.builtin_mismatch(&args[0], name, "`int` or `float`", &other);
+                        let expected = if which == Builtin::Pow {
+                            "`int` or `float`"
+                        } else {
+                            "`int`, `float`, `decimal`, or `money`"
+                        };
+                        self.builtin_mismatch(&args[0], name, expected, &other);
                         Type::Error
                     }
                 };
@@ -121,6 +127,31 @@ impl Checker {
                     Type::Float
                 } else {
                     Type::Int
+                }
+            }
+            // `split(m, n)` divides `money` into `n` parts (v0.46); on a
+            // string it cuts at a separator (v0.15).
+            Builtin::Split => {
+                let first = self.check_expr(&args[0], None);
+                match first.referent() {
+                    Type::Money => {
+                        let _ = self.check_expr(&args[1], Some(&Type::Int));
+                        Type::Array(Box::new(Type::Money))
+                    }
+                    Type::String => {
+                        let _ = self.check_expr(&args[1], Some(&Type::String));
+                        Type::Array(Box::new(Type::String))
+                    }
+                    Type::Error => {
+                        let _ = self.check_expr(&args[1], None);
+                        Type::Error
+                    }
+                    other => {
+                        let other = other.clone();
+                        self.builtin_mismatch(&args[0], name, "`string` or `money`", &other);
+                        let _ = self.check_expr(&args[1], None);
+                        Type::Error
+                    }
                 }
             }
             // `panic(message)` never returns (v0.35), so it takes the type
@@ -192,12 +223,19 @@ impl Checker {
                     Builtin::Pop => elem.unwrap_or(Type::Error),
                     Builtin::Sort => {
                         if let Some(elem) = elem.filter(|e| {
-                            !matches!(e, Type::Int | Type::Float | Type::Decimal | Type::String)
+                            !matches!(
+                                e,
+                                Type::Int
+                                    | Type::Float
+                                    | Type::Decimal
+                                    | Type::Money
+                                    | Type::String
+                            )
                         }) {
                             self.builtin_mismatch(
                                 &args[0],
                                 name,
-                                "an array of `int`, `float`, `decimal`, or `string`",
+                                "an array of `int`, `float`, `decimal`, `money`, or `string`",
                                 &Type::RefMut(Box::new(Type::Array(Box::new(elem)))),
                             );
                         }
@@ -252,7 +290,6 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
     let string = || Type::String;
     let strings = || Type::Array(Box::new(Type::String));
     match which {
-        Builtin::Split => (vec![string(), string()], strings()),
         Builtin::Join => (vec![strings(), string()], string()),
         Builtin::Trim | Builtin::Upper | Builtin::Lower => (vec![string()], string()),
         Builtin::Chars => (vec![string()], strings()),
@@ -266,6 +303,19 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string()],
             Type::Enum("Result".into(), vec![Type::Decimal, Type::String]),
         ),
+        // Money (v0.46).
+        Builtin::Money => (vec![Type::Decimal, string()], Type::Money),
+        Builtin::ParseMoney => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Money, Type::String]),
+        ),
+        Builtin::Amount => (vec![Type::Money], Type::Decimal),
+        Builtin::Currency => (vec![Type::Money], string()),
+        Builtin::Allocate => (
+            vec![Type::Money, Type::Array(Box::new(Type::Int))],
+            Type::Array(Box::new(Type::Money)),
+        ),
+        Builtin::Convert => (vec![Type::Money, string(), Type::Decimal], Type::Money),
         Builtin::Floor | Builtin::Ceil | Builtin::Round | Builtin::Sqrt => {
             (vec![Type::Float], Type::Float)
         }

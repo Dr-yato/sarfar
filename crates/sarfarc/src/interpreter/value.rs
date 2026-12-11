@@ -23,6 +23,8 @@ pub(super) enum Value {
     Float(f64),
     /// Exact base 10 (v0.30).
     Decimal(crate::decimal::Dec),
+    /// An exact amount in one currency (v0.46).
+    Money(crate::money::Money),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -139,6 +141,7 @@ impl Clone for Value {
                     Value::Int(n) => done.push(Value::Int(*n)),
                     Value::Float(x) => done.push(Value::Float(*x)),
                     Value::Decimal(d) => done.push(Value::Decimal(*d)),
+                    Value::Money(m) => done.push(Value::Money(*m)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
@@ -241,18 +244,32 @@ pub(super) fn weight(value: &Value) -> u64 {
     total
 }
 
-/// Structural equality. `None` when the two values have different kinds,
-/// which the type checker rules out. Two shapes with different names are two
-/// variants of one enum, so they are simply unequal.
-pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
+/// Why two values have no equality.
+pub(super) enum Unequal {
+    /// Different kinds of value, which the type checker rules out.
+    Kinds,
+    /// Money in two currencies (v0.46): `SFR-E0070`.
+    Currencies(crate::money::MoneyError),
+}
+
+/// Structural equality. Two shapes with different names are two variants of
+/// one enum, so they are simply unequal. Parts are compared first to last,
+/// and the first difference decides, so two currencies are only an error
+/// when no earlier part differs.
+pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal> {
     let mut pairs = vec![(left, right)];
     while let Some(pair) = pairs.pop() {
         match pair {
-            (Value::Int(a), Value::Int(b)) if a != b => return Some(false),
-            (Value::Float(a), Value::Float(b)) if a != b => return Some(false),
-            (Value::Decimal(a), Value::Decimal(b)) if a.compare(*b).is_ne() => return Some(false),
-            (Value::Bool(a), Value::Bool(b)) if a != b => return Some(false),
-            (Value::Str(a), Value::Str(b)) if a != b => return Some(false),
+            (Value::Int(a), Value::Int(b)) if a != b => return Ok(false),
+            (Value::Float(a), Value::Float(b)) if a != b => return Ok(false),
+            (Value::Decimal(a), Value::Decimal(b)) if a.compare(*b).is_ne() => return Ok(false),
+            (Value::Money(a), Value::Money(b)) => {
+                if a.compare(*b).map_err(Unequal::Currencies)?.is_ne() {
+                    return Ok(false);
+                }
+            }
+            (Value::Bool(a), Value::Bool(b)) if a != b => return Ok(false),
+            (Value::Str(a), Value::Str(b)) if a != b => return Ok(false),
             (Value::Int(_), Value::Int(_))
             | (Value::Float(_), Value::Float(_))
             | (Value::Decimal(_), Value::Decimal(_))
@@ -265,14 +282,14 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
                 let same = Rc::ptr_eq(a, b)
                     || (a.func == b.func && a.captured.is_empty() && b.captured.is_empty());
                 if !same {
-                    return Some(false);
+                    return Ok(false);
                 }
             }
             (Value::Array(a), Value::Array(b)) => {
                 if a.len() != b.len() {
-                    return Some(false);
+                    return Ok(false);
                 }
-                pairs.extend(a.iter().zip(b.iter()));
+                pairs.extend(a.iter().zip(b.iter()).rev());
             }
             (
                 Value::Struct {
@@ -285,25 +302,25 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Option<bool> {
                 },
             ) => {
                 if sa.name != sb.name {
-                    return Some(false);
+                    return Ok(false);
                 }
-                pairs.extend(a.iter().zip(b.iter()));
+                pairs.extend(a.iter().zip(b.iter()).rev());
             }
             (Value::Set(a), Value::Set(b)) => {
                 if a != b {
-                    return Some(false);
+                    return Ok(false);
                 }
             }
             (Value::Map(a), Value::Map(b)) => {
                 if a.len() != b.len() || !a.keys().eq(b.keys()) {
-                    return Some(false);
+                    return Ok(false);
                 }
-                pairs.extend(a.values().zip(b.values()));
+                pairs.extend(a.values().zip(b.values()).rev());
             }
-            _ => return None,
+            _ => return Err(Unequal::Kinds),
         }
     }
-    Some(true)
+    Ok(true)
 }
 
 /// One step of iterative printing.
@@ -343,6 +360,8 @@ fn render(root: &Value, nested: bool) -> String {
             Value::Float(x) => out.push_str(&format!("{x:?}")),
             // Every place it has, without the `d` of a literal (v0.30).
             Value::Decimal(d) => out.push_str(&d.to_text()),
+            // `USD 19.99`: the code, then every place the currency has (v0.46).
+            Value::Money(m) => out.push_str(&m.to_text()),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Str(text) if nested => {
                 out.push('"');
