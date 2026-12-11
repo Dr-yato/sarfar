@@ -145,9 +145,12 @@ fn expr_uses(expr: &Expr, names: &mut HashSet<String>, borrow_fns: &HashSet<Stri
         | Expr::Borrow { expr, .. }
         | Expr::Try { expr, .. }
         | Expr::TempRef { expr, .. } => expr_uses(expr, names, borrow_fns),
-        Expr::Binary { left, right, .. } => {
-            expr_uses(left, names, borrow_fns) | expr_uses(right, names, borrow_fns)
-        }
+        Expr::Binary { left, right, .. }
+        | Expr::Range {
+            start: left,
+            end: right,
+            ..
+        } => expr_uses(left, names, borrow_fns) | expr_uses(right, names, borrow_fns),
         Expr::Call { callee, args, .. } => {
             let mut used = expr_uses(callee, names, borrow_fns);
             for arg in args {

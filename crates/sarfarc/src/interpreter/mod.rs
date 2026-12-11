@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.27.
+//! Interpreter for SARFAR v0.28.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -505,7 +505,41 @@ impl Vm<'_> {
                     frame.ip = body;
                 }
             }
-            Op::For { name, after, span } => match self.pop(span)? {
+            Op::ForRange {
+                name,
+                inclusive,
+                after,
+                span,
+            } => {
+                let end = self.pop_int(span)?;
+                let start = self.pop_int(span)?;
+                // The last number counted. No `+ 1` ever runs past it, so
+                // ranges that end at `int`'s limits do not overflow.
+                let last = if inclusive {
+                    (start <= end).then_some(end)
+                } else {
+                    (start < end).then(|| end - 1)
+                };
+                match last {
+                    None => self.set_ip(after),
+                    Some(last) => self
+                        .frames
+                        .last_mut()
+                        .expect("frame")
+                        .loops
+                        .push(Loop::Range {
+                            current: start,
+                            last,
+                            name,
+                        }),
+                }
+            }
+            Op::For {
+                name,
+                index: index_name,
+                after,
+                span,
+            } => match self.pop(span)? {
                 Value::Ref {
                     scope,
                     name: owner,
@@ -529,6 +563,7 @@ impl Vm<'_> {
                                 len,
                                 index: 0,
                                 name,
+                                index_name,
                             });
                     }
                 }
@@ -544,6 +579,7 @@ impl Vm<'_> {
                                 items,
                                 index: 0,
                                 name,
+                                index_name,
                             });
                     }
                 }
@@ -560,6 +596,14 @@ impl Vm<'_> {
                         *index += 1;
                         *index >= *len
                     }
+                    Some(Loop::Range { current, last, .. }) => {
+                        if *current == *last {
+                            true
+                        } else {
+                            *current += 1;
+                            false
+                        }
+                    }
                     _ => {
                         return Err(
                             self.internal(Span::point(1, 1), "for continuation without a for")
@@ -573,29 +617,50 @@ impl Vm<'_> {
                 }
             }
             Op::BindIter { span } => {
-                let (name, item) = match self.frames.last().and_then(|frame| frame.loops.last()) {
-                    Some(Loop::For { items, index, name }) => (name.clone(), items[*index].clone()),
-                    Some(Loop::ForLoan {
-                        scope,
-                        owner,
-                        path,
-                        index,
-                        name,
-                        ..
-                    }) => {
-                        let mut path = path.clone();
-                        path.push(*index);
-                        (
+                let (name, item, position) =
+                    match self.frames.last().and_then(|frame| frame.loops.last()) {
+                        Some(Loop::For {
+                            items,
+                            index,
+                            name,
+                            index_name,
+                        }) => (
                             name.clone(),
-                            Value::Ref {
-                                scope: *scope,
-                                name: owner.clone(),
-                                path,
-                            },
-                        )
-                    }
-                    _ => return Err(self.internal(span, "missing for binding")),
-                };
+                            items[*index].clone(),
+                            index_name.clone().map(|n| (n, *index)),
+                        ),
+                        Some(Loop::ForLoan {
+                            scope,
+                            owner,
+                            path,
+                            index,
+                            name,
+                            index_name,
+                            ..
+                        }) => {
+                            let mut path = path.clone();
+                            path.push(*index);
+                            (
+                                name.clone(),
+                                Value::Ref {
+                                    scope: *scope,
+                                    name: owner.clone(),
+                                    path,
+                                },
+                                index_name.clone().map(|n| (n, *index)),
+                            )
+                        }
+                        Some(Loop::Range { current, name, .. }) => {
+                            (name.clone(), Value::Int(*current), None)
+                        }
+                        _ => return Err(self.internal(span, "missing for binding")),
+                    };
+                // `for i, x in xs` (v0.28): the position first.
+                if let Some((index_name, position)) = position {
+                    let position =
+                        i64::try_from(position).map_err(|_| self.overflow(span, "for"))?;
+                    self.bind(&index_name, Value::Int(position), false);
+                }
                 self.bind(&name, item, false);
             }
             Op::Assert { eq, text, span } => self.assert(eq, &text, span)?,

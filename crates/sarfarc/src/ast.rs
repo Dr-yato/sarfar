@@ -314,9 +314,12 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    /// `for x in xs { ... }`. With `index` set, `for i, x in xs`: `i` is
+    /// the element's position (v0.28). `iter` may be an [`Expr::Range`].
     For {
         name: String,
         name_span: Span,
+        index: Option<(String, Span)>,
         iter: Expr,
         body: Block,
         span: Span,
@@ -568,6 +571,14 @@ pub enum Expr {
         name: String,
         span: Span,
     },
+    /// `start..end` or `start..=end` (v0.28). Only ever the source of a
+    /// `for` loop, which counts through the `int`s from `start` to `end`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+        span: Span,
+    },
     /// Placeholder produced when parsing fails. Never executed.
     Error {
         span: Span,
@@ -599,6 +610,7 @@ impl Expr {
             | Expr::Lambda { span, .. }
             | Expr::Apply { span, .. }
             | Expr::FuncRef { span, .. }
+            | Expr::Range { span, .. }
             | Expr::Error { span } => *span,
         }
     }

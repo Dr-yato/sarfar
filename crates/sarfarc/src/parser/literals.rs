@@ -268,6 +268,7 @@ impl Parser<'_> {
                         diagnostics: Vec::new(),
                         depth: self.depth,
                         aborted: false,
+                        range_ok: false,
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {

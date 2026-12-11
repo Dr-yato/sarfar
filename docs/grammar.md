@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.27)
+# SARFAR grammar (v0.28)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -35,7 +35,7 @@ string char  = any Unicode scalar except '"', "\", "{", newline ;
 escape       = "\", ( "n" | "t" | "r" | "\" | '"' | "{" | "}" ) ;
 interpolation = "{", expr, "}" ;
 
-operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">"
+operator     = ":=" | "=" | "==" | "!=" | "<=" | ">=" | "<" | ">" | ".." | "..="
              | "&&" | "||" | "->" | "+" | "-" | "*" | "/" | "%" | "!" | "&" ;
 delimiter    = "(" | ")" | "{" | "}" | "[" | "]" | ":" | "," | "." ;
 ```
@@ -107,7 +107,8 @@ repeat       = "repeat", expr, block ;
 while        = "while", expr, block ;
 break        = "break" ;
 continue     = "continue" ;
-for          = "for", ident, "in", expr, block ;
+for          = "for", [ ident, "," ], ident, "in", ( expr | range ), block ;   (* index, range: v0.28 *)
+range        = expr, ( ".." | "..=" ), expr ;
 
 expr         = or ;
 or           = and, { "||", and } ;
@@ -609,6 +610,10 @@ A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a resu
 
 `while cond { ... }` (v0.11) evaluates `cond`, a `bool` (`SFR-E0026` otherwise), before every iteration. `break` leaves the innermost `while`, `for`, or `repeat`; `continue` starts its next iteration. Either one outside a loop is `SFR-E0038`, and statements after them in the same block are unreachable (`SFR-E0017`). `while`, `break`, and `continue` are reserved words since v0.11.
 
+`for i in a..b { ... }` (v0.28) counts `i` through the `int`s from `a` up to but not including `b`; `a..=b` includes `b`. Both bounds are `int`s (`SFR-E0008`), evaluated once before the first iteration, and a range whose end is not after its start (`5..2`, `3..=2`) runs no times. Counting never overflows, even up to the largest `int`. `i` is an immutable `int`. A range is only the source of a `for` loop: written anywhere else it is a syntax error (`SFR-E0005`).
+
+`for i, x in xs { ... }` (v0.28) also binds the position of each element, from 0, to the first name, as an immutable `int`. It works with `xs`, `&xs`, and `&mut xs`, with the same move and borrow rules as `for x in ...`. A range has no separate index (`SFR-E0005`).
+
 `for x in array { ... }` binds `x` as immutable for each element. The array is moved into the loop once, up front. Later uses of that binding are use-after-move (`SFR-E0028`). Write `for x in &array { ... }` to borrow the array instead: it stays usable after the loop, and `x` is a read-only borrow of each element. `x` cannot be assigned. Index assignment is `name[i] = expr`, or nested `name[i][j] = expr` (v0.8), on a `mut` array or a `&mut` borrow. Assigning into a temporary, such as `[[1]][0][0] = 2`, is a syntax error (`SFR-E0005`). Indexes start at 0. A negative index is out of bounds.
 
 `clone(expr)` deep-copies `expr` and does not move it. Move and copy rules are in `docs/memory-safety.md`.
@@ -658,6 +663,6 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
 
-## What v0.27 leaves out
+## What v0.28 leaves out
 
-The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures without written parameter and return types, no closures that change what they capture, no methods as values (`Point.dist2` without a call), no generic closures, no trait objects (a trait is not a type), no default methods or associated functions in traits, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no methods on built-in types, no nested patterns (`Some(Some(x))`), no or-patterns (`1 | 2`), no ranges in patterns, no ranges as values or with a step, no stored references, no lifetime annotations, no regions, no capabilities, no exact decimal type (a `float` is binary), no 32-bit or unsigned numbers, no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

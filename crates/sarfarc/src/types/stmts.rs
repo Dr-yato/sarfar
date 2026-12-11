@@ -244,9 +244,34 @@ impl Checker {
                 self.loops -= 1;
                 false
             }
+            // `for i in a..b` (v0.28): `int` bounds, an `int` variable.
             Stmt::For {
                 name,
                 name_span,
+                iter: Expr::Range { start, end, .. },
+                body,
+                ..
+            } => {
+                let _ = self.check_expr(start, Some(&Type::Int));
+                let _ = self.check_expr(end, Some(&Type::Int));
+                self.loops += 1;
+                let _ = self.check_block(
+                    body,
+                    ret,
+                    vec![Seed {
+                        name: name.clone(),
+                        ty: Type::Int,
+                        mutable: false,
+                        span: *name_span,
+                    }],
+                );
+                self.loops -= 1;
+                false
+            }
+            Stmt::For {
+                name,
+                name_span,
+                index,
                 iter,
                 body,
                 ..
@@ -280,17 +305,25 @@ impl Checker {
                         Type::Error
                     }
                 };
-                self.loops += 1;
-                let _ = self.check_block(
-                    body,
-                    ret,
-                    vec![Seed {
-                        name: name.clone(),
-                        ty: elem,
+                // `for i, x in xs` (v0.28): `i` is the position, an `int`.
+                let mut seeds = Vec::new();
+                if let Some((index, index_span)) = index {
+                    self.types_by_span.insert(*index_span, Type::Int);
+                    seeds.push(Seed {
+                        name: index.clone(),
+                        ty: Type::Int,
                         mutable: false,
-                        span: *name_span,
-                    }],
-                );
+                        span: *index_span,
+                    });
+                }
+                seeds.push(Seed {
+                    name: name.clone(),
+                    ty: elem,
+                    mutable: false,
+                    span: *name_span,
+                });
+                self.loops += 1;
+                let _ = self.check_block(body, ret, seeds);
                 self.loops -= 1;
                 false
             }

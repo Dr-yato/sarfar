@@ -175,8 +175,18 @@ impl<'a> Lexer<'a> {
     fn lex_operator(&mut self) -> Option<TokenKind> {
         let rest = &self.source[self.pos..];
         let two = |s: &str| rest.starts_with(s);
+        // `..=` and `..` (v0.28), the only operators longer than one char
+        // that are not two.
+        if two("..=") {
+            self.bump_char();
+            self.bump_char();
+            self.bump_char();
+            return Some(TokenKind::DotDotEq);
+        }
         let kind = if two(":=") {
             TokenKind::ColonEq
+        } else if two("..") {
+            TokenKind::DotDot
         } else if two("==") {
             TokenKind::EqEq
         } else if two("!=") {

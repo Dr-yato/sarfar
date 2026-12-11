@@ -496,6 +496,12 @@ impl Checker {
                 ..
             } => self.synth_lambda(params, ret, body, *span),
             Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
+            // Only a `for` source, which the statement checks itself.
+            Expr::Range { start, end, .. } => {
+                let _ = self.check_expr(start, Some(&Type::Int));
+                let _ = self.check_expr(end, Some(&Type::Int));
+                Type::Error
+            }
             Expr::FuncRef { name, span } => self.synth_func_ref(name, *span),
             Expr::Unary { op, expr, .. } => match op {
                 // `-x` negates an `int` or a `float` (v0.26).

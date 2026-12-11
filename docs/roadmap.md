@@ -36,6 +36,8 @@ Functions, `if` / `else`, `repeat`, arrays, and `for`.
 
 **v0.1:** implemented in the interpreter for the forms in `grammar.md`. Tested. No closures, no methods, no `break`.
 
+**v0.28:** ranges in `for` loops, `for i in 0..n` and `for i in 1..=n`, with bounds evaluated once and no overflow at `int`'s limits, and indexed loops, `for i, x in xs` (also over `&xs` and `&mut xs`). Ranges as values, steps, and iterating maps remain.
+
 **v0.25:** functions are values. Function types `fn(int) -> int`, closures `fn(x: int) -> int { x * 2 }` that copy or move in what they capture, declared functions passed by name, calls of any expression of a function type, and the prelude's `map`, `filter`, `fold`, `any`, and `all`. A closure never holds a loan (`SFR-E0060`), so references stay second-class. Closures with inferred signatures, closures that change their captures, and methods as values remain.
 
 ### 6. Static typing and inference
