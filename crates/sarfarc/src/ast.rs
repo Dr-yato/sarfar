@@ -35,7 +35,8 @@ pub enum Item {
     /// `const NAME := expr` (v0.36): a value known before the program runs.
     Const(ConstDecl),
     /// `@allow(read)`, `@allow(write: "out/")` (v0.52): file access the
-    /// code of this file uses. Only `crate::capabilities` reads it; the
+    /// code of this file uses; `@allow(env: "HOME")` (v0.67), the
+    /// environment variables it reads. Only `crate::capabilities` reads it; the
     /// other passes step over it.
     Allow(AllowDecl),
 }
@@ -47,25 +48,29 @@ pub enum AllowKind {
     Read,
     /// `write`: `write_file`.
     Write,
+    /// `env` (v0.67): `env`, the environment variables of the process.
+    Env,
 }
 
 impl AllowKind {
-    /// Both kinds, in the order they are reported.
-    pub const ALL: [AllowKind; 2] = [AllowKind::Read, AllowKind::Write];
+    /// Every kind, in the order they are reported.
+    pub const ALL: [AllowKind; 3] = [AllowKind::Read, AllowKind::Write, AllowKind::Env];
 
-    /// The word written in the declaration, `read` or `write`.
+    /// The word written in the declaration: `read`, `write`, or `env`.
     pub fn name(self) -> &'static str {
         match self {
             AllowKind::Read => "read",
             AllowKind::Write => "write",
+            AllowKind::Env => "env",
         }
     }
 
-    /// The kind `read` or `write` names.
+    /// The kind `read`, `write`, or `env` names.
     pub fn from_name(name: &str) -> Option<AllowKind> {
         match name {
             "read" => Some(AllowKind::Read),
             "write" => Some(AllowKind::Write),
+            "env" => Some(AllowKind::Env),
             _ => None,
         }
     }
@@ -75,6 +80,7 @@ impl AllowKind {
         match self {
             AllowKind::Read => Builtin::ReadFile,
             AllowKind::Write => Builtin::WriteFile,
+            AllowKind::Env => Builtin::Env,
         }
     }
 
@@ -83,6 +89,7 @@ impl AllowKind {
         match self {
             AllowKind::Read => "read_file",
             AllowKind::Write => "write_file",
+            AllowKind::Env => "env",
         }
     }
 
@@ -91,6 +98,7 @@ impl AllowKind {
         match self {
             AllowKind::Read => "--allow-read",
             AllowKind::Write => "--allow-write",
+            AllowKind::Env => "--allow-env",
         }
     }
 
@@ -99,17 +107,35 @@ impl AllowKind {
         match self {
             AllowKind::Read => "allow_read",
             AllowKind::Write => "allow_write",
+            AllowKind::Env => "allow_env",
         }
+    }
+
+    /// What its argument names, as a placeholder in advice: `DIR` for a
+    /// file kind, `NAME` for `env` (v0.67).
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            AllowKind::Read | AllowKind::Write => "DIR",
+            AllowKind::Env => "NAME",
+        }
+    }
+
+    /// Whether its argument is a directory (`read`, `write`) rather than
+    /// the name of a variable (`env`).
+    pub fn takes_dir(self) -> bool {
+        !matches!(self, AllowKind::Env)
     }
 }
 
-/// `@allow(kind)` or `@allow(kind: "dir")` (v0.52), a top-level item.
+/// `@allow(kind)` or `@allow(kind: "dir")` (v0.52), a top-level item, or
+/// `@allow(env: "NAME")` (v0.67).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AllowDecl {
     pub kind: AllowKind,
     pub kind_span: Span,
     /// The directory, as written (escapes resolved), and the span of its
-    /// string. `None` for a bare declaration.
+    /// string; for `env`, the variable's name. `None` for a bare
+    /// declaration.
     pub dir: Option<(String, Span)>,
     /// From `@` through `)`.
     pub span: Span,

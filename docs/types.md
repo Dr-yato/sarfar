@@ -195,6 +195,10 @@ The fields of a generic struct or variant literal are checked in the same order.
 
 The rewritten program the later passes read carries every inferred type, so the move checker treats an inferred borrow parameter as a borrow. `TypeCheck::types_by_span` holds the closure's inferred function type at the closure and each parameter's type at its name, which is what hover shows. The formatter prints the closure as written.
 
+### The environment (v0.67)
+
+`env(name: string) -> Option[string]` is a built-in of the prelude's kind, like `read_file`: always in scope, typed like any function, and shadowed by a function of your own named `env`. Its result is an ordinary `Option[string]`, so `?`, `match`, `unwrap_or`, and the combinators work on it: `port := env("PORT").unwrap_or("8080")`. A name that is not a `string` is `SFR-E0008`, and a call with another number of arguments `SFR-E0009`. The name is read, not moved, as for every built-in that only reads its arguments. Whether the call may read the variable is decided when it runs, by the grant (`SFR-E0094`), and, once a program declares capabilities, by `@allow(env...)` (`SFR-E0075`, `SFR-E0076`); this pass only types it. See `security.md`.
+
 ## What this pass does not do
 
 Moves are a separate pass, after this one, described in `docs/memory-safety.md`. This pass does not accept or reject a use after move. No borrowing and no regions. No decimal type. No overloading. Closures arrived in v0.25, with written parameter and return types, which may be left out since v0.45 where the expected type or the body gives them. This is still not a general inference engine: types flow from what is expected and from what is checked first, never backwards from a later use. Generics arrived in v0.16, and bounds on type parameters in v0.23: a type parameter supports what every type supports, plus the methods of its bounds. Type arguments are inferred by unification at calls, struct and variant literals, and from the expected type (`SFR-E0048` when they cannot be).

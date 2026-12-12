@@ -3274,3 +3274,83 @@ fn bound_methods_and_variant_values_hover_navigate_and_report() {
     );
     client.finish();
 }
+
+#[test]
+fn env_declarations_and_calls_hover_complete_and_report_like_check() {
+    // v0.67: `@allow(env...)` and the `env` built-in in the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/env.sfr";
+    let text = "@allow(env: \"SARFAR_V067_A\")\n\nmain {\n    home := env(\"SARFAR_V067_A\")\n    echo(home)\n    echo(env(\"SARFAR_V067_B\"))\n}\n";
+    open(&mut client, uri, text);
+    // Both calls are declared by the same kind; the second name is not
+    // checked statically (names are compared when the program runs).
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    // Hover on the declaration says what it allows.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 2}}),
+    );
+    let value = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        value.contains("`@allow(env: \"SARFAR_V067_A\")`"),
+        "{reply}"
+    );
+    assert!(value.contains("--allow-env"), "{reply}");
+    // The binding of the call's result hovers as `Option[string]`.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "home)", 0, 1)}),
+    );
+    assert!(
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Option[string]"),
+        "{reply}"
+    );
+    // References and rename of that binding work as for any local.
+    let reply = client.request(
+        "textDocument/references",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "home)", 0, 1), "context": {"includeDeclaration": true}}),
+    );
+    assert_eq!(reply["result"].as_array().map(Vec::len), Some(2), "{reply}");
+    let reply = client.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "home)", 0, 1), "newName": "greeting"}),
+    );
+    assert_eq!(
+        reply["result"]["changes"][uri].as_array().map(Vec::len),
+        Some(2),
+        "{reply}"
+    );
+    // Completion inside `@allow(` offers `env`.
+    let partial = text.replace("@allow(env: \"SARFAR_V067_A\")", "@allow(e");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 8}}),
+    );
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["env"], "{reply}");
+    // Without the declaration's kind, the calls are SFR-E0075.
+    let undeclared = text.replace("@allow(env: \"SARFAR_V067_A\")", "@allow(read)");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": undeclared}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0075", "SFR-E0075", "SFR-E0075"], "{diags:?}");
+    client.finish();
+}

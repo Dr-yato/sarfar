@@ -136,6 +136,8 @@ pub enum ErrorId {
     /// A pattern in `for` or `:=` that does not match every value: a
     /// literal, a range, or a variant of an enum with more variants (v0.66).
     RefutablePattern,
+    /// `env` read a variable the run does not grant (v0.67).
+    EnvNotGranted,
 }
 
 impl ErrorId {
@@ -224,6 +226,7 @@ impl ErrorId {
         ErrorId::TwoClosuresChange,
         ErrorId::BoundReceiver,
         ErrorId::RefutablePattern,
+        ErrorId::EnvNotGranted,
     ];
 
     pub fn code(self) -> &'static str {
@@ -312,6 +315,7 @@ impl ErrorId {
             ErrorId::TwoClosuresChange => "SFR-E0089",
             ErrorId::BoundReceiver => "SFR-E0091",
             ErrorId::RefutablePattern => "SFR-E0092",
+            ErrorId::EnvNotGranted => "SFR-E0094",
         }
     }
 
@@ -401,6 +405,7 @@ impl ErrorId {
             ErrorId::TwoClosuresChange => "sfr-e0089",
             ErrorId::BoundReceiver => "sfr-e0091",
             ErrorId::RefutablePattern => "sfr-e0092",
+            ErrorId::EnvNotGranted => "sfr-e0094",
         }
     }
 
@@ -484,7 +489,9 @@ impl ErrorId {
             | ErrorId::InvalidMoney
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
-            ErrorId::CapabilityDeclaration | ErrorId::CapabilityNotGranted => Category::Capability,
+            ErrorId::CapabilityDeclaration
+            | ErrorId::CapabilityNotGranted
+            | ErrorId::EnvNotGranted => Category::Capability,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
         }
     }
@@ -750,7 +757,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 84);
+        assert_eq!(seen.len(), 85);
     }
 
     #[test]

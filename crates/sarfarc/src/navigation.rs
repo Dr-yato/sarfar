@@ -1513,7 +1513,8 @@ fn allow_completions(before: &str) -> Option<Vec<Completion>> {
         return Some(vec![completion(
             "allow",
             CompletionKind::Keyword,
-            "@allow(read) or @allow(write: \"dir/\"): file access this file uses".into(),
+            "@allow(read), @allow(write: \"dir/\"), or @allow(env: \"NAME\"): what this file uses"
+                .into(),
         )]);
     }
     let inside = text

@@ -136,7 +136,8 @@ impl Vm<'_> {
             | Builtin::ReadLine
             | Builtin::Print
             | Builtin::ReadFile
-            | Builtin::WriteFile => {
+            | Builtin::WriteFile
+            | Builtin::Env => {
                 let value = self.io_builtin(which, span)?;
                 self.stack.push(value);
             }

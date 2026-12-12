@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.66.0"
+        "sarfar 0.67.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.66"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.67"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -2859,4 +2859,233 @@ fn run_listed_names_example_and_the_v0_64_gap_fixes() {
     assert_eq!(d["missing_case"], "(false, false)");
     assert_eq!(d["actual_type"], "(false, false)");
     let _ = fs::remove_dir_all(copy);
+}
+
+// ------------------------------------------------ v0.67: the environment
+//
+// Each command gets the variables it reads from `Command::env`, with names
+// no machine has, and `env_remove` for the ones it must not find, so no
+// test depends on the environment of the machine it runs on.
+
+#[test]
+fn run_env_example_needs_its_grant_and_reads_only_its_variable() {
+    let run = |flags: &[&str]| {
+        sarfar()
+            .arg("run")
+            .args(flags)
+            .arg("examples/env.sfr")
+            .current_dir(workspace())
+            .env("SARFAR_GREETING", "hello from the test")
+            .output()
+            .unwrap()
+    };
+    // Without the flag: SFR-E0076 before anything runs, naming the flag.
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0076]: `@allow(env: \"SARFAR_GREETING\")` is not granted, so the program did not start"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Run it with `--allow-env=SARFAR_GREETING`."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("hello from the test"), "{stderr}");
+    // The name, all names, or a list with it: the program runs.
+    for flags in [
+        &["--allow-env=SARFAR_GREETING"][..],
+        &["--allow-env"],
+        &["--allow-env=SARFAR_V067_OTHER,SARFAR_GREETING"],
+        &[
+            "--allow-env=SARFAR_V067_OTHER",
+            "--allow-env=SARFAR_GREETING",
+        ],
+    ] {
+        let output = run(flags);
+        assert!(
+            output.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "greeting: hello from the test\n"
+        );
+    }
+    // Another name is not enough.
+    let output = run(&["--allow-env=SARFAR_V067_OTHER"]);
+    assert_eq!(output.status.code(), Some(1));
+    // Unset, it is `None`.
+    let output = sarfar()
+        .args(["run", "--allow-env", "examples/env.sfr"])
+        .current_dir(workspace())
+        .env_remove("SARFAR_GREETING")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "SARFAR_GREETING is not set\n"
+    );
+}
+
+#[test]
+fn check_lists_an_env_declaration_with_its_flag() {
+    let output = sarfar()
+        .args(["check", "examples/env.sfr", "--output", "json"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["capabilities"],
+        serde_json::json!([{
+            "kind": "env",
+            "dir": null,
+            "path": null,
+            "name": "SARFAR_GREETING",
+            "file": "examples/env.sfr",
+            "span": {"start": {"line": 10, "column": 1}, "end": {"line": 10, "column": 31}}
+        }])
+    );
+    let output = sarfar()
+        .args(["check", "examples/env.sfr"])
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "examples/env.sfr:10:1: @allow(env: \"SARFAR_GREETING\") needs --allow-env=SARFAR_GREETING\n"
+    );
+    let dir = temp_dir("env-bare");
+    let file = dir.join("bare.sfr");
+    fs::write(
+        &file,
+        "@allow(env)\n\nmain {\n    echo(env(\"X\").is_some())\n}\n",
+    )
+    .unwrap();
+    let output = sarfar().arg("check").arg(&file).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with(":1:1: @allow(env) needs --allow-env or --allow-env=NAME\n"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn a_program_without_declarations_reads_the_environment_only_with_the_flag() {
+    let dir = temp_dir("env-plain");
+    let file = dir.join("plain.sfr");
+    fs::write(
+        &file,
+        "main {\n    echo(\"started\")\n    echo(env(\"SARFAR_V067_CLI_SECRET\"))\n}\n",
+    )
+    .unwrap();
+    let run = |flags: &[&str]| {
+        sarfar()
+            .arg("run")
+            .args(flags)
+            .arg(&file)
+            .env("SARFAR_V067_CLI_SECRET", "s3cret")
+            .output()
+            .unwrap()
+    };
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "started\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[SFR-E0094]"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "reading the environment variable `SARFAR_V067_CLI_SECRET` needs `--allow-env`"
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+    let output = run(&["--allow-env=SARFAR_V067_CLI_OTHER"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr
+            .contains("Grant it too: `--allow-env=SARFAR_V067_CLI_OTHER,SARFAR_V067_CLI_SECRET`."),
+        "{stderr}"
+    );
+    let output = run(&["--allow-env=SARFAR_V067_CLI_SECRET"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "started\nOption.Some(value: \"s3cret\")\n"
+    );
+    // As JSON: the refusal is a diagnostic with its id and category.
+    let output = sarfar()
+        .args(["run", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics[0].id, "SFR-E0094");
+    assert_eq!(
+        report.diagnostics[0].category,
+        sarfarc::Category::Capability
+    );
+    assert_eq!(report.stdout, "started\n");
+}
+
+#[test]
+fn bad_allow_env_flags_are_usage_errors() {
+    let dir = temp_dir("env-flags");
+    let file = dir.join("p.sfr");
+    fs::write(&file, "main {\n    echo(1)\n}\n").unwrap();
+    for (flag, needle) in [
+        ("--allow-env=", "an empty name"),
+        ("--allow-env=A,,B", "an empty name"),
+        ("--allow-env=A=B", "`A=B` is not one"),
+        ("--allow-envx", "unknown option `--allow-envx`"),
+    ] {
+        for command in ["run", "test"] {
+            let output = sarfar().arg(command).arg(flag).arg(&file).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{command} {flag}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(needle), "{command} {flag}: {stderr}");
+        }
+    }
+    let output = sarfar().arg("--help").output().unwrap();
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("--allow-env[=NAME,...]"), "{help}");
+}
+
+#[test]
+fn sarfar_test_takes_the_same_env_flags() {
+    let dir = temp_dir("env-test");
+    let file = dir.join("env_test.sfr");
+    fs::write(
+        &file,
+        "@allow(env: \"SARFAR_V067_IN_TEST\")\n\ntest \"reads the variable\" {\n    assert_eq(env(\"SARFAR_V067_IN_TEST\").unwrap_or(\"\"), \"from the test\")\n}\n",
+    )
+    .unwrap();
+    let test = |flags: &[&str]| {
+        sarfar()
+            .arg("test")
+            .args(flags)
+            .arg(&file)
+            .env("SARFAR_V067_IN_TEST", "from the test")
+            .output()
+            .unwrap()
+    };
+    // Not granted: the file does not start, and the flag is named.
+    let output = test(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Run it with `--allow-env=SARFAR_V067_IN_TEST`."),
+        "{stderr}"
+    );
+    for flags in [&["--allow-env"][..], &["--allow-env=SARFAR_V067_IN_TEST"]] {
+        let output = test(flags);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{flags:?}: {stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
 }

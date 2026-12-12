@@ -1,6 +1,6 @@
 //! Input and output for a running program (v0.18): `args`, `read_line`,
 //! `print` / `echo` streaming, and `read_file` / `write_file` behind the
-//! permissions in [`RunOptions`].
+//! permissions in [`RunOptions`], as `env` (v0.67) is.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
-use crate::run_options::{Access, Input, Interface, RunOptions};
+use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::run_options::{Access, EnvAccess, Input, Interface, RunOptions};
 use crate::span::Span;
 
 pub(super) struct Io<'a> {
@@ -184,8 +185,114 @@ impl Vm<'_> {
                     .and_then(|real| write_no_follow(&real, &path, text.as_bytes()));
                 self.result(result, span)
             }
+            Builtin::Env => {
+                let name = self.pop_str(span)?;
+                if let Some(problem) = crate::capabilities::env_name_problem(&name) {
+                    return Err(self.diag(
+                        ErrorId::InvalidArgument,
+                        span,
+                        format!("`env` cannot read `{}`: {problem}", name.escape_debug()),
+                        Some("Pass the variable's name alone, such as `env(\"HOME\")`: no platform allows an empty name, or `=` or a NUL character in one.".into()),
+                    ));
+                }
+                if !self.io.options.env.allows(&name) {
+                    return Err(self.env_refused(&name, span));
+                }
+                // A value that is not UTF-8 is read with U+FFFD in place
+                // of the bytes that are not, as a path that is not is
+                // shown: SARFAR strings are UTF-8.
+                match std::env::var_os(&name) {
+                    Some(value) => self.variant(
+                        "Option.Some",
+                        vec![Value::Str(value.to_string_lossy().into_owned())],
+                        span,
+                    ),
+                    None => self.variant("Option.None", Vec::new(), span),
+                }
+            }
             _ => Err(self.internal(span, "not an I/O built-in")),
         }
+    }
+
+    /// `SFR-E0094` (v0.67): `env` asked for a variable the run does not
+    /// grant. Unlike a refused file call, which is a `Result.Err` the
+    /// program can handle, this stops the program: an `Option` has no room
+    /// for the reason, and `None` would read as "not set". The words follow
+    /// a refused `read_file`: the CLI's flag or the tool argument of
+    /// `sarfar mcp`, the names a list grant covers, or the declarations
+    /// the run was narrowed to.
+    fn env_refused(&self, name: &str, span: Span) -> Box<Diagnostic> {
+        let options = self.io.options;
+        let (flag, arg) = (AllowKind::Env.flag(), AllowKind::Env.mcp_argument());
+        let quoted = |names: &[String]| {
+            names
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let declared: Vec<&AllowDecl> = options
+            .declared
+            .iter()
+            .filter(|decl| decl.kind == AllowKind::Env)
+            .collect();
+        let (message, fix) = match &options.env {
+            // Narrowed to the names the program declares (v0.52 rules).
+            EnvAccess::Names(_) if !declared.is_empty() => (
+                format!(
+                    "permission denied: reading the environment variable `{name}` is outside the variables this program declares ({})",
+                    declared
+                        .iter()
+                        .map(|d| format!("`{}`", d.text()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                format!(
+                    "Declare it in the file you run, `@allow(env: \"{}\")`, or read a variable the program declares.",
+                    crate::pretty::escape_source(name)
+                ),
+            ),
+            EnvAccess::Names(names) if !names.is_empty() => {
+                let mut wider = names.clone();
+                wider.push(name.to_string());
+                match options.interface {
+                    Interface::Cli => (
+                        format!(
+                            "permission denied: reading the environment variable `{name}` is outside the variables granted with `{flag}` ({})",
+                            quoted(names)
+                        ),
+                        format!("Grant it too: `{flag}={}`.", wider.join(",")),
+                    ),
+                    Interface::Mcp => (
+                        format!(
+                            "permission denied: reading the environment variable `{name}` is outside the variables the `{arg}` argument of the tool call grants ({})",
+                            quoted(names)
+                        ),
+                        format!("Add it to that list: `\"{arg}\": [{}]`.", json_list(&wider)),
+                    ),
+                }
+            }
+            _ => match options.interface {
+                Interface::Cli => (
+                    format!(
+                        "permission denied: reading the environment variable `{name}` needs `{flag}`"
+                    ),
+                    format!(
+                        "Run it with `{flag}={name}` (this variable) or `{flag}` (every variable). The program cannot grant itself access."
+                    ),
+                ),
+                Interface::Mcp => (
+                    format!(
+                        "permission denied: reading the environment variable `{name}` needs the `{arg}` argument of the tool call; the server's own environment is never passed on without it"
+                    ),
+                    format!(
+                        "Pass `\"{arg}\": [{}]` (this variable) or `\"{arg}\": true` (every variable) in the tool call.",
+                        json_list(&[name.to_string()])
+                    ),
+                ),
+            },
+        };
+        self.diag(ErrorId::EnvNotGranted, span, message, Some(fix))
     }
 
     /// `Result.Ok(value)` or `Result.Err(message)`.
@@ -355,4 +462,13 @@ fn trim_newline(mut line: String) -> String {
         }
     }
     line
+}
+
+/// Names as the items of a JSON list to copy into a tool call (v0.67).
+fn json_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| crate::capabilities::json_string(name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

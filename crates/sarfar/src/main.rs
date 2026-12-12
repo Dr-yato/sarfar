@@ -21,9 +21,9 @@ use sarfarc::sources::resolve;
 use sarfarc::{
     check_package_source, check_source, format_source, io_diagnostic, list_tests,
     package_test_files, render_human, report_exit_code, run_source_with, test_directory,
-    test_files, test_package, test_source_opts, Access, Capability, Diagnostic, Imports, Input,
-    Interface, Report, RunOptions, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport,
-    TestStatus, VERSION,
+    test_files, test_package, test_source_opts, Access, Capability, Diagnostic, EnvAccess, Imports,
+    Input, Interface, Report, RunOptions, SuiteReport, TestFile, TestOptions, TestOutcome,
+    TestReport, TestStatus, VERSION,
 };
 
 fn main() -> ExitCode {
@@ -142,6 +142,8 @@ COMMANDS:
                                          the package's main file
         --allow-read[=DIR]               Let read_file open files (anywhere, or under DIR; repeatable)
         --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
+        --allow-env[=NAME,...]           Let env read environment variables (all, or the NAMEs;
+                                         repeatable)
                                          A program's @allow(...) declarations narrow these grants
         --output human|json              Diagnostics format (human output streams as it runs)
     check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
@@ -156,6 +158,7 @@ COMMANDS:
         --timeout-steps N                Fail a test after N interpreter steps (default 50000000)
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
+        --allow-env[=NAME,...]           As for run
         --output human|json              Report format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
@@ -166,7 +169,7 @@ COMMANDS:
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain, and symbols, types,
                                          definitions, and references (docs/mcp.md)
-    build                                Not implemented in v0.66
+    build                                Not implemented in v0.67
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -175,7 +178,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.66
+    2    usage error, or a command that is not implemented in v0.67
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -184,9 +187,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.66");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.67");
     eprintln!(
-        "note: v0.66 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.67 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -204,11 +207,14 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let mut own = Vec::new();
     let mut read = Access::Denied;
     let mut write = Access::Denied;
+    let mut env = EnvAccess::Denied;
     for arg in &args[..split] {
         if let Some(rest) = arg.strip_prefix("--allow-read") {
             grant(&mut read, rest, "--allow-read")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-write") {
             grant(&mut write, rest, "--allow-write")?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-env") {
+            grant_env(&mut env, rest)?;
         } else {
             own.push(arg.clone());
         }
@@ -267,6 +273,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         stream: output == Output::Human,
         read,
         write,
+        env,
         // `sarfar run` has no step limit.
         max_steps: None,
         imports: Imports::FileDir,
@@ -287,6 +294,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     let mut options = TestOptions::default();
     let mut read = Access::Denied;
     let mut write = Access::Denied;
+    let mut env = EnvAccess::Denied;
     let mut list = false;
     let mut index = 0;
     while index < args.len() {
@@ -295,6 +303,8 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
             grant(&mut read, rest, "--allow-read")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-write") {
             grant(&mut write, rest, "--allow-write")?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-env") {
+            grant_env(&mut env, rest)?;
         } else if arg == "--list" {
             list = true;
         } else if let Some(value) = flag_value("--filter", &arg, args, &mut index)? {
@@ -323,6 +333,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     options.run = RunOptions {
         read,
         write,
+        env,
         ..RunOptions::default()
     };
     // Without a file or directory, inside a package: all of it (v0.59).
@@ -663,6 +674,39 @@ fn grant(access: &mut Access, rest: &str, flag: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `--allow-env` grants every variable; `--allow-env=HOME,PATH` adds those
+/// names (v0.67). A name no platform allows, empty or with `=` in it, is a
+/// usage error.
+fn grant_env(env: &mut EnvAccess, rest: &str) -> Result<(), String> {
+    if rest.is_empty() {
+        *env = EnvAccess::All;
+        return Ok(());
+    }
+    let list = rest.strip_prefix('=').ok_or_else(|| {
+        format!("unknown option `--allow-env{rest}` (use `--allow-env` or `--allow-env=NAME,...`)")
+    })?;
+    let mut names = Vec::new();
+    for name in list.split(',') {
+        if name.is_empty() || name.contains('=') || name.contains('\0') {
+            let what = if name.is_empty() {
+                "an empty name is not one".to_string()
+            } else {
+                format!("`{name}` is not one")
+            };
+            return Err(format!(
+                "`--allow-env={list}` needs environment variable names separated by commas, such as `--allow-env=HOME,PATH`; {what}"
+            ));
+        }
+        names.push(name.to_string());
+    }
+    match env {
+        EnvAccess::All => {}
+        EnvAccess::Names(granted) => granted.extend(names),
+        EnvAccess::Denied => *env = EnvAccess::Names(names),
+    }
+    Ok(())
+}
+
 fn cmd_check(args: &[String]) -> Result<i32, String> {
     let (file, output) = parse_file_output(args)?;
     let report = match file {
@@ -913,6 +957,11 @@ fn print_capabilities(capabilities: &[Capability]) {
     for cap in capabilities {
         let flag = format!("--allow-{}", cap.kind);
         let (declared, needs) = match (&cap.dir, &cap.path) {
+            // `@allow(env: "NAME")` (v0.67): the name is the grant.
+            _ if cap.kind == "env" => match &cap.name {
+                Some(name) => (format!("@allow(env: {name:?})"), format!("{flag}={name}")),
+                None => ("@allow(env)".to_string(), format!("{flag} or {flag}=NAME")),
+            },
             (Some(dir), Some(path)) => (
                 format!("@allow({}: {dir:?})", cap.kind),
                 format!("{flag}={path}"),

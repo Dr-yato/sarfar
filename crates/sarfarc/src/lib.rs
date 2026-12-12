@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.66.
+//! SARFAR compiler library (`sarfarc`) v0.67.
 //!
 //! Pipeline implemented here:
 //!
@@ -55,7 +55,9 @@ pub use navigation::{
     ParameterLabel, Signature, SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 pub use package::{LockNote, LockStatus};
-pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
+pub use run_options::{
+    same_env_name, Access, EnvAccess, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS,
+};
 pub use span::{Pos, Span};
 pub use testing::{
     FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, TestStatus,
