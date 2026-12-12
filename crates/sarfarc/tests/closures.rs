@@ -248,7 +248,22 @@ main {
 }
 
 #[test]
-fn assigning_a_captured_variable_is_sfr_e0012() {
+fn assigning_a_captured_variable_is_sfr_e0012_or_e0088() {
+    // Not `mut`: the closure cannot change it.
+    assert_static(
+        "\
+main {
+    total := 0
+    add := fn(n: int) -> int {
+        total = total + n
+        total
+    }
+    echo(add(1))
+}
+",
+        "SFR-E0012",
+    );
+    // `mut`, but the closure is kept, so it cannot hold the loan (v0.62).
     assert_static(
         "\
 main {
@@ -260,12 +275,22 @@ main {
     echo(add(1))
 }
 ",
-        "SFR-E0012",
+        "SFR-E0088",
     );
 }
 
 #[test]
-fn mutably_borrowing_a_captured_variable_is_sfr_e0033() {
+fn mutably_borrowing_a_captured_variable_is_sfr_e0033_or_e0088() {
+    assert_static(
+        "\
+main {
+    xs := [1]
+    grow := fn(n: int) -> int { push(&mut xs, n) }
+    echo(grow(2))
+}
+",
+        "SFR-E0033",
+    );
     assert_static(
         "\
 main {
@@ -274,7 +299,7 @@ main {
     echo(grow(2))
 }
 ",
-        "SFR-E0033",
+        "SFR-E0088",
     );
 }
 

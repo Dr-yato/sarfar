@@ -1212,6 +1212,63 @@ fn references_and_rename_reach_imported_files_in_utf16_columns() {
 }
 
 #[test]
+fn a_closure_that_changes_a_local_is_navigated_like_any_use() {
+    // v0.62: the write inside the closure is a reference, a rename changes
+    // it, hover shows the local's type there, and keeping the closure is
+    // published as SFR-E0088.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/counting.sfr";
+    let text = "main {\n    xs := [1, 2]\n    mut total := 0\n    n := count(&xs, fn(x) {\n        total = total + x\n        true\n    })\n    echo(total)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "total :=", 0, 0),
+            "context": {"includeDeclaration": true}
+        }),
+    );
+    let mut want: Vec<(String, Value)> = vec![
+        (uri.to_string(), lsp_pos(text, "total", 0, 0)),
+        (uri.to_string(), lsp_pos(text, "total", 1, 0)),
+        (uri.to_string(), lsp_pos(text, "total", 2, 0)),
+        (uri.to_string(), lsp_pos(text, "total", 3, 0)),
+    ];
+    want.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+    assert_eq!(location_starts(&reply["result"]), want, "{reply}");
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "total = ", 0, 0),
+            "newName": "sum"
+        }),
+    );
+    assert_eq!(
+        reply["result"]["changes"][uri].as_array().map(Vec::len),
+        Some(4),
+        "{reply}"
+    );
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "total = ", 0, 1)}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("int"), "{reply}");
+    // Kept in a local, the closure is SFR-E0088 as the user types.
+    let kept = "main {\n    mut total := 0\n    add := fn(x: int) -> int {\n        total = total + x\n        total\n    }\n    echo(add(1))\n}\n";
+    let uri2 = "file:///tmp/sarfar-lsp-demo/kept.sfr";
+    open(&mut client, uri2, kept);
+    let diags = client.diagnostics_for(uri2);
+    assert_eq!(diags[0]["code"], "SFR-E0088", "{diags:?}");
+    client.finish();
+}
+
+#[test]
 fn references_from_an_imported_file_include_the_open_files_that_import_it() {
     let dir = temp_dir("importers");
     let geo_text = "double(n: int) -> int {\n    return n * 2\n}\n";

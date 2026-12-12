@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.61.0"
+        "sarfar 0.62.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.61"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.62"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -894,6 +894,64 @@ fn run_range_values_example() {
         "stdout={}",
         String::from_utf8_lossy(&fmt.stdout)
     );
+}
+
+#[test]
+fn run_counting_example() {
+    // v0.62: closures passed straight to a call change locals around them.
+    let path = workspace().join("examples").join("counting.sfr");
+    let output = sarfar().arg("run").arg(&path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"fig\": 2, \"pear\": 3, \"plum\": 1}\n6 words, 22 letters, 4 long\n[\"fig\", \"fig\", \"pear\", \"pear\", \"pear\", \"plum\"]\n10 comparisons\n2 even, total 15, visited [5, 4, 3, 2, 1]\n"
+    );
+    // The formatter keeps the closures as written.
+    let fmt = sarfar()
+        .args(["fmt", "--check"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "stdout={}",
+        String::from_utf8_lossy(&fmt.stdout)
+    );
+}
+
+#[test]
+fn a_kept_changing_closure_reports_sfr_e0088() {
+    let path = workspace()
+        .join("examples")
+        .join("errors")
+        .join("kept-changing-closure.sfr");
+    let output = sarfar()
+        .arg("check")
+        .arg(&path)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0088");
+    assert_eq!(d.category, sarfarc::Category::Ownership);
+    assert_eq!((d.span.start.line, d.span.start.column), (8, 12));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0088");
+    let fix = d.suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("`for` loop"), "{fix}");
+    assert!(fix.contains("&mut total"), "{fix}");
+    // `run` stops before the program starts, with the same diagnostic.
+    let run = sarfar().arg("run").arg(&path).output().unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("error[SFR-E0088]"), "{stderr}");
 }
 
 #[test]

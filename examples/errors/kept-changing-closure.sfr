@@ -1,0 +1,13 @@
+// A closure that changes a local around it holds a `&mut` loan of the
+// local, so it may only be passed straight to a call: SFR-E0088 (v0.62).
+// Kept in `add`, it could be called after the loan should have ended.
+// Change `total` in a `for` loop instead, or pass `&mut total`.
+
+main {
+    mut total := 0
+    add := fn(n: int) -> int {
+        total = total + n
+        total
+    }
+    echo(add(2))
+}
