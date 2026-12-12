@@ -361,3 +361,108 @@ fn a_method_called_on_a_dyn_value_shows_the_traits_signature() {
     labels.sort_unstable();
     assert_eq!(labels, ["area", "scaled"]);
 }
+
+/// v0.63: every label of the help at the end of `line`, and the index of
+/// the active one.
+fn overloads(line: &str) -> (Vec<String>, usize, usize) {
+    let got = help(line).unwrap_or_else(|| panic!("no signature help for {line:?}"));
+    for signature in &got.signatures {
+        for p in &signature.parameters {
+            assert_eq!(&signature.label[p.start..p.end], p.text, "{line}");
+        }
+    }
+    let labels = got.signatures.iter().map(|s| s.label.clone()).collect();
+    (labels, got.active_signature, got.active)
+}
+
+#[test]
+fn a_built_in_with_several_forms_shows_them_all_until_its_first_argument_says_which() {
+    // v0.63: before any argument, every form, the first one active.
+    let (labels, active_signature, active) = overloads("ok := contains(");
+    assert_eq!(
+        labels,
+        [
+            "contains(s: string, part: string) -> bool",
+            "contains(xs: [T], value: T) -> bool",
+            "contains(r: range, n: int) -> bool",
+        ]
+    );
+    assert_eq!((active_signature, active), (0, 0));
+    assert_eq!(
+        overloads("n := len(").0,
+        [
+            "len(s: string) -> int",
+            "len(xs: [T]) -> int",
+            "len(r: range) -> int",
+        ]
+    );
+    // The first argument picks the form, which shows its types.
+    let (labels, active_signature, active) = overloads("ok := contains([1, 2], ");
+    assert_eq!(
+        labels[active_signature],
+        "contains(xs: [int], value: int) -> bool"
+    );
+    assert_eq!((active_signature, active), (1, 1));
+    assert_eq!(labels.len(), 3);
+    let (labels, active_signature, _) = overloads("n := len(0..3");
+    assert_eq!(labels[active_signature], "len(r: range) -> int");
+    assert_eq!(active_signature, 2);
+    let (labels, active_signature, _) = overloads("ok := contains(\"abc\", ");
+    assert_eq!(
+        labels[active_signature],
+        "contains(s: string, part: string) -> bool"
+    );
+    assert_eq!(active_signature, 0);
+    // The other built-ins with forms by type.
+    assert_eq!(
+        overloads("x := abs(").0,
+        [
+            "abs(n: int) -> int",
+            "abs(x: float) -> float",
+            "abs(d: decimal) -> decimal",
+            "abs(m: money) -> money",
+        ]
+    );
+    let (labels, active_signature, _) = overloads("x := max(1.5, ");
+    assert_eq!(labels[active_signature], "max(a: float, b: float) -> float");
+    assert_eq!(
+        overloads("x := slice(").0,
+        [
+            "slice(s: string, start: int, end: int) -> string",
+            "slice(xs: [T], start: int, end: int) -> [T]",
+        ]
+    );
+    // A built-in with one form, and a function, have one signature.
+    assert_eq!(overloads("s := replace(").0.len(), 1);
+    assert_eq!(overloads("echo(add(").0.len(), 1);
+}
+
+#[test]
+fn the_formatting_built_ins_of_v0_61_show_their_forms_too() {
+    // Added at integration: `to_fixed` takes a `float` or a `decimal`, and
+    // `group_digits` an `int`, a `decimal`, or a `money` (v0.61), so they
+    // list their forms as `len` and `contains` do.
+    let (labels, active_signature, _) = overloads("s := to_fixed(");
+    assert_eq!(
+        labels,
+        [
+            "to_fixed(x: float, places: int) -> string",
+            "to_fixed(d: decimal, places: int) -> string",
+        ]
+    );
+    assert_eq!(active_signature, 0);
+    assert_eq!(overloads("s := to_fixed(1.5d, ").1, 1);
+    let (labels, _, _) = overloads("s := group_digits(");
+    assert_eq!(
+        labels,
+        [
+            "group_digits(n: int, sep: string) -> string",
+            "group_digits(d: decimal, sep: string) -> string",
+            "group_digits(m: money, sep: string) -> string",
+        ]
+    );
+    assert_eq!(overloads("s := group_digits(money(1d, \"USD\"), ").1, 2);
+    // One form only: `hex` of the prelude, `to_base`.
+    assert_eq!(overloads("s := hex(").0.len(), 1);
+    assert_eq!(overloads("s := to_base(").0.len(), 1);
+}

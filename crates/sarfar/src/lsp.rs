@@ -426,20 +426,29 @@ impl Server {
         else {
             return Value::Null;
         };
-        // Offsets in the label, in UTF-16 units.
-        let units = |end: usize| help.label[..end].encode_utf16().count();
-        let parameters: Vec<Value> = help
-            .parameters
+        // Offsets in the label, in UTF-16 units. A built-in with a form
+        // for each type of its first argument has a signature for each
+        // (v0.63).
+        let signatures: Vec<Value> = help
+            .signatures
             .iter()
-            .map(|p| json!({"label": [units(p.start), units(p.end)]}))
+            .map(|signature| {
+                let units = |end: usize| signature.label[..end].encode_utf16().count();
+                let parameters: Vec<Value> = signature
+                    .parameters
+                    .iter()
+                    .map(|p| json!({"label": [units(p.start), units(p.end)]}))
+                    .collect();
+                json!({
+                    "label": signature.label,
+                    "parameters": parameters,
+                    "activeParameter": help.active
+                })
+            })
             .collect();
         json!({
-            "signatures": [{
-                "label": help.label,
-                "parameters": parameters,
-                "activeParameter": help.active
-            }],
-            "activeSignature": 0,
+            "signatures": signatures,
+            "activeSignature": help.active_signature,
             "activeParameter": help.active
         })
     }

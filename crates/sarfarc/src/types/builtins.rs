@@ -548,6 +548,29 @@ pub(crate) fn builtin_signature(
     value_signature(which, &[first.cloned()], None)
 }
 
+/// The first-argument types that pick each form of `which`, for signature
+/// help (v0.63): one per form of a built-in whose parameters follow the
+/// type of its first argument, in the order they are shown; empty for a
+/// built-in with one form, or one that takes any type.
+pub(crate) fn builtin_forms(which: Builtin) -> Vec<Type> {
+    let array = || Type::Array(Box::new(Type::Param("T".into())));
+    match which {
+        Builtin::Len | Builtin::Contains => vec![Type::String, array(), Type::Range],
+        Builtin::Slice => vec![Type::String, array()],
+        Builtin::Abs | Builtin::Min | Builtin::Max => {
+            vec![Type::Int, Type::Float, Type::Decimal, Type::Money]
+        }
+        Builtin::Pow => vec![Type::Int, Type::Float],
+        Builtin::ToFloat => vec![Type::Int, Type::Decimal],
+        Builtin::ToInt => vec![Type::Float, Type::Decimal],
+        Builtin::Split => vec![Type::String, Type::Money],
+        // The forms of v0.61's formatting built-ins (added at integration).
+        Builtin::ToFixed => vec![Type::Float, Type::Decimal],
+        Builtin::GroupDigits => vec![Type::Int, Type::Decimal, Type::Money],
+        _ => Vec::new(),
+    }
+}
+
 /// A parameter's name in [`closure_for`], from its type.
 fn name_for(ty: &Type) -> &'static str {
     match ty.referent() {

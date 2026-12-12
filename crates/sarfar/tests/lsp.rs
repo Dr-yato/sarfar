@@ -2646,6 +2646,36 @@ fn signature_help_shows_the_call_being_written() {
         "{got}"
     );
     assert_eq!(got["activeParameter"], 1);
+    // v0.63: a built-in with several forms lists them all, and its first
+    // argument picks the active one.
+    let got = help(&mut client, "n := len(");
+    let labels: Vec<&str> = got["signatures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "len(s: string) -> int",
+            "len(xs: [T]) -> int",
+            "len(r: range) -> int"
+        ],
+        "{got}"
+    );
+    assert_eq!(got["activeSignature"], 0);
+    let got = help(&mut client, "ok := contains([1], ");
+    assert_eq!(got["activeSignature"], 1, "{got}");
+    assert_eq!(
+        got["signatures"][1],
+        json!({
+            "label": "contains(xs: [int], value: int) -> bool",
+            "parameters": [{"label": [9, 18]}, {"label": [20, 30]}],
+            "activeParameter": 1
+        })
+    );
+    assert_eq!(got["activeParameter"], 1);
     // Outside a call: nothing.
     assert_eq!(help(&mut client, "x := add(1, 2)"), Value::Null);
     client.finish();

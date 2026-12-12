@@ -4,6 +4,19 @@ v0.1 reports every mistake as one [`Diagnostic`](../crates/sarfarc/src/diagnosti
 
 A phase (lex, parse, or check) stops the pipeline when it reports anything, so later phases do not pile on follow-on errors. Within a phase, at most 100 diagnostics are kept.
 
+The human view draws a gutter of one width down each diagnostic (v0.63): the width of the line number it shows, so the `|` and `=` lines line up under the `|` of the source line, at any line number. Before v0.63 the lines after the caret were always three spaces in, one more than a diagnostic on lines 1 to 9 has:
+
+```text
+error[SFR-E0006]: undefined name `nope`
+  --> broken.sfr:2:10
+  |
+2 |     echo(nope)
+  |          ^^^^
+  |
+  = suggested fix: Bind `nope` before using it, for example `nope := ...`.
+  = docs: docs/diagnostics.md#sfr-e0006
+```
+
 ## Exit codes
 
 | Code | Meaning |
@@ -83,7 +96,7 @@ Since v0.52 the report also has `capabilities` when the file that was checked or
 
 `sarfar check` without `--output json` prints the same list on stdout, one line per declaration with the flag that grants it, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`.
 
-Since v0.59 the report also has `lock` when `sarfar check` or `sarfar run` worked on a whole package (no file named) and its `sarfar.lock` was not current: `{"status": "written", ...}` when the command wrote a missing lock, `{"status": "stale", ...}` when a dependency changed since it was written, which the command leaves as it is (see `packages.md`). It has the lock's `file`, as the command shows paths, and a `message`, which human output prints on stderr as a `note:` line. It is left out when the lock is current and when a file was named, so such a report is what it was before. The `sarfar mcp` tools give it as `"missing"` or `"stale"`, and never write the lock. A stale lock is a note, not a diagnostic: the command runs, and `ok` and the exit code do not change.
+Since v0.59 the report also has `lock` when `sarfar check` or `sarfar run` worked on a whole package (no file named) and its `sarfar.lock` was not current: `{"status": "written", ...}` when the command wrote a missing lock, `{"status": "missing", ...}` when it is missing and the command did not write it, because it failed (v0.63), `{"status": "stale", ...}` when a dependency changed since it was written, which the command leaves as it is (see `packages.md`). A package with no dependency has nothing to lock, so it never has one (v0.63). It has the lock's `file`, as the command shows paths, and a `message`, which human output prints on stderr as a `note:` line. It is left out when the lock is current and when a file was named, so such a report is what it was before. The `sarfar mcp` tools give it as `"missing"` or `"stale"`, and never write the lock. A stale lock is a note, not a diagnostic: the command runs, and `ok` and the exit code do not change.
 
 ## Registry
 
@@ -487,7 +500,7 @@ Failing before the start is deliberate: a program stopped halfway may already ha
 <a id="sfr-e0077"></a>
 ### SFR-E0077 — item is not `pub`
 
-Category `name`. A name reached through an import alias (v0.53), as `shapes.helper` after `import "geo/shapes.sfr" as shapes`, names an item of that file that is not marked `pub`. Only `pub` functions, structs, enums, traits, and constants can be used through an alias, in an expression, a type (`c: shapes.Circle`), an `impl` header (`impl shapes.Area for Square`), or a bound (`[T: shapes.Area]`). A `pub` struct brings all its fields, an enum all its variants, and a type all its methods: those have no `pub` of their own. Write `pub` before the item's declaration, `pub helper() -> int { ... }`, or use another item. The diagnostic points at the item's name after the alias, in the importing file. A plain `import "file.sfr"` (v0.20) ignores `pub`: its items join the program's shared namespace as before. A name the file does not declare at all is `SFR-E0006`, whose suggestion lists the file's `pub` items.
+Category `name`. A name reached through an import alias (v0.53), as `shapes.helper` after `import "geo/shapes.sfr" as shapes`, names an item of that file that is not marked `pub`. Only `pub` functions, structs, enums, traits, and constants can be used through an alias, in an expression, a type (`c: shapes.Circle`), an `impl` header (`impl shapes.Area for Square`), or a bound (`[T: shapes.Area]`). A `pub` struct brings all its fields, an enum all its variants, and a type all its methods: those have no `pub` of their own. Write `pub` before the item's declaration, `pub helper() -> int { ... }`, or use another item. The diagnostic points at the item's name after the alias, in the importing file. A plain `import "file.sfr"` (v0.20) ignores `pub`: its items join the program's shared namespace as before. A name the file does not declare at all is `SFR-E0006`, whose suggestion lists the file's `pub` items. A trait that is not `pub` after `dyn`, as in `h: dyn geo.Hidden := Dot(n: 1)`, is this error alone (v0.63): the type is in error, so the value is not checked against it, and no `SFR-E0008` follows whose fix would write `impl geo.Hidden for Dot`.
 
 Since v0.60 the same holds for a name in an import list, `import "geo/shapes.sfr" (helper)`, and for a re-export, `pub import "inner.sfr" (helper)`: the diagnostic points at the name in the list, in the file that imports it. A plain import still ignores `pub`, so a file imported both ways must make the listed items `pub`.
 
@@ -499,7 +512,7 @@ Category `name`. An import alias (v0.53), `import "path" as name`, is only a pre
 <a id="sfr-e0079"></a>
 ### SFR-E0079 — trait cannot be used as `dyn`
 
-Category `type`. `dyn Trait` (v0.56) names a trait whose methods cannot all be called on a value whose type is only known when the program runs. Every method of the trait, its default methods included, must take `self` first, as `self: Self`, `self: &Self`, or `self: &mut Self`, and must not mention `Self` anywhere else: not in another parameter (`same(self: &Self, other: &Self)`, which would need the other value to have the same concrete type) and not in its result (`copy(self: &Self) -> Self`, whose result type would be unknown). The diagnostic points at the `dyn` type, names the trait and the first such method, and suggests a bound, `[T: Trait]`, which knows the concrete type, or taking `&dyn Trait` instead of `Self` in that method. `actual_type` is the method's signature as written. A name after `dyn` that is not a trait is `SFR-E0053`; one reached through an import alias that the file does not have is `SFR-E0006`, and one it does not make `pub` is `SFR-E0077`, as for any name.
+Category `type`. `dyn Trait` (v0.56) names a trait whose methods cannot all be called on a value whose type is only known when the program runs. Every method of the trait, its default methods included, must take `self` first, as `self: Self`, `self: &Self`, or `self: &mut Self`, and must not mention `Self` anywhere else: not in another parameter (`same(self: &Self, other: &Self)`, which would need the other value to have the same concrete type) and not in its result (`copy(self: &Self) -> Self`, whose result type would be unknown). The diagnostic points at the `dyn` type as written, `dyn Same` inside `xs: [dyn Same] := []` (v0.63; before, a local's pointed at its name), or, in a file the checked file imports, at the parameter, field, or local whose type it is; it names the trait and the first such method, and suggests a bound, `[T: Trait]`, which knows the concrete type, or taking `&dyn Trait` instead of `Self` in that method. `actual_type` is the method's signature as written. A name after `dyn` that is not a trait is `SFR-E0053`; one reached through an import alias that the file does not have is `SFR-E0006`, and one it does not make `pub` is `SFR-E0077`, as for any name.
 
 <a id="sfr-e0080"></a>
 ### SFR-E0080 — `match` on a `dyn` value

@@ -444,7 +444,8 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
 /// that it is missing, or that a dependency changed since it was written.
 /// The server never writes it: writing a file needs a grant, and the lock
 /// is not the program's to write. `None` when it is current, outside a
-/// package, and when the package does not load, which its diagnostics say.
+/// package, when the package does not load, which its diagnostics say,
+/// and when it is missing in a package with no dependency (v0.63).
 fn lock_note(imports: &Imports) -> Option<LockNote> {
     let Imports::Under(root) = imports else {
         return None;
@@ -456,6 +457,11 @@ fn lock_note(imports: &Imports) -> Option<LockNote> {
     let graph = Graph::load(&manifest, package::MANIFEST, Some(root)).ok()?;
     let entries = package::lock_entries(&graph);
     let check = package::check_lock(&root.join(package::LOCK), &entries);
+    // A package with no dependency has nothing to lock (v0.63), as for
+    // the CLI.
+    if check == LockCheck::Missing && entries.is_empty() {
+        return None;
+    }
     let how = match check {
         LockCheck::Missing => {
             "`sarfar mcp` writes no lockfile: run `sarfar lock` in the package to write it"
@@ -538,7 +544,10 @@ fn tool_explain(arguments: &Map<String, Value>) -> Result<Outcome, String> {
 }
 
 /// `sarfar_symbols` (v0.57): the source's symbols, as the language
-/// server's outline has them. Only parsing has to succeed.
+/// server's outline has them. Only parsing has to succeed. When an import
+/// cannot be loaded, such as a dependency outside `root` (`SFR-E0084`),
+/// the file's own symbols are still listed, with that diagnostic (v0.63),
+/// as the position tools give it.
 fn tool_symbols(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let nav = Nav::read(arguments, &[], false)?;
     Ok(
@@ -548,7 +557,7 @@ fn tool_symbols(arguments: &Map<String, Value>) -> Result<Outcome, String> {
                 structured: json!({
                     "ok": true,
                     "symbols": symbols.iter().map(|s| nav.symbol(s)).collect::<Vec<_>>(),
-                    "diagnostics": []
+                    "diagnostics": nav.load_problems(false)
                 }),
             },
             None => Outcome {
@@ -1239,7 +1248,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_symbols",
             "title": "List SARFAR symbols",
-            "description": "List the declarations of a SARFAR source, as an editor's outline: functions, structs, enums, traits, impl blocks, constants, main, and tests, with their fields, variants, and methods, each with its kind, its signature, and the spans of the declaration and of its name. An import with an alias is a `module` symbol that lists the `pub` items it reaches (when the program loads). Only parsing has to succeed. isError is true when the source does not parse.",
+            "description": "List the declarations of a SARFAR source, as an editor's outline: functions, structs, enums, traits, impl blocks, constants, main, and tests, with their fields, variants, and methods, each with its kind, its signature, and the spans of the declaration and of its name. An import with an alias is a `module` symbol that lists the `pub` items it reaches (when the program loads). Only parsing has to succeed: when an import cannot be loaded (such as a dependency outside `root`, SFR-E0084), the source's own declarations are still listed and `diagnostics` says why. isError is true when the source does not parse.",
             "inputSchema": object(nav_props(false), &["source"]),
             "outputSchema": {
                 "type": "object",

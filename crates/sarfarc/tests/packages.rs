@@ -686,7 +686,7 @@ fn the_lock_records_each_dependency_and_notices_a_change() {
         text,
         format!(
             "# sarfar.lock: the dependencies this package was last checked with (v0.59).\n\
-             # Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.\n\
+             # Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.\n\
              # A hash notices a change to a dependency's files; it is not a signature.\n\
              version = 1\n\n[packages]\ngeo = {{ version = \"0.1.0\", path = \"../geo\", hash = \"{}\" }}\n",
             entries[0].hash

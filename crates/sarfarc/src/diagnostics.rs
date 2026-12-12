@@ -654,9 +654,11 @@ fn render_one(d: &Diagnostic) -> String {
         "  --> {}:{}:{}\n",
         d.file, d.span.start.line, d.span.start.column
     ));
+    // One gutter width for the whole diagnostic (v0.63): that of the line
+    // number it shows, the one in `-->` when it shows no line.
+    let line_no = d.span.start.line.to_string();
+    let blank = " ".repeat(line_no.len());
     if !d.snippet.is_empty() {
-        let line_no = d.span.start.line.to_string();
-        let blank = " ".repeat(line_no.len());
         out.push_str(&format!("{blank} |\n"));
         out.push_str(&format!("{line_no} | {}\n", d.snippet));
         let start_col = d.span.start.column.max(1) as usize;
@@ -676,17 +678,17 @@ fn render_one(d: &Diagnostic) -> String {
         let carets = "^".repeat(len);
         out.push_str(&format!("{blank} | {spaces}{carets}\n"));
     }
-    out.push_str("   |\n");
+    out.push_str(&format!("{blank} |\n"));
     if let Some(expected) = &d.expected_type {
-        out.push_str(&format!("   = expected type: {expected}\n"));
+        out.push_str(&format!("{blank} = expected type: {expected}\n"));
     }
     if let Some(actual) = &d.actual_type {
-        out.push_str(&format!("   = actual type: {actual}\n"));
+        out.push_str(&format!("{blank} = actual type: {actual}\n"));
     }
     if let Some(fix) = &d.suggested_fix {
-        out.push_str(&format!("   = suggested fix: {fix}\n"));
+        out.push_str(&format!("{blank} = suggested fix: {fix}\n"));
     }
-    out.push_str(&format!("   = docs: {}\n", d.docs));
+    out.push_str(&format!("{blank} = docs: {}\n", d.docs));
     out
 }
 

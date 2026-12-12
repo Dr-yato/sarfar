@@ -167,7 +167,9 @@ impl Checker {
                     if nested {
                         self.ref_outside_param(*name_span, ann, "inside a local's type");
                     }
+                    self.annotation = Some(Span::new(name_span.end, init.span().start));
                     let ann = self.resolve_type(ann, *name_span);
+                    self.annotation = None;
                     self.allow_borrow = borrow_init;
                     let _ = self.check_expr(init, Some(&ann));
                     self.allow_borrow = false;
