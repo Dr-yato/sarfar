@@ -89,7 +89,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `v.m(a, ...)` | Return type of method `m` of `v`'s struct or enum. Typed as `T.m(&v, a, ...)`, `T.m(&mut v, a, ...)`, or `T.m(v, a, ...)` by the `self` type, then rewritten into that call for the later passes (v0.14) |
 | `T.f(a, ...)` | Return type of the associated function `f` of `T` |
 | `T.m`, `T.f` | A function value (v0.50): `fn(&T, A, ...) -> R` for a method `m(self: &T, a: A, ...) -> R`, with the receiver first and its borrow kind kept, and `fn(A, ...) -> R` for an associated function. `T` is a struct, an enum (where no variant is named `m`), or, for the methods of trait impls, `int`, `float`, `string`, `bool`, or `money`. Unknown: `SFR-E0040`. See "Method values" below |
-| `v.m` | `SFR-E0073` when `m` is a method or associated function of `v`'s type and not a field: there are no bound methods (v0.50) |
+| `v.m` | A bound method (v0.65) when `m` is a method of `v`'s type and not a field: `fn(A, ...) -> R` for `m(self: ..., a: A, ...) -> R`, the parameters after `self`. `v` is a local or fields of one, else `SFR-E0091`. An associated function or a map's or set's method is `SFR-E0073`. See "Bound methods" below |
+| `E.V` | For a variant with fields (v0.65), where a function type or nothing in particular is expected: `fn(F1, ...) -> E`, its fields in declared order. Where another type is expected, `SFR-E0041` |
 | `e?` | `T` for `e: Option[T]` or `e: Result[T, E]`. The enclosing function must return `Option[...]`, or `Result[..., E]` (`SFR-E0049`); `main` accepts any (v0.17) |
 | `{k: v, ...}` | `Map[K, V]` from the entries or the expected type. Keys `int` or `string`; `{}` needs an expected type (`SFR-E0048`) |
 | `{a, b, ...}` | `Set[T]` from the values or the expected type (v0.38). Values `int` or `string`; `{}` is an empty set where a `Set` is expected |
@@ -159,6 +160,20 @@ A function or method named as a value (a declared function, `T.m`, or `T.f`) is 
 2. **Lending.** Where the expected type takes a parameter by value, `X`, and the function takes it as `&X`, the value has the expected parameter type there, so `Point.norm` is a `fn(Point) -> int` inside `map(&points, Point.norm)`. A call of the value then passes the argument by value, and the function reads it through a borrow for the call, as a temporary receiver is lent (v0.17). A `&mut X` parameter against `X` is `SFR-E0008`, as the change would be lost.
 
 A function whose result is a borrow is not a value (`SFR-E0031`). A method value is never a constant (`SFR-E0062`).
+
+### Bound methods (v0.65)
+
+`v.m` without a call, where `m` is a method of the type of `v` (a struct, an enum, a built-in type's trait method, a `dyn`'s trait method, or a method of a type parameter's bound) and not a field of it, is a function value that holds its receiver. The checker treats it as the closure `fn(a: A, ...) { v.m(a, ...) }`, with the method's parameters after `self` and their types (the receiver's type arguments substituted), checks that closure as any other, and records it in place of `v.m`. So `p.dist` is a `fn(&Point) -> int` for `dist(self: &Point, other: &Point) -> int`, and `p.norm` a `fn() -> int`. The closure's parameters have names no program can write, so they never meet a local.
+
+- **Lending.** Where the expected function type takes a parameter by value and the method borrows it, the closure takes it by value and lends it to the method, as rule 2 above does: `map(&points, origin.dist)` works, and `origin.dist` is a `fn(Point) -> int` there. A method parameter whose type names one of the method's own type parameters (`o.map` for `map[U]`) takes it from the expected type, and is `SFR-E0010` where no function type is expected.
+- **The receiver** is a local, or fields of one (`game.player.norm`): `v` is evaluated when the value is made, by capturing the local it starts from. Any other receiver, a call (`make().norm`), an element (`points[0].norm`), `clone(p)`, is `SFR-E0091`, whose fix binds it to a local first.
+- **What is held** follows `self`, and is the move checker's business (see `memory-safety.md`): `self: &T` holds a copy of the local, which is read, not moved, and may be a borrow; `self: T` moves the local in; `self: &mut T` changes the local, so the closure is a changing closure (v0.62), confined to one call.
+- **Hover** on `m` shows the bound value's type (`fn() -> int`); definition, references, and rename treat `m` as the method, and `v` as the local, as in a call.
+- **Not bound:** an associated function (`p.origin`, no receiver) and a map's or set's built-in method (`m.get`) are `SFR-E0073`. A bound method is never a constant (`SFR-E0062`).
+
+### Variants as functions (v0.65)
+
+`E.V` for a variant with fields, where a function type or nothing in particular is expected, is the closure `fn(f1, ...) { E.V(f1: f1, ...) }`: a function of its fields in their declared order, `fn(int) -> Shape` for `Circle(r: int)`, `fn(int, int) -> Shape` for `Rect(w: int, h: int)`. A generic enum's variant takes its type arguments from the expected function type, so `map(&xs, Option.Some)` gives `[Option[int]]` and `ok: fn(int) -> Result[int, string] := Result.Ok` works; where nothing fixes them it is `SFR-E0010`. The fields are taken by value, so a function type that lends one, `fn(&C) -> Option[C]`, is `SFR-E0008`, as it is for a user enum's variant; a closure that clones the borrow builds it. Where a value of another type is expected (`s: Shape := Shape.Circle`), the fields are still needed (`SFR-E0041`). A unit variant is a value, as before. SARFAR has no bare `Some`, `Ok`, or `Err`; the variants are named through their enum.
 
 ### Closures with inferred signatures (v0.45)
 

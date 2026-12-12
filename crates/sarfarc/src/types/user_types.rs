@@ -345,45 +345,42 @@ impl Checker {
     }
 
     /// `Enum.Variant` without parentheses: only for a variant with no fields.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn synth_unit_variant(
         &mut self,
         enum_name: &str,
+        recv_span: Span,
         variant: &str,
         span: Span,
+        whole: Span,
         expected: Option<&Type>,
     ) -> Type {
         let Some(fields) = self.variant_fields(enum_name, variant, span) else {
             return Type::Error;
         };
         if !fields.is_empty() {
+            // Where a function, or nothing in particular, is expected, a
+            // variant with fields is the function that builds it (v0.65).
+            let not_fn = matches!(
+                expected.map(Type::referent),
+                Some(ty) if !matches!(ty, Type::Fn(..) | Type::Error)
+            );
+            if !not_fn {
+                return self.variant_value(
+                    enum_name, recv_span, variant, &fields, span, whole, expected,
+                );
+            }
             let example = example_fields(&fields);
-            // Where a function is expected, a variant is not one (v0.50):
-            // say how to make one.
-            let wants_fn = matches!(expected.map(Type::referent), Some(Type::Fn(..)));
-            let closure = if wants_fn {
-                let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
-                let inits: Vec<String> = names.iter().map(|n| format!("{n}: {n}")).collect();
-                format!(
-                    " A variant is not a function value; to pass a function that builds one, write a closure: `fn({}) {{ {enum_name}.{variant}({}) }}`.",
-                    names.join(", "),
-                    inits.join(", ")
-                )
-            } else {
-                String::new()
-            };
             self.emit(
                 ErrorId::StructLiteral,
                 span,
                 format!("variant `{enum_name}.{variant}` has fields, so it needs them"),
                 Some(format!(
-                    "Write `{enum_name}.{variant}({example})`.{closure}"
+                    "Write `{enum_name}.{variant}({example})`. Without its fields, `{enum_name}.{variant}` is the function that builds one, not a value of the enum."
                 )),
                 None,
                 None,
             );
-            if wants_fn {
-                return Type::Error;
-            }
         }
         // No fields to learn type arguments from: they come from the
         // expected type, as in `x: Option[int] := Option.None` (v0.16).

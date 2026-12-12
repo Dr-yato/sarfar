@@ -1098,6 +1098,16 @@ pub struct Capture {
     /// holds a `&mut` loan of the local, so it may only be passed straight
     /// to a call that only calls it.
     pub changed: bool,
+    /// The receiver of a bound method whose `self` is `&T` (v0.65): the
+    /// closure takes a deep copy of the local when it is made, and the
+    /// local is read, not moved. The method cannot change the receiver, so
+    /// the copy cannot be told apart from a loan while the value is made;
+    /// unlike a loan it may outlive the local.
+    pub copied: bool,
+    /// For the receiver of a bound method (v0.65), the value as written,
+    /// `c.bump`, and the call it stands for, `c.bump()`, so that messages
+    /// name it rather than a closure.
+    pub bound: Option<(String, String)>,
 }
 
 /// `name: value` inside a struct literal.

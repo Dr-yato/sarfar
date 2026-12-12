@@ -1566,9 +1566,10 @@ fn a_test_file_checks_and_running_it_points_at_the_test_tool() {
 }
 
 #[test]
-fn check_reports_a_method_taken_from_a_value() {
-    // v0.50 through `sarfar mcp`: the same JSON as `sarfar check`.
-    let src = "struct Point {\n    x: int\n}\n\nimpl Point {\n    get(self: &Point) -> int {\n        return self.x\n    }\n}\n\nmain {\n    p := Point(x: 1)\n    f := p.get\n    g := Point.get\n    echo(g(&p))\n}\n";
+fn check_reports_bound_methods_that_cannot_be_made() {
+    // v0.50's SFR-E0073 through `sarfar mcp`, and v0.65's SFR-E0091: the
+    // same JSON as `sarfar check`. `p.get` itself is a bound method now.
+    let src = "struct Point {\n    x: int\n}\n\nimpl Point {\n    make() -> Point {\n        return Point(x: 1)\n    }\n\n    get(self: &Point) -> int {\n        return self.x\n    }\n}\n\nmain {\n    p := Point(x: 1)\n    f := p.get\n    h := Point.make().get\n    echo(f())\n}\n";
     let dir = temp_dir("method-value");
     let file = dir.join("value.sfr");
     fs::write(&file, src).unwrap();
@@ -1578,25 +1579,30 @@ fn check_reports_a_method_taken_from_a_value() {
     assert_eq!(result["isError"], true);
     assert_eq!(structured(&result), &cli);
     let d = first_diagnostic(&result);
-    assert_eq!(d["id"], "SFR-E0073");
+    assert_eq!(d["id"], "SFR-E0091");
     assert_eq!(d["category"], "type");
-    assert_eq!(d["span"]["start"], json!({"line": 13, "column": 12}));
-    assert_eq!(d["actual_type"], "fn(&Point) -> int");
+    assert_eq!(d["span"]["start"], json!({"line": 18, "column": 10}));
     let fix = d["suggested_fix"].as_str().unwrap();
-    assert!(fix.contains("`Point.get(&p)`"), "{fix}");
-    assert!(fix.contains("`fn() { p.get() }`"), "{fix}");
+    assert!(fix.contains("`r := Point.make()`"), "{fix}");
     assert_eq!(
         structured(&result)["diagnostics"].as_array().unwrap().len(),
         1
     );
-    let result = server.call("sarfar_explain", json!({"id": "SFR-E0073"}));
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0091"}));
     assert_eq!(result["isError"], false);
     let out = structured(&result);
-    assert_eq!(out["title"], "a method taken from a value without a call");
+    assert_eq!(out["title"], "a bound method whose receiver is not a local");
+    // An associated function taken from a value is still SFR-E0073.
+    let assoc = src.replace("    h := Point.make().get\n", "    h := p.make\n");
+    let result = server.call("sarfar_check", json!({"source": assoc}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0073", "{result}");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0073"}));
+    let out = structured(&result);
+    assert_eq!(out["title"], "a function taken from a value without a call");
     let markdown = out["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("### SFR-E0073 — "), "{markdown}");
-    // Without the bound method, the program checks.
-    let fixed = src.replace("    f := p.get\n", "");
+    // Without it, the bound method checks.
+    let fixed = src.replace("    h := Point.make().get\n", "");
     let result = server.call("sarfar_check", json!({"source": fixed}));
     assert_eq!(result["isError"], false, "{result}");
     server.finish();

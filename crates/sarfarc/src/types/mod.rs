@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 
+mod bound_methods;
 mod builtins;
 mod calls;
 mod closures;
@@ -175,6 +176,8 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         mixed_hint: None,
         let_name: None,
         annotation: None,
+        bound_capture: None,
+        const_init: None,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -328,6 +331,12 @@ struct Checker {
     /// type. `synth` consumes it; an array literal passes it to its
     /// elements' `mixed_hint`.
     let_name: Option<String>,
+    /// The receiver of the bound method whose closure is checked next
+    /// (v0.65). `synth_lambda` consumes it.
+    bound_capture: Option<bound_methods::BoundCapture>,
+    /// The constant whose value is checked, if any (v0.65): a bound
+    /// method or a variant's function in it is `SFR-E0062`.
+    const_init: Option<String>,
     /// Where a local's type is written, `: [dyn Same]` in
     /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
     /// `SFR-E0079` can point at the `dyn` type rather than at the name.
@@ -845,16 +854,23 @@ impl Checker {
                 recv,
                 field,
                 field_span,
-                ..
+                span,
             } if self.enum_path(recv).is_some() => {
                 let enum_name = self.enum_path(recv).unwrap_or_default();
-                self.synth_unit_variant(&enum_name, field, *field_span, expected)
+                self.synth_unit_variant(
+                    &enum_name,
+                    recv.span(),
+                    field,
+                    *field_span,
+                    *span,
+                    expected,
+                )
             }
             Expr::Field {
                 recv,
                 field,
                 field_span,
-                ..
+                span,
             } => {
                 let recv_ty = self.check_expr(recv, None);
                 if let Expr::Name { name, .. } = recv.as_ref() {
@@ -870,7 +886,15 @@ impl Checker {
                         return Type::Error;
                     }
                 }
-                // `p.norm` without a call (v0.50).
+                // `p.norm` without a call: a bound method (v0.65).
+                if recv_ty != Type::Error {
+                    if let Some(ty) =
+                        self.bind_method(recv, &recv_ty, field, *field_span, *span, expected)
+                    {
+                        return ty;
+                    }
+                }
+                // What cannot be bound is `SFR-E0073` (v0.50).
                 if self.bound_method_value(recv, &recv_ty, field, *field_span) {
                     return Type::Error;
                 }

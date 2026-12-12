@@ -62,6 +62,8 @@ impl Checker {
             if self.consts.contains_key(&decl.name) {
                 continue;
             }
+            // A bound method or a variant's function is no constant (v0.65).
+            self.const_init = Some(decl.name.clone());
             let ty = match &decl.ty {
                 Some(written) => {
                     if written.contains_ref() {
@@ -73,6 +75,7 @@ impl Checker {
                 }
                 None => self.check_expr(&decl.init, None),
             };
+            self.const_init = None;
             self.consts.insert(decl.name.clone(), ty);
         }
     }
@@ -237,7 +240,7 @@ impl Checker {
             .find_map(|e| self.const_expr_problem(e, consts))
     }
 
-    fn not_constant(&mut self, span: Span, name: &str, why: &str) {
+    pub(super) fn not_constant(&mut self, span: Span, name: &str, why: &str) {
         self.emit(
             ErrorId::NotConstant,
             span,

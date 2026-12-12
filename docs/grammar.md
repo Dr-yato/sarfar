@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.64)
+# SARFAR grammar (v0.65)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -789,7 +789,33 @@ Two rules make the common uses work:
 
 A by-value `self` method consumes its argument when the value is called, as the method call does: after `pair := Point.into_pair` and `pair(p)`, `p` is moved. A method that returns a borrow is not a value (`SFR-E0031`).
 
-`value.method` without a call is not a value, as there are no bound methods: `f := p.norm` is `SFR-E0073`, with a fix that names it through its type, `Point.norm(&p)`, or wraps the call in a closure, `fn() { p.norm() }`. A struct field of function type is still read as `button.on_press`. A variant with fields is not a function value either: `make: fn(int) -> Shape := Shape.Circle` is `SFR-E0041`, with the closure `fn(r) { Shape.Circle(r: r) }` as the fix.
+`value.method` without a call was `SFR-E0073` before v0.65; it is now a bound method, below. A struct field of function type is still read as `button.on_press`.
+
+### Bound methods and variants as functions (v0.65)
+
+```sfr
+main {
+    home := Point(x: 1, y: 1)
+    echo(map(&stops, home.dist))               (* `home.dist` holds a copy of `home` *)
+    size := home.norm                          (* a `fn() -> int` *)
+    mut tally := Tally(seen: 0)
+    echo(map(&lengths, tally.add))             (* `add(self: &mut Tally, ...)` changes `tally` *)
+    echo(map(&radii, Shape.Circle))            (* a variant is a function of its fields *)
+    echo(map(&lengths, Option.Some))
+}
+```
+
+There is no new syntax: `value.method` and `Enum.Variant` are written as before, and the formatter prints them as written.
+
+`value.method` without a call, where `method` is a method of the value's type and not a field, is a **bound method**: a function value with the method's parameters after `self`, holding the receiver. It is the closure `fn(a, ...) { value.method(a, ...) }`, and has every rule of that closure. `home.dist` is a `fn(&Point) -> int` for `dist(self: &Point, other: &Point) -> int`, and lends its argument where a `fn(Point) -> int` is expected, as `Point.dist` does. What it holds follows `self`:
+
+- `self: &T` holds a copy of the receiver, taken when the value is made. The receiver stays usable, a later change to it is not seen by the value, and the value may be bound, returned, and stored. The receiver may be a borrow (`self.norm` inside a method).
+- `self: T` moves the receiver in, so a later use of it is `SFR-E0028`; each call starts from a fresh copy, as a closure's does. A borrow cannot be moved in (`SFR-E0060`).
+- `self: &mut T` holds a `&mut` loan of the receiver, as a closure that changes a capture does (v0.62): the receiver is a `mut` local (`SFR-E0033`), and the value may only be written straight as an argument of a call whose parameter only calls it, `times(3, c.bump)`, never bound, returned, or stored (`SFR-E0088`).
+
+The receiver is a local or fields of one, `p.norm` or `game.player.norm`; the local is what the value captures. Any other receiver, such as `Point.origin().norm`, `points[0].norm`, or `clone(p).norm`, is `SFR-E0091`: bind it to a local first. Bound methods work for structs, enums, trait methods of built-in types (`n.label`), `dyn` values (`s.area`), and type parameters with a bound (`x.describe`). An associated function taken from a value (`p.origin`) and a map's or set's built-in method (`m.get`) are still `SFR-E0073`.
+
+`Enum.Variant` without its fields, for a variant that has fields, is the function that builds it, where a function type or nothing in particular is expected: its parameters are the fields in their declared order, so `Shape.Circle` is a `fn(int) -> Shape` and `Shape.Rect` a `fn(int, int) -> Shape` for `Rect(w: int, h: int)`. A generic enum's variant (`Option.Some`, `Result.Ok`, `Result.Err`) takes its type arguments from the expected function type, and is `SFR-E0010` where nothing fixes them (`f := Option.Some`). Where a value of another type is expected, `s: Shape := Shape.Circle` is still `SFR-E0041`. Neither a bound method nor a variant's function is a constant (`SFR-E0062`).
 
 ## Tests (v0.24)
 
@@ -1410,6 +1436,6 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.64 leaves out
+## What v0.65 leaves out
 
-The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

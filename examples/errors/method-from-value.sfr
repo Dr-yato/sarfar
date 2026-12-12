@@ -1,18 +1,19 @@
-// A method taken from a value without a call stops with SFR-E0073: name it
-// through its type, `Point.norm`, or wrap the call in a closure.
+// An associated function taken from a value stops with SFR-E0073: it takes no
+// receiver, so there is nothing to bind. Name it through its type,
+// `Point.origin`. A method, `p.norm`, is a bound method since v0.65.
 struct Point {
     x: int,
     y: int
 }
 
 impl Point {
-    norm(self: &Point) -> int {
-        return self.x * self.x + self.y * self.y
+    origin() -> Point {
+        return Point(x: 0, y: 0)
     }
 }
 
 main {
     p := Point(x: 3, y: 4)
-    measure := p.norm
-    echo(measure(&p))
+    make := p.origin
+    echo(make())
 }

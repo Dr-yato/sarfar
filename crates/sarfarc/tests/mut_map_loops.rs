@@ -666,7 +666,8 @@ for name, item in &mut stock {
         ),
         "SFR-E0060",
     );
-    // `item.bump` without a call is a bound method.
+    // `item.bump` without a call is a bound method, which cannot hold the
+    // loop's loan (v0.65; SFR-E0073 before).
     assert_only(
         &format!(
             "{ITEM}{}",
@@ -678,7 +679,7 @@ for name, item in &mut stock {
 }"
             )
         ),
-        "SFR-E0073",
+        "SFR-E0060",
     );
     // A `&mut self` method value is never lent a copy, in the loop too.
     assert_only(

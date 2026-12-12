@@ -282,7 +282,7 @@ fn bad_variants_are_rejected() {
         "SFR-E0041",
     );
     assert_static(
-        &with_shape("main {\n    s := Shape.Circle\n}\n"),
+        &with_shape("main {\n    s: Shape := Shape.Circle\n}\n"),
         "SFR-E0041",
     );
     assert_static(

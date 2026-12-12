@@ -762,13 +762,21 @@ main {{
 }
 
 #[test]
-fn a_variant_with_fields_is_not_a_function_value() {
+fn a_variant_with_fields_is_a_function_value_since_v0_65() {
+    // Before v0.65 this was SFR-E0041; now the variant builds its value.
+    assert_run(
+        &format!(
+            "{SHAPE}\nmain {{\n    make: fn(int) -> Shape := Shape.Circle\n    echo(make(2))\n}}\n"
+        ),
+        "Shape.Circle(r: 2)\n",
+    );
+    // Where its enum is expected, the fields are still needed.
     let d = only(
-        &format!("{SHAPE}\nmain {{\n    make: fn(int) -> Shape := Shape.Circle\n    echo(1)\n}}\n"),
+        &format!("{SHAPE}\nmain {{\n    s: Shape := Shape.Circle\n    echo(s)\n}}\n"),
         "SFR-E0041",
     );
     let fix = d.suggested_fix.unwrap_or_default();
-    assert!(fix.contains("fn(r) { Shape.Circle(r: r) }"), "{fix}");
+    assert!(fix.contains("Shape.Circle(r: "), "{fix}");
 }
 
 #[test]
@@ -787,55 +795,46 @@ fn an_unknown_method_named_through_a_type_is_sfr_e0040() {
 // ---------------------------------------------------------------- SFR-E0073
 
 #[test]
-fn a_method_taken_from_a_value_is_sfr_e0073() {
-    let d = only(
-        &with_point("main {\n    p := Point.at(1, 2)\n    f := p.norm\n    echo(1)\n}\n"),
-        "SFR-E0073",
+fn a_method_taken_from_a_value_is_bound_and_an_associated_function_is_sfr_e0073() {
+    // Before v0.65 `p.norm` was SFR-E0073; it is a bound method now
+    // (tests/bound_methods.rs), with the method's other parameters.
+    assert_run(
+        &with_point(
+            "main {\n    p := Point.at(1, 2)\n    f := p.norm\n    g := p.scaled\n    echo(f())\n    echo(g(2))\n}\n",
+        ),
+        "5\nPoint(x: 2, y: 4)\n",
     );
-    assert_eq!((d.span.start.line, d.span.start.column), (58, 12));
-    assert!(d.message.contains("p.norm"), "{}", d.message);
-    let fix = d.suggested_fix.clone().unwrap_or_default();
-    assert!(fix.contains("`Point.norm`"), "{fix}");
-    assert!(fix.contains("`Point.norm(&p)`"), "{fix}");
-    assert!(fix.contains("`fn() { p.norm() }`"), "{fix}");
-    assert_eq!(d.actual_type.as_deref(), Some("fn(&Point) -> int"));
-    // The closure takes the method's other parameters, typed.
-    let d = only(
-        &with_point("main {\n    p := Point.at(1, 2)\n    f := p.scaled\n    echo(1)\n}\n"),
-        "SFR-E0073",
-    );
-    let fix = d.suggested_fix.unwrap_or_default();
-    assert!(fix.contains("`fn(k: int) { p.scaled(k) }`"), "{fix}");
-    // A closure could not change its captured copy, so `&mut self` gets no
-    // closure, only the call through the type.
-    let d = only(
+    // `&mut self` holds a loan, so only a call that calls it takes it.
+    let report = check_source(
+        "test.sfr",
         &with_point("main {\n    mut c := Counter(n: 0)\n    f := c.bump\n    echo(1)\n}\n"),
-        "SFR-E0073",
     );
-    let fix = d.suggested_fix.unwrap_or_default();
-    assert!(fix.contains("`Counter.bump(&mut c)`"), "{fix}");
-    assert!(!fix.contains("fn()"), "{fix}");
+    assert_eq!(report.diagnostics.len(), 1);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0088");
     // An associated function has no receiver at all.
     let d = only(
         &with_point("main {\n    p := Point.at(1, 2)\n    f := p.origin\n    echo(1)\n}\n"),
         "SFR-E0073",
     );
+    assert_eq!((d.span.start.line, d.span.start.column), (58, 12));
     let fix = d.suggested_fix.unwrap_or_default();
     assert!(fix.contains("`Point.origin`"), "{fix}");
+    assert_eq!(d.actual_type.as_deref(), Some("fn() -> Point"));
 }
 
 #[test]
-fn sfr_e0073_covers_built_in_types_bounds_enums_and_maps() {
-    only(
-        &format!("{LABEL}\nmain {{\n    n := 1\n    f := n.label\n    echo(1)\n}}\n"),
-        "SFR-E0073",
+fn built_in_types_bounds_and_enums_bind_and_maps_stay_sfr_e0073() {
+    // Before v0.65 each of these was SFR-E0073; they are bound methods now.
+    assert_run(
+        &format!("{LABEL}\nmain {{\n    n := 1\n    f := n.label\n    echo(f())\n}}\n"),
+        "#1\n",
     );
     // A local named like a built-in type hides the type, as for a struct.
-    let d = only(
-        &format!("{LABEL}\nmain {{\n    money := 1\n    f := money.label\n    echo(1)\n}}\n"),
-        "SFR-E0073",
+    assert_run(
+        &format!("{LABEL}\nmain {{\n    money := 1\n    f := money.label\n    echo(f())\n}}\n"),
+        "#1\n",
     );
-    assert!(d.message.contains("`int.label`"), "{}", d.message);
+    // An element is not a local: SFR-E0091, whose fix binds it first.
     let d = only(
         &format!(
             "{LABEL}
@@ -850,13 +849,13 @@ main {{
 }}
 "
         ),
-        "SFR-E0073",
+        "SFR-E0091",
     );
     let fix = d.suggested_fix.unwrap_or_default();
-    assert!(fix.contains("fn() {"), "{fix}");
-    only(
-        &format!("{SHAPE}\nmain {{\n    s := Shape.Empty\n    f := s.area\n    echo(1)\n}}\n"),
-        "SFR-E0073",
+    assert!(fix.contains("r := clone(xs[0])"), "{fix}");
+    assert_run(
+        &format!("{SHAPE}\nmain {{\n    s := Shape.Empty\n    f := s.area\n    echo(f())\n}}\n"),
+        "0\n",
     );
     let d = only(
         "main {\n    m := {\"a\": 1}\n    f := m.get\n    echo(1)\n}\n",

@@ -328,6 +328,10 @@ impl Checker {
         if super::closures::infers(value) {
             return self.check_lambda_against(value, pattern, subst);
         }
+        // So does a bound method (v0.65).
+        if self.names_bound_method(value) {
+            return self.check_bound_against(value, pattern, subst);
+        }
         // So does a function or method named as a value (v0.50).
         if self.names_fn_value(value) {
             return self.check_fn_value_against(value, pattern, subst);

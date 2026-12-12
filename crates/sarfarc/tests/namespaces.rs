@@ -967,7 +967,8 @@ main {
 ",
     );
     assert_eq!(ok_output(&dir), "3.0\n[3.0, 12.0]\n4.0\n");
-    // A bound method is SFR-E0073; its fix writes the alias in this file.
+    // A bound method is a value since v0.65; an associated function taken
+    // from a value is SFR-E0073, and its fix writes the alias in this file.
     let (path, _) = main_of(&dir);
     let source = "\
 import \"geo/shapes.sfr\" as shapes
@@ -975,11 +976,13 @@ import \"geo/shapes.sfr\" as shapes
 main {
     c := shapes.Circle.unit()
     f := c.area
+    echo(f())
+    g := c.unit
 }
 ";
     let diag = only(&check_source(&path, source), "SFR-E0073");
     let fix = diag.suggested_fix.unwrap();
-    assert!(fix.contains("`shapes.Circle.area(&c)`"), "{fix}");
+    assert!(fix.contains("`shapes.Circle.unit`"), "{fix}");
 }
 
 #[test]
@@ -1002,9 +1005,16 @@ impl Circle {
     }
 }
 
+impl Circle {
+    unit() -> Circle {
+        return Circle(r: 1.0)
+    }
+}
+
 pub bad(c: Circle) -> float {
-    f := c.area
-    e := Shape.Round
+    f := c.unit
+    g := Circle.unit().area
+    e: Shape := Shape.Round
     return Circle.nope(c)
 }
 ";
@@ -1030,19 +1040,28 @@ pub bad(c: Circle) -> float {
             )
         })
         .collect();
-    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found.len(), 4, "{found:?}");
     assert_eq!(found[0].0, "SFR-E0073");
-    assert!(found[0].1.contains("`geo.Circle.area`"), "{}", found[0].1);
-    assert!(found[0].2.contains("`Circle.area(&c)`"), "{}", found[0].2);
+    assert!(found[0].1.contains("`geo.Circle.unit`"), "{}", found[0].1);
+    assert!(found[0].2.contains("`Circle.unit`"), "{}", found[0].2);
+    assert!(!found[0].2.contains("geo."), "{}", found[0].2);
+    // v0.65: a bound method's receiver must be a local.
+    assert_eq!(found[1].0, "SFR-E0091");
     assert!(
-        found[1].2.contains("`Shape.Round(c: ...)`"),
+        found[1].2.contains("`r := Circle.unit()`"),
         "{}",
         found[1].2
     );
     assert!(
-        found[2].2.contains("`impl Circle { ... }`"),
+        found[2].2.contains("`Shape.Round(c: ...)`"),
         "{}",
         found[2].2
+    );
+    assert!(!found[2].2.contains("geo."), "{}", found[2].2);
+    assert!(
+        found[3].2.contains("`impl Circle { ... }`"),
+        "{}",
+        found[3].2
     );
     for (_, _, fix) in &found {
         assert!(!fix.contains("geo."), "{fix}");
