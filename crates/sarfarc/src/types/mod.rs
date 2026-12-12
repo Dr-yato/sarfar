@@ -35,6 +35,8 @@ use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::run_options::Interface;
 use crate::span::Span;
 use money::money_fix;
+
+pub(crate) use builtins::builtin_signature;
 use std::collections::HashSet;
 
 /// Diagnostics plus the type of every expression, in postorder.

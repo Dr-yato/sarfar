@@ -5,7 +5,10 @@
 //! it finds references and renames. Since v0.47 an imported file that is
 //! open is read from the editor's text, saved or not, and files are
 //! compared by resolved path but named by the URIs the editor uses. Since
-//! v0.55 a URI is a Windows path on Windows ([`crate::uri`]).
+//! v0.55 a URI is a Windows path on Windows ([`crate::uri`]). Since v0.57
+//! the outline gives each symbol its signature, workspace symbols search the
+//! open files, their imports, and the `.sfr` files under the workspace
+//! roots, and signature help shows the call being written.
 //!
 //! Positions: SARFAR spans are 1-based with columns in Unicode scalars; LSP
 //! positions are 0-based with columns in UTF-16 code units.
@@ -24,9 +27,9 @@ use crate::uri::{self, Style};
 use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
-    allow_at, check_source_open, completions_at_open, definition_at_open, document_symbols,
-    format_source, prepare_rename_at_open, references_at, rename_at, type_at_open, CompletionKind,
-    Diagnostic, Pos, Span, Symbol, SymbolKind,
+    allow_at, check_source_open, completions_at_open, definition_at_open, file_symbols_open,
+    format_source, prepare_rename_at_open, references_at, rename_at, signature_help_at_open,
+    type_at_open, workspace_symbols, CompletionKind, Diagnostic, FileSymbol, Pos, Span, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -75,6 +78,9 @@ struct Server {
     /// changing, or closing one of those files, or any file when an import
     /// failed, checks the document again.
     loaded: HashMap<String, (HashSet<PathBuf>, bool)>,
+    /// The workspace's root directories, from `initialize` (v0.57):
+    /// `workspaceFolders`, else `rootUri`, else `rootPath`.
+    roots: Vec<PathBuf>,
 }
 
 impl Server {
@@ -99,6 +105,7 @@ impl Server {
     fn request(&mut self, id: Value, method: &str, params: &Value) {
         if method == "initialize" {
             self.initialized = true;
+            self.roots = workspace_roots(params);
             return reply(id, initialize_result(params));
         }
         if !self.initialized {
@@ -117,6 +124,8 @@ impl Server {
             "textDocument/definition" => reply(id, self.definition(params)),
             "textDocument/completion" => reply(id, self.completion(params)),
             "textDocument/documentSymbol" => reply(id, self.symbols(params)),
+            "textDocument/signatureHelp" => reply(id, self.signature_help(params)),
+            "workspace/symbol" => reply(id, self.workspace_symbols(params)),
             "textDocument/references" => reply(id, self.references(params)),
             "textDocument/prepareRename" => reply(id, self.prepare_rename(params)),
             "textDocument/rename" => match self.rename(params) {
@@ -328,8 +337,8 @@ impl Server {
         json!(items)
     }
 
-    /// The document's declarations, nested (v0.39). `null` when it does
-    /// not parse.
+    /// The document's declarations, nested (v0.39), each with its
+    /// signature as its detail (v0.57). `null` when it does not parse.
     fn symbols(&self, params: &Value) -> Value {
         let Some(uri) = params["textDocument"]["uri"].as_str() else {
             return Value::Null;
@@ -337,16 +346,88 @@ impl Server {
         let Some(text) = self.docs.get(uri) else {
             return Value::Null;
         };
-        match document_symbols(&uri_to_path(uri), text) {
+        let path = uri_to_path(uri);
+        match file_symbols_open(&path, text, &self.others(uri)) {
             Some(symbols) => {
                 let lines = Lines::new(text);
                 json!(symbols
                     .iter()
-                    .map(|s| symbol_json(s, &lines))
+                    .map(|s| symbol_json(s, &path, &lines, None))
                     .collect::<Vec<_>>())
             }
             None => Value::Null,
         }
+    }
+
+    /// The symbols of the workspace that match the query (v0.57), as
+    /// `SymbolInformation`, at their names.
+    fn workspace_symbols(&self, params: &Value) -> Value {
+        let query = params["query"].as_str().unwrap_or("");
+        let open: Vec<(String, String)> = self
+            .docs
+            .iter()
+            .map(|(uri, text)| (uri_to_path(uri), text.clone()))
+            .collect();
+        let uris: HashMap<String, &String> = self
+            .docs
+            .keys()
+            .map(|uri| (uri_to_path(uri), uri))
+            .collect();
+        let found = workspace_symbols(query, &self.roots, &open);
+        let mut texts: HashMap<&str, String> = HashMap::new();
+        let mut out = Vec::new();
+        for symbol in &found {
+            let text = texts.entry(symbol.file.as_str()).or_insert_with(|| {
+                match uris.get(&symbol.file).and_then(|uri| self.docs.get(*uri)) {
+                    Some(text) => text.clone(),
+                    None => std::fs::read_to_string(&symbol.file).unwrap_or_default(),
+                }
+            });
+            let uri = match uris.get(&symbol.file) {
+                Some(uri) => (*uri).clone(),
+                None => path_to_uri(&symbol.file),
+            };
+            let mut info = json!({
+                "name": symbol.name,
+                "kind": symbol_kind(symbol.kind),
+                "location": {"uri": uri, "range": Lines::new(text).range(symbol.name_span)}
+            });
+            if let Some(container) = &symbol.container {
+                info["containerName"] = json!(container);
+            }
+            out.push(info);
+        }
+        json!(out)
+    }
+
+    /// The signature of the call at the cursor, and the parameter being
+    /// written (v0.57). `null` outside a call.
+    fn signature_help(&self, params: &Value) -> Value {
+        let Some((uri, text, pos)) = self.position(params) else {
+            return Value::Null;
+        };
+        let open = self.others(uri);
+        let Some(help) =
+            signature_help_at_open(&uri_to_path(uri), text, pos.line, pos.column, &open)
+        else {
+            return Value::Null;
+        };
+        // Offsets in the label, in UTF-16 units.
+        let units = |end: usize| help.label[..end].encode_utf16().count();
+        let parameters: Vec<Value> = help
+            .parameters
+            .iter()
+            .map(|p| json!({"label": [units(p.start), units(p.end)]}))
+            .collect();
+        json!({
+            "signatures": [{
+                "label": help.label,
+                "parameters": parameters,
+                "activeParameter": help.active
+            }],
+            "activeSignature": 0,
+            "activeParameter": help.active
+        })
     }
 
     /// Every use of the symbol under the cursor (v0.43), in this file, the
@@ -507,12 +588,36 @@ fn initialize_result(params: &Value) -> Value {
             "documentFormattingProvider": true,
             "definitionProvider": true,
             "completionProvider": {"triggerCharacters": ["."]},
+            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "documentSymbolProvider": true,
+            "workspaceSymbolProvider": true,
             "referencesProvider": true,
             "renameProvider": rename
         },
         "serverInfo": {"name": "sarfar", "version": sarfarc::VERSION}
     })
+}
+
+/// The workspace's roots, as paths: the `workspaceFolders` of `initialize`,
+/// else its `rootUri`, else its `rootPath` (v0.57).
+fn workspace_roots(params: &Value) -> Vec<PathBuf> {
+    if let Some(folders) = params["workspaceFolders"].as_array() {
+        let roots: Vec<PathBuf> = folders
+            .iter()
+            .filter_map(|folder| folder["uri"].as_str())
+            .map(|uri| PathBuf::from(uri_to_path(uri)))
+            .collect();
+        if !roots.is_empty() {
+            return roots;
+        }
+    }
+    if let Some(uri) = params["rootUri"].as_str() {
+        return vec![PathBuf::from(uri_to_path(uri))];
+    }
+    match params["rootPath"].as_str() {
+        Some(path) if !path.is_empty() => vec![PathBuf::from(path)],
+        _ => Vec::new(),
+    }
 }
 
 /// The URI and the lines of each file in `texts`, by path.
@@ -607,9 +712,10 @@ fn completion_kind(kind: CompletionKind) -> u32 {
 }
 
 /// An LSP `SymbolKind`. An `impl` block is an object; `main` and tests
-/// are functions.
+/// are functions; an import alias is a module (v0.57).
 fn symbol_kind(kind: SymbolKind) -> u32 {
     match kind {
+        SymbolKind::Module => 2,
         SymbolKind::Method => 6,
         SymbolKind::Field => 8,
         SymbolKind::Enum => 10,
@@ -622,23 +728,33 @@ fn symbol_kind(kind: SymbolKind) -> u32 {
     }
 }
 
-/// An LSP `DocumentSymbol`.
-fn symbol_json(symbol: &Symbol, lines: &Lines<'_>) -> Value {
-    let mut out = json!({
+/// An LSP `DocumentSymbol` of the document at `path`, with the symbol's
+/// signature as its detail (v0.57). A symbol declared in another file (an
+/// item an import alias reaches) is shown at `within`, the ranges of the
+/// alias, as a document symbol cannot point into another document.
+fn symbol_json(
+    symbol: &FileSymbol,
+    path: &str,
+    lines: &Lines<'_>,
+    within: Option<(&Value, &Value)>,
+) -> Value {
+    let (range, selection) = match within {
+        Some((range, selection)) if symbol.file != path => (range.clone(), selection.clone()),
+        _ => (lines.range(symbol.span), lines.range(symbol.name_span)),
+    };
+    let children: Vec<Value> = symbol
+        .children
+        .iter()
+        .map(|child| symbol_json(child, path, lines, Some((&range, &selection))))
+        .collect();
+    json!({
         "name": symbol.name,
+        "detail": symbol.signature,
         "kind": symbol_kind(symbol.kind),
-        "range": lines.range(symbol.span),
-        "selectionRange": lines.range(symbol.name_span),
-        "children": symbol
-            .children
-            .iter()
-            .map(|child| symbol_json(child, lines))
-            .collect::<Vec<_>>()
-    });
-    if let Some(detail) = &symbol.detail {
-        out["detail"] = json!(detail);
-    }
-    out
+        "range": range,
+        "selectionRange": selection,
+        "children": children
+    })
 }
 
 /// The path an editor's URI names, in the platform's spelling (v0.55).

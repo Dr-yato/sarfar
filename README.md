@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.56 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.57 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1404 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1434 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.56.0.
+All of the output shown in this README comes from actually running `sarfar` 0.57.0.
 
 ## Install and build from source
 
@@ -109,16 +109,16 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.56 |
+| Command | What it does in v0.57 |
 | --- | --- |
 | `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52) |
 | `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52) |
 | `sarfar test <file\|dir> [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create `<name>/main.sfr` |
-| `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43). Setup: [docs/editors.md](docs/editors.md) |
-| `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.56.0`) or usage |
+| `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
+| `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.57.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -136,7 +136,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.56. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.57. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -3269,7 +3269,7 @@ Other known gaps fixed in v0.54:
 
 Since v0.47 an imported file that is open in the editor is read from its text, also when it was never saved, and opening, changing, or closing a file checks the open files that import it again. A workspace reached through a symbolic link, as macOS's `/var` is, gets its answers under the editor's own URIs. `\n`, `\r\n`, and a lone `\r` each end a line in every position the server computes, hover on the `fn` or the parameters of a closure written over several lines shows the closure's type, and a file of tests without `main` has no error. Since v0.54 completion also works inside a call, index, or array that is not closed yet, and a file without `main` that declares functions or types is a library, without `SFR-E0013`. Since v0.55 the server reads Windows URIs as editors write them, `file:///C:/x/y.sfr` and VS Code's `file:///c%3A/x/y.sfr`, and answers with `file:///C:/...`. Since v0.56 hover shows `dyn Shape` types, go to definition on `s.area()` for a `dyn` value goes to the trait's method, references and rename cover such calls, and completion after a `dyn` value offers its traits' methods.
 
-Positions are UTF-16, as LSP requires. The prelude has no file, so there is no definition to go to for `Option` or `map`. Workspace symbols and signature help are not implemented yet, and a rename reaches only the files the editor has open and the files they import. Recorded exchanges with the server are in [docs/v0.39-verification.md](docs/v0.39-verification.md), [docs/v0.43-verification.md](docs/v0.43-verification.md), and [docs/v0.47-verification.md](docs/v0.47-verification.md).
+Positions are UTF-16, as LSP requires. The prelude has no file, so there is no definition to go to for `Option` or `map`. Since v0.57 the server answers workspace symbol searches over the workspace's `.sfr` files, shows signature help as you type a call (after `(` and `,`, with the argument being written marked, and the trait's signature for a method called on a `dyn` value), and shows each outline entry with its signature; completion also works in a call opened on an earlier line. A rename reaches only the files the editor has open and the files they import. Recorded exchanges with the server are in [docs/v0.39-verification.md](docs/v0.39-verification.md), [docs/v0.43-verification.md](docs/v0.43-verification.md), and [docs/v0.47-verification.md](docs/v0.47-verification.md).
 
 ## Agent tools: `sarfar mcp`
 
@@ -3292,7 +3292,7 @@ Other clients take the same command in their configuration, such as a project's 
 }
 ```
 
-The tools are `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain`. They take the program as text and return the JSON of `sarfar check`, `sarfar run`, `sarfar test`, or `sarfar fmt`, or the entry of a diagnostic id from [docs/diagnostics.md](docs/diagnostics.md). A session by hand:
+The tools are `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain`. They take the program as text and return the JSON of `sarfar check`, `sarfar run`, `sarfar test`, or `sarfar fmt`, or the entry of a diagnostic id from [docs/diagnostics.md](docs/diagnostics.md). Since v0.57 four read-only tools answer questions about the code: `sarfar_symbols` lists the declarations with their signatures, and `sarfar_type_at`, `sarfar_definition`, and `sarfar_references` take a 1-based `line` and `column` and give the type, the declaration, and the uses of what is there. With `root`, the `files` argument gives unsaved versions of files under it, and every path must stay inside `root`. A session by hand:
 
 ```console
 $ cat mcp-session.jsonl
@@ -3300,8 +3300,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.56.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.56.0"}}}
+sarfar mcp 0.57.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.57.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -3380,11 +3380,11 @@ What these numbers are, and are not:
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
 │       │   ├── money.rs       the currency table and money arithmetic, split, and allocate (v0.46)
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
-│       │   ├── navigation/    references.rs: find references and rename (v0.43)
+│       │   ├── navigation/    references.rs: find references and rename (v0.43); symbols.rs, signature.rs, brackets.rs: file and workspace symbols, signature help, and calls still open (v0.57)
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -3454,9 +3454,9 @@ What these numbers are, and are not:
 | Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no arbitrary precision yet) |
 | `money`: an exact amount in a currency from a fixed table of 33 ISO 4217 codes, `money(19.99d, "USD")`, `parse_money`, `+ - *` and comparisons within one currency, half-to-even rounding, `split` / `allocate` whose parts add up exactly, `convert` with a given rate, `SFR-E0070` for two currencies and `SFR-E0071` for an invalid amount (v0.46) | ✅ Implemented and tested (no money literals or constants, no exchange rates, no currencies beyond the table) |
 | Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
-| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53) | ✅ Implemented and tested (no workspace symbols or signature help yet; references and rename reach only open files and their imports) |
-| MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
-| Agent protocol beyond MCP (inspect, symbols, types, dependencies) | 🗓️ Planned |
+| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
+| MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
+| Agent protocol beyond MCP (inspect, dependencies) | 🗓️ Planned |
 | Benchmark suite: eight programs in SARFAR and in Rust with matching checksums, the `sarfar-bench` runner, results in `bench/results/` and [docs/benchmarks.md](docs/benchmarks.md) (v0.49) | ✅ Implemented (one run so far, of the v0.46.0 interpreter on one shared machine; no native SARFAR code to measure yet) |
 
 ## Roadmap
@@ -3469,7 +3469,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager, then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), and [v0.56](docs/v0.56-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), and [v0.57](docs/v0.57-verification.md).
 
 ## Documentation
 

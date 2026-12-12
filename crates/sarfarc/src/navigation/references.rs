@@ -84,10 +84,37 @@ pub fn references_at(
     include_declaration: bool,
     open: &[(String, String)],
 ) -> Vec<Location> {
-    crate::on_compiler_stack(|| match Search::start(path, source, line, column, open) {
-        Ok(search) => search.references(include_declaration),
-        Err(_) => Vec::new(),
-    })
+    references_at_with(
+        path,
+        source,
+        line,
+        column,
+        include_declaration,
+        open,
+        &Imports::FileDir,
+    )
+}
+
+/// [`references_at`] with the open file's imports read as `imports` says
+/// (v0.57), for `sarfar mcp`. The other open files' programs are read as
+/// for `references_at`: each one's imports from its own directory and
+/// confined to it, so an open file inside a directory never makes the
+/// search read outside that directory.
+pub fn references_at_with(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    include_declaration: bool,
+    open: &[(String, String)],
+    imports: &Imports,
+) -> Vec<Location> {
+    crate::on_compiler_stack(
+        || match Search::start(path, source, line, column, open, imports) {
+            Ok(search) => search.references(include_declaration),
+            Err(_) => Vec::new(),
+        },
+    )
 }
 
 /// The name at `line`, `column` and its span, when it names something that
@@ -112,7 +139,7 @@ pub fn prepare_rename_at_open(
     open: &[(String, String)],
 ) -> Result<(Span, String), String> {
     crate::on_compiler_stack(|| {
-        let search = Search::start(path, source, line, column, open)?;
+        let search = Search::start(path, source, line, column, open, &Imports::FileDir)?;
         search.renamable()?;
         Ok((search.word_span(), search.word.text.clone()))
     })
@@ -130,7 +157,7 @@ pub fn rename_at(
     open: &[(String, String)],
 ) -> Result<Vec<TextEdit>, String> {
     crate::on_compiler_stack(|| {
-        let search = Search::start(path, source, line, column, open)?;
+        let search = Search::start(path, source, line, column, open, &Imports::FileDir)?;
         let decl = search.renamable()?;
         check_name(new_name)?;
         if new_name == search.word.text {
@@ -233,7 +260,12 @@ struct Unit {
 
 impl Unit {
     fn load(path: &str, source: &str, files: &Files) -> Option<Unit> {
-        let (cx, diagnostics) = Analysis::load(path, source, &|p| files.text(p))?;
+        Unit::load_in(path, source, files, &Imports::FileDir)
+    }
+
+    /// [`Unit::load`] with imports read as `imports` says (v0.57).
+    fn load_in(path: &str, source: &str, files: &Files, imports: &Imports) -> Option<Unit> {
+        let (cx, diagnostics) = Analysis::load_in(path, source, imports, &|p| files.text(p))?;
         let mut names = HashMap::new();
         let mut listed = Vec::new();
         for (file, text, first_line) in cx.map.files() {
@@ -438,6 +470,7 @@ impl<'a> Search<'a> {
         line: u32,
         column: u32,
         open: &'a [(String, String)],
+        imports: &Imports,
     ) -> Result<Search<'a>, String> {
         let word = word_at(source, line, column).ok_or("there is no name here")?;
         if !ident_starts_at(&lex(path, source).tokens, word.start) {
@@ -451,7 +484,7 @@ impl<'a> Search<'a> {
             });
         }
         let files = Files::new(path, source, open);
-        let home = Unit::load(path, source, &files)
+        let home = Unit::load_in(path, source, &files, imports)
             .ok_or("the program does not parse: fix its syntax errors first")?;
         let decl = home.cx.resolve(&word);
         Ok(Search {

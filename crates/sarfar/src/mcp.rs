@@ -1,5 +1,7 @@
 //! `sarfar mcp` (v0.44): a Model Context Protocol server over stdio, so AI
-//! agents can check, run, test, format, and look up SARFAR code.
+//! agents can check, run, test, format, and look up SARFAR code. Since
+//! v0.57 they can also list a file's symbols and ask for the type, the
+//! definition, and the references of the name at a position.
 //!
 //! Transport: one JSON-RPC 2.0 message per line on stdin and stdout. Only
 //! responses are written to stdout; logs go to stderr. Program output is
@@ -24,8 +26,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use sarfarc::{
-    check_source_with, format_source, report_exit_code, run_source_with, test_source_with, Access,
-    Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS, VERSION,
+    check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
+    report_exit_code, run_source_with, test_source_with, type_at_with, Access, Diagnostic,
+    FileSymbol, Imports, Input, Interface, Location, RunOptions, Span, DEFAULT_MCP_STEPS, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -70,7 +73,7 @@ const CACHE_TTL_MS: u64 = 3_600_000;
 const DIAGNOSTICS_MD: &str = include_str!("../../../docs/diagnostics.md");
 
 /// What the server tells the model about itself.
-const INSTRUCTIONS: &str = "Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.";
+const INSTRUCTIONS: &str = "Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.";
 
 /// Serve until stdin ends. Returns the process exit code.
 pub fn serve() -> i32 {
@@ -372,6 +375,10 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         "sarfar_test" => tool_test,
         "sarfar_fmt" => tool_fmt,
         "sarfar_explain" => tool_explain,
+        "sarfar_symbols" => tool_symbols,
+        "sarfar_type_at" => tool_type_at,
+        "sarfar_definition" => tool_definition,
+        "sarfar_references" => tool_references,
         _ => return Err(RpcError::invalid_params(format!("Unknown tool: {name}"))),
     };
     // A bug in the compiler must not take the server down with it. The
@@ -488,6 +495,258 @@ fn tool_explain(arguments: &Map<String, Value>) -> Result<Outcome, String> {
             "docs": format!("docs/diagnostics.md#{}", id.to_ascii_lowercase())
         }),
     })
+}
+
+/// `sarfar_symbols` (v0.57): the source's symbols, as the language
+/// server's outline has them. Only parsing has to succeed.
+fn tool_symbols(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let nav = Nav::read(arguments, &[], false)?;
+    Ok(
+        match file_symbols_with(&nav.path, &nav.source, &nav.open, &nav.imports) {
+            Some(symbols) => Outcome {
+                failed: false,
+                structured: json!({
+                    "ok": true,
+                    "symbols": symbols.iter().map(|s| nav.symbol(s)).collect::<Vec<_>>(),
+                    "diagnostics": []
+                }),
+            },
+            None => Outcome {
+                failed: true,
+                structured: json!({
+                    "ok": false,
+                    "symbols": [],
+                    "diagnostics": format_source(&nav.path, &nav.source)
+                        .err()
+                        .map(|report| report.diagnostics)
+                        .unwrap_or_default()
+                }),
+            },
+        },
+    )
+}
+
+/// `sarfar_type_at` (v0.57): the type of the innermost expression at the
+/// position, as the language server's hover has it.
+fn tool_type_at(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let nav = Nav::read(arguments, &[], true)?;
+    let found = type_at_with(
+        &nav.path,
+        &nav.source,
+        nav.line,
+        nav.column,
+        &nav.open,
+        &nav.imports,
+    );
+    let diagnostics = nav.load_problems(found.is_some());
+    Ok(Outcome {
+        failed: !diagnostics.is_empty(),
+        structured: match found {
+            Some((span, ty)) => {
+                json!({"found": true, "type": ty, "span": span, "diagnostics": diagnostics})
+            }
+            None => json!({"found": false, "type": null, "span": null, "diagnostics": diagnostics}),
+        },
+    })
+}
+
+/// `sarfar_definition` (v0.57): where the name at the position is declared.
+fn tool_definition(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let nav = Nav::read(arguments, &[], true)?;
+    let found = definition_at_with(
+        &nav.path,
+        &nav.source,
+        nav.line,
+        nav.column,
+        &nav.open,
+        &nav.imports,
+    );
+    let diagnostics = nav.load_problems(found.is_some());
+    Ok(Outcome {
+        failed: !diagnostics.is_empty(),
+        structured: json!({
+            "found": found.is_some(),
+            "definition": found.map(|loc| nav.location(&loc)),
+            "diagnostics": diagnostics
+        }),
+    })
+}
+
+/// `sarfar_references` (v0.57): every use of what the name at the
+/// position declares, with the declaration unless the call says not to.
+fn tool_references(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let nav = Nav::read(arguments, &["include_declaration"], true)?;
+    let include = match arguments.get("include_declaration") {
+        None => true,
+        Some(Value::Bool(include)) => *include,
+        Some(_) => return Err("`include_declaration` must be `true` or `false`".to_string()),
+    };
+    let found = references_at_with(
+        &nav.path,
+        &nav.source,
+        nav.line,
+        nav.column,
+        include,
+        &nav.open,
+        &nav.imports,
+    );
+    let diagnostics = nav.load_problems(!found.is_empty());
+    Ok(Outcome {
+        failed: !diagnostics.is_empty(),
+        structured: json!({
+            "references": found.iter().map(|loc| nav.location(loc)).collect::<Vec<_>>(),
+            "diagnostics": diagnostics
+        }),
+    })
+}
+
+/// The arguments of the navigation tools (v0.57): the source, as for
+/// `sarfar_check`, the texts of other files under `root`, and a position.
+struct Nav {
+    source: String,
+    path: String,
+    imports: Imports,
+    /// `root`, resolved, when the call names it.
+    root: Option<PathBuf>,
+    /// `files`: (absolute path under `root`, text).
+    open: Vec<(String, String)>,
+    line: u32,
+    column: u32,
+}
+
+impl Nav {
+    fn read(arguments: &Map<String, Value>, extra: &[&str], position: bool) -> Result<Nav, String> {
+        let mut allowed: Vec<&str> = SOURCE_KEYS.to_vec();
+        allowed.push("files");
+        if position {
+            allowed.extend(["line", "column"]);
+        }
+        allowed.extend(extra);
+        reject_unknown(arguments, &allowed)?;
+        let source = string(arguments, "source")?
+            .ok_or("`source` is required: the program's text, as a string")?;
+        let path = string(arguments, "path")?.unwrap_or_else(|| "<source>".to_string());
+        let root = match string(arguments, "root")? {
+            None => None,
+            Some(root) => Some(directory(&root)?),
+        };
+        let imports = match &root {
+            None => Imports::Denied,
+            Some(root) => Imports::Under(root.clone()),
+        };
+        let open = match arguments.get("files") {
+            None => Vec::new(),
+            Some(Value::Object(files)) => {
+                let Some(root) = &root else {
+                    return Err("`files` needs `root`: its paths are relative to `root`, and imports are only read under it".to_string());
+                };
+                files
+                    .iter()
+                    .map(|(name, text)| {
+                        let Value::String(text) = text else {
+                            return Err(format!("`files` maps a path to its text, a string; `{name}` is not"));
+                        };
+                        // Inside `root` after `..` and links, as far as
+                        // the path exists, like an import.
+                        let path = sarfarc::sources::resolve(&root.join(name));
+                        if name.is_empty() || !path.starts_with(root) {
+                            return Err(format!("`files` path `{name}` is outside `root`; give paths relative to `root` and inside it"));
+                        }
+                        Ok((path.display().to_string(), text.clone()))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+            }
+            Some(_) => {
+                return Err(
+                    "`files` must be an object that maps paths relative to `root` to their text"
+                        .to_string(),
+                )
+            }
+        };
+        let (line, column) = if position {
+            (number(arguments, "line")?, number(arguments, "column")?)
+        } else {
+            (0, 0)
+        };
+        Ok(Nav {
+            source,
+            path,
+            imports,
+            root,
+            open,
+            line,
+            column,
+        })
+    }
+
+    /// A file as the result names it: the source by `path`, another file
+    /// relative to `root`, as v0.54 writes paths under `root`.
+    fn file(&self, file: &str) -> String {
+        if file == self.path {
+            return file.to_string();
+        }
+        match &self.root {
+            Some(root) => Path::new(file)
+                .strip_prefix(root)
+                .map_or_else(|_| file.to_string(), |rest| rest.display().to_string()),
+            None => file.to_string(),
+        }
+    }
+
+    fn location(&self, loc: &Location) -> Value {
+        json!({"file": self.file(&loc.file), "span": span_json(loc.span)})
+    }
+
+    fn symbol(&self, symbol: &FileSymbol) -> Value {
+        json!({
+            "name": symbol.name,
+            "kind": symbol.kind,
+            "signature": symbol.signature,
+            "file": self.file(&symbol.file),
+            "span": span_json(symbol.span),
+            "name_span": span_json(symbol.name_span),
+            "children": symbol.children.iter().map(|c| self.symbol(c)).collect::<Vec<_>>()
+        })
+    }
+
+    /// Why nothing could be found: the diagnostics that stop the program
+    /// from loading (it does not parse, or an import fails). None when
+    /// something was found or the program loads.
+    fn load_problems(&self, found: bool) -> Vec<Diagnostic> {
+        if found {
+            return Vec::new();
+        }
+        let texts: Vec<(PathBuf, &String)> = self
+            .open
+            .iter()
+            .map(|(path, text)| (sarfarc::sources::resolve(Path::new(path)), text))
+            .collect();
+        let open = |path: &Path| {
+            texts
+                .iter()
+                .find(|(key, _)| key == path)
+                .map(|(_, text)| (*text).clone())
+        };
+        let (loaded, _) =
+            sarfarc::sources::load_with(&self.path, &self.source, &self.imports, &open);
+        loaded.err().unwrap_or_default()
+    }
+}
+
+fn span_json(span: Span) -> Value {
+    json!(span)
+}
+
+/// A 1-based line or column.
+fn number(arguments: &Map<String, Value>, key: &str) -> Result<u32, String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .ok_or(format!(
+            "`{key}` is required: a {key} number from 1, as in diagnostic spans (columns count Unicode scalars)"
+        ))
 }
 
 /// The registry entry for `id` (upper case) in `docs/diagnostics.md`: its
@@ -770,6 +1029,64 @@ fn tools() -> Value {
         }
     });
     let reads_only = |title: &str| json!({"title": title, "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false});
+    // The navigation tools (v0.57): the source tools' arguments, the texts
+    // of other files under `root`, and a position.
+    let nav_props = |position: bool| {
+        let mut props = source_props();
+        props["files"] = json!({
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": "Other files of the program, read from this text instead of the disk, like an editor's unsaved buffers: each key a path relative to `root` (it must stay inside `root`, after `..` and links), each value the file's text. Needs `root`."
+        });
+        if position {
+            props["line"] = json!({
+                "type": "integer",
+                "minimum": 1,
+                "description": "The line in `source`, from 1, as in diagnostic spans."
+            });
+            props["column"] = json!({
+                "type": "integer",
+                "minimum": 1,
+                "description": "The column in that line, from 1, counting Unicode scalars, as in diagnostic spans."
+            });
+        }
+        props
+    };
+    let span = json!({
+        "type": "object",
+        "description": "1-based lines and columns (Unicode scalars); `end` is exclusive.",
+        "properties": {
+            "start": {"type": "object", "properties": {"line": {"type": "integer"}, "column": {"type": "integer"}}},
+            "end": {"type": "object", "properties": {"line": {"type": "integer"}, "column": {"type": "integer"}}}
+        },
+        "required": ["start", "end"]
+    });
+    let location = json!({
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "description": "`path` for the source, or a file relative to `root`."},
+            "span": span
+        },
+        "required": ["file", "span"]
+    });
+    let symbol = json!({
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": ["function", "method", "struct", "field", "enum", "variant", "trait", "impl", "main", "test", "constant", "module"]},
+            "signature": {"type": "string", "description": "The head of the declaration as SARFAR writes it, such as `area(s: &Shape) -> float` or `x: int`."},
+            "file": {"type": "string", "description": "`path` for the source, or, for an item an import alias reaches, its file relative to `root`."},
+            "span": span,
+            "name_span": span,
+            "children": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
+        },
+        "required": ["name", "kind", "signature", "file", "span", "name_span", "children"]
+    });
+    let load_problems = json!({
+        "type": "array",
+        "description": "When nothing was found because the program could not be read (a syntax error, or an import that failed), those diagnostics; otherwise empty.",
+        "items": diagnostics["items"].clone()
+    });
     let runs_code = |title: &str| json!({"title": title, "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
     let mut test_props = run_props("each test");
     test_props["filter"] = json!({
@@ -861,6 +1178,67 @@ fn tools() -> Value {
                 "docs": {"type": "string"}
             })),
             "annotations": reads_only("Explain a SARFAR diagnostic")
+        },
+        {
+            "name": "sarfar_symbols",
+            "title": "List SARFAR symbols",
+            "description": "List the declarations of a SARFAR source, as an editor's outline: functions, structs, enums, traits, impl blocks, constants, main, and tests, with their fields, variants, and methods, each with its kind, its signature, and the spans of the declaration and of its name. An import with an alias is a `module` symbol that lists the `pub` items it reaches (when the program loads). Only parsing has to succeed. isError is true when the source does not parse.",
+            "inputSchema": object(nav_props(false), &["source"]),
+            "outputSchema": {
+                "type": "object",
+                "$defs": {"symbol": symbol},
+                "properties": {
+                    "ok": {"type": "boolean"},
+                    "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+                    "diagnostics": diagnostics
+                },
+                "required": ["ok", "symbols", "diagnostics"]
+            },
+            "annotations": reads_only("List SARFAR symbols")
+        },
+        {
+            "name": "sarfar_type_at",
+            "title": "Type at a position",
+            "description": "The type of the innermost expression at `line` and `column` (1-based; columns count Unicode scalars, as diagnostic spans do), with that expression's span, as an editor's hover shows it. Works in a program with type errors, as long as every file parses. isError is true when the program could not be read.",
+            "inputSchema": object(nav_props(true), &["source", "line", "column"]),
+            "outputSchema": output(json!({
+                "found": {"type": "boolean"},
+                "type": {"type": ["string", "null"]},
+                "span": {"anyOf": [span.clone(), {"type": "null"}]},
+                "diagnostics": load_problems.clone()
+            })),
+            "annotations": reads_only("Type at a position")
+        },
+        {
+            "name": "sarfar_definition",
+            "title": "Go to a SARFAR definition",
+            "description": "Where the name at `line` and `column` (1-based; columns count Unicode scalars) is declared: a function, type, field, variant, method, constant, local, or parameter, in the source or in a file it imports. Built-ins and the prelude have no file, so they are not found. isError is true when the program could not be read.",
+            "inputSchema": object(nav_props(true), &["source", "line", "column"]),
+            "outputSchema": output(json!({
+                "found": {"type": "boolean"},
+                "definition": {"anyOf": [location.clone(), {"type": "null"}]},
+                "diagnostics": load_problems.clone()
+            })),
+            "annotations": reads_only("Go to a SARFAR definition")
+        },
+        {
+            "name": "sarfar_references",
+            "title": "Find SARFAR references",
+            "description": "Every use of what the name at `line` and `column` (1-based; columns count Unicode scalars) declares, in the source, the files it imports, and the programs of the `files` that hold the declaration, with the declaration itself unless `include_declaration` is false. Comments and the text of strings are never matches. isError is true when the program could not be read.",
+            "inputSchema": object({
+                let mut props = nav_props(true);
+                props["include_declaration"] = json!({
+                    "type": "boolean",
+                    "default": true,
+                    "description": "List the declaration too (default true)."
+                });
+                props
+            }, &["source", "line", "column"]),
+            "outputSchema": output(json!({
+                "references": {"type": "array", "items": location},
+                "diagnostics": load_problems
+            })),
+            "annotations": reads_only("Find SARFAR references")
         }
     ])
 }

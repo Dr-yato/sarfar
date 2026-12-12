@@ -1,0 +1,363 @@
+//! v0.57: signature help (`signature_help_at`), and completion in a call
+//! opened on an earlier line, a gap v0.54 left.
+
+use std::fs;
+
+use sarfarc::{completions_at, signature_help_at, signature_help_at_open, SignatureHelp};
+
+const PROGRAM: &str = "struct Point {
+    x: int,
+    y: int
+}
+
+enum Shape {
+    Circle(r: int),
+    Rect(w: int, h: int)
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    dist(self: &Point, other: &Point) -> int {
+        return abs(self.x - other.x) + abs(self.y - other.y)
+    }
+}
+
+trait Area {
+    area(self: &Self) -> int
+}
+
+pick[T: Area](a: T, b: T) -> T {
+    return a
+}
+
+add(a: int, b: int) -> int {
+    return a + b
+}
+
+main {
+    p := Point(x: 1, y: 2)
+    m := {\"a\": 1}
+    f := fn(n: int, s: string) -> bool { true }
+    LINE
+}
+";
+
+/// Signature help at the end of `line`, put in place of `LINE`; `line` may
+/// span several lines.
+fn help(line: &str) -> Option<SignatureHelp> {
+    let src = PROGRAM.replace("LINE", line);
+    let end = src.find(line).unwrap() + line.len();
+    let before = &src[..end];
+    let row = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() as u32 + 1;
+    signature_help_at("main.sfr", &src, row, column)
+}
+
+/// The label, the parameters' texts, and the active parameter.
+fn shown(line: &str) -> (String, Vec<String>, usize) {
+    let got = help(line).unwrap_or_else(|| panic!("no signature help for {line:?}"));
+    for p in &got.parameters {
+        assert_eq!(&got.label[p.start..p.end], p.text, "{line}");
+    }
+    let params = got.parameters.iter().map(|p| p.text.clone()).collect();
+    (got.label, params, got.active)
+}
+
+#[test]
+fn functions_show_their_signature_and_the_argument_being_written() {
+    let (label, params, active) = shown("echo(add(1, ");
+    assert_eq!(label, "add(a: int, b: int) -> int");
+    assert_eq!(params, ["a: int", "b: int"]);
+    assert_eq!(active, 1);
+    assert_eq!(shown("echo(add(").2, 0);
+    assert_eq!(shown("echo(add(1").2, 0);
+    // A call that parses already, and one with too many arguments.
+    assert_eq!(shown("echo(add(1, 2").2, 1);
+    assert_eq!(shown("echo(add(1, 2, ").2, 2);
+    // Generic, with its bounds.
+    let (label, _, active) = shown("x := pick(p, ");
+    assert_eq!(label, "pick[T: Area](a: T, b: T) -> T");
+    assert_eq!(active, 1);
+}
+
+#[test]
+fn methods_take_self_from_the_value_and_associated_functions_do_not() {
+    let (label, params, active) = shown("d := p.dist(");
+    assert_eq!(label, "dist(self: &Point, other: &Point) -> int");
+    assert_eq!(params.len(), 2);
+    assert_eq!(active, 1, "the first argument is `other`");
+    // Through the type, `self` is an argument like any other.
+    assert_eq!(shown("d := Point.dist(&p, ").2, 1);
+    assert_eq!(shown("d := Point.dist(").2, 0);
+    let (label, params, _) = shown("o := Point.origin(");
+    assert_eq!(label, "origin() -> Point");
+    assert!(params.is_empty());
+}
+
+#[test]
+fn the_prelude_and_the_built_ins_have_signatures_too() {
+    // The prelude's generic functions, and the brackets of an array inside
+    // the call do not count its commas.
+    let (label, _, active) = shown("xs := map(&[1, 2, 3], ");
+    assert_eq!(label, "map[T, U](xs: &[T], f: fn(T) -> U) -> [U]");
+    assert_eq!(active, 1);
+    // A method of the prelude's `Option`.
+    let (label, _, active) = shown("n := find(\"ab\", \"b\").unwrap_or(");
+    assert_eq!(label, "unwrap_or(self: Option[T], fallback: T) -> T");
+    assert_eq!(active, 1);
+    // A built-in, in the form its first argument calls for.
+    assert_eq!(shown("n := len(").0, "len(s: string) -> int");
+    assert_eq!(shown("n := len([1, 2]").0, "len(xs: [int]) -> int");
+    let (label, _, active) = shown("s := replace(\"a\", \"b\", ");
+    assert_eq!(
+        label,
+        "replace(s: string, old: string, new: string) -> string"
+    );
+    assert_eq!(active, 2);
+    // Inside a string that is not closed yet.
+    assert_eq!(shown("n := len(\"abc").0, "len(s: string) -> int");
+    // A map's methods, with its key and value types.
+    let (label, _, active) = shown("v := m.get(");
+    assert_eq!(label, "get(key: string) -> Option[int]");
+    assert_eq!(active, 0);
+    assert_eq!(
+        shown("v := m.insert(\"b\", ").0,
+        "insert(key: string, value: int) -> Option[int]"
+    );
+}
+
+#[test]
+fn literals_closures_and_nested_calls() {
+    // Struct and variant literals: fields are named, so the field being
+    // written is the active one, whatever its place.
+    let (label, _, active) = shown("q := Point(y: 1, x");
+    assert_eq!(label, "Point(x: int, y: int)");
+    assert_eq!(active, 0);
+    assert_eq!(shown("q := Point(").2, 0);
+    let (label, _, active) = shown("s := Shape.Rect(w: 1, ");
+    assert_eq!(label, "Shape.Rect(w: int, h: int)");
+    assert_eq!(active, 1);
+    // A closure in a local, by its type.
+    let (label, params, active) = shown("ok := f(1, ");
+    assert_eq!(label, "f(int, string) -> bool");
+    assert_eq!(params, ["int", "string"]);
+    assert_eq!(active, 1);
+    // The innermost call.
+    assert_eq!(shown("echo(add(len(").0, "len(s: string) -> int");
+    let (label, _, active) = shown("echo(add(len(\"a\"), ");
+    assert_eq!(label, "add(a: int, b: int) -> int");
+    assert_eq!(active, 1);
+}
+
+#[test]
+fn a_call_opened_on_an_earlier_line_is_found() {
+    let (label, _, active) = shown("total := add(\n        1,\n        ");
+    assert_eq!(label, "add(a: int, b: int) -> int");
+    assert_eq!(active, 1);
+    let (label, _, active) = shown("d := p.dist(\n        ");
+    assert_eq!(label, "dist(self: &Point, other: &Point) -> int");
+    assert_eq!(active, 1);
+}
+
+#[test]
+fn nothing_outside_a_call_in_a_block_inside_one_or_after_a_keyword() {
+    assert!(help("x := 1").is_none());
+    assert!(help("x := add(1, 2)").is_none());
+    assert!(help("x := add(1, if true {").is_none());
+    assert!(help("echo(").is_none());
+    assert!(help("g := fn(").is_none());
+    assert!(help("t := (1, ").is_none());
+    // Not a position.
+    assert!(signature_help_at("main.sfr", PROGRAM, 0, 1).is_none());
+    assert!(signature_help_at("main.sfr", PROGRAM, 1, 0).is_none());
+    assert!(signature_help_at("main.sfr", PROGRAM, 900, 1).is_none());
+}
+
+#[test]
+fn a_function_reached_through_an_import_alias() {
+    let dir = std::env::temp_dir().join(format!(
+        "sarfar-sighelp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(dir.join("geo")).unwrap();
+    let shapes = "pub enum Shape {\n    Square(side: float)\n}\n\npub area(s: &Shape, scale: float) -> float {\n    return scale\n}\n";
+    fs::write(dir.join("geo").join("shapes.sfr"), shapes).unwrap();
+    let main = "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    s := shapes.Shape.Square(side: 1.0)\n    echo(shapes.area(&s, \n}\n";
+    let path = dir.join("main.sfr").display().to_string();
+    let column = "    echo(shapes.area(&s, ".chars().count() as u32 + 1;
+    let got = signature_help_at_open(&path, main, 5, column, &[]).expect("help");
+    assert_eq!(got.label, "area(s: &shapes.Shape, scale: float) -> float");
+    assert_eq!(got.active, 1);
+    let _ = fs::remove_dir_all(dir);
+}
+
+// ------------------------------------------- completion on a later line
+
+const POINTS: &str = "struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    norm(self: &Point) -> int {
+        return self.x + self.y
+    }
+}
+
+main {
+    points := [Point(x: 1, y: 2)]
+    p := Point(x: 3, y: 4)
+    LINE
+    echo(p)
+}
+";
+
+/// Completion at the end of `lines`, put in place of `LINE`.
+fn complete(lines: &str) -> Vec<String> {
+    let src = POINTS.replace("LINE", lines);
+    let end = src.find(lines).unwrap() + lines.len();
+    let before = &src[..end];
+    let row = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() as u32 + 1;
+    let mut labels: Vec<String> = completions_at("main.sfr", &src, row, column)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    labels.sort();
+    labels
+}
+
+#[test]
+fn completion_works_in_a_call_opened_on_an_earlier_line() {
+    // v0.54 repaired only the cursor's line, so these got nothing.
+    assert_eq!(
+        complete("total := max(\n        1,\n        p."),
+        ["norm", "x", "y"]
+    );
+    assert_eq!(complete("echo(to_string(\n        p."), ["norm", "x", "y"]);
+    assert_eq!(
+        complete("norms := map(\n        &points,\n        Point."),
+        ["norm"]
+    );
+    assert_eq!(
+        complete("total := max(\n        1,\n        poi"),
+        ["points"]
+    );
+    // An array and an index opened earlier.
+    assert_eq!(
+        complete("xs := [\n        p.x,\n        p."),
+        ["norm", "x", "y"]
+    );
+    // A line ending before the cursor's line, with `\r\n` or a lone `\r`.
+    for ending in ["\r\n", "\r"] {
+        let lines = "total := max(\n        1,\n        p.";
+        let src = POINTS.replace("LINE", lines).replace('\n', ending);
+        let got: Vec<String> = completions_at("main.sfr", &src, 17, 11)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert!(got.contains(&"norm".to_string()), "{ending:?}: {got:?}");
+    }
+}
+
+// ------------------------------------------------------ with v0.56 `dyn`
+
+const DYN: &str = "trait Shape {
+    area(self: &Self) -> int
+
+    scaled(self: &Self, by: int) -> int {
+        return self.area() * by
+    }
+}
+
+struct Circle {
+    r: int
+}
+
+impl Shape for Circle {
+    area(self: &Circle) -> int {
+        return 3 * self.r * self.r
+    }
+}
+
+struct Group {
+    items: [dyn Shape]
+}
+
+total(shapes: &[dyn Shape], scale: int) -> int {
+    mut sum := 0
+    for s in &shapes {
+        sum = sum + s.scaled(scale)
+    }
+    return sum
+}
+
+main {
+    s: dyn Shape := Circle(r: 1)
+    LINE
+}
+";
+
+/// `DYN` with `line` in place of `LINE`, and the position at its end.
+fn dyn_at(line: &str) -> (String, u32, u32) {
+    let src = DYN.replace("LINE", line);
+    let end = src.find(line).unwrap() + line.len();
+    let before = &src[..end];
+    let row = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() as u32 + 1;
+    (src, row, column)
+}
+
+#[test]
+fn a_method_called_on_a_dyn_value_shows_the_traits_signature() {
+    // Added at integration with v0.56: the trait declares what a `dyn`
+    // value's method takes, so the help shows the trait's signature, a
+    // default method's too, and skips `self`, which the value gives.
+    for (line, label, active) in [
+        ("echo(s.scaled(", "scaled(self: &Self, by: int) -> int", 1),
+        (
+            "echo(s.scaled(2, ",
+            "scaled(self: &Self, by: int) -> int",
+            2,
+        ),
+        ("echo(s.area(", "area(self: &Self) -> int", 1),
+        (
+            "echo(total(&[s], ",
+            "total(shapes: &[dyn Shape], scale: int) -> int",
+            1,
+        ),
+    ] {
+        let (src, row, column) = dyn_at(line);
+        let got = signature_help_at("main.sfr", &src, row, column)
+            .unwrap_or_else(|| panic!("no signature help for {line:?}"));
+        assert_eq!((got.label.as_str(), got.active), (label, active), "{line}");
+    }
+    // The outline shows `dyn` types as written, and the value's type and
+    // completion after it are the trait's.
+    let (src, row, column) = dyn_at("echo(s.area())");
+    let symbols = sarfarc::file_symbols("main.sfr", &src).unwrap();
+    let signatures: Vec<&str> = symbols.iter().map(|s| s.signature.as_str()).collect();
+    assert!(
+        signatures.contains(&"total(shapes: &[dyn Shape], scale: int) -> int"),
+        "{signatures:?}"
+    );
+    let group = symbols.iter().find(|s| s.name == "Group").unwrap();
+    assert_eq!(group.children[0].signature, "items: [dyn Shape]");
+    let s = column - "s.area())".chars().count() as u32;
+    let (_, ty) = sarfarc::type_at("main.sfr", &src, row, s).unwrap();
+    assert_eq!(ty, "dyn Shape");
+    let (src, row, column) = dyn_at("echo(total(&[s], 2) + s.");
+    let mut labels: Vec<String> = completions_at("main.sfr", &src, row, column)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["area", "scaled"]);
+}

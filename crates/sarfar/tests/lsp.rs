@@ -1,6 +1,8 @@
 //! v0.21: `sarfar lsp`, a Language Server Protocol server over stdio.
 //! v0.39: go to definition, completion, and document symbols.
 //! v0.43: find references and rename.
+//! v0.57: signatures in the outline, workspace symbols, signature help, and
+//! completion in a call opened on an earlier line.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -148,6 +150,12 @@ fn initialized() -> Client {
     );
     assert_eq!(caps["documentSymbolProvider"], json!(true));
     assert_eq!(caps["referencesProvider"], json!(true));
+    // v0.57.
+    assert_eq!(caps["workspaceSymbolProvider"], json!(true));
+    assert_eq!(
+        caps["signatureHelpProvider"]["triggerCharacters"],
+        json!(["(", ","])
+    );
     // Without `prepareSupport`, rename is announced without prepare.
     assert_eq!(caps["renameProvider"], json!(true));
     client.notify("initialized", json!({}));
@@ -693,10 +701,16 @@ fn document_symbols_are_nested_with_utf16_ranges() {
         point["selectionRange"],
         json!({"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 12}})
     );
-    // Field = 8, EnumMember = 22, Method = 6.
+    // Field = 8, EnumMember = 22, Method = 6. Since v0.57 the detail is
+    // the declaration's signature.
     assert_eq!(point["children"][0]["name"], "x");
     assert_eq!(point["children"][0]["kind"], 8);
-    assert_eq!(point["children"][0]["detail"], "int");
+    assert_eq!(point["children"][0]["detail"], "x: int");
+    assert_eq!(point["detail"], "struct Point");
+    assert_eq!(
+        symbols[2]["children"][0]["detail"],
+        "norm(self: &Point) -> int"
+    );
     assert_eq!(symbols[1]["children"][1]["name"], "Sad");
     assert_eq!(symbols[1]["children"][1]["kind"], 22);
     assert_eq!(symbols[2]["children"][0]["name"], "norm");
@@ -2253,4 +2267,371 @@ fn an_unsaved_library_imported_with_an_alias_behind_a_link() {
     client.finish();
     let _ = std::fs::remove_file(&link);
     let _ = std::fs::remove_dir_all(real);
+}
+
+// ---------------------------------------------------------------- v0.57
+
+/// A client initialized with `params` merged into a plain `initialize`.
+fn initialized_with(extra: Value) -> Client {
+    let mut client = Client::start();
+    let mut params = json!({"processId": null, "rootUri": null, "capabilities": {}});
+    for (key, value) in extra.as_object().unwrap() {
+        params[key] = value.clone();
+    }
+    let reply = client.request("initialize", params);
+    assert_eq!(
+        reply["result"]["capabilities"]["workspaceSymbolProvider"],
+        json!(true),
+        "{reply}"
+    );
+    client.notify("initialized", json!({}));
+    client
+}
+
+/// Write `text` to `dir` joined with the parts of `name`.
+fn write_file(dir: &std::path::Path, name: &str, text: &str) -> std::path::PathBuf {
+    let path = name
+        .split('/')
+        .fold(dir.to_path_buf(), |p, part| p.join(part));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// `workspace/symbol` for `query`: each symbol's name, container, URI, and
+/// the start of its range.
+fn workspace(client: &mut Client, query: &str) -> Vec<(String, Value, String, Value)> {
+    let reply = client.request("workspace/symbol", json!({"query": query}));
+    reply["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list: {reply}"))
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap().to_string(),
+                s["containerName"].clone(),
+                s["location"]["uri"].as_str().unwrap().to_string(),
+                s["location"]["range"]["start"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_outline_shows_signatures_and_what_an_import_alias_reaches() {
+    let dir = temp_dir("outline");
+    let shapes = "pub const PI := 3\n\npub area(side: int) -> int {\n    return side * side\n}\n\nhelper() -> int {\n    return 1\n}\n";
+    write_file(&dir, "geo/shapes.sfr", shapes);
+    let text = "import \"geo/shapes.sfr\" as shapes\n\nconst SIDES := 4\n\npub largest[T](xs: &[T], fallback: T) -> T {\n    return fallback\n}\n\nmain {\n    echo(shapes.area(SIDES))\n}\n";
+    let uri = file_uri(&write_file(&dir, "main.sfr", text));
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let _ = client.settle();
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let symbols = reply["result"].as_array().expect("symbols");
+    let top: Vec<(&str, i64, &str)> = symbols
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap(),
+                s["kind"].as_i64().unwrap(),
+                s["detail"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // Module = 2, Constant = 14, Function = 12. The constant's type is the
+    // one the checker gave it.
+    assert_eq!(
+        top,
+        [
+            ("shapes", 2, "import \"geo/shapes.sfr\" as shapes"),
+            ("SIDES", 14, "const SIDES: int"),
+            ("largest", 12, "pub largest[T](xs: &[T], fallback: T) -> T"),
+            ("main", 12, "main"),
+        ],
+        "{reply}"
+    );
+    // The alias lists the `pub` items it reaches. They are declared in
+    // another file, so they are shown at the `import` line.
+    let alias = &symbols[0];
+    assert_eq!(
+        alias["selectionRange"]["start"],
+        lsp_pos(text, "shapes\n", 0, 0)
+    );
+    let reached: Vec<(&str, &str)> = alias["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["detail"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        reached,
+        [
+            ("shapes.PI", "pub const PI: int"),
+            ("shapes.area", "pub area(side: int) -> int")
+        ]
+    );
+    for child in alias["children"].as_array().unwrap() {
+        assert_eq!(child["range"], alias["range"]);
+        assert_eq!(child["selectionRange"], alias["selectionRange"]);
+    }
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn workspace_symbols_search_the_roots_the_open_files_and_their_imports() {
+    let dir = temp_dir("workspace");
+    let root = dir.join("proj");
+    let main_text =
+        "import \"lib/geo.sfr\"\n\nstruct Point {\n    x: int\n}\n\nmain {\n    echo(area(2))\n}\n";
+    write_file(&root, "main.sfr", main_text);
+    let geo = write_file(
+        &root,
+        "lib/geo.sfr",
+        "area(side: int) -> int {\n    return side * side\n}\n",
+    );
+    // Not searched: a hidden directory, a file outside the root, and one
+    // that does not parse.
+    write_file(
+        &root,
+        ".cache/hidden.sfr",
+        "area_hidden() -> int {\n    return 1\n}\n",
+    );
+    write_file(
+        &dir,
+        "outside.sfr",
+        "area_outside() -> int {\n    return 1\n}\n",
+    );
+    write_file(&root, "broken.sfr", "area_broken( -> int {\n");
+    let mut client = initialized_with(json!({"rootUri": file_uri(&root)}));
+    let geo_uri = file_uri(&geo);
+    assert_eq!(
+        workspace(&mut client, "area"),
+        [(
+            "area".to_string(),
+            Value::Null,
+            geo_uri.clone(),
+            json!({"line": 0, "character": 0})
+        )]
+    );
+    // By container and by letters in order; kinds are LSP's.
+    let reply = client.request("workspace/symbol", json!({"query": "point.x"}));
+    let found = &reply["result"][0];
+    assert_eq!(found["name"], "x", "{reply}");
+    assert_eq!(found["containerName"], "Point");
+    assert_eq!(found["kind"], 8);
+    assert_eq!(
+        found["location"]["range"],
+        json!({"start": {"line": 3, "character": 4}, "end": {"line": 3, "character": 5}})
+    );
+    assert_eq!(workspace(&mut client, "pnt")[0].0, "Point");
+    // An open file outside the root, and the file it imports; an unsaved
+    // file in the root, whose test name holds an emoji (UTF-16 columns).
+    let app = write_file(
+        &dir,
+        "other/app.sfr",
+        "import \"dep.sfr\"\n\nmain {\n    echo(area_dep())\n}\n",
+    );
+    write_file(
+        &dir,
+        "other/dep.sfr",
+        "area_dep() -> int {\n    return 3\n}\n",
+    );
+    let app_uri = file_uri(&app);
+    open(
+        &mut client,
+        &app_uri,
+        "import \"dep.sfr\"\n\nmain {\n    echo(area_dep())\n}\n",
+    );
+    let unsaved = file_uri(&root.join("new.sfr"));
+    let unsaved_text = "test \"😀 area\" {\n    assert(true)\n}\n";
+    open(&mut client, &unsaved, unsaved_text);
+    let _ = client.settle();
+    let mut got = workspace(&mut client, "area");
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        got,
+        [
+            (
+                "area".to_string(),
+                Value::Null,
+                geo_uri,
+                json!({"line": 0, "character": 0})
+            ),
+            (
+                "area_dep".to_string(),
+                Value::Null,
+                file_uri(&dir.join("other").join("dep.sfr")),
+                json!({"line": 0, "character": 0})
+            ),
+            (
+                "test \"😀 area\"".to_string(),
+                Value::Null,
+                unsaved.clone(),
+                json!({"line": 0, "character": 5})
+            ),
+        ]
+    );
+    let reply = client.request("workspace/symbol", json!({"query": "😀"}));
+    assert_eq!(
+        reply["result"][0]["location"]["range"]["end"],
+        lsp_pos(unsaved_text, " {", 0, 0),
+        "{reply}"
+    );
+    // Root rule through links (Unix only: making a symbolic link on
+    // Windows needs administrator rights or Developer Mode): a link that
+    // leads out of the root is not followed.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("outside.sfr"), root.join("out.sfr")).unwrap();
+        std::os::unix::fs::symlink(dir.join("other"), root.join("other")).unwrap();
+        assert!(workspace(&mut client, "area_outside").is_empty());
+    }
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn workspace_roots_come_from_the_folders_or_the_root_path() {
+    let dir = temp_dir("roots");
+    write_file(&dir, "a/one.sfr", "one() -> int {\n    return 1\n}\n");
+    write_file(&dir, "b/two.sfr", "two() -> int {\n    return 2\n}\n");
+    let names = |client: &mut Client| -> Vec<String> {
+        let mut names: Vec<String> = workspace(client, "")
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+        names.sort();
+        names
+    };
+    let folders = json!([
+        {"uri": file_uri(&dir.join("a")), "name": "a"},
+        {"uri": file_uri(&dir.join("b")), "name": "b"}
+    ]);
+    // `workspaceFolders` win over `rootUri`.
+    let mut client =
+        initialized_with(json!({"workspaceFolders": folders, "rootUri": file_uri(&dir.join("a"))}));
+    assert_eq!(names(&mut client), ["one", "two"]);
+    client.finish();
+    let mut client = initialized_with(json!({"rootPath": dir.join("b").display().to_string()}));
+    assert_eq!(names(&mut client), ["two"]);
+    client.finish();
+    // No root: the open files only.
+    let mut client = initialized();
+    assert!(names(&mut client).is_empty());
+    let uri = file_uri(&dir.join("a").join("one.sfr"));
+    open(&mut client, &uri, "uno() -> int {\n    return 1\n}\n");
+    let _ = client.settle();
+    assert_eq!(names(&mut client), ["uno"]);
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn signature_help_shows_the_call_being_written() {
+    let dir = temp_dir("signature");
+    let lib_text = "pub struct Point {\n    x: int,\n    y: int\n}\n\nimpl Point {\n    dist(self: &Point, other: &Point) -> int {\n        return abs(self.x - other.x)\n    }\n}\n\nadd(a: int, b: int) -> int {\n    return a + b\n}\n";
+    write_file(&dir, "lib.sfr", lib_text);
+    let program = "import \"lib.sfr\"\n\nmain {\n    p := Point(x: 1, y: 2)\n    LINE\n}\n";
+    let uri = file_uri(&write_file(&dir, "main.sfr", &program.replace("LINE", "")));
+    let mut client = initialized();
+    // The signature help at the end of `lines`, typed in place of `LINE`.
+    let mut version = 0;
+    let mut help = |client: &mut Client, lines: &str| {
+        let text = program.replace("LINE", lines);
+        version += 1;
+        if version == 1 {
+            open(client, &uri, &text);
+        } else {
+            client.notify(
+                "textDocument/didChange",
+                json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}),
+            );
+        }
+        let _ = client.settle();
+        let last = lines.rsplit('\n').next().unwrap();
+        let reply = client.request(
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, last, 0, last.chars().count())}),
+        );
+        reply["result"].clone()
+    };
+    // After an emoji on the line: the position is in UTF-16 units.
+    let got = help(&mut client, "s := \"😀\" + to_string(add(1, ");
+    assert_eq!(
+        got,
+        json!({
+            "signatures": [{
+                "label": "add(a: int, b: int) -> int",
+                "parameters": [{"label": [4, 10]}, {"label": [12, 18]}],
+                "activeParameter": 1
+            }],
+            "activeSignature": 0,
+            "activeParameter": 1
+        })
+    );
+    // A method of a type from the imported file, on a value, in a call
+    // opened on an earlier line: `self` comes from `p`.
+    let got = help(&mut client, "d := p.dist(\n        &p");
+    assert_eq!(
+        got["signatures"][0]["label"], "dist(self: &Point, other: &Point) -> int",
+        "{got}"
+    );
+    assert_eq!(got["activeParameter"], 1);
+    // The prelude's generic `map`.
+    let got = help(&mut client, "xs := map(&[1, 2], ");
+    assert_eq!(
+        got["signatures"][0]["label"], "map[T, U](xs: &[T], f: fn(T) -> U) -> [U]",
+        "{got}"
+    );
+    assert_eq!(got["activeParameter"], 1);
+    // Outside a call: nothing.
+    assert_eq!(help(&mut client, "x := add(1, 2)"), Value::Null);
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn completion_works_in_a_call_opened_on_an_earlier_line() {
+    // v0.54 closed only the cursor's line, so a call opened on an earlier
+    // line got no completion. v0.57 reads the brackets from the start.
+    let mut client = initialized();
+    let program = "struct Point {\n    x: int,\n    y: int\n}\n\nimpl Point {\n    norm(self: &Point) -> int {\n        return self.x + self.y\n    }\n}\n\nmain {\n    points := [Point(x: 1, y: 2)]\n    p := Point(x: 3, y: 4)\n    LINE\n}\n";
+    for (n, (lines, last, expected)) in [
+        (
+            "total := max(\n        1,\n        p.",
+            "        p.",
+            vec!["norm", "x", "y"],
+        ),
+        (
+            "echo(map(\n        &points,\n        Point.",
+            "        Point.",
+            vec!["norm"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = format!("file:///tmp/sarfar-lsp-demo/multiline{n}.sfr");
+        let text = program.replace("LINE", lines);
+        open(&mut client, &uri, &text);
+        let _ = client.diagnostics_for(&uri);
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, last, 0, last.len())}),
+        );
+        let mut got: Vec<&str> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        got.sort_unstable();
+        assert_eq!(got, expected, "{lines}: {reply}");
+    }
+    client.finish();
 }
