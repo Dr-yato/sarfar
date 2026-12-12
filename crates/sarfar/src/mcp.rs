@@ -579,6 +579,7 @@ impl Args {
                 // Advice names `allow_read` and `sarfar_test`, not the
                 // CLI's `--allow-read` and `sarfar test` (v0.47).
                 interface: Interface::Mcp,
+                declared: Vec::new(),
             },
         })
     }
@@ -715,6 +716,28 @@ fn tools() -> Value {
         let required: Vec<String> = props.as_object().unwrap().keys().cloned().collect();
         json!({"type": "object", "properties": props, "required": required})
     };
+    // `@allow` declarations (v0.52): listed only when the program has some,
+    // so the field is not required.
+    let mut check_output = output(json!({
+        "ok": {"type": "boolean"},
+        "stdout": {"type": "string"},
+        "diagnostics": diagnostics
+    }));
+    check_output["properties"]["capabilities"] = json!({
+        "type": "array",
+        "description": "The program's `@allow(...)` declarations, present only when it has some: the file access it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`), or the program does not start (SFR-E0076); a wider grant is narrowed to them.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["read", "write"]},
+                "dir": {"type": ["string", "null"], "description": "The directory as written; null for a bare declaration, which takes whatever directories the run grants."},
+                "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`. Null for a bare declaration or without `root`."},
+                "file": {"type": "string"},
+                "span": {"type": "object"}
+            },
+            "required": ["kind", "dir", "path", "file", "span"]
+        }
+    });
     let reads_only = |title: &str| json!({"title": title, "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false});
     let runs_code = |title: &str| json!({"title": title, "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
     let mut test_props = run_props("each test");
@@ -726,19 +749,15 @@ fn tools() -> Value {
         {
             "name": "sarfar_check",
             "title": "Check SARFAR code",
-            "description": "Parse, type-check, and ownership-check a SARFAR program without running it, and return its diagnostics, as `sarfar check --output json` does. isError is true when there are any.",
+            "description": "Parse, type-check, and ownership-check a SARFAR program without running it, and check its `@allow(...)` declarations against its file calls. Returns its diagnostics, and the file access it declares as `capabilities`, as `sarfar check --output json` does. isError is true when there are any diagnostics.",
             "inputSchema": object(source_props(), &["source"]),
-            "outputSchema": output(json!({
-                "ok": {"type": "boolean"},
-                "stdout": {"type": "string"},
-                "diagnostics": diagnostics
-            })),
+            "outputSchema": check_output,
             "annotations": reads_only("Check SARFAR code")
         },
         {
             "name": "sarfar_run",
             "title": "Run a SARFAR program",
-            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program gets no standard input and no arguments, stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
+            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program gets no standard input and no arguments, stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
             "inputSchema": object(run_props("the program"), &["source"]),
             "outputSchema": output(json!({
                 "ok": {"type": "boolean"},

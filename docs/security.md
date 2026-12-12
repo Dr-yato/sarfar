@@ -15,11 +15,53 @@ $ sarfar run --allow-read --allow-write=out t.sfr  # read anywhere; write under 
 - **No writing through links, no special files.** `write_file` refuses a path that is a symbolic link, including a dangling one, which would otherwise create a file wherever it points. `read_file` reads only regular files of at most 64 MiB, so a FIFO, a device, or a huge file inside an allowed directory is an error, not a hang.
 - **Known limit: a check-then-open race.** The path is resolved and checked, then opened. Another process that can change the allowed directory at that moment could swap in a link. The program cannot do this itself, since SARFAR has no way to create links. Closing the race needs OS-level `openat`-style resolution, which is planned with the sandbox.
 - **Failures are values.** A missing file, a denied path, or an OS error is a `Result.Err` with a message. It does not crash the program.
-- **The person running it decides.** Permissions are flags on `sarfar run`, not declarations inside the program, so a program cannot grant itself access. Declaring the access a program expects in its source, with `@allow(...)`, which the checker would compare against the grant, is still planned.
+- **The person running it decides.** Permissions are flags on `sarfar run`, so a program cannot grant itself access. Since v0.52 a program may also declare in its source the access it expects, with `@allow(...)` (below). A declaration grants nothing: it lets the checker compare the code with what it asks for, and the run compare it with what the person granted.
 
 Imports (v0.20) are read by the compiler, not by the program, so they need no grant. They are confined to the directory of the file being run, after resolving `..` and symbolic links. An untrusted program therefore cannot use `import "/etc/hosts"` to make the checker read, and echo in its error output, a file outside the project. (Before v0.44, a file named without a directory, as in `sarfar run main.sfr`, was not confined; that is fixed and tested.)
 
 There is still no network, process, or environment access, so a program cannot reach those even with a grant.
+
+## Declared capabilities (v0.52)
+
+A program can say in its source what file access it needs. The declarations sit at the top level of a file, one capability each:
+
+```sarfar
+@allow(read: "data/")     // read_file, under data/ in the program's directory
+@allow(write: "out/")     // write_file, under out/
+@allow(read)              // read_file, wherever the run's grant allows
+```
+
+```console
+$ sarfar run examples/allow.sfr -- examples/data/notes.txt
+error[SFR-E0076]: `@allow(read: "data/")` is not granted, so the program did not start
+  --> examples/allow.sfr:10:1
+...
+   = suggested fix: Run it with `--allow-read=examples/data`.
+$ sarfar run --allow-read=examples/data examples/allow.sfr -- examples/data/notes.txt
+examples/data/notes.txt: 13 words
+```
+
+**Opt-in in v0.52.** A program none of whose files has an `@allow` is checked and run exactly as before: the flags alone decide. Once any file of the program declares something, every rule below applies to the whole program. A later version may require declarations of every program that touches files; v0.52 does not, so existing programs keep working.
+
+**Checked against the code (`SFR-E0075`, by `check`, and so before every run and test).**
+
+- **Every call needs a declaration in its own file.** A call of `read_file` needs `@allow(read...)` in the same file, and `write_file` needs `@allow(write...)`. The rule is lexical and deliberately conservative: every call counts, whether or not the program can reach it, in `main`, a test, a function, a method, a default trait method, or a closure. A function of your own named `read_file` is not the built-in and needs nothing.
+- **The file you run is the manifest.** An imported file declares what its own code uses, and the file you run must cover each of those declarations with one of its own of the same kind: an imported `@allow(read)` is covered by any `@allow(read...)`, and an imported `@allow(read: "cache/")` by `@allow(read)` or a directory that contains `cache/`. So a reader sees what a library needs from the library's first lines, and sees everything the program may touch from the first lines of the file they run. A library cannot widen the program's access: at run time only the declarations of the file you run count, and an imported directory is relative to the program's directory, not the library's. A library that leaves the directory to the program declares `@allow(read)` without one.
+- **No unused declarations.** A declaration that no call of its file needs, and, in the file you run, that covers no imported declaration, is an error, not a warning. The compiler emits no warnings today, and an unused declaration is not harmless: it makes every run ask for access the program never uses.
+- **No redundant declarations.** Two declarations of one kind in one file where one already allows everything the other does (the same directory twice, a directory inside another, or anything beside a bare one) are an error at the one that adds nothing.
+- **Directories stay inside the program.** A declared directory is relative to the directory of the file you run (for `sarfar mcp`, the call's `root`). It may not be empty (write `"."` for the program's directory), absolute, or contain `..`: `"../"`, `"/etc"`, and `"a/../b"` are errors. Absolute paths are refused, not just paths outside the program, because a declaration describes the program wherever it is copied, and any directory inside the program can be written relative to it.
+
+**Compared with the grant before anything runs (`SFR-E0076`).** `sarfar run`, `sarfar test`, and the `sarfar_run` and `sarfar_test` tools of `sarfar mcp` compare the declarations of the file you run with the grant before the program or any test starts. Each declaration the grant does not cover is reported, with the exact grant that covers it in the words of whoever runs the program, and nothing runs, not even a constant. `sarfar run` and `sarfar test` name the flag (`--allow-read=examples/data`); the `sarfar mcp` tools name the tool argument (`"allow_read": ["examples/data"]`), as a refused call does since v0.47. Failing before the start, rather than at the first refused call, means a program never stops halfway with some of its files written.
+
+- `@allow(read: "data/")` needs `--allow-read`, or `--allow-read=DIR` for `DIR` that directory or one that contains it. For `sarfar mcp`, `allow_read: true` or a list with such a directory, and a `root`, which is the only way a program given as text has a directory.
+- `@allow(read)` needs some `--allow-read` grant; which one is the person's choice.
+- The declared directory must exist, be a directory, and stay inside the program's directory after symbolic links are resolved.
+
+**A wider grant is narrowed to the declarations.** Once the run may start, a program that declares directories gets exactly those directories, resolved, even under `--allow-read` with no directory; a bare declaration gets the grant as it was given; and a kind the program does not declare gets nothing, whatever was granted. A refused path then reads `permission denied: reading `x` is outside the directories this program declares (`@allow(read: "data/")`)`. All the v0.18 rules still apply inside the narrowed grant.
+
+`sarfar check --output json` and the `sarfar_check` tool list the declarations of the file you check under `capabilities`, with the directory a grant must cover, so a person or an agent can read what a program needs before granting anything (see `diagnostics.md`). `sarfar check` prints one line per declaration, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`. An editor shows the same on hover.
+
+The declarations cover files only, because files are all a program can reach: there is no network, process, or environment access to declare.
 
 ## `sarfar mcp` (v0.44)
 
@@ -27,7 +69,7 @@ There is still no network, process, or environment access, so a program cannot r
 
 - **Source as text, no files read.** The tools take the program as a string. `path` is only a name for diagnostics and is never opened.
 - **Imports only under `root`.** Without the call's `root` argument every `import` is refused (`SFR-E0051`) and nothing is read. With it, imports are resolved against that directory and confined to it, after resolving `..` and symbolic links, as for `sarfar run`.
-- **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above.
+- **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above. A program that declares `@allow(...)` (v0.52) is compared with the grant before it starts and narrowed to its declarations, as under `sarfar run`; its declared directories are found under `root`.
 - **No input, no arguments, no streaming.** `read_line()` returns `None` at once, so a program cannot read the protocol stream, and `args()` is empty. Output is collected, never written to the server's stdout, and returned cut at 64 KiB.
 - **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds, and memory is not limited.
 - **No network listener.** The server reads stdin and writes stdout and stderr, nothing else.
@@ -44,7 +86,8 @@ The interpreter refuses more nested calls than its heap-frame cap (default 10000
 
 ## What is not enforced
 
-- No `@allow(...)` syntax. File access is granted per run with `--allow-read` and `--allow-write` (v0.18), not declared in the program.
+- Declarations are optional. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens.
+- Only files can be declared, because there is nothing else to declare: no network, process, or environment access exists.
 - No OS sandbox around the interpreter.
 - No secret isolation. The process environment is the host's.
 - No dependency verification, because there is no package manager.
@@ -55,4 +98,4 @@ A program that `sarfar run` accepts is not a trusted program. v0.1 cannot compil
 
 ## What is planned
 
-Capabilities such as `@allow(filesystem.read)` checked by the compiler and, later, backed by an OS sandbox. Resource limits, timeouts, and secret isolation belong with that work, described for agents in `ai-native.md`. They are not hidden flags in v0.1.
+Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Still planned: requiring them of every program that touches files, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits, timeouts, and secret isolation belong with that work, described for agents in `ai-native.md`. They are not hidden flags.

@@ -306,6 +306,16 @@ impl Analysis {
     /// The span of the declaration the word names.
     fn resolve(&self, word: &Word) -> Option<Span> {
         let pos = word.start;
+        // `allow`, `read`, and `write` in `@allow(...)` (v0.52) are not
+        // names, even when an item shares one of them.
+        if self
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Allow(decl) if contains(decl.span, pos)))
+        {
+            return None;
+        }
         if let Some(found) = self.declared_at(pos) {
             return Some(found);
         }
@@ -343,7 +353,7 @@ impl Analysis {
                     }
                 }
                 Item::Const(c) => names.push(c.name_span),
-                Item::Main(_) | Item::Test(_) | Item::Import(_) => {}
+                Item::Main(_) | Item::Test(_) | Item::Import(_) | Item::Allow(_) => {}
             }
         }
         names.into_iter().find(|span| contains(*span, pos))
@@ -1025,7 +1035,7 @@ fn visit_program<'a>(program: &'a Program, f: &mut dyn FnMut(Node<'a>)) {
             Item::Test(t) => visit_block(&t.body, f),
             // A constant's value (v0.36): struct and variant literals.
             Item::Const(c) => visit_expr(&c.init, f),
-            Item::Struct(_) | Item::Enum(_) | Item::Import(_) => {}
+            Item::Struct(_) | Item::Enum(_) | Item::Import(_) | Item::Allow(_) => {}
         }
     }
 }
@@ -1242,6 +1252,15 @@ fn completions_here(
         start -= 1;
     }
     let prefix: String = chars[start..cursor].iter().collect();
+    // `@allow(...)` (v0.52) is read from the line itself, so it completes
+    // before the declaration parses.
+    let before: String = chars[..start].iter().collect();
+    if let Some(found) = allow_completions(&before) {
+        return found
+            .into_iter()
+            .filter(|c| c.label.starts_with(&prefix))
+            .collect();
+    }
     // One dot is a member; two are `..base` (v0.41) or a range (v0.28),
     // after which comes a name.
     let after_dot = start > 0 && chars[start - 1] == '.' && (start < 2 || chars[start - 2] != '.');
@@ -1269,6 +1288,40 @@ fn completions_here(
         .filter(|c| c.label.starts_with(&prefix) && c.label != PLACEHOLDER)
         .filter(|c| seen.insert(c.label.clone()))
         .collect()
+}
+
+/// After `@` at the start of a line, `allow`; inside `@allow(`, the two
+/// capabilities (v0.52). `None` anywhere else.
+fn allow_completions(before: &str) -> Option<Vec<Completion>> {
+    let text = before.trim_start();
+    if text == "@" {
+        return Some(vec![completion(
+            "allow",
+            CompletionKind::Keyword,
+            "@allow(read) or @allow(write: \"dir/\"): file access this file uses".into(),
+        )]);
+    }
+    let inside = text
+        .strip_prefix('@')?
+        .trim_start()
+        .strip_prefix("allow")?
+        .trim_start()
+        .strip_prefix('(')?;
+    if !inside.trim().is_empty() {
+        return None;
+    }
+    Some(
+        AllowKind::ALL
+            .into_iter()
+            .map(|kind| {
+                completion(
+                    kind.name(),
+                    CompletionKind::Keyword,
+                    format!("lets this file call `{}`", kind.function()),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// `source` with `text` inserted at scalar `index` of line `line`, before
@@ -1677,7 +1730,7 @@ fn item_symbol(item: &Item) -> Option<Symbol> {
             detail: c.ty.as_ref().map(Type::to_string),
             children: Vec::new(),
         },
-        Item::Import(_) => return None,
+        Item::Import(_) | Item::Allow(_) => return None,
     };
     Some(symbol)
 }

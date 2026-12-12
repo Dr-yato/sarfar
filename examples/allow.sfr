@@ -1,0 +1,24 @@
+// Declared capabilities (v0.52): the program says in its source what it may
+// touch, and the person who runs it still grants that with a flag. It counts
+// the words of the files named on the command line.
+//
+//     sarfar run --allow-read=examples/data examples/allow.sfr -- examples/data/notes.txt
+//
+// Without the flag the program does not start, and SFR-E0076 names the flag
+// to pass. A wider grant, such as `--allow-read`, is narrowed to `data/`.
+
+@allow(read: "data/")
+
+main {
+    files := args()
+    for i in 0..len(files) {
+        match read_file(files[i]) {
+            Ok(value) {
+                echo("{files[i]}: {len(words(value))} words")
+            }
+            Err(error) {
+                echo("{files[i]}: {error}")
+            }
+        }
+    }
+}

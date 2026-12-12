@@ -1287,3 +1287,114 @@ fn check_knows_loops_over_mut_maps_of_v0_51() {
     }
     server.finish();
 }
+
+#[test]
+fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
+    let dir = temp_dir("allow");
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(dir.join("data/in.txt"), "inside").unwrap();
+    fs::write(dir.join("secret.txt"), "secret").unwrap();
+    let file = dir.join("tool.sfr");
+    let source = format!(
+        "@allow(read: \"data/\")\n\nmain {{\n    echo(\"started\")\n    echo(read_file(\"{}\"))\n    echo(read_file(\"{}\"))\n}}\n",
+        lit(&dir.join("data/in.txt")),
+        lit(&dir.join("secret.txt"))
+    );
+    fs::write(&file, &source).unwrap();
+    let mut server = Server::ready();
+
+    // sarfar_check lists what `sarfar check --output json` lists.
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": source, "path": lit(&file), "root": lit(&dir)}),
+    );
+    assert_eq!(result["isError"], false);
+    assert_eq!(structured(&result), &cli);
+    let caps = &structured(&result)["capabilities"];
+    assert_eq!(caps[0]["kind"], "read");
+    assert_eq!(caps[0]["dir"], "data/");
+    assert_eq!(caps[0]["path"], lit(&dir.join("data")));
+    // Without `root` the program has no directory, so no path.
+    let result = server.call("sarfar_check", json!({"source": source}));
+    assert_eq!(structured(&result)["capabilities"][0]["path"], Value::Null);
+    // An undeclared call is SFR-E0075.
+    let undeclared = source.replace("@allow(read: \"data/\")", "@allow(write)");
+    let result = server.call("sarfar_check", json!({"source": undeclared}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0075");
+    assert_eq!(first_diagnostic(&result)["category"], "capability");
+
+    // A run without the grant does not start; the fix names the argument.
+    let result = server.call("sarfar_run", json!({"source": source, "root": lit(&dir)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result)["stdout"], "");
+    assert_eq!(structured(&result)["exit_code"], 1);
+    let diagnostic = first_diagnostic(&result);
+    assert_eq!(diagnostic["id"], "SFR-E0076");
+    let fix = diagnostic["suggested_fix"].as_str().unwrap();
+    assert!(
+        fix.contains(&format!("\"allow_read\": [\"{}\"]", lit(&dir.join("data")))),
+        "{fix}"
+    );
+    // Only the argument: the CLI's flag means nothing to an MCP client.
+    assert!(!fix.contains("--allow"), "{fix}");
+    // A directory needs `root` to be found.
+    let result = server.call("sarfar_run", json!({"source": source, "allow_read": true}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0076");
+    assert!(first_diagnostic(&result)["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .contains("root"));
+    // With both, any grant is narrowed to `data/`.
+    for grant in [json!(true), json!([lit(&dir)])] {
+        let result = server.call(
+            "sarfar_run",
+            json!({"source": source, "root": lit(&dir), "allow_read": grant}),
+        );
+        assert_eq!(result["isError"], false, "{result}");
+        let stdout = structured(&result)["stdout"].as_str().unwrap();
+        assert!(
+            stdout.starts_with("started\nResult.Ok(value: \"inside\")\n"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("is outside the directories this program declares"),
+            "{stdout}"
+        );
+    }
+    // Tests follow the same rule.
+    let tests = format!(
+        "@allow(read: \"data\")\n\ntest \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
+        lit(&dir.join("data/in.txt"))
+    );
+    let denied = server.call("sarfar_test", json!({"source": tests, "root": lit(&dir)}));
+    assert_eq!(denied["isError"], true);
+    assert_eq!(structured(&denied)["diagnostics"][0]["id"], "SFR-E0076");
+    assert_eq!(structured(&denied)["tests"], json!([]));
+    let granted = server.call(
+        "sarfar_test",
+        json!({"source": tests, "root": lit(&dir), "allow_read": true}),
+    );
+    assert_eq!(structured(&granted)["passed"], 1, "{granted}");
+
+    // The ids are explained, and sarfar_check's schema lists the field.
+    for (id, title) in [
+        ("SFR-E0075", "`@allow` declarations do not match the code"),
+        ("SFR-E0076", "a declared capability is not granted"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(structured(&result)["title"], title, "{id}");
+    }
+    let reply = server.request("tools/list", json!({}));
+    let check = &reply["result"]["tools"][0];
+    assert_eq!(check["name"], "sarfar_check");
+    let schema = &check["outputSchema"];
+    assert_eq!(schema["properties"]["capabilities"]["type"], "array");
+    assert!(!schema["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("capabilities")));
+    assert!(check["description"].as_str().unwrap().contains("@allow"));
+    server.finish();
+}

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.51.
+//! Interpreter for SARFAR v0.52.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -180,7 +180,8 @@ impl Prepared {
                 | Item::Impl(_)
                 | Item::Trait(_)
                 | Item::Import(_)
-                | Item::Const(_) => {}
+                | Item::Const(_)
+                | Item::Allow(_) => {}
             }
         }
         let constants = (!consts.is_empty()).then(|| {

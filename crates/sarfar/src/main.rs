@@ -16,8 +16,9 @@ use std::process::ExitCode;
 
 use sarfarc::{
     check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
-    run_source_with, test_directory, test_files, test_source_opts, Access, Imports, Input,
-    Interface, Report, RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport, VERSION,
+    run_source_with, test_directory, test_files, test_source_opts, Access, Capability, Imports,
+    Input, Interface, Report, RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport,
+    VERSION,
 };
 
 fn main() -> ExitCode {
@@ -134,8 +135,10 @@ COMMANDS:
     run <file> [options] [-- args...]    Execute a .sfr program
         --allow-read[=DIR]               Let read_file open files (anywhere, or under DIR; repeatable)
         --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
+                                         A program's @allow(...) declarations narrow these grants
         --output human|json              Diagnostics format (human output streams as it runs)
-    check <file> [--output human|json]   Parse, typecheck, and check moves; do not run
+    check <file> [--output human|json]   Parse, typecheck, and check moves and @allow declarations;
+                                         do not run. Lists what the program declares
     test <file|dir> [options]            Run the `test "name" {{ ... }}` blocks of a file, or of
                                          every .sfr file under a directory
         --filter TEXT                    Only the tests whose name contains TEXT
@@ -150,7 +153,7 @@ COMMANDS:
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain (docs/mcp.md)
-    build                                Not implemented in v0.51
+    build                                Not implemented in v0.52
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -159,7 +162,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.51
+    2    usage error, or a command that is not implemented in v0.52
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -168,9 +171,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.51");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.52");
     eprintln!(
-        "note: v0.51 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.52 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -214,6 +217,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         max_steps: None,
         imports: Imports::FileDir,
         interface: Interface::Cli,
+        declared: Vec::new(),
     };
     Ok(emit(&run_source_with(&file, &source, &options), output))
 }
@@ -559,7 +563,38 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
         Ok(source) => source,
         Err(report) => return Ok(emit(&report, output)),
     };
-    Ok(emit(&check_source(&file, &source), output))
+    let report = check_source(&file, &source);
+    if output == Output::Human {
+        print_capabilities(&report.capabilities);
+    }
+    Ok(emit(&report, output))
+}
+
+/// The human view of the `capabilities` that `--output json` lists (v0.52):
+/// one line per declaration of the checked file, with the flag that grants
+/// it.
+fn print_capabilities(capabilities: &[Capability]) {
+    for cap in capabilities {
+        let flag = format!("--allow-{}", cap.kind);
+        let (declared, needs) = match (&cap.dir, &cap.path) {
+            (Some(dir), Some(path)) => (
+                format!("@allow({}: {dir:?})", cap.kind),
+                format!("{flag}={path}"),
+            ),
+            (Some(dir), None) => (
+                format!("@allow({}: {dir:?})", cap.kind),
+                format!("{flag}=DIR"),
+            ),
+            (None, _) => (
+                format!("@allow({})", cap.kind),
+                format!("{flag} or {flag}=DIR"),
+            ),
+        };
+        println!(
+            "{}:{}:{}: {declared} needs {needs}",
+            cap.file, cap.span.start.line, cap.span.start.column
+        );
+    }
 }
 
 fn parse_file_output(args: &[String]) -> Result<(String, Output), String> {

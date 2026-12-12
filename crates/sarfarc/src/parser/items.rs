@@ -29,6 +29,15 @@ impl Parser<'_> {
         if self.at(Tk::Const) {
             return Some(Item::Const(self.parse_const()));
         }
+        // `@` starts an item only as `@allow(...)` (v0.52). Patterns, the
+        // other place `@` appears, are never at the top level.
+        if self.at(Tk::At) {
+            let parsed = self.parse_allow();
+            if parsed.is_none() {
+                self.sync_toplevel();
+            }
+            return parsed.map(Item::Allow);
+        }
         if self.at(Tk::Enum) {
             return Some(Item::Enum(self.parse_enum()));
         }
@@ -39,8 +48,8 @@ impl Parser<'_> {
             return Some(Item::Function(self.parse_function()));
         }
         self.error_here(
-            "expected `main`, a function, a struct, an enum, a `trait`, an `impl` block, a `test`, or a `const`",
-            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, `impl Name { ... }`, `test \"name\" { ... }`, or `const NAME := value`.".into()),
+            "expected `main`, a function, a struct, an enum, a `trait`, an `impl` block, a `test`, a `const`, or `@allow`",
+            Some("Top-level items are `main { ... }`, `name(params) -> type { ... }`, `struct Name { field: type }`, `enum Name { Variant }`, `trait Name { method(self: &Self) -> type }`, `impl Name { ... }`, `test \"name\" { ... }`, `const NAME := value`, or `@allow(read: \"dir/\")`.".into()),
         );
         self.sync_toplevel();
         None
@@ -322,6 +331,80 @@ impl Parser<'_> {
         };
         Some(ImportDecl {
             path,
+            span: Span::new(start, self.prev_span.end),
+        })
+    }
+
+    /// `@allow(read)` or `@allow(write: "dir/")` (v0.52). `allow`, `read`,
+    /// and `write` are ordinary names everywhere else. One capability per
+    /// declaration; the directory is a plain string, checked later.
+    fn parse_allow(&mut self) -> Option<AllowDecl> {
+        let start = self.bump().span.start;
+        let word = self.peek().clone();
+        if !matches!(&word.kind, TokenKind::Ident(name) if name == "allow") {
+            self.error(
+                word.span,
+                "expected `allow` after `@`: the only declaration is `@allow(...)`",
+                Some("Declare file access with `@allow(read)`, `@allow(read: \"data/\")`, `@allow(write)`, or `@allow(write: \"out/\")`.".into()),
+            );
+            return None;
+        }
+        self.bump();
+        if !self.expect(Tk::LParen, "`(`") {
+            return None;
+        }
+        let capability = self.peek().clone();
+        let kind = match &capability.kind {
+            TokenKind::Ident(name) => AllowKind::from_name(name),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            self.error(
+                capability.span,
+                format!(
+                    "`@allow` takes `read` or `write`, found {}",
+                    capability.kind.describe()
+                ),
+                Some("SARFAR programs can be allowed to read and write files: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`.".into()),
+            );
+            return None;
+        };
+        self.bump();
+        let mut dir = None;
+        if self.eat(Tk::Colon) {
+            let tok = self.bump();
+            let text = match &tok.kind {
+                TokenKind::String(pieces) => match pieces.as_slice() {
+                    [crate::lexer::StringPiece::Text(text)] => Some(text.clone()),
+                    [] => Some(String::new()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(text) = text else {
+                self.error(
+                    tok.span,
+                    "the directory of `@allow` is a plain string, such as `@allow(read: \"data/\")`",
+                    Some("Write the directory in quotes, without `{...}` interpolation, relative to the directory of the file you run.".into()),
+                );
+                return None;
+            };
+            dir = Some((text, tok.span));
+        }
+        if self.at(Tk::Comma) {
+            self.error_here(
+                "`@allow` declares one capability",
+                Some("Write one declaration per line: `@allow(read)` and `@allow(write)`.".into()),
+            );
+            return None;
+        }
+        if !self.expect(Tk::RParen, "`)`") {
+            return None;
+        }
+        Some(AllowDecl {
+            kind,
+            kind_span: capability.span,
+            dir,
             span: Span::new(start, self.prev_span.end),
         })
     }

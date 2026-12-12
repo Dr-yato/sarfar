@@ -48,7 +48,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
 | `id` | Stable code from the registry below. |
 | `severity` | `error` or `warning`. v0.1 emits `error` only. |
-| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, or `ownership`. |
+| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, or (v0.52) `capability`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
 | `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. Lines end at `\n`, `\r\n`, or a lone `\r`, as the lexer reads them (v0.47 fixed snippets, the formatter, and the language server for lone `\r`). |
@@ -59,6 +59,29 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | `docs` | Repository-relative link to the registry entry. |
 
 `expected_type` and `actual_type` are always present in the JSON. They are JSON `null` when they do not apply.
+
+Since v0.52 the report also has `capabilities` when the file that was checked or run declares file access with `@allow(...)` (see `security.md`). It is left out when there are none, so a program without declarations reports exactly what it did before. It is listed even when the program does not check, as long as it parses. Each entry is one declaration of the file you check or run, in source order:
+
+```json
+"capabilities": [
+  {
+    "kind": "read",
+    "dir": "data/",
+    "path": "examples/data",
+    "file": "examples/allow.sfr",
+    "span": { "start": { "line": 10, "column": 1 }, "end": { "line": 10, "column": 22 } }
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `read` (`read_file`) or `write` (`write_file`). |
+| `dir` | The directory as written, or `null` for a bare declaration such as `@allow(read)`, which takes whatever directories the run grants. |
+| `path` | The directory a grant must cover: `dir` inside the program's directory, written from where the command runs, so `--allow-read=` followed by `path` grants it. `null` for a bare declaration, and for a program given to `sarfar mcp` without `root`. |
+| `file`, `span` | Where the declaration is. |
+
+`sarfar check` without `--output json` prints the same list on stdout, one line per declaration with the flag that grants it, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`.
 
 ## Registry
 
@@ -420,6 +443,31 @@ Category `runtime`. `money(amount, code)` or `convert(m, to, rate)` (v0.46) was 
 ### SFR-E0073 — a method taken from a value without a call
 
 Category `type`. `value.name` without a call names a method or associated function of the value's type (v0.50), as `p.norm` for `p: Point`. That would be a method with its receiver already given, a bound method, which SARFAR does not have. A method value is named through its type, `Point.norm`, and takes the receiver as its first parameter, typed as `self` is: `Point.norm(&p)`. The suggested fix writes that call, and, unless the method takes `self: &mut T`, the closure that does what `p.norm` would mean, with the method's other parameters typed: `fn() { p.norm() }`, `fn(k: int) { p.scaled(k) }`. A closure keeps a copy of what it captures and gets a fresh one per call, so it could not change `p` for a `&mut self` method. For an associated function, `p.origin`, the fix is `Point.origin`. The same holds for the trait methods of a built-in type (`n.label` for an `int` `n`, named `int.label`), for a method of a type parameter's bound (`x.describe` for `x: T`, where only the closure fits), and for the built-in methods of a map or set (`m.get`), where the fix calls it or wraps it in a closure, or, for a method that changes the map or set, only calls it. A struct field of that name is read as a field, as before. `actual_type` is the method's function type with the receiver's type arguments, or `null` for a map or set method; `expected_type` is `null`.
+
+<a id="sfr-e0075"></a>
+### SFR-E0075 — `@allow` declarations do not match the code
+
+Category `capability`. Reported by `check`, and so before `run` or `test` starts, for a program that declares file access with `@allow(...)` (v0.52) in any of its files; a program with no declaration at all is not checked this way. Type and ownership errors come first: this check runs once the program has none. The rules are in `security.md`. The cases:
+
+- **A call without a declaration.** A call of `read_file` needs `@allow(read)` or `@allow(read: "dir")` in the same file, and `write_file` needs `@allow(write...)`. Every call counts, whether or not the program can reach it: in `main`, a test, a function, a method, a default trait method, or a closure. The diagnostic points at the name of the built-in. A function you declare yourself named `read_file` is not the built-in and needs nothing.
+- **An import's declaration the file you run does not cover.** A declaration in an imported file must be covered by one of the same kind in the file you run: an imported `@allow(read)` by any `@allow(read...)`, and an imported `@allow(read: "cache/")` by `@allow(read)` or a directory that contains `cache/`. The diagnostic points at the imported file's declaration and names the file you run.
+- **An unused declaration.** A declaration that nothing needs: no call of its kind in its file, and, in the file you run, no imported declaration that it covers. The fix is to remove it. It is an error, not a warning: no pass emits warnings, and a declaration the program does not use would make every run ask for access (`SFR-E0076`) it never needs.
+- **A redundant declaration.** Two declarations of one kind in one file where one already allows everything the other does: the same directory twice (`"data"` and `"./data/"`), a directory inside another (`"data/cache"` beside `"data"`), or anything beside a bare `@allow(read)`. The diagnostic points at the one that adds nothing.
+- **A directory that leaves the program.** The directory is relative to the program's directory and may not leave it: an absolute path (`"/etc"`), a `..` (`"../"`, `"a/../b"`), or an empty string is this error, pointing at the string. Write `"."` for the program's directory itself.
+
+A malformed declaration, such as `@allow(net)`, `@allow(read, write)`, or `@allow(read: data)`, is a syntax error (`SFR-E0005`), and so is an `@allow` inside a block.
+
+<a id="sfr-e0076"></a>
+### SFR-E0076 — a declared capability is not granted
+
+Category `capability`. Reported by `run`, `test`, and the `sarfar_run` and `sarfar_test` tools of `sarfar mcp` (v0.52), before the program or any test starts: nothing has run, `stdout` is empty, and no constant has been computed. The program declares file access in the file you run that the run does not grant. Every declaration that is not met is reported, each at its declaration, and when several grants are missing the fix lists them all. The fix speaks the language of whoever runs the program, as a refused `read_file` does since v0.47: `sarfar run` and `sarfar test` name the flag (`--allow-read=examples/data`), and the `sarfar mcp` tools name the tool argument (`"allow_read": ["examples/data"]`), never both.
+
+- `@allow(read: "data/")` needs a grant that covers the directory: `--allow-read` without a directory, or `--allow-read=DIR` for `DIR` the directory itself or one that contains it (for `sarfar mcp`, `allow_read: true` or a list with such a directory). The fix names the grant, such as `--allow-read=examples/data`, or `"allow_read": ["examples/data"]` under `sarfar mcp`. A grant of only a part of the directory is not enough.
+- `@allow(read)` needs some `--allow-read` grant; any will do.
+- The directory must exist, be a directory, and stay inside the program's directory after symbolic links are resolved; otherwise the message says which.
+- A program given to `sarfar mcp` as text has a directory only through `root`, so a declared directory without `root` is this error. A bare declaration does not need one.
+
+Failing before the start is deliberate: a program stopped halfway may already have written some of its files, and the declarations are known before anything runs. A grant wider than the declarations is not an error; it is narrowed to them (see `security.md`).
 
 ## `sarfar test` report
 

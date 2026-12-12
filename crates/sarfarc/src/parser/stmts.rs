@@ -138,6 +138,22 @@ impl Parser<'_> {
         if self.at(Tk::Mut) || self.looks_like_let() || self.tuple_let_follows() {
             return self.parse_let();
         }
+        // `@allow(...)` inside a block (v0.52): it is about a whole file.
+        if self.at(Tk::At) {
+            let span = self.peek().span;
+            self.error(
+                span,
+                "`@allow(...)` is a declaration for the whole file, at the top level",
+                Some("Move it out of the block, above `main` and the functions.".into()),
+            );
+            while !self.at(Tk::Newline) && !self.at(Tk::Eof) && !self.at(Tk::RBrace) {
+                self.bump();
+            }
+            return Stmt::Expr {
+                expr: Expr::Error { span },
+                span,
+            };
+        }
         let start = self.peek().span.start;
         let expr = self.parse_expr();
         if self.eat(Tk::Eq) {

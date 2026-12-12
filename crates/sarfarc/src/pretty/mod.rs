@@ -80,6 +80,8 @@ impl Printer {
                 self.append_trailing_line(import.span.start.line);
                 self.out.push('\n');
             }
+            // `@allow(read: "dir")` on one line (v0.52).
+            Item::Allow(decl) => self.simple(decl.span, &decl.text()),
             Item::Impl(block) => {
                 self.write_indent();
                 match &block.trait_name {
@@ -663,6 +665,7 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Impl(block) => (block.span.start.line, last_line(block.span)),
         Item::Trait(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Import(import) => (import.span.start.line, last_line(import.span)),
+        Item::Allow(decl) => (decl.span.start.line, last_line(decl.span)),
     }
 }
 
@@ -916,7 +919,7 @@ fn fmt_string(parts: &[StrPart]) -> String {
     out
 }
 
-fn escape_source(text: &str) -> String {
+pub(crate) fn escape_source(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars() {
         match ch {

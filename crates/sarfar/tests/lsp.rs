@@ -1855,3 +1855,76 @@ fn navigation_understands_loops_over_mut_maps() {
     assert!(diags.iter().any(|d| d["code"] == "SFR-E0011"), "{diags:?}");
     client.finish();
 }
+
+#[test]
+fn allow_declarations_hover_complete_and_report_like_check() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/allow.sfr";
+    let text = "@allow(read: \"data/\")\n\nmain {\n    echo(read_file(\"data/a\"))\n    echo(write_file(\"b\", \"c\"))\n}\n";
+    open(&mut client, uri, text);
+    // An undeclared call is published as SFR-E0075, at the call.
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0075");
+    assert_eq!(
+        diags[0]["range"]["start"],
+        json!({"line": 4, "character": 9})
+    );
+    assert_eq!(
+        diags[0]["range"]["end"],
+        json!({"line": 4, "character": 19})
+    );
+    // Hover on the declaration says what it allows.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 2}}),
+    );
+    let value = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(value.contains("`@allow(read: \"data/\")`"), "{reply}");
+    assert!(value.contains("`read_file`"), "{reply}");
+    assert!(value.contains("--allow-read"), "{reply}");
+    assert_eq!(
+        reply["result"]["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 21}})
+    );
+    // Types still hover inside the program.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "read_file(", 0, 0)}),
+    );
+    assert!(
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Result[string, string]"),
+        "{reply}"
+    );
+    // Completion: `allow` after `@`, then the capabilities.
+    let fixed = "@allow(read: \"data/\")\n@allow(wr\n\nmain {\n    echo(read_file(\"data/a\"))\n    echo(write_file(\"b\", \"c\"))\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": fixed}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 9}}),
+    );
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["write"], "{reply}");
+    // Once declared, the program checks.
+    let done = fixed.replace("@allow(wr\n", "@allow(write)\n");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": done}]}),
+    );
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    client.finish();
+}

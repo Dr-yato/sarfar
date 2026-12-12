@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::Capability;
 use crate::lines::LineIndex;
 use crate::span::Span;
 
@@ -93,6 +94,10 @@ pub enum ErrorId {
     InvalidMoney,
     /// A method taken from a value without a call (v0.50).
     BoundMethodValue,
+    /// `@allow` declarations do not match the code, or are malformed (v0.52).
+    CapabilityDeclaration,
+    /// A declared capability is not granted by the run (v0.52).
+    CapabilityNotGranted,
 }
 
 impl ErrorId {
@@ -165,6 +170,8 @@ impl ErrorId {
         ErrorId::CurrencyMismatch,
         ErrorId::InvalidMoney,
         ErrorId::BoundMethodValue,
+        ErrorId::CapabilityDeclaration,
+        ErrorId::CapabilityNotGranted,
     ];
 
     pub fn code(self) -> &'static str {
@@ -237,6 +244,8 @@ impl ErrorId {
             ErrorId::CurrencyMismatch => "SFR-E0070",
             ErrorId::InvalidMoney => "SFR-E0071",
             ErrorId::BoundMethodValue => "SFR-E0073",
+            ErrorId::CapabilityDeclaration => "SFR-E0075",
+            ErrorId::CapabilityNotGranted => "SFR-E0076",
         }
     }
 
@@ -310,6 +319,8 @@ impl ErrorId {
             ErrorId::CurrencyMismatch => "sfr-e0070",
             ErrorId::InvalidMoney => "sfr-e0071",
             ErrorId::BoundMethodValue => "sfr-e0073",
+            ErrorId::CapabilityDeclaration => "sfr-e0075",
+            ErrorId::CapabilityNotGranted => "sfr-e0076",
         }
     }
 
@@ -381,6 +392,7 @@ impl ErrorId {
             | ErrorId::InvalidMoney
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
+            ErrorId::CapabilityDeclaration | ErrorId::CapabilityNotGranted => Category::Capability,
         }
     }
 
@@ -410,6 +422,8 @@ pub enum Category {
     Runtime,
     Io,
     Ownership,
+    /// `@allow` declarations and the run's grant (v0.52).
+    Capability,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -469,6 +483,12 @@ pub struct Report {
     pub ok: bool,
     pub stdout: String,
     pub diagnostics: Vec<Diagnostic>,
+    /// The `@allow` declarations of the file that was checked or run
+    /// (v0.52), in source order. Left out of the JSON when there are none,
+    /// so a program without declarations reports exactly what it did
+    /// before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<Capability>,
 }
 
 impl Report {
@@ -477,6 +497,7 @@ impl Report {
             ok: true,
             stdout: stdout.into(),
             diagnostics: Vec::new(),
+            capabilities: Vec::new(),
         }
     }
 
@@ -485,7 +506,14 @@ impl Report {
             ok: false,
             stdout: stdout.into(),
             diagnostics,
+            capabilities: Vec::new(),
         }
+    }
+
+    /// The same report, listing `capabilities` (v0.52).
+    pub fn with_capabilities(mut self, capabilities: Vec<Capability>) -> Self {
+        self.capabilities = capabilities;
+        self
     }
 }
 
@@ -608,7 +636,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 68);
+        assert_eq!(seen.len(), 70);
     }
 
     #[test]

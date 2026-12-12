@@ -339,7 +339,8 @@ impl Checker {
                 | Item::Enum(_)
                 | Item::Impl(_)
                 | Item::Trait(_)
-                | Item::Import(_) => {}
+                | Item::Import(_)
+                | Item::Allow(_) => {}
                 Item::Function(func) => {
                     if self.functions.contains_key(&func.name) {
                         self.emit(
@@ -426,7 +427,11 @@ impl Checker {
             match item {
                 // Default field values are checked once, here (v0.41).
                 Item::Struct(decl) => self.check_struct_defaults(decl),
-                Item::Enum(_) | Item::Trait(_) | Item::Import(_) | Item::Const(_) => {}
+                Item::Enum(_)
+                | Item::Trait(_)
+                | Item::Import(_)
+                | Item::Const(_)
+                | Item::Allow(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
