@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.64.0"
+        "sarfar 0.65.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.64"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.65"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -842,8 +842,13 @@ fn an_array_of_two_shapes_without_a_type_suggests_a_dyn() {
 }
 
 #[test]
-fn a_method_taken_from_a_value_reports_sfr_e0073() {
-    let path = workspace().join("examples/errors/method-from-value.sfr");
+fn an_associated_function_taken_from_a_value_reports_sfr_e0073() {
+    // Before v0.65 this example took a method, `p.norm`, which is a bound
+    // method now; an associated function still has nothing to bind.
+    let path = workspace()
+        .join("examples")
+        .join("errors")
+        .join("method-from-value.sfr");
     let output = sarfar()
         .arg("check")
         .arg(&path)
@@ -856,18 +861,74 @@ fn a_method_taken_from_a_value_reports_sfr_e0073() {
     let d = &report.diagnostics[0];
     assert_eq!(d.id, "SFR-E0073");
     assert_eq!(d.category, sarfarc::Category::Type);
-    assert_eq!((d.span.start.line, d.span.start.column), (16, 18));
+    assert_eq!((d.span.start.line, d.span.start.column), (17, 15));
     assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0073");
-    assert_eq!(d.actual_type.as_deref(), Some("fn(&Point) -> int"));
+    assert_eq!(d.actual_type.as_deref(), Some("fn() -> Point"));
     let fix = d.suggested_fix.as_deref().unwrap();
-    assert!(fix.contains("`Point.norm(&p)`"), "{fix}");
-    assert!(fix.contains("`fn() { p.norm() }`"), "{fix}");
+    assert!(fix.contains("`Point.origin`"), "{fix}");
     // The human report says the same.
     let human = sarfar().arg("check").arg(&path).output().unwrap();
     assert_eq!(human.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&human.stderr);
     assert!(stderr.contains("error[SFR-E0073]"), "{stderr}");
-    assert!(stderr.contains("Point.norm(&p)"), "{stderr}");
+    assert!(stderr.contains("Point.origin"), "{stderr}");
+}
+
+#[test]
+fn a_bound_method_of_a_call_reports_sfr_e0091() {
+    let path = workspace()
+        .join("examples")
+        .join("errors")
+        .join("bound-receiver.sfr");
+    let output = sarfar()
+        .arg("check")
+        .arg(&path)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0091");
+    assert_eq!(d.category, sarfarc::Category::Type);
+    assert_eq!((d.span.start.line, d.span.start.column), (20, 16));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0091");
+    let fix = d.suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("`r := Point.origin()`"), "{fix}");
+    assert!(fix.contains("`r.norm`"), "{fix}");
+    // `run` stops before the program starts, with the same diagnostic.
+    let run = sarfar().arg("run").arg(&path).output().unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("error[SFR-E0091]"), "{stderr}");
+}
+
+#[test]
+fn run_bound_methods_example() {
+    let path = workspace().join("examples").join("bound_methods.sfr");
+    let output = sarfar().arg("run").arg(&path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[7, 1, 5]\nPoint(x: 1, y: 1)\n2\n18\n[3, 7, 12]\n12\n(7, 8)\n[Shape.Circle(r: 1), Shape.Circle(r: 2)]\n6\n[Option.Some(value: 3), Option.Some(value: 4), Option.Some(value: 5)]\n"
+    );
+    // The formatter keeps bound methods and variant values as written.
+    let fmt = sarfar()
+        .args(["fmt", "--check"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "stdout={}",
+        String::from_utf8_lossy(&fmt.stdout)
+    );
 }
 
 #[test]

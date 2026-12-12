@@ -22,8 +22,9 @@
 //!   `map(&points, Point.norm)` works although `map` passes copies. A
 //!   `&mut T` parameter is never lent a copy: the change would be lost.
 //!
-//! `value.method` without a call would be a bound method, which SARFAR does
-//! not have (`SFR-E0073`).
+//! `value.method` without a call is a bound method since v0.65
+//! (`bound_methods.rs`); an associated function or a map's or set's
+//! method taken from a value is `SFR-E0073`.
 
 use super::generics::{substitute, unify, vars_of, Subst};
 use super::Checker;
@@ -352,7 +353,34 @@ impl Checker {
                 }
                 None => {
                     let enum_name = self.enum_path(recv).unwrap_or_default();
-                    self.synth_unit_variant(&enum_name, field, *field_span, Some(&want))
+                    // A variant with fields is a function (v0.65), checked
+                    // as the closure that builds it.
+                    let fields = self
+                        .enums
+                        .get(&enum_name)
+                        .and_then(|vs| vs.iter().find(|(v, _)| v == field))
+                        .map(|(_, fields)| fields.clone())
+                        .unwrap_or_default();
+                    if !fields.is_empty() {
+                        return self.check_variant_against(
+                            &enum_name,
+                            recv.span(),
+                            field,
+                            &fields,
+                            *field_span,
+                            *span,
+                            pattern,
+                            subst,
+                        );
+                    }
+                    self.synth_unit_variant(
+                        &enum_name,
+                        recv.span(),
+                        field,
+                        *field_span,
+                        *span,
+                        Some(&want),
+                    )
                 }
             },
             _ => Type::Error,
@@ -370,9 +398,10 @@ impl Checker {
         false
     }
 
-    /// `SFR-E0073`: `recv.field` without a call, where `field` is a method
-    /// or associated function of the receiver's type, not a field. Returns
-    /// true when it reported one.
+    /// `SFR-E0073`: `recv.field` without a call, where `field` is an
+    /// associated function of the receiver's type, or a built-in method of
+    /// a map or set: what cannot be bound (v0.65). Returns true when it
+    /// reported one.
     pub(super) fn bound_method_value(
         &mut self,
         recv: &Expr,
@@ -394,14 +423,6 @@ impl Checker {
                 name.clone()
             }
             Type::Enum(name, _) => name.clone(),
-            Type::Param(param) => {
-                return self.bound_method_through_param(&text, param, field, span)
-            }
-            // A `dyn` (v0.56) has the methods of its traits.
-            Type::Dyn(traits) => {
-                let traits = traits.clone();
-                return self.bound_method_through_dyn(&text, &traits, ty, field, span);
-            }
             Type::Map(..) | Type::Set(..) => {
                 return self.built_in_method_value(&text, ty, field, span)
             }
@@ -414,157 +435,23 @@ impl Checker {
         let Some(sig) = self.functions.get(&key).cloned() else {
             return false;
         };
+        if self.self_methods.contains(&key) {
+            // A method is bound (`bind_method`), not reported here.
+            return false;
+        }
         let whole = Type::Fn(sig.params.clone(), Box::new(sig.ret.clone()));
-        // The method's types with the receiver's type arguments.
+        // The function's types with the receiver's type arguments.
         let subst: Subst = match ty {
             Type::Struct(name, args) | Type::Enum(name, args) => self.args_subst(name, args),
             _ => Subst::new(),
         };
         let own = substitute(&whole, &subst);
-        let message = format!("`{text}.{field}` takes the method `{key}` from a value without calling it; a method value is named through its type");
-        if !self.self_methods.contains(&key) {
-            self.emit(
-                ErrorId::BoundMethodValue,
-                span,
-                format!("`{text}.{field}` names the associated function `{key}` through a value"),
-                Some(format!(
-                    "An associated function takes no receiver. Name it through its type: `{key}`."
-                )),
-                None,
-                Some(own.to_string()),
-            );
-            return true;
-        }
-        let names = self.param_names.get(&key).cloned().unwrap_or_default();
-        let rest: Vec<(String, Type)> = sig
-            .params
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, ty)| {
-                let name = names.get(i).cloned().unwrap_or_else(|| format!("a{i}"));
-                (name, substitute(ty, &subst))
-            })
-            .collect();
-        let args: Vec<&str> = rest.iter().map(|(n, _)| n.as_str()).collect();
-        let lent = match sig.params.first() {
-            Some(Type::Ref(_)) => format!("&{text}"),
-            Some(Type::RefMut(_)) => format!("&mut {text}"),
-            _ => text.clone(),
-        };
-        let call = std::iter::once(lent.as_str())
-            .chain(args.iter().copied())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let through = format!(
-            "Name the method through its type, `{key}`, and pass the receiver first when calling it: `{key}({call})`."
-        );
-        let fix = if matches!(sig.params.first(), Some(Type::RefMut(_))) {
-            // A closure could not change the copy of the receiver it keeps.
-            through
-        } else {
-            let params: Vec<String> = rest.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-            format!(
-                "{through} Or wrap the call in a closure: `fn({}) {{ {text}.{field}({}) }}`.",
-                params.join(", "),
-                args.join(", ")
-            )
-        };
         self.emit(
             ErrorId::BoundMethodValue,
             span,
-            message,
-            Some(fix),
-            None,
-            Some(own.to_string()),
-        );
-        true
-    }
-
-    /// `x.describe` for `x` of a type parameter whose bound declares the
-    /// method: there is no type to name it through, only a closure.
-    fn bound_method_through_param(
-        &mut self,
-        text: &str,
-        param: &str,
-        field: &str,
-        span: Span,
-    ) -> bool {
-        let provider = self
-            .bounds_scope
-            .iter()
-            .filter(|(p, _)| p == param)
-            .find_map(|(_, t)| {
-                let info = self.traits.get(t)?;
-                let (_, sig) = info.methods.iter().find(|(m, _)| m == field)?;
-                Some((t.clone(), sig.clone()))
-            });
-        let Some((trait_name, sig)) = provider else {
-            return false;
-        };
-        let names = self.trait_param_names(&trait_name, field);
-        let mut subst = Subst::new();
-        subst.insert("Self".to_string(), Type::Param(param.to_string()));
-        let rest: Vec<(String, Type)> = sig
-            .params
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, ty)| {
-                let name = names.get(i).cloned().unwrap_or_else(|| format!("a{i}"));
-                (name, substitute(ty, &subst))
-            })
-            .collect();
-        let params: Vec<String> = rest.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-        let args: Vec<&str> = rest.iter().map(|(n, _)| n.as_str()).collect();
-        let own = substitute(&Type::Fn(sig.params, Box::new(sig.ret)), &subst);
-        self.emit(
-            ErrorId::BoundMethodValue,
-            span,
-            format!("`{text}.{field}` takes the method `{field}` of trait `{trait_name}` from a value without calling it"),
+            format!("`{text}.{field}` names the associated function `{key}` through a value"),
             Some(format!(
-                "A method value is named through a type, and `{param}` is only known by its bounds. Wrap the call in a closure: `fn({}) {{ {text}.{field}({}) }}`.",
-                params.join(", "),
-                args.join(", ")
-            )),
-            None,
-            Some(own.to_string()),
-        );
-        true
-    }
-
-    /// `s.area` without a call, for `s` a `dyn` (v0.56): there are no bound
-    /// methods, and a `dyn` value's type is only known when it runs.
-    fn bound_method_through_dyn(
-        &mut self,
-        text: &str,
-        traits: &[String],
-        ty: &Type,
-        field: &str,
-        span: Span,
-    ) -> bool {
-        let Some((trait_name, own, names)) = self.trait_method_of(traits, field, ty) else {
-            return false;
-        };
-        let Type::Fn(params, _) = &own else {
-            return false;
-        };
-        let rest: Vec<(String, &Type)> = params
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, ty)| (names.get(i).cloned().unwrap_or_else(|| format!("a{i}")), ty))
-            .collect();
-        let shown: Vec<String> = rest.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-        let args: Vec<&str> = rest.iter().map(|(n, _)| n.as_str()).collect();
-        self.emit(
-            ErrorId::BoundMethodValue,
-            span,
-            format!("`{text}.{field}` takes the method `{field}` of trait `{trait_name}` from a value without calling it"),
-            Some(format!(
-                "A method value is named through a type, and a `{ty}` is only known by its traits. Wrap the call in a closure: `fn({}) {{ {text}.{field}({}) }}`.",
-                shown.join(", "),
-                args.join(", ")
+                "An associated function takes no receiver, so there is nothing to bind. Name it through its type: `{key}`."
             )),
             None,
             Some(own.to_string()),

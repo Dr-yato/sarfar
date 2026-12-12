@@ -1,0 +1,22 @@
+// A bound method holds its receiver from when it is made, so the receiver is
+// a local or a field of one. A call is not: SFR-E0091, whose fix binds the
+// receiver to a local first.
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    origin() -> Point {
+        return Point(x: 0, y: 0)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+main {
+    measure := Point.origin().norm
+    echo(measure())
+}

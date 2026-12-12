@@ -737,13 +737,16 @@ impl Checker<'_> {
         site: Site,
     ) {
         if let Some(changed) = captures.iter().find(|c| c.changed) {
-            self.check_site(&changed.name, span, site);
+            self.check_site(&changed.name, changed.bound.as_ref(), span, site);
         }
         for capture in captures {
             if capture.changed {
                 self.closure_loan = true;
                 self.use_name(&capture.name, span, Mode::Borrow { mutable: true });
                 self.closure_loan = false;
+            } else if capture.copied {
+                // A bound `&self` method's receiver (v0.65) is copied.
+                self.use_name(&capture.name, span, Mode::Read);
             } else {
                 self.use_name(&capture.name, span, Mode::Move);
             }
@@ -778,7 +781,12 @@ impl Checker<'_> {
     /// `SFR-E0088` unless a closure that changes `name` is written where it
     /// cannot outlive one call: straight as an argument for a call-only
     /// parameter of a declared function (v0.62).
-    fn check_site(&mut self, name: &str, span: Span, site: Site) {
+    fn check_site(&mut self, name: &str, bound: Option<&(String, String)>, span: Span, site: Site) {
+        // A bound `&mut self` method (v0.65) is named as written.
+        let what = match bound {
+            Some((text, _)) => format!("the bound method `{text}`"),
+            None => "this closure".to_string(),
+        };
         let message = match site {
             Site::Arg {
                 callee: Some(callee),
@@ -786,29 +794,34 @@ impl Checker<'_> {
             } => match self.call_only.get(callee) {
                 Some(params) if params.get(index).copied().unwrap_or(false) => return,
                 Some(_) if self.trait_methods.contains(callee) => format!(
-                    "this closure changes `{name}`, but `{callee}` is a trait's method, and the implementation that runs may keep the function it is given"
+                    "{what} changes `{name}`, but `{callee}` is a trait's method, and the implementation that runs may keep the function it is given"
                 ),
                 Some(_) => format!(
-                    "this closure changes `{name}`, but `{callee}` may keep the function it is given here, so the closure could outlive the call"
+                    "{what} changes `{name}`, but `{callee}` may keep the function it is given here, so the closure could outlive the call"
                 ),
                 None => format!(
-                    "this closure changes `{name}`, but `{callee}` is not a declared function that only calls the function it is given"
+                    "{what} changes `{name}`, but `{callee}` is not a declared function that only calls the function it is given"
                 ),
             },
             Site::Arg { callee: None, .. } => format!(
-                "this closure changes `{name}`, but it is passed to a function value, which may keep it"
+                "{what} changes `{name}`, but it is passed to a function value, which may keep it"
             ),
             Site::Kept => format!(
-                "this closure changes `{name}`, so it cannot be kept: it may only be passed straight to a function that only calls it"
+                "{what} changes `{name}`, so it cannot be kept: it may only be passed straight to a function that only calls it"
             ),
         };
         self.emit(
             ErrorId::ChangingClosureKept,
             span,
             message,
-            Some(format!(
-                "A closure that changes `{name}` holds a `&mut` loan of it for one call. Change `{name}` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut {name}`."
-            )),
+            Some(match bound {
+                Some((_, call)) => format!(
+                    "A bound method whose `self` is `&mut` holds a `&mut` loan of `{name}` for one call, so it may only be written as an argument of a function that only calls it. Call `{call}` where it is needed instead, or give the function a `&mut` parameter and pass `&mut {name}`."
+                ),
+                None => format!(
+                    "A closure that changes `{name}` holds a `&mut` loan of it for one call. Change `{name}` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut {name}`."
+                ),
+            }),
             Some("closure passed straight to a call".into()),
             Some("kept closure".into()),
         );

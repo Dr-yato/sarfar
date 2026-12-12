@@ -1,0 +1,90 @@
+// Bound methods and variant constructors as values (v0.65). `p.dist` without
+// a call is a function that holds its receiver: `self: &T` holds a copy,
+// `self: T` moves the receiver in, and `self: &mut T` holds a loan of it for
+// the one call it is passed to. `Shape.Circle` builds the variant from its
+// fields, in the order they are declared.
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Tally {
+    seen: int
+}
+
+impl Point {
+    dist(self: &Point, other: &Point) -> int {
+        return abs(self.x - other.x) + abs(self.y - other.y)
+    }
+
+    norm(self: &Point) -> int {
+        return self.x * self.x + self.y * self.y
+    }
+
+    into_pair(self: Point) -> (int, int) {
+        return (self.x, self.y)
+    }
+}
+
+impl Tally {
+    add(self: &mut Tally, n: int) -> int {
+        self.seen = self.seen + n
+        return self.seen
+    }
+}
+
+enum Shape {
+    Circle(r: int),
+    Rect(w: int, h: int)
+}
+
+impl Shape {
+    area(self: &Shape) -> int {
+        return match self {
+            Circle(r) { 3 * r * r }
+            Rect(w, h) { w * h }
+        }
+    }
+}
+
+// The copy the value holds goes along when it is returned.
+measure_from(x: int, y: int) -> fn(&Point) -> int {
+    home := Point(x: x, y: y)
+    return home.dist
+}
+
+main {
+    home := Point(x: 1, y: 1)
+    stops := [Point(x: 4, y: 5), Point(x: 1, y: 0), Point(x: -2, y: 3)]
+
+    // `home.dist` borrows each stop from `map`'s copy, and `home` stays.
+    echo(map(&stops, home.dist))
+    echo(home)
+
+    // A bound method is a value like any other: bound, kept, called later.
+    size := home.norm
+    echo(size())
+    far := measure_from(10, 10)
+    echo(far(&home))
+
+    // `self: &mut Tally` changes `tally` through the call it is passed to.
+    mut tally := Tally(seen: 0)
+    lengths := [3, 4, 5]
+    echo(map(&lengths, tally.add))
+    echo(tally.seen)
+
+    // `self: Point` moves the receiver into the value.
+    last := Point(x: 7, y: 8)
+    pair := last.into_pair
+    echo(pair())
+
+    // Variants with fields build values; `Option.Some` takes its type from
+    // where it goes.
+    radii := [1, 2]
+    circles := map(&radii, Shape.Circle)
+    echo(circles)
+    rect: fn(int, int) -> Shape := Shape.Rect
+    echo(rect(2, 3).area())
+    echo(map(&lengths, Option.Some))
+}

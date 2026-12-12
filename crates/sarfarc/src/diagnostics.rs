@@ -130,6 +130,9 @@ pub enum ErrorId {
     ChangingClosureKept,
     /// Two closures in one call change the same local (v0.62).
     TwoClosuresChange,
+    /// `recv.method` without a call whose receiver is not a local or a
+    /// field of one (v0.65).
+    BoundReceiver,
 }
 
 impl ErrorId {
@@ -216,6 +219,7 @@ impl ErrorId {
         ErrorId::FormatArgument,
         ErrorId::ChangingClosureKept,
         ErrorId::TwoClosuresChange,
+        ErrorId::BoundReceiver,
     ];
 
     pub fn code(self) -> &'static str {
@@ -302,6 +306,7 @@ impl ErrorId {
             ErrorId::FormatArgument => "SFR-E0087",
             ErrorId::ChangingClosureKept => "SFR-E0088",
             ErrorId::TwoClosuresChange => "SFR-E0089",
+            ErrorId::BoundReceiver => "SFR-E0091",
         }
     }
 
@@ -389,6 +394,7 @@ impl ErrorId {
             ErrorId::FormatArgument => "sfr-e0087",
             ErrorId::ChangingClosureKept => "sfr-e0088",
             ErrorId::TwoClosuresChange => "sfr-e0089",
+            ErrorId::BoundReceiver => "sfr-e0091",
         }
     }
 
@@ -422,6 +428,7 @@ impl ErrorId {
             | ErrorId::UnsatisfiedBound
             | ErrorId::ClosureInference
             | ErrorId::BoundMethodValue
+            | ErrorId::BoundReceiver
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -736,7 +743,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 82);
+        assert_eq!(seen.len(), 83);
     }
 
     #[test]

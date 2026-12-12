@@ -8,6 +8,9 @@
 //! it is made, and each call starts from a fresh copy, so inside the body a
 //! capture is an immutable local that may be read or moved. A borrow cannot
 //! be captured (`SFR-E0060`): the closure could outlive the loan.
+//! The closure a bound method stands for (v0.65, `bound_methods.rs`)
+//! copies a `&self` method's receiver instead ([`Capture::copied`]), which
+//! may then be a borrow.
 //!
 //! Since v0.62 the body may also change a capture whose outer binding is
 //! `mut`: assign it, assign a part of it, or lend it as `&mut`
@@ -129,6 +132,8 @@ impl Checker {
                         name: name.to_string(),
                         ty: ty.clone(),
                         changed: false,
+                        copied: false,
+                        bound: None,
                     },
                     ty.is_ref(),
                 ));
@@ -198,6 +203,8 @@ impl Checker {
         span: Span,
         want: LambdaWant,
     ) -> Type {
+        // The receiver of a bound method (v0.65), for this closure only.
+        let bound = self.bound_capture.take();
         let mut want = want;
         if let LambdaWant::Fn(fw) = &want {
             if fw.params.len() != params.len() {
@@ -333,7 +340,31 @@ impl Checker {
             }
         }
         let mut captures = Vec::new();
-        for (capture, is_ref) in captured {
+        for (mut capture, is_ref) in captured {
+            if let Some(bound) = bound.as_ref().filter(|b| b.root == capture.name) {
+                capture.copied = bound.copied;
+                capture.bound = Some((bound.text.clone(), bound.call.clone()));
+                // A `&self` method's receiver is copied, so it may be a
+                // borrow; by value or `&mut`, a borrow cannot be held.
+                if is_ref && !bound.copied {
+                    self.emit(
+                        ErrorId::InvalidCapture,
+                        span,
+                        format!(
+                            "the bound method `{}` would hold `{}`, a borrow (`{}`), which it cannot keep",
+                            bound.text, capture.name, capture.ty
+                        ),
+                        Some(format!(
+                            "Its `self` is not `&`, so the value would move or change what `{}` lends, and could outlive the loan. Call the method where it is needed instead: `{}`.",
+                            capture.name, bound.call
+                        )),
+                        Some("owned value".into()),
+                        Some(capture.ty.to_string()),
+                    );
+                }
+                captures.push(capture);
+                continue;
+            }
             if is_ref {
                 self.emit(
                     ErrorId::InvalidCapture,

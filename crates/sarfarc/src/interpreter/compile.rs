@@ -824,7 +824,7 @@ impl Compiler<'_> {
                     self.code.push(Op::Load {
                         name: capture.name.clone(),
                         span: *span,
-                        take: !capture.ty.is_copy(),
+                        take: !capture.ty.is_copy() && !capture.copied,
                     });
                 }
                 let lambda = self.lambda(params, body, captures, *span);

@@ -3135,3 +3135,40 @@ fn the_v0_64_gap_fixes_reach_the_server() {
     client.finish();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn bound_methods_and_variant_values_hover_navigate_and_report() {
+    // v0.65: `p.norm` is a value whose type hover shows, definition goes to
+    // the method, and a receiver that is not a local is SFR-E0091.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/bound.sfr";
+    let text = "struct Point {\n    x: int\n}\n\nimpl Point {\n    norm(self: &Point) -> int {\n        return self.x\n    }\n}\n\nenum Shape {\n    Circle(r: int)\n}\n\nmain {\n    p := Point(x: 3)\n    f := p.norm\n    make := Shape.Circle\n    g := Point(x: 1).norm\n    echo(f())\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0091", "{diags:?}");
+    let hover = |client: &mut Client, needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let shown = hover(&mut client, "p.norm", 3);
+    assert!(shown.contains("fn() -> int"), "{shown}");
+    let shown = hover(&mut client, "Shape.Circle", 7);
+    assert!(shown.contains("fn(int) -> Shape"), "{shown}");
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "p.norm", 0, 3)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "norm(self", 0, 0),
+        "{reply}"
+    );
+    client.finish();
+}

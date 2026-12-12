@@ -1166,12 +1166,15 @@ main {
 }
 
 #[test]
-fn a_method_of_a_dyn_taken_without_a_call_is_sfr_e0073() {
-    let d = only(
-        &with_shapes("main {\n    s: dyn Shape := Circle(r: 1)\n    f := s.area\n    echo(1)\n}\n"),
-        "SFR-E0073",
+fn a_method_of_a_dyn_taken_without_a_call_is_a_bound_method() {
+    // SFR-E0073 before v0.65: the value copies the `dyn` and calls the
+    // method of the type it holds.
+    assert_run(
+        &with_shapes(
+            "main {\n    s: dyn Shape := Circle(r: 1)\n    f := s.area\n    echo(f() > 0)\n}\n",
+        ),
+        "true\n",
     );
-    assert!(fix(&d).contains("fn() { s.area() }"), "{}", fix(&d));
 }
 
 #[test]
