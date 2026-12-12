@@ -1,0 +1,7 @@
+# A package (v0.59). `sarfar run` here runs main.sfr.
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+geo = { path = "../geo" }

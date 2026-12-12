@@ -1,0 +1,7 @@
+// SFR-E0084: `geom` is not a dependency of this package; sarfar.toml
+// declares `geo`.
+import "geom:shapes.sfr" as shapes
+
+main {
+    echo(shapes.area(&shapes.Shape.Square(side: 2)))
+}

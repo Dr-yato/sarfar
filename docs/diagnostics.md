@@ -10,7 +10,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | --- | --- |
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, a failed test under `sarfar test`, or `fmt --check` would rewrite the file. |
-| 2 | Usage error, or a command that is not implemented in v0.24 (`build`). Since v0.47 also an argument that is not valid UTF-8 where no path is expected: a command, an option or its value (`--filter`, `--skip`, `--output`, `--timeout-steps`), or a program argument after `--`. |
+| 2 | Usage error, or a command that is not implemented in v0.24 (`build`). Since v0.47 also an argument that is not valid UTF-8 where no path is expected: a command, an option or its value (`--filter`, `--skip`, `--output`, `--timeout-steps`), or a program argument after `--`. Since v0.59 also `run`, `check`, or `test` without a file outside a package, as before, and `sarfar lock` outside a package or with an argument. |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
 
 ## JSON shape
@@ -48,7 +48,7 @@ A phase (lex, parse, or check) stops the pipeline when it reports anything, so l
 | `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
 | `id` | Stable code from the registry below. |
 | `severity` | `error` or `warning`. v0.1 emits `error` only. |
-| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, or (v0.52) `capability`. |
+| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, or (v0.59) `package`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
 | `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. Lines end at `\n`, `\r\n`, or a lone `\r`, as the lexer reads them (v0.47 fixed snippets, the formatter, and the language server for lone `\r`). |
@@ -82,6 +82,8 @@ Since v0.52 the report also has `capabilities` when the file that was checked or
 | `file`, `span` | Where the declaration is. |
 
 `sarfar check` without `--output json` prints the same list on stdout, one line per declaration with the flag that grants it, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`.
+
+Since v0.59 the report also has `lock` when `sarfar check` or `sarfar run` worked on a whole package (no file named) and its `sarfar.lock` was not current: `{"status": "written", ...}` when the command wrote a missing lock, `{"status": "stale", ...}` when a dependency changed since it was written, which the command leaves as it is (see `packages.md`). It has the lock's `file`, as the command shows paths, and a `message`, which human output prints on stderr as a `note:` line. It is left out when the lock is current and when a file was named, so such a report is what it was before. The `sarfar mcp` tools give it as `"missing"` or `"stale"`, and never write the lock. A stale lock is a note, not a diagnostic: the command runs, and `ok` and the exit code do not change.
 
 ## Registry
 
@@ -160,6 +162,8 @@ Since v0.47 a file that declares `test` blocks itself and has no `main` is a tes
 
 Since v0.54 the language server alone also treats a file with no `main` that declares a function, struct, enum, trait, `impl` block, or constant as a library, which another file imports, and does not report this error for it; the file is checked as before. Items of a file it imports do not count, and neither do `import` lines, `@allow` declarations, or comments, so an empty file still gets the error in the editor. `sarfar check`, `sarfar run`, and the `sarfar_check` and `sarfar_run` tools keep it: a file with neither `test` blocks nor `main` is this error there.
 
+Since v0.59 `sarfar check` without a file, inside a package, checks every file of the package as a file of it, and a file with no `main` is a library there, so it does not get this error, whatever it holds (see `packages.md`). `sarfar check FILE` keeps it for a file you name, as before, also inside a package: the named file is the program.
+
 <a id="sfr-e0014"></a>
 ### SFR-E0014 — duplicate main
 
@@ -214,6 +218,8 @@ Category `runtime`. The interpreter refuses to nest more calls than its heap-fra
 ### SFR-E0024 — cannot read source file
 
 Category `io`. The CLI could not read the path as UTF-8. The process exits 3. Under `sarfar test <dir>` (v0.40) it is also reported for a directory under it that cannot be listed and for a test file whose path is not valid UTF-8; the other files still run.
+
+Since v0.59 `sarfar run` without a file, inside a package, reports it for a package with no main file (`main.sfr`, or the `main` its `sarfar.toml` names), such as a library package, with a fix that says how to name one.
 
 Since v0.47 a path given on the command line that is not valid UTF-8 is this error too, never a crash: the file or directory of `run`, `check`, `test`, or `fmt`, or the `DIR` of `--allow-read=DIR` or `--allow-write=DIR`. The message shows the path with `U+FFFD` for the bytes that are not UTF-8, as in ``cannot read `caf�.sfr`: the path is not valid UTF-8``; JSON output (`--output json`) is the usual report. Nothing is read. Any other argument that is not UTF-8 is a usage error (exit 2).
 
@@ -363,6 +369,8 @@ Category `runtime`. A `?` in `main` met `None` or `Err(e)`, so the program stopp
 
 Category `structure`. An `import "path"` could not be used. The file may not exist or not be a readable text file; paths are relative to the importing file's directory. It may resolve outside the directory of the file you run, which is not allowed. The imported file may contain a `main` block, which only the file you run may have. The program may span more than 999 files, or a file may have a million lines or more. Source given to `sarfar mcp` as text (v0.44) has no directory of its own: its imports are resolved against the call's `root` and must stay inside it, and without a `root` every import is refused, with the message ``cannot import `lib.sfr`: this program has no directory to import from``, and nothing is read. The diagnostic points at the `import` line. An `import` inside a block is a syntax error (`SFR-E0005`), because imports are top-level items. In the language server (v0.47) a file open in the editor is imported from its text, saved or not, so a new file that is open but was never saved is not this error; `sarfar run`, `check`, and `test`, and `sarfar mcp`, read the disk only. An aliased import, `import "path" as name` (v0.53), is loaded and confined the same way, and from the editor's text too; problems with the alias itself are `SFR-E0078`.
 
+Inside a package (v0.59) the directory imports must stay in is the package's root, the directory of its `sarfar.toml`, and a file of a dependency must stay in the dependency's root: `import "../app/x.sfr"` in a file of the dependency `geo`, or `import "geo:../app/x.sfr"`, is this error, ``it is outside the package `geo` `` or ``outside the dependency `geo` ``. So is a file that is not there inside a dependency that is, `geo:nope.sfr`, and `geo:` with no file after it. A dependency that cannot be found is `SFR-E0084`.
+
 <a id="sfr-e0052"></a>
 ### SFR-E0052 — no value from an `if` or `match` branch
 
@@ -505,6 +513,16 @@ Category `type`. Reported before the program runs (v0.58), for a range that cann
 
 A step that points away from the end, as in `step(0..10, -1)` or `step(10..0, 2)`, is not an error: the range is empty, like `5..2`. A range that has more numbers than an `int` holds is not one either; only `len` of it is (`SFR-E0020`).
 
+<a id="sfr-e0083"></a>
+### SFR-E0083 — invalid `sarfar.toml`
+
+Category `package`. A package's manifest, `sarfar.toml` (v0.59), is not one SARFAR reads. The diagnostic points at the line and column in the manifest, and its `file` is the manifest. It covers TOML that is malformed or outside the small part of TOML a manifest uses (an unclosed string or table header, a key given twice, dotted or quoted keys, arrays, booleans, multi-line strings, `[[tables]]`): the first such problem stops the reading. It also covers what the manifest does not take, every problem reported: a table other than `[package]` and `[dependencies]`; a key in `[package]` other than `name`, `version`, and `main`; a missing `[package]`, `name`, or `version`; a `name` that is not a letter followed by letters, digits, `_`, and `-`; a `version` that is not `x.y.z`; a `main` that is not a `.sfr` file inside the package; and a dependency that is not `name = { path = "DIR" }` with nothing else: a version from a registry (`geo = "1.0"`), `git`, `version`, or any other key, a name of one character (so that `x:` in an import is never a Windows drive), or an empty `path`. There is no registry and no network, and the fix says so. A dependency's own manifest is read the same way, and its problems point at it. Every command that reads the package reports it, and nothing is checked or run. See `packages.md` for the format.
+
+<a id="sfr-e0084"></a>
+### SFR-E0084 — dependency problem
+
+Category `package`. A dependency (v0.59) cannot be found or used. At an `import`: `name:` is not a dependency of the importing file's package (`import "geom:shapes.sfr"` when `sarfar.toml` declares `geo`), and the fix lists the dependencies the package declares and shows the line to add; or the importing file is not in a package at all, and the fix says to create a `sarfar.toml` (outside a package, an existing file whose name holds a colon is still imported by its path, as before v0.59). At a line of a manifest: the dependency's `path` does not exist, is not a directory, holds no `sarfar.toml`, is the package itself, or is a package with another name (the dependency's key is the name of the package it points at); two different directories of one program are packages of the same name; or, under `sarfar mcp`, the dependency is outside the call's `root`, which the server never reads past, with a fix that says to put it inside the package, such as `vendor/geo`, or to use the command line. Messages under `sarfar mcp` name the manifest relative to `root`. A file missing inside a dependency that exists is `SFR-E0051`, as for any import, and a dependency's own malformed manifest is `SFR-E0083`. Nothing is checked or run. See `examples/errors/unknown-dependency/` and `packages.md`.
+
 ## `sarfar test` report
 
 `sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.
@@ -549,5 +567,7 @@ The exit code is 0 when every test that ran passed, 1 when a test failed or the 
 ```
 
 The exit code for a directory is 0 when every file checked and every test passed, 3 when a file could not be read, and 1 otherwise.
+
+`sarfar test` without a file or directory, inside a package (v0.59), gives the report of a directory for the package's root, with the files of the package (not those of a package inside it) named from the current directory, and the `lock` field described above when the lock was written or is stale. The `sarfar_test` tool of `sarfar mcp` gives `lock` in its one-file report, as `missing` or `stale`.
 
 `--list --output json` (v0.40) prints `{"tests": [...], "diagnostics": [...]}` for a file and `{"files": [{"file": ..., "tests": [...], "diagnostics": [...]}]}` for a directory: the names of the tests that would run, in order. A file that does not parse lists no tests and carries its parse diagnostics; the other files of a directory are still listed. The exit code is 0 when every file parsed, 3 when a file could not be read, and 1 otherwise.

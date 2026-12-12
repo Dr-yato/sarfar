@@ -9,16 +9,20 @@ mod lsp;
 mod mcp;
 mod uri;
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use sarfarc::package::{self, Graph, LockCheck, LockNote};
+use sarfarc::sources::resolve;
 use sarfarc::{
-    check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
-    run_source_with, test_directory, test_files, test_source_opts, Access, Capability, Imports,
-    Input, Interface, Report, RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport,
+    check_package_source, check_source, format_source, io_diagnostic, list_tests,
+    package_test_files, render_human, report_exit_code, run_source_with, test_directory,
+    test_files, test_package, test_source_opts, Access, Capability, Diagnostic, Imports, Input,
+    Interface, Report, RunOptions, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport,
     TestStatus, VERSION,
 };
 
@@ -120,6 +124,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         },
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
+        "lock" => cmd_lock(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
         other => Err(format!("unknown command `{other}`")),
     }
@@ -133,15 +138,18 @@ USAGE:
     sarfar <command> [options]
 
 COMMANDS:
-    run <file> [options] [-- args...]    Execute a .sfr program
+    run [<file>] [options] [-- args...]  Execute a .sfr program; without <file>, inside a package,
+                                         the package's main file
         --allow-read[=DIR]               Let read_file open files (anywhere, or under DIR; repeatable)
         --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
                                          A program's @allow(...) declarations narrow these grants
         --output human|json              Diagnostics format (human output streams as it runs)
-    check <file> [--output human|json]   Parse, typecheck, and check moves and @allow declarations;
-                                         do not run. Lists what the program declares
-    test <file|dir> [options]            Run the `test "name" {{ ... }}` blocks of a file, or of
-                                         every .sfr file under a directory
+    check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
+                                         do not run. Lists what the program declares. Without
+                                         <file>, inside a package, every .sfr file of the package
+    test [<file|dir>] [options]          Run the `test "name" {{ ... }}` blocks of a file, or of
+                                         every .sfr file under a directory; without either,
+                                         inside a package, of every file of the package
         --filter TEXT                    Only the tests whose name contains TEXT
         --skip TEXT                      Leave out tests whose name contains TEXT (repeatable)
         --list                           Print the test names; run nothing
@@ -150,11 +158,14 @@ COMMANDS:
         --allow-write[=DIR]              As for run
         --output human|json              Report format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
-    new <name>                           Scaffold <name>/main.sfr
+    new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
+    lock                                 Write the package's sarfar.lock again, after a dependency
+                                         changed (check, run, and test write it when it is missing)
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
-                                         agents: check, run, test, fmt, explain (docs/mcp.md)
-    build                                Not implemented in v0.58
+                                         agents: check, run, test, fmt, explain, and symbols, types,
+                                         definitions, and references (docs/mcp.md)
+    build                                Not implemented in v0.59
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -163,7 +174,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.58
+    2    usage error, or a command that is not implemented in v0.59
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -172,9 +183,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.58");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.59");
     eprintln!(
-        "note: v0.58 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.59 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -202,6 +213,34 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         }
     }
     let (file, output) = parse_file_output(&own)?;
+    // Without a file, inside a package: its main file (v0.59).
+    let (file, lock) = match file {
+        Some(file) => (file, None),
+        None => {
+            let here = package_here("run")?;
+            let graph = match here.load() {
+                Ok(graph) => graph,
+                Err(report) => return Ok(emit(&report, output)),
+            };
+            let lock = here.lock(&graph);
+            let main = here.file(&graph.root().main);
+            if !main.is_file() {
+                let mut diagnostic = io_diagnostic(&main.display().to_string(), "no such file");
+                diagnostic.suggested_fix = Some(format!(
+                    "`sarfar run` runs the package's main file: `{}`, unless sarfar.toml names another with `main = \"...\"` under `[package]`. Create it, or set `main`.",
+                    package::DEFAULT_MAIN
+                ));
+                return Ok(emit(
+                    &with_lock(Report::failure("", vec![diagnostic]), lock),
+                    output,
+                ));
+            }
+            (main.display().to_string(), lock)
+        }
+    };
+    if output == Output::Human {
+        print_lock_note(lock.as_ref());
+    }
     let source = match read_source(&file) {
         Ok(source) => source,
         Err(report) => return Ok(emit(&report, output)),
@@ -222,7 +261,8 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // Paths start from where the command runs.
         files_dir: None,
     };
-    Ok(emit(&run_source_with(&file, &source, &options), output))
+    let report = with_lock(run_source_with(&file, &source, &options), lock);
+    Ok(emit(&report, output))
 }
 
 /// `sarfar test <file|dir>` (v0.24, directories since v0.40): check the
@@ -269,6 +309,11 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         read,
         write,
         ..RunOptions::default()
+    };
+    // Without a file or directory, inside a package: all of it (v0.59).
+    let Some(path) = path else {
+        let here = package_here("test")?;
+        return Ok(test_whole_package(&here, &options, output, list));
     };
     if Path::new(&path).is_dir() {
         return Ok(test_dir(&path, &options, output, list));
@@ -355,6 +400,25 @@ fn list_exit_code(diagnostics: &[sarfarc::Diagnostic]) -> i32 {
     }
 }
 
+/// `sarfar test` inside a package (v0.59): every test file of the package,
+/// with its dependencies locked first.
+fn test_whole_package(here: &Here, options: &TestOptions, output: Output, list: bool) -> i32 {
+    let graph = match here.load() {
+        Ok(graph) => graph,
+        Err(report) => return emit(&report, output),
+    };
+    let lock = here.lock(&graph);
+    if output == Output::Human {
+        print_lock_note(lock.as_ref());
+    }
+    if list {
+        return list_files(package_test_files(&here.root), options, output);
+    }
+    let mut suite = test_package(&here.root, options);
+    suite.lock = lock.map(Box::new);
+    print_suite(&suite, output)
+}
+
 /// `sarfar test <dir>` (v0.40): every test file under the directory, or
 /// with `--list`, the names of their tests.
 fn test_dir(dir: &str, options: &TestOptions, output: Output, list: bool) -> i32 {
@@ -362,6 +426,10 @@ fn test_dir(dir: &str, options: &TestOptions, output: Output, list: bool) -> i32
         return list_dir(dir, options, output);
     }
     let suite = test_directory(Path::new(dir), options);
+    print_suite(&suite, output)
+}
+
+fn print_suite(suite: &SuiteReport, output: Output) -> i32 {
     match output {
         Output::Json => match serde_json::to_string_pretty(&suite) {
             Ok(json) => println!("{json}"),
@@ -370,7 +438,7 @@ fn test_dir(dir: &str, options: &TestOptions, output: Output, list: bool) -> i32
                 return 2;
             }
         },
-        Output::Human => print_suite_report(&suite),
+        Output::Human => print_suite_report(suite),
     }
     suite.exit_code()
 }
@@ -380,9 +448,13 @@ fn test_dir(dir: &str, options: &TestOptions, output: Output, list: bool) -> i32
 /// not parse lists no tests and gives its diagnostics; the others are
 /// still listed.
 fn list_dir(dir: &str, options: &TestOptions, output: Output) -> i32 {
+    list_files(test_files(Path::new(dir)), options, output)
+}
+
+fn list_files(found: Vec<TestFile>, options: &TestOptions, output: Output) -> i32 {
     let mut all = Vec::new();
     let mut files = Vec::new();
-    for found in test_files(Path::new(dir)) {
+    for found in found {
         let file = found.file;
         let listed = match &found.source {
             Ok(source) => list_tests(&file, source, options),
@@ -573,15 +645,212 @@ fn grant(access: &mut Access, rest: &str, flag: &str) -> Result<(), String> {
 
 fn cmd_check(args: &[String]) -> Result<i32, String> {
     let (file, output) = parse_file_output(args)?;
-    let source = match read_source(&file) {
-        Ok(source) => source,
-        Err(report) => return Ok(emit(&report, output)),
+    let report = match file {
+        Some(file) => match read_source(&file) {
+            Ok(source) => check_source(&file, &source),
+            Err(report) => return Ok(emit(&report, output)),
+        },
+        // Without a file, inside a package: every file of it (v0.59).
+        None => match check_whole_package(&package_here("check")?, output) {
+            Ok(report) => report,
+            Err(report) => return Ok(emit(&report, output)),
+        },
     };
-    let report = check_source(&file, &source);
     if output == Output::Human {
         print_capabilities(&report.capabilities);
     }
     Ok(emit(&report, output))
+}
+
+/// `sarfar check` inside a package (v0.59): lock its dependencies, then
+/// check each `.sfr` file of the package, in order of path, as a file of
+/// it: one without `main` is a library, not `SFR-E0013`. One report, with
+/// a diagnostic that several files reach (in a file they all import) once.
+fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
+    let graph = here.load()?;
+    let lock = here.lock(&graph);
+    if output == Output::Human {
+        print_lock_note(lock.as_ref());
+    }
+    let files: Vec<(PathBuf, Option<String>)> = package::package_files(&here.root)
+        .into_iter()
+        .map(|(path, problem)| (without_dot(&here.root, path), problem))
+        .collect();
+    // A file of the package that another imports is named in its
+    // diagnostics by its resolved path; name it as it is named here.
+    let shown: HashMap<PathBuf, String> = files
+        .iter()
+        .map(|(path, _)| (resolve(path), path.display().to_string()))
+        .collect();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let mut capabilities = Vec::new();
+    for (path, problem) in &files {
+        let file = path.display().to_string();
+        let source = match problem {
+            Some(problem) => Err(problem.clone()),
+            None => fs::read_to_string(path).map_err(|err| err.to_string()),
+        };
+        let report = match source {
+            Ok(source) => check_package_source(&file, &source),
+            Err(problem) => Report::failure("", vec![io_diagnostic(&file, &problem)]),
+        };
+        for mut diagnostic in report.diagnostics {
+            if let Some(name) = shown.get(&resolve(Path::new(&diagnostic.file))) {
+                diagnostic.file = name.clone();
+            }
+            if !diagnostics.contains(&diagnostic) {
+                diagnostics.push(diagnostic);
+            }
+        }
+        capabilities.extend(report.capabilities);
+    }
+    let report = if diagnostics.is_empty() {
+        Report::success("")
+    } else {
+        Report::failure("", diagnostics)
+    };
+    Ok(with_lock(report.with_capabilities(capabilities), lock))
+}
+
+/// `path` without the `./` that walking `.` gives it.
+fn without_dot(root: &Path, path: PathBuf) -> PathBuf {
+    if root == Path::new(".") {
+        if let Ok(rest) = path.strip_prefix(".") {
+            return rest.to_path_buf();
+        }
+    }
+    path
+}
+
+/// The package a command without a file works on (v0.59): the nearest
+/// `sarfar.toml` at or above the current directory.
+struct Here {
+    /// The manifest, as found from here: `sarfar.toml`, `../sarfar.toml`.
+    manifest: PathBuf,
+    /// Its directory, as found from here: `.` or `..`.
+    root: PathBuf,
+}
+
+/// The package around the current directory, for `command` without a file.
+/// Outside a package this is the usage error a missing file always was.
+fn package_here(command: &str) -> Result<Here, String> {
+    let manifest = package::find_manifest(Path::new(".")).ok_or_else(|| {
+        let what = if command == "test" {
+            "file or directory"
+        } else {
+            "file"
+        };
+        format!(
+            "missing source {what} (`sarfar {command}` without one works inside a package, a directory with a sarfar.toml, and there is none here or above)"
+        )
+    })?;
+    let root = match manifest.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    Ok(Here { manifest, root })
+}
+
+impl Here {
+    /// The package and its dependencies, or the report of what is wrong
+    /// with them (`SFR-E0083`, `SFR-E0084`).
+    fn load(&self) -> Result<Graph, Report> {
+        let shown = self.manifest.display().to_string();
+        Graph::load(&self.manifest, &shown, None).map_err(|found| Report::failure("", found))
+    }
+
+    /// A file of the package, by its path relative to the root, as shown
+    /// from here.
+    fn file(&self, relative: &str) -> PathBuf {
+        let mut path = if self.root == Path::new(".") {
+            PathBuf::new()
+        } else {
+            self.root.clone()
+        };
+        for part in relative.split('/').filter(|p| !p.is_empty() && *p != ".") {
+            path.push(part);
+        }
+        path
+    }
+
+    /// Compare `sarfar.lock` with the dependencies as they are, and write
+    /// it when it is missing. A lock that a dependency no longer matches
+    /// is left as it is, with a note: `sarfar lock` writes it again.
+    fn lock(&self, graph: &Graph) -> Option<LockNote> {
+        let entries = package::lock_entries(graph);
+        let file = self.file(package::LOCK);
+        let shown = file.display().to_string();
+        let check = package::check_lock(&file, &entries);
+        if check != LockCheck::Missing {
+            return LockNote::about(
+                &check,
+                &shown,
+                "run `sarfar lock` to accept the change, which writes it again",
+            );
+        }
+        match fs::write(&file, package::render_lock(&entries)) {
+            Ok(()) => Some(LockNote::written(&shown, &entries)),
+            Err(err) => {
+                LockNote::about(&check, &shown, &format!("it could not be written ({err})"))
+            }
+        }
+    }
+}
+
+/// `report` with the note about `sarfar.lock`, if there is one.
+fn with_lock(mut report: Report, lock: Option<LockNote>) -> Report {
+    report.lock = lock.map(Box::new);
+    report
+}
+
+/// The human view of a [`LockNote`]: one `note:` line on stderr.
+fn print_lock_note(note: Option<&LockNote>) {
+    if let Some(note) = note {
+        eprintln!("note: {}", note.message);
+    }
+}
+
+/// `sarfar lock` (v0.59): write the package's `sarfar.lock` from its
+/// dependencies as they are now.
+fn cmd_lock(args: &[String]) -> Result<i32, String> {
+    if let Some(arg) = args.first() {
+        return Err(format!(
+            "unexpected argument `{arg}` (`sarfar lock` takes none)"
+        ));
+    }
+    let here = package_here("lock").map_err(|_| {
+        "`sarfar lock` works inside a package: there is no sarfar.toml here or above".to_string()
+    })?;
+    let graph = match here.load() {
+        Ok(graph) => graph,
+        Err(report) => return Ok(emit(&report, Output::Human)),
+    };
+    let entries = package::lock_entries(&graph);
+    let file = here.file(package::LOCK);
+    let shown = file.display().to_string();
+    let count = match entries.len() {
+        1 => "1 dependency".to_string(),
+        n => format!("{n} dependencies"),
+    };
+    let check = package::check_lock(&file, &entries);
+    if check == LockCheck::Current {
+        println!("`{shown}` is up to date: {count}");
+        return Ok(0);
+    }
+    if let Err(err) = fs::write(&file, package::render_lock(&entries)) {
+        let report = Report::failure("", vec![io_diagnostic(&shown, &err.to_string())]);
+        return Ok(emit(&report, Output::Human));
+    }
+    match check {
+        LockCheck::Stale(changes) => {
+            println!("updated `{shown}`: {count}");
+            for change in changes {
+                println!("  {change}");
+            }
+        }
+        _ => println!("wrote `{shown}`: {count}"),
+    }
+    Ok(0)
 }
 
 /// The human view of the `capabilities` that `--output json` lists (v0.52):
@@ -611,7 +880,9 @@ fn print_capabilities(capabilities: &[Capability]) {
     }
 }
 
-fn parse_file_output(args: &[String]) -> Result<(String, Output), String> {
+/// The file argument, if there is one (v0.59: without one, the command
+/// works on the package around the current directory), and `--output`.
+fn parse_file_output(args: &[String]) -> Result<(Option<String>, Output), String> {
     let mut file = None;
     let mut output = Output::Human;
     let mut index = 0;
@@ -634,7 +905,6 @@ fn parse_file_output(args: &[String]) -> Result<(String, Output), String> {
         }
         index += 1;
     }
-    let file = file.ok_or_else(|| "missing source file".to_string())?;
     Ok((file, output))
 }
 
@@ -722,22 +992,24 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
         eprintln!("error: could not create directory `{name}`");
         return Ok(3);
     }
+    // A package since v0.59: its manifest beside `main.sfr`, which stays
+    // at the root, where scripts written before found it.
     let source = format!("main {{\n    echo(\"Hello from {name}\")\n}}\n");
-    if fs::write(dir.join("main.sfr"), source).is_err() {
-        eprintln!("error: could not write `{name}/main.sfr`");
-        return Ok(3);
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    for (file, text) in [("main.sfr", source), (package::MANIFEST, manifest)] {
+        let path = dir.join(file);
+        if fs::write(&path, text).is_err() {
+            eprintln!("error: could not write `{}`", path.display());
+            return Ok(3);
+        }
+        println!("created {}", path.display());
     }
-    println!("created {name}/main.sfr");
     Ok(0)
 }
 
+/// The rule for a package's name (v0.59: the one `sarfar.toml` takes).
 fn valid_project_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(ch) if ch.is_ascii_alphabetic() => {}
-        _ => return false,
-    }
-    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    package::valid_name(name)
 }
 
 fn read_source(path: &str) -> Result<String, Report> {

@@ -1,0 +1,4 @@
+# A library package: it has no `main`, and other packages depend on it.
+[package]
+name = "geo"
+version = "0.1.0"

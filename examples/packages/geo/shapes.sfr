@@ -1,0 +1,33 @@
+// Shapes on a plane, for the packages that depend on `geo`. Only the
+// `pub` items can be used through an alias.
+
+import "units.sfr" as units
+
+pub struct Rect {
+    width: int,
+    depth: int
+}
+
+pub enum Shape {
+    Box(r: Rect),
+    Square(side: int)
+}
+
+pub area(s: &Shape) -> int {
+    return match s {
+        Box(r) { r.width * r.depth }
+        Square(side) { side * side }
+    }
+}
+
+pub describe(s: &Shape) -> string {
+    return "{area(&s)} {units.SQUARE}"
+}
+
+// Not `pub`: `shapes.side_of` in another package is SFR-E0077.
+side_of(s: &Shape) -> int {
+    return match s {
+        Box(r) { r.width }
+        Square(side) { side }
+    }
+}

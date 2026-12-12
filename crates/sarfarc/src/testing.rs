@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::Diagnostic;
+use crate::package::LockNote;
 use crate::run_options::RunOptions;
 
 /// Interpreter steps one test may take before it fails with `SFR-E0064`,
@@ -101,6 +102,10 @@ pub struct TestReport {
     /// Tests left out with `--skip` (v0.40).
     #[serde(default)]
     pub skipped: usize,
+    /// What the command found about `sarfar.lock` (v0.59), as for
+    /// [`crate::Report::lock`]. Left out when it is current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Box<LockNote>>,
 }
 
 impl TestReport {
@@ -130,6 +135,7 @@ impl TestReport {
             failed: 0,
             filtered_out: 0,
             skipped: 0,
+            lock: None,
         }
     }
 
@@ -145,6 +151,7 @@ impl TestReport {
             failed,
             filtered_out,
             skipped,
+            lock: None,
         }
     }
 
@@ -192,6 +199,10 @@ pub struct SuiteReport {
     /// capability they declare was not granted.
     #[serde(default)]
     pub files_not_started: usize,
+    /// What `sarfar test` found about `sarfar.lock` when it ran a whole
+    /// package (v0.59), as for [`crate::Report::lock`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Box<LockNote>>,
 }
 
 impl SuiteReport {
@@ -218,6 +229,7 @@ impl SuiteReport {
             skipped,
             files_failed,
             files_not_started,
+            lock: None,
         }
     }
 

@@ -6,6 +6,12 @@
 //! those of a file only ever imported with an alias, `import "path" as name`
 //! (v0.53), which [`namespaces`] keeps apart.
 //!
+//! Inside a package (v0.59), a directory with a `sarfar.toml` at or above
+//! the main file, `import "geo:shapes.sfr"` names a file of the dependency
+//! `geo` ([`crate::package`]), and every file stays inside its own
+//! package's directory: the main file's package for its files, and each
+//! dependency's for its own.
+//!
 //! File `i` is lexed from line `i * LINES_PER_FILE + 1`, so no two files
 //! share a span (types and rewrites are keyed by span). [`SourceMap::fix`]
 //! turns a diagnostic's line back into the file and line it came from.
@@ -18,6 +24,7 @@ use crate::diagnostics::{snippet_line, Diagnostic, ErrorId};
 use crate::lexer::lex_at;
 use crate::lines::lines;
 use crate::namespaces::{self, LoadedFile, Namespaces};
+use crate::package::{self, Graph};
 use crate::parser::parse;
 use crate::paths::canonicalize;
 use crate::prelude::in_prelude;
@@ -151,10 +158,21 @@ pub fn load_with(
     imports: &Imports,
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
+    let how = imports;
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
         namespaces: Namespaces::default(),
     };
+    // The package the main file is in (v0.59), and its dependencies. A
+    // manifest that cannot be used stops the load: nothing in the package
+    // would mean what it says.
+    let graph = match find_package(path, imports) {
+        None => None,
+        Some(Ok(graph)) => Some(graph),
+        Some(Err(diagnostics)) => return (Err(diagnostics), map),
+    };
+    // The package each loaded file belongs to, by index into the graph.
+    let mut owners: Vec<usize> = vec![0];
     // Each file loaded, by resolved path, with its load index.
     let mut seen: HashMap<PathBuf, usize> = HashMap::new();
     // Imports must stay inside one directory, so checking an untrusted
@@ -164,13 +182,13 @@ pub fn load_with(
     let (root, main_dir) = match imports {
         Imports::FileDir => {
             seen.insert(key(Path::new(path)), 0);
-            // A bare file name has an empty parent, which every path would
-            // start with (v0.44 fix): use the working directory.
-            let dir = Path::new(path)
-                .parent()
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            (Some(key(dir)), dir.to_path_buf())
+            let dir = main_dir_of(path);
+            // Inside a package, its root (v0.59).
+            let root = match &graph {
+                Some(graph) => graph.root().root.clone(),
+                None => key(dir),
+            };
+            (Some(root), dir.to_path_buf())
         }
         Imports::Under(dir) => {
             // As if the main file were at `path` inside `dir`, so a cycle
@@ -205,16 +223,25 @@ pub fn load_with(
         };
         let mut items = Vec::new();
         let mut imports = Vec::new();
+        // A dependency's files stay inside the dependency (v0.59).
+        let owner = owners[index];
+        let own_root = match (&graph, owner) {
+            (Some(graph), 1..) => Some(graph.packages[owner].root.clone()),
+            _ => root.clone(),
+        };
         for item in parsed.program.items {
             match item {
                 Item::Import(import) => {
                     let importer = Importer {
                         dir: &dir,
-                        root: root.as_deref(),
+                        root: own_root.as_deref(),
                         file: &file,
                         text: &text,
+                        graph: graph.as_ref(),
+                        owner,
+                        imports: how,
                     };
-                    match queue(&mut map, &mut seen, &importer, &import, open) {
+                    match queue(&mut map, &mut seen, &mut owners, &importer, &import, open) {
                         Ok(target) => imports.push((import, Some(target))),
                         Err(diag) => {
                             diagnostics.push(*diag);
@@ -263,6 +290,44 @@ struct Importer<'a> {
     root: Option<&'a Path>,
     file: &'a str,
     text: &'a str,
+    /// The package the main file is in, if it is in one (v0.59).
+    graph: Option<&'a Graph>,
+    /// The package of the importing file, as an index into `graph`.
+    owner: usize,
+    /// How imports are read.
+    imports: &'a Imports,
+}
+
+/// The directory of the main file at `path`, as typed. A bare file name
+/// has an empty parent, which every path would start with (v0.44 fix):
+/// the working directory.
+fn main_dir_of(path: &str) -> &Path {
+    Path::new(path)
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// The package of the main file at `path` (v0.59), read as `imports`
+/// reads imports: for the CLI and the language server, the nearest
+/// `sarfar.toml` at or above the file's directory; for `sarfar mcp` with a
+/// `root`, the one in `root`, and nothing outside `root`; with imports
+/// denied, none. `None` outside a package.
+pub fn find_package(path: &str, imports: &Imports) -> Option<Result<Graph, Vec<Diagnostic>>> {
+    match imports {
+        Imports::FileDir => {
+            let manifest = package::find_manifest(main_dir_of(path))?;
+            let shown = manifest.display().to_string();
+            Some(Graph::load(&manifest, &shown, None))
+        }
+        Imports::Under(root) => {
+            let manifest = root.join(package::MANIFEST);
+            manifest
+                .is_file()
+                .then(|| Graph::load(&manifest, package::MANIFEST, Some(root)))
+        }
+        Imports::Denied => None,
+    }
 }
 
 /// Add the file `import` names to the map, unless it is already there.
@@ -270,21 +335,23 @@ struct Importer<'a> {
 fn queue(
     map: &mut SourceMap,
     seen: &mut HashMap<PathBuf, usize>,
+    owners: &mut Vec<usize>,
     importer: &Importer<'_>,
     import: &ImportDecl,
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<usize, Box<Diagnostic>> {
-    let fail = |message: String, fix: &str| {
+    let fail_as = |id: ErrorId, message: String, fix: &str| {
         Box::new(Diagnostic::new(
             importer.file,
             importer.text,
-            ErrorId::ImportError,
+            id,
             import.span,
             message,
             Some(fix.to_string()),
         ))
     };
-    let Some(root) = importer.root else {
+    let fail = |message: String, fix: &str| fail_as(ErrorId::ImportError, message, fix);
+    let Some(mut root) = importer.root else {
         return Err(fail(
             format!(
                 "cannot import `{}`: this program has no directory to import from",
@@ -293,7 +360,74 @@ fn queue(
             "The source was given as text, without a directory for its imports, so none are read. Give that directory (for `sarfar mcp`, the `root` argument), or put the declarations in this source.",
         ));
     };
-    let joined = importer.dir.join(&import.path);
+    // `name:path` names a file of a dependency (v0.59).
+    let mut base = importer.dir;
+    let mut relative = import.path.as_str();
+    let mut owner = importer.owner;
+    let mut within = match importer.graph {
+        Some(graph) if !matches!(importer.imports, Imports::Under(_)) || owner > 0 => {
+            Within::Package(&graph.packages[owner].name)
+        }
+        _ => Within::Program,
+    };
+    if let Some((name, rest)) = package::dependency_import(&import.path) {
+        match importer.graph {
+            Some(graph) => {
+                let Some(dep) = graph.dependency(importer.owner, name) else {
+                    let package = &graph.packages[importer.owner];
+                    let declared: Vec<String> = package
+                        .dependencies
+                        .iter()
+                        .map(|(dep, _)| format!("`{dep}`"))
+                        .collect();
+                    let declares = if declared.is_empty() {
+                        "declares no dependencies".to_string()
+                    } else {
+                        format!("declares {}", declared.join(", "))
+                    };
+                    return Err(fail_as(
+                        ErrorId::Dependency,
+                        format!(
+                            "cannot import `{}`: `{name}` is not a dependency of the package `{}`",
+                            import.path, package.name
+                        ),
+                        &format!(
+                            "`{}` {declares}. Add `{name} = {{ path = \"../{name}\" }}` under `[dependencies]` there, with the path to the package `{name}`, or import from a dependency it declares.",
+                            package.manifest_file
+                        ),
+                    ));
+                };
+                if rest.is_empty() {
+                    return Err(fail(
+                        format!("cannot import `{}`: it names no file of `{name}`", import.path),
+                        &format!("Write the file's path inside the dependency after the colon, such as `{name}:lib.sfr`."),
+                    ));
+                }
+                let package = &graph.packages[dep];
+                base = &package.root;
+                root = &package.root;
+                relative = rest;
+                owner = dep;
+                within = Within::Dependency(name);
+            }
+            None if !importer.dir.join(&import.path).exists() => {
+                return Err(fail_as(
+                    ErrorId::Dependency,
+                    format!(
+                        "cannot import `{}`: `{name}:` names a dependency, and this file is not in a package",
+                        import.path
+                    ),
+                    &format!(
+                        "Dependencies are declared in a package's `sarfar.toml`, which this file's directory and those above it do not have. Create one at the package's root with `[package]` (`name`, `version`) and `[dependencies]` `{name} = {{ path = \"../{name}\" }}`, or import the file by its path."
+                    ),
+                ));
+            }
+            // Outside a package, a path is a path, as before v0.59: a file
+            // whose name holds a colon.
+            None => {}
+        }
+    }
+    let joined = base.join(relative);
     let on_disk = canonicalize(&joined);
     let target = on_disk
         .as_ref()
@@ -301,19 +435,39 @@ fn queue(
     // An editor's buffer first (v0.47): it may not be on disk yet.
     let buffer = open(&target);
     if buffer.is_none() && on_disk.is_err() {
+        let fix = match within {
+            Within::Dependency(name) => format!("A path after `{name}:` is relative to the root of the dependency `{name}`, the directory of its sarfar.toml. Check the name and that the file exists."),
+            _ => "Paths are relative to the importing file's directory. Check the name and that the file exists.".to_string(),
+        };
         return Err(fail(
             format!("cannot import `{}`: no such file", import.path),
-            "Paths are relative to the importing file's directory. Check the name and that the file exists.",
+            &fix,
         ));
     }
     if !target.starts_with(root) {
-        return Err(fail(
-            format!(
-                "cannot import `{}`: it is outside the program's directory",
-                import.path
+        return Err(match within {
+            Within::Program => fail(
+                format!(
+                    "cannot import `{}`: it is outside the program's directory",
+                    import.path
+                ),
+                "Imports must stay inside the directory of the file you run (and its subdirectories). Move or copy the file there.",
             ),
-            "Imports must stay inside the directory of the file you run (and its subdirectories). Move or copy the file there.",
-        ));
+            Within::Package(name) => fail(
+                format!(
+                    "cannot import `{}`: it is outside the package `{name}`",
+                    import.path
+                ),
+                "A package's files import only files inside the package's directory, the one with its sarfar.toml. To use another package's files, declare it under `[dependencies]` and import `name:path`.",
+            ),
+            Within::Dependency(name) => fail(
+                format!(
+                    "cannot import `{}`: it is outside the dependency `{name}`",
+                    import.path
+                ),
+                &format!("A path after `{name}:` must stay inside the directory of the dependency `{name}`."),
+            ),
+        });
     }
     if let Some(index) = seen.get(&target) {
         return Ok(*index);
@@ -347,7 +501,19 @@ fn queue(
         ));
     }
     map.files.push((target.display().to_string(), text));
+    owners.push(owner);
     Ok(map.files.len() - 1)
+}
+
+/// Which directory an import must stay inside, for its message.
+#[derive(Clone, Copy)]
+enum Within<'a> {
+    /// The directory of the file being run, or `root` under `sarfar mcp`.
+    Program,
+    /// The root of this package (v0.59).
+    Package(&'a str),
+    /// The root of the dependency an import names (v0.59).
+    Dependency(&'a str),
 }
 
 /// The identity of a file: its resolved path when it exists.

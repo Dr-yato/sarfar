@@ -1,0 +1,4 @@
+// The unit `geo` measures in. Imported by `shapes.sfr` with a path: a
+// package's own files import each other as before.
+
+pub const SQUARE := "m2"

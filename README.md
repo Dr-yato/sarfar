@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.58 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.59 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1472 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1518 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.58.0.
+All of the output shown in this README comes from actually running `sarfar` 0.59.0.
 
 ## Install and build from source
 
@@ -109,16 +109,17 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.58 |
+| Command | What it does in v0.59 |
 | --- | --- |
-| `sarfar run <file> [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52) |
-| `sarfar check <file> [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52) |
-| `sarfar test <file\|dir> [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40) |
+| `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
+| `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
+| `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40). Without either, inside a package, runs every test file of the package (v0.59) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
-| `sarfar new <name>` | Create `<name>/main.sfr` |
+| `sarfar new <name>` | Create a package: `<name>/main.sfr` and, since v0.59, `<name>/sarfar.toml` |
+| `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write it when it is missing (v0.59). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.58.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.59.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -136,7 +137,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.58. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.59. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -2790,7 +2791,7 @@ Herbert: Dune (1965)
 oldest: Emma (1815)
 ```
 
-Each file is loaded once, all items share one namespace (unless the file is imported with an alias, v0.53, as the next section shows), and an error in an imported file is reported with that file's name and line. An import must stay inside the directory of the file you run, after resolving `..` and symbolic links; that is `SFR-E0051` otherwise. Before v0.44 a file named without a directory, as in `sarfar run main.sfr`, could import `../` files outside it.
+Each file is loaded once, all items share one namespace (unless the file is imported with an alias, v0.53, as the next section shows), and an error in an imported file is reported with that file's name and line. An import must stay inside the directory of the file you run, or, inside a package (v0.59), inside the package's root, after resolving `..` and symbolic links; that is `SFR-E0051` otherwise. Before v0.44 a file named without a directory, as in `sarfar run main.sfr`, could import `../` files outside it.
 
 ### Namespaced imports and `pub`
 
@@ -2891,6 +2892,102 @@ error[SFR-E0077]: `round` is not `pub` in `examples/namespaces/geo/shapes.sfr`, 
 ```
 
 An alias that is already the name of an item, a built-in, a local, or another file's alias in the same file is `SFR-E0078`, and so is an alias used as a value on its own. Go to definition, hover, completion (after `shapes.`, the `pub` items only), references, and rename all work through aliases in `sarfar lsp`. The rules are in [docs/grammar.md](docs/grammar.md#namespaced-imports-and-pub-v053).
+
+### Packages: `sarfar.toml`, dependencies, and `sarfar.lock`
+
+Since v0.59 a directory with a `sarfar.toml` at its root is a package, and it can depend on other packages on the same disk, named by a path. There is no registry and no network. In [`examples/packages/`](examples/packages), [`app`](examples/packages/app) depends on the library [`geo`](examples/packages/geo) beside it:
+
+```toml
+# A package (v0.59). `sarfar run` here runs main.sfr.
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+geo = { path = "../geo" }
+```
+
+`geo:` in an import names the dependency, and the path after it is a file of that package, relative to its root:
+
+```sfr
+// A package that depends on `geo`, the package beside it (v0.59).
+//
+//     cd examples/packages/app
+//     sarfar run
+//
+// `geo:` in an import names the dependency, declared in sarfar.toml.
+
+import "geo:shapes.sfr" as shapes
+import "rooms.sfr"
+
+main {
+    plan := house()
+    for room in &plan {
+        echo("{room.name}: {shapes.describe(&room.shape)}")
+    }
+    echo("total: {total(&plan)} m2")
+}
+```
+
+Inside a package, `sarfar run`, `check`, and `test` need no file: `run` runs the package's main file, `check` checks every file of the package, with a file that has no `main` checked as a library, and `test` runs every test file:
+
+```console
+$ cd examples/packages/app && sarfar run
+kitchen: 12 m2
+hall: 4 m2
+total: 16 m2
+```
+
+When `sarfar.lock` is missing, they write it and say so on stderr. It records each dependency with its version, its path, and a SHA-256 of its `sarfar.toml` and `.sfr` files:
+
+```console
+$ cd examples/packages/app && rm sarfar.lock && sarfar check && cat sarfar.lock
+note: wrote `sarfar.lock`, locking 1 dependency
+# sarfar.lock: the dependencies this package was last checked with (v0.59).
+# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.
+# A hash notices a change to a dependency's files; it is not a signature.
+version = 1
+
+[packages]
+geo = { version = "0.1.0", path = "../geo", hash = "sha256:fa7aacb081bf3da3410ad0572dff9687a94e74e850819f1bfccb60a8e8a22efa" }
+```
+
+When a dependency changes, they say what changed and leave the lock as it is, and `sarfar lock` writes it again:
+
+```console
+$ cd examples/packages/app && echo 'pub const ACRE := 4047' >> ../geo/units.sfr && sarfar check && sarfar lock
+note: a dependency changed since `sarfar.lock` was written: `geo`: its files changed; run `sarfar lock` to accept the change, which writes it again
+updated `sarfar.lock`: 1 dependency
+  `geo`: its files changed
+```
+
+The hash notices a change; it is not a signature. A dependency that `sarfar.toml` does not declare is `SFR-E0084`, as in [`examples/errors/unknown-dependency/`](examples/errors/unknown-dependency), and a `sarfar.toml` that is not valid is `SFR-E0083`, with its line and column:
+
+```console
+$ cd examples/errors/unknown-dependency && sarfar check
+note: wrote `sarfar.lock`, locking 1 dependency
+error[SFR-E0084]: cannot import `geom:shapes.sfr`: `geom` is not a dependency of the package `broken`
+  --> main.sfr:3:1
+  |
+3 | import "geom:shapes.sfr" as shapes
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: `sarfar.toml` declares `geo`. Add `geom = { path = "../geom" }` under `[dependencies]` there, with the path to the package `geom`, or import from a dependency it declares.
+   = docs: docs/diagnostics.md#sfr-e0084
+```
+
+A dependency's files import only files under its own root, aliases and `pub` work across packages as between files, and a dependency's `@allow` declarations must be covered by the file you run. Under `sarfar mcp`, a `root` that holds a `sarfar.toml` is a package: a dependency must be inside `root`, and the tools report a missing or stale lock but never write it. `sarfar new` makes a package:
+
+```console
+$ sarfar new demo && cat demo/sarfar.toml
+created demo/main.sfr
+created demo/sarfar.toml
+[package]
+name = "demo"
+version = "0.1.0"
+```
+
+The rules are in [docs/packages.md](docs/packages.md).
 
 ### Tests: `sarfar test`
 
@@ -3400,8 +3497,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.58.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.58.0"}}}
+sarfar mcp 0.59.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.59.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -3469,6 +3566,7 @@ What these numbers are, and are not:
 │       │   ├── paths.rs       resolved paths, without Windows' `\\?\` prefix where the plain path names the same file (v0.55)
 │       │   ├── namespaces.rs  import aliases and `pub`: a module's items renamed before any check (v0.53)
 │       │   ├── capabilities.rs `@allow` declarations: the check against the code, and the grant before a run (v0.52)
+│       │   ├── package.rs     packages: the manifest, dependencies, and the lock (v0.59); package/toml.rs (the TOML subset), package/sha256.rs
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
@@ -3484,7 +3582,7 @@ What these numbers are, and are not:
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -3550,12 +3648,13 @@ What these numbers are, and are not:
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
 | Declared capabilities: `@allow(read)`, `@allow(read: "data/")`, `@allow(write...)`, opt-in, checked against the code (`SFR-E0075`) and against the grant before the program starts (`SFR-E0076`), a wider grant narrowed to them, listed as `capabilities` by `check --output json` and `sarfar_check` (v0.52) | ✅ Implemented and tested (files only; opt-in, so a program without declarations is not held to them) |
 | Capabilities beyond files (network, processes, environment), declarations required of every program, OS sandbox | 🗓️ Planned |
-| Package manager, lockfiles | 🗓️ Planned |
+| Packages (v0.59): `sarfar.toml`, read by a strict TOML subset parser (`SFR-E0083`); dependencies on local paths, imported as `"geo:shapes.sfr"` and confined to their own root (`SFR-E0084`); `run`, `check`, and `test` without a file inside a package; `sarfar.lock`, with a SHA-256 of each dependency's files, written when missing and by `sarfar lock`; under `sarfar mcp`, dependencies only inside `root` and the lock never written | ✅ Implemented and tested (local paths only) |
+| Package registry, versioned dependencies, downloads | 🗓️ Planned |
 | Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no arbitrary precision yet) |
 | `money`: an exact amount in a currency from a fixed table of 33 ISO 4217 codes, `money(19.99d, "USD")`, `parse_money`, `+ - *` and comparisons within one currency, half-to-even rounding, `split` / `allocate` whose parts add up exactly, `convert` with a given rate, `SFR-E0070` for two currencies and `SFR-E0071` for an invalid amount (v0.46) | ✅ Implemented and tested (no money literals or constants, no exchange rates, no currencies beyond the table) |
 | Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
-| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
-| MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
+| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57); dependency imports (v0.59) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
+| MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57); a `root` that is a package uses its `sarfar.toml` and reports its lock without writing it (v0.59) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
 | Agent protocol beyond MCP (inspect, dependencies) | 🗓️ Planned |
 | Benchmark suite: eight programs in SARFAR and in Rust with matching checksums, the `sarfar-bench` runner, results in `bench/results/` and [docs/benchmarks.md](docs/benchmarks.md) (v0.49) | ✅ Implemented (one run so far, of the v0.46.0 interpreter on one shared machine; no native SARFAR code to measure yet) |
 
@@ -3566,10 +3665,10 @@ What these numbers are, and are not:
 3. 🚧 Memory safety: moves (v0.3), second-class borrows (v0.4), element borrows and `&mut` loops (v0.5), returned borrows (v0.6), borrow locals (v0.7), last-use loans (v0.9), field borrows (v0.12) done; stored references and regions next
 4. 🗓️ Native code generation through LLVM, then measured optimization passes
 5. 🗓️ Standard library, concurrency, capability security
-6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager, then 1.0
+6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), and [v0.58](docs/v0.58-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), and [v0.59](docs/v0.59-verification.md).
 
 ## Documentation
 
@@ -3579,6 +3678,7 @@ The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification trans
 | [docs/types.md](docs/types.md) | Type rules and inference |
 | [docs/memory-safety.md](docs/memory-safety.md) | Ownership model, guarantees, and limitations |
 | [docs/security.md](docs/security.md) | Security design and current limits |
+| [docs/packages.md](docs/packages.md) | Packages: `sarfar.toml`, local dependencies, and `sarfar.lock` |
 | [docs/ai-native.md](docs/ai-native.md) | AI-agent design: protocol, sandboxing, benchmarks (design, not code) |
 | [docs/diagnostics.md](docs/diagnostics.md) | Diagnostic ID registry and JSON schema |
 | [docs/benchmarks.md](docs/benchmarks.md) | The benchmark suite, how it was run, its results, and what they do not mean |

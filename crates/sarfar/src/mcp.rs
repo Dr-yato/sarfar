@@ -25,6 +25,7 @@ use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+use sarfarc::package::{self, Graph, LockCheck, LockNote, LockStatus};
 use sarfarc::{
     check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
     report_exit_code, run_source_with, test_source_with, type_at_with, Access, Diagnostic,
@@ -411,7 +412,8 @@ struct Outcome {
 
 fn tool_check(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let args = Args::read(arguments, &[])?;
-    let report = check_source_with(&args.path, &args.source, &args.options);
+    let mut report = check_source_with(&args.path, &args.source, &args.options);
+    report.lock = lock_note(&args.options.imports).map(Box::new);
     Ok(Outcome {
         failed: !report.ok,
         structured: json!(report),
@@ -423,15 +425,52 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let mut report = run_source_with(&args.path, &args.source, &args.options);
     let exit_code = report_exit_code(&report);
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
+    let mut structured = json!({
+        "ok": report.ok,
+        "exit_code": exit_code,
+        "stdout": report.stdout,
+        "diagnostics": report.diagnostics
+    });
+    if let Some(lock) = lock_note(&args.options.imports) {
+        structured["lock"] = json!(lock);
+    }
     Ok(Outcome {
         failed: !report.ok,
-        structured: json!({
-            "ok": report.ok,
-            "exit_code": exit_code,
-            "stdout": report.stdout,
-            "diagnostics": report.diagnostics
-        }),
+        structured,
     })
+}
+
+/// What a tool says about `sarfar.lock` when `root` is a package (v0.59):
+/// that it is missing, or that a dependency changed since it was written.
+/// The server never writes it: writing a file needs a grant, and the lock
+/// is not the program's to write. `None` when it is current, outside a
+/// package, and when the package does not load, which its diagnostics say.
+fn lock_note(imports: &Imports) -> Option<LockNote> {
+    let Imports::Under(root) = imports else {
+        return None;
+    };
+    let manifest = root.join(package::MANIFEST);
+    if !manifest.is_file() {
+        return None;
+    }
+    let graph = Graph::load(&manifest, package::MANIFEST, Some(root)).ok()?;
+    let entries = package::lock_entries(&graph);
+    let check = package::check_lock(&root.join(package::LOCK), &entries);
+    let how = match check {
+        LockCheck::Missing => {
+            "`sarfar mcp` writes no lockfile: run `sarfar lock` in the package to write it"
+        }
+        _ => {
+            "`sarfar mcp` writes no lockfile: run `sarfar lock` in the package to accept the change"
+        }
+    };
+    let mut note = LockNote::about(&check, package::LOCK, how)?;
+    // The CLI writes a missing lock; here it stays missing.
+    note.status = match check {
+        LockCheck::Missing => LockStatus::Missing,
+        _ => LockStatus::Stale,
+    };
+    Some(note)
 }
 
 fn tool_test(arguments: &Map<String, Value>) -> Result<Outcome, String> {
@@ -442,6 +481,7 @@ fn tool_test(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         &args.options,
         args.filter.as_deref(),
     );
+    report.lock = lock_note(&args.options.imports).map(Box::new);
     for test in &mut report.tests {
         test.stdout = cap_output(std::mem::take(&mut test.stdout));
     }
@@ -947,7 +987,7 @@ fn tools() -> Value {
             },
             "root": {
                 "type": "string",
-                "description": "Directory that `import`s are resolved against; imports must stay inside it. Without it, any import is an error (SFR-E0051). A relative path is relative to the directory the server was started in."
+                "description": "Directory that `import`s are resolved against; imports must stay inside it. Without it, any import is an error (SFR-E0051). A relative path is relative to the directory the server was started in. When it holds a sarfar.toml, it is a package: `import \"geo:shapes.sfr\"` reads the dependency `geo`, which must be inside `root` (SFR-E0084 otherwise), and the result says when sarfar.lock is missing or stale; it is never written."
             }
         })
     };
@@ -1006,6 +1046,22 @@ fn tools() -> Value {
         let required: Vec<String> = props.as_object().unwrap().keys().cloned().collect();
         json!({"type": "object", "properties": props, "required": required})
     };
+    // v0.59: present only when `root` is a package whose lock is missing
+    // or stale, so not required.
+    let lock = json!({
+        "type": "object",
+        "description": "Present only when `root` holds a sarfar.toml and its sarfar.lock is missing or no longer matches a dependency. The server never writes the lock; `sarfar lock` in the package does.",
+        "properties": {
+            "status": {"type": "string", "enum": ["missing", "stale"]},
+            "file": {"type": "string"},
+            "message": {"type": "string"}
+        },
+        "required": ["status", "file", "message"]
+    });
+    let with_lock = |mut schema: Value| {
+        schema["properties"]["lock"] = lock.clone();
+        schema
+    };
     // `@allow` declarations (v0.52): listed only when the program has some,
     // so the field is not required.
     let mut check_output = output(json!({
@@ -1013,6 +1069,7 @@ fn tools() -> Value {
         "stdout": {"type": "string"},
         "diagnostics": diagnostics
     }));
+    check_output = with_lock(check_output);
     check_output["properties"]["capabilities"] = json!({
         "type": "array",
         "description": "The program's `@allow(...)` declarations, present only when it has some: the file access it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`), or the program does not start (SFR-E0076); a wider grant is narrowed to them.",
@@ -1107,12 +1164,12 @@ fn tools() -> Value {
             "title": "Run a SARFAR program",
             "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program gets no standard input and no arguments, stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
             "inputSchema": object(run_props("the program"), &["source"]),
-            "outputSchema": output(json!({
+            "outputSchema": with_lock(output(json!({
                 "ok": {"type": "boolean"},
                 "exit_code": {"type": "integer"},
                 "stdout": {"type": "string"},
                 "diagnostics": diagnostics
-            })),
+            }))),
             "annotations": runs_code("Run a SARFAR program")
         },
         {
@@ -1120,7 +1177,7 @@ fn tools() -> Value {
             "title": "Run SARFAR tests",
             "description": "Check a SARFAR program (`main` is optional) and run each of its `test \"name\" { ... }` blocks on its own, returning the report of `sarfar test --output json`: whether the tests ran (`status`), each test's verdict, output, and the diagnostic that stopped it. Each test gets `max_steps` steps; file access as for sarfar_run. isError is true when the program did not check, did not start (SFR-E0076), or a test failed.",
             "inputSchema": object(test_props, &["source"]),
-            "outputSchema": output(json!({
+            "outputSchema": with_lock(output(json!({
                 "ok": {"type": "boolean"},
                 "status": {
                     "type": "string",
@@ -1145,7 +1202,7 @@ fn tools() -> Value {
                 "failed": {"type": "integer"},
                 "filtered_out": {"type": "integer"},
                 "skipped": {"type": "integer"}
-            })),
+            }))),
             "annotations": runs_code("Run SARFAR tests")
         },
         {

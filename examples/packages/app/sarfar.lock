@@ -1,0 +1,7 @@
+# sarfar.lock: the dependencies this package was last checked with (v0.59).
+# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.
+# A hash notices a change to a dependency's files; it is not a signature.
+version = 1
+
+[packages]
+geo = { version = "0.1.0", path = "../geo", hash = "sha256:fa7aacb081bf3da3410ad0572dff9687a94e74e850819f1bfccb60a8e8a22efa" }
