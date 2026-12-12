@@ -1,0 +1,72 @@
+// Struct patterns (v0.66): `match` on a struct, and take structs apart in
+// `for` loops and with `:=`.
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Order {
+    item: string,
+    count: int,
+    rush: bool
+}
+
+enum Celsius {
+    C(degrees: int)
+}
+
+// A field set to a value tests it; a field alone binds it. The last arm
+// binds every field, so the arms cover every `Point`.
+where(p: &Point) -> string {
+    return match p {
+        Point(x: 0, y: 0) { "the origin" }
+        Point(x: 0, y) { "on the y axis at {y}" }
+        Point(x, y: 0) { "on the x axis at {x}" }
+        Point(x, y) { "at ({x}, {y})" }
+    }
+}
+
+// Arms cover a struct together, field by field, as they do a tuple.
+label(o: &Order) -> string {
+    return match o {
+        Order(rush: true, count: 1..=9, item) { "rush: {item}" }
+        Order(rush: true, item) { "rush, bulk: {item}" }
+        Order(rush: false, item, count) { "{count} x {item}" }
+    }
+}
+
+main {
+    points := [Point(x: 0, y: 0), Point(x: 0, y: 4), Point(x: 3, y: 0), Point(x: 1, y: 2)]
+    for p in &points {
+        echo(where(&p))
+    }
+
+    // The loop borrows `points`; `x` and `y` are copies of each one's fields.
+    mut far := 0
+    for Point(x, y) in &points {
+        far = max(far, x * x + y * y)
+    }
+    echo("farthest squared: {far}")
+
+    orders := [Order(item: "tea", count: 2, rush: true), Order(item: "cups", count: 40, rush: true), Order(item: "pots", count: 3, rush: false)]
+    for i, o in &orders {
+        echo("{i + 1}. {label(&o)}")
+    }
+
+    // `:=` moves the struct and each name owns its field; `count: n`
+    // renames, and fields left out are not bound.
+    Order(item, count: n) := clone(orders[2])
+    echo("{n} {item}")
+
+    // An enum with one variant is taken apart like a struct.
+    C(degrees) := Celsius.C(degrees: 21)
+    echo("{degrees} C")
+
+    // Without `&`, the loop takes `orders`, and each name owns its field.
+    for Order(item, rush) in orders {
+        if rush {
+            echo("hurry: {item}")
+        }
+    }
+}

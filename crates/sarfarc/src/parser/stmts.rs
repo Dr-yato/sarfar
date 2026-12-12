@@ -176,12 +176,18 @@ impl Parser<'_> {
 
     /// `(a, b) :=` starts a destructuring binding (v0.32): parentheses on
     /// one line, then `:=`. Since v0.37 they may nest, `(a, (b, _)) :=`;
-    /// anything else inside them is checked by the type checker.
+    /// since v0.66 a struct or variant pattern starts one too,
+    /// `Point(x, y) :=`. Anything else inside them is checked by the type
+    /// checker.
     fn tuple_let_follows(&mut self) -> bool {
+        let mark = self.mark();
+        if self.fields_pattern_follows() {
+            self.bump();
+        }
         if !self.at(Tk::LParen) {
+            self.reset(mark);
             return false;
         }
-        let mark = self.mark();
         let mut depth = 0usize;
         let mut ok = false;
         loop {
@@ -204,15 +210,43 @@ impl Parser<'_> {
         ok
     }
 
+    /// At a name followed by `(`: the start of `Name(field, ...)`, a struct
+    /// or variant pattern (v0.66).
+    fn fields_pattern_follows(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(name) if name != "_")
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.kind.class() == Tk::LParen)
+    }
+
+    /// `Name(field: pattern, ...)` in `for` or `:=` (v0.66).
+    fn parse_fields_pattern(&mut self) -> Pattern {
+        let (name, span) = self.expect_ident();
+        self.bump();
+        let fields = self.parse_pattern_bindings();
+        Pattern::Fields { name, span, fields }
+    }
+
     /// `(a, b) := init` after an optional `mut` (v0.32), with nested tuple
-    /// patterns and `_` since v0.37.
+    /// patterns and `_` since v0.37, and `Point(x, y) := init` since v0.66.
     fn parse_let_tuple(&mut self, start: Pos, mutable: bool) -> Stmt {
-        let pattern = self.parse_tuple_pattern();
+        let fields = self.fields_pattern_follows();
+        let pattern = if fields {
+            self.parse_fields_pattern()
+        } else {
+            self.parse_tuple_pattern()
+        };
         if !self.eat(Tk::ColonEq) {
-            self.error_here(
-                "expected `:=` after `(a, b)`",
-                Some("Write `(a, b) := tuple`.".into()),
-            );
+            let (message, fix) = if fields {
+                (
+                    "expected `:=` after `Name(...)`",
+                    "Write `Point(x, y) := value`.",
+                )
+            } else {
+                ("expected `:=` after `(a, b)`", "Write `(a, b) := tuple`.")
+            };
+            self.error_here(message, Some(fix.into()));
         }
         let init = self.parse_expr();
         Stmt::LetTuple {
@@ -226,7 +260,7 @@ impl Parser<'_> {
     pub(super) fn parse_let(&mut self) -> Stmt {
         let start = self.peek().span.start;
         let mutable = self.eat(Tk::Mut);
-        if self.at(Tk::LParen) {
+        if self.at(Tk::LParen) || self.fields_pattern_follows() {
             return self.parse_let_tuple(start, mutable);
         }
         let (name, name_span) = self.expect_ident();
@@ -427,14 +461,21 @@ impl Parser<'_> {
         }
     }
 
-    /// The element name of a `for` loop, or a tuple pattern, which is
-    /// stored in `pattern` and stands for the hidden name (v0.37).
+    /// The element name of a `for` loop, or a tuple pattern (v0.37) or a
+    /// struct or variant pattern (v0.66), which is stored in `pattern` and
+    /// stands for the hidden name.
     fn parse_for_name(&mut self, pattern: &mut Option<Pattern>) -> (String, Span) {
-        if !self.at(Tk::LParen) {
+        if !self.at(Tk::LParen) && !self.fields_pattern_follows() {
             return self.expect_ident();
         }
-        let tuple = self.parse_tuple_pattern();
-        let span = tuple.span();
+        let start = self.peek().span;
+        let tuple = if self.at(Tk::LParen) {
+            self.parse_tuple_pattern()
+        } else {
+            self.parse_fields_pattern()
+        };
+        // The whole pattern: a struct pattern's own span is its name's.
+        let span = start.merge(self.prev_span);
         *pattern = Some(tuple);
         (FOR_ITEM.to_string(), span)
     }

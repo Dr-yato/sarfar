@@ -492,9 +492,16 @@ impl Checker {
                     let is_map = matches!(iter_ty.referent(), Type::Map(..));
                     if borrowed == Some(true) && !reported {
                         pattern_reported = true;
+                        // `.0` of a tuple, `.x` of a struct (v0.66).
+                        let part = match pattern {
+                            Pattern::Fields { fields, .. } => fields
+                                .first()
+                                .map_or("field".to_string(), |b| b.field.clone()),
+                            _ => "0".to_string(),
+                        };
                         let fix = match index {
-                            Some((key, _)) if is_map => format!("Name the value, `for {key}, value in &mut {place}`, and write its parts with `value.0 = ...`; or loop over `&{place}` to read copies of them."),
-                            _ => format!("Name the element, `for p in &mut {place}`, and write its parts with `p.0 = ...`; or loop over `&{place}` to read copies of them."),
+                            Some((key, _)) if is_map => format!("Name the value, `for {key}, value in &mut {place}`, and write its parts with `value.{part} = ...`; or loop over `&{place}` to read copies of them."),
+                            _ => format!("Name the element, `for p in &mut {place}`, and write its parts with `p.{part} = ...`; or loop over `&{place}` to read copies of them."),
                         };
                         self.emit(
                             ErrorId::MatchPattern,
@@ -507,7 +514,8 @@ impl Checker {
                     }
                     // `for (k, v) in &m` loops over keys: entries are
                     // `for k, v in &m` (v0.33).
-                    let map_keys = is_map && index.is_none();
+                    let map_keys =
+                        is_map && index.is_none() && matches!(pattern, Pattern::Tuple { .. });
                     if reported || (map_keys && !matches!(elem, Type::Tuple(_) | Type::Error)) {
                         if !reported {
                             pattern_reported = true;

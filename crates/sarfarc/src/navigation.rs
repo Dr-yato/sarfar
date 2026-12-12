@@ -447,6 +447,7 @@ impl Analysis {
                         path,
                     } => self.in_place(name, name_span, path, pos),
                     Node::Arm { arm } => self.in_arm(arm, pos),
+                    Node::Destructure { pattern } => self.in_destructure(pattern, pos),
                 };
             }
         });
@@ -551,36 +552,9 @@ impl Analysis {
             }
             Pattern::Name { .. } => None,
             Pattern::Fields { name, span, fields } => {
-                let ty = self.types.get(span).map(Type::referent);
-                let (owner, here) = match ty {
-                    Some(Type::Enum(enum_name, _)) => (
-                        Owner::Variant(enum_name, name),
-                        self.variant(enum_name, name),
-                    ),
-                    Some(Type::Struct(struct_name, _)) => {
-                        (Owner::Struct(struct_name), self.type_decl(struct_name))
-                    }
-                    _ if contains(*span, pos) => return Some(None),
-                    _ => return None,
-                };
-                if contains(*span, pos) {
-                    return Some(here);
-                }
-                for binding in fields {
-                    // `Circle(r)` binds `r`, and `r` is also the field's name.
-                    if contains(binding.field_span, pos) {
-                        return Some(match &owner {
-                            Owner::Variant(enum_name, variant) => {
-                                self.variant_field(enum_name, variant, &binding.field)
-                            }
-                            Owner::Struct(name) => self.struct_field(name, &binding.field),
-                        });
-                    }
-                    if let Some(found) = self.in_pattern(&binding.pattern, false, pos) {
-                        return Some(found);
-                    }
-                }
-                None
+                self.in_fields(name, *span, fields, pos, &|binding| {
+                    self.in_pattern(binding, false, pos)
+                })
             }
             Pattern::Tuple { elems, .. } => elems
                 .iter()
@@ -598,12 +572,80 @@ impl Analysis {
         }
     }
 
+    /// The fields and struct or variant names in the pattern of `for` or
+    /// `:=` (v0.66), through tuple patterns. Every name there binds.
+    fn in_destructure(&self, pattern: &Pattern, pos: Pos) -> Option<Option<Span>> {
+        match pattern {
+            Pattern::Fields { name, span, fields } => {
+                self.in_fields(name, *span, fields, pos, &|binding| {
+                    self.in_destructure(binding, pos)
+                })
+            }
+            Pattern::Tuple { elems, .. } => {
+                elems.iter().find_map(|elem| self.in_destructure(elem, pos))
+            }
+            _ => None,
+        }
+    }
+
+    /// `Name(field: pattern, ...)`: the struct or variant at `name`, a
+    /// field, or what `inner` finds in a field's pattern.
+    fn in_fields(
+        &self,
+        name: &str,
+        span: Span,
+        fields: &[PatBinding],
+        pos: Pos,
+        inner: &dyn Fn(&Pattern) -> Option<Option<Span>>,
+    ) -> Option<Option<Span>> {
+        let ty = self.types.get(&span).map(Type::referent);
+        let (owner, here) = match ty {
+            Some(Type::Enum(enum_name, _)) => (
+                Owner::Variant(enum_name, name),
+                self.variant(enum_name, name),
+            ),
+            Some(Type::Struct(struct_name, _)) => {
+                (Owner::Struct(struct_name), self.type_decl(struct_name))
+            }
+            _ if contains(span, pos) => return Some(None),
+            _ => return None,
+        };
+        if contains(span, pos) {
+            return Some(here);
+        }
+        for binding in fields {
+            // `Circle(r)` binds `r`, and `r` is also the field's name.
+            if contains(binding.field_span, pos) {
+                return Some(match &owner {
+                    Owner::Variant(enum_name, variant) => {
+                        self.variant_field(enum_name, variant, &binding.field)
+                    }
+                    Owner::Struct(name) => self.struct_field(name, &binding.field),
+                });
+            }
+            if let Some(found) = inner(&binding.pattern) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     /// The declaration of the variant a name in a pattern stands for, when
     /// it stands for one rather than binding a value: at the top of an arm
     /// on an enum, any variant; after `field:` or in a tuple, a unit
     /// variant of that place's enum (v0.31), as the type checker decides.
     fn pattern_variant(&self, name: &str, span: Span, top: bool) -> Option<Span> {
-        let Some(Type::Enum(enum_name, _)) = self.types.get(&span).map(Type::referent) else {
+        let ty = self.types.get(&span).map(Type::referent);
+        // A struct named alone at the top of an arm on it (v0.66).
+        if let Some(Type::Struct(struct_name, _)) = ty {
+            let named = struct_name == name || crate::ast::declared_name(struct_name) == name;
+            return if top && named {
+                self.type_decl(struct_name)
+            } else {
+                None
+            };
+        }
+        let Some(Type::Enum(enum_name, _)) = ty else {
             return None;
         };
         let decl = self.variant_decl(enum_name, name)?;
@@ -1092,6 +1134,11 @@ enum Node<'a> {
     Arm {
         arm: &'a MatchArm,
     },
+    /// The pattern of `for` or `:=`: a tuple pattern (v0.37), or a struct
+    /// or variant pattern (v0.66). Every name in it binds.
+    Destructure {
+        pattern: &'a Pattern,
+    },
 }
 
 /// Every node of the program, parents before children.
@@ -1128,8 +1175,21 @@ fn visit_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
 
 fn visit_stmt<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(Node<'a>)) {
     match stmt {
+        Stmt::LetTuple { pattern, init, .. } => {
+            f(Node::Destructure { pattern });
+            visit_expr(init, f);
+        }
+        Stmt::For {
+            pattern: Some(pattern),
+            iter,
+            body,
+            ..
+        } => {
+            f(Node::Destructure { pattern });
+            visit_expr(iter, f);
+            visit_block(body, f);
+        }
         Stmt::Let { init: e, .. }
-        | Stmt::LetTuple { init: e, .. }
         | Stmt::Assign { value: e, .. }
         | Stmt::Echo { value: e, .. }
         | Stmt::Return { value: e, .. }

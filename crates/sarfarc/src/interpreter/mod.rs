@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.65.
+//! Interpreter for SARFAR v0.66.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -653,6 +653,18 @@ impl Vm<'_> {
                     self.stack.append(&mut fields.0);
                 }
                 _ => return Err(self.internal(span, "took apart a value that is not a tuple")),
+            },
+            Op::Unfields { names, span } => match self.pop(span)? {
+                Value::Struct { shape, mut fields } => {
+                    // Each field is taken once: a name appears once per
+                    // pattern.
+                    for name in &names {
+                        let i = self.field_slot(&shape, name, span)?;
+                        let value = std::mem::replace(&mut fields[i], Value::Bool(false));
+                        self.stack.push(value);
+                    }
+                }
+                _ => return Err(self.internal(span, "took apart a value that is not a struct")),
             },
             Op::MakeArray(count) => {
                 let mut items = Vec::with_capacity(count);

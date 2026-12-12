@@ -51,13 +51,20 @@ pub(super) struct LoopHead<'a> {
     pub(super) pattern_reported: bool,
 }
 
-/// The names of a tuple pattern, each with the path to its part: `.1.0`.
+/// The names of a tuple or struct pattern, each with the path to its
+/// part: `.1.0`, `.x`.
 fn part_paths(pattern: &Pattern, path: &str, out: &mut Vec<(Span, String)>) {
     match pattern {
         Pattern::Name { span, .. } => out.push((*span, path.to_string())),
         Pattern::Tuple { elems, .. } => {
             for (i, elem) in elems.iter().enumerate() {
                 part_paths(elem, &format!("{path}.{i}"), out);
+            }
+        }
+        // A struct or variant pattern (v0.66): its fields by name.
+        Pattern::Fields { fields, .. } => {
+            for binding in fields {
+                part_paths(&binding.pattern, &format!("{path}.{}", binding.field), out);
             }
         }
         Pattern::At {

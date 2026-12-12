@@ -333,15 +333,21 @@ impl Unit {
     fn shorthands(&self) -> Vec<(Location, Option<Location>)> {
         let mut spans = Vec::new();
         visit_program(&self.cx.program, &mut |node| {
-            if let Node::Arm { arm } = node {
-                let mut names = Vec::new();
-                self.cx.pattern_names(&arm.pattern, true, &mut names);
-                let mut fields = Vec::new();
-                shorthands(&arm.pattern, &mut fields);
-                for (field, span) in fields {
-                    let local = names.iter().find(|(name, _)| *name == field);
-                    spans.push((span, local.map(|(_, decl)| *decl)));
+            let (pattern, names) = match node {
+                Node::Arm { arm } => {
+                    let mut names = Vec::new();
+                    self.cx.pattern_names(&arm.pattern, true, &mut names);
+                    (&arm.pattern, names)
                 }
+                // `for` and `:=` (v0.66): every name binds.
+                Node::Destructure { pattern } => (pattern, pattern.binds()),
+                _ => return,
+            };
+            let mut fields = Vec::new();
+            shorthands(pattern, &mut fields);
+            for (field, span) in fields {
+                let local = names.iter().find(|(name, _)| *name == field);
+                spans.push((span, local.map(|(_, decl)| *decl)));
             }
         });
         spans
