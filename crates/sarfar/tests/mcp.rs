@@ -42,9 +42,16 @@ impl Server {
 
     /// A server started in the directory `cwd`.
     fn start_in(cwd: &Path) -> Server {
+        Server::start_with(cwd, &[])
+    }
+
+    /// A server started in `cwd` with `vars` added to its environment
+    /// (v0.67).
+    fn start_with(cwd: &Path, vars: &[(&str, &str)]) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_sarfar"))
             .arg("mcp")
             .current_dir(cwd)
+            .envs(vars.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -432,7 +439,7 @@ fn tools_list_gives_every_tool_its_schemas() {
         }
         assert_eq!(input["required"], json!(["source"]), "{name}");
         let runs = name == "sarfar_run" || name == "sarfar_test";
-        for key in ["max_steps", "allow_read", "allow_write"] {
+        for key in ["max_steps", "allow_read", "allow_write", "allow_env"] {
             assert_eq!(props.contains_key(key), runs, "{name}.{key}");
         }
         if runs {
@@ -440,6 +447,7 @@ fn tools_list_gives_every_tool_its_schemas() {
             assert_eq!(props["max_steps"]["default"], 10_000_000);
             assert_eq!(props["max_steps"]["minimum"], 1);
             assert!(props["allow_read"]["anyOf"].is_array());
+            assert!(props["allow_env"]["anyOf"].is_array());
             assert_eq!(tool["annotations"]["readOnlyHint"], false);
         } else {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
@@ -2775,4 +2783,114 @@ fn the_v0_64_gap_fixes_reach_the_tools() {
     assert_eq!(out["diagnostics"][0]["id"], "SFR-E0082", "{result}");
     server.finish();
     let _ = fs::remove_dir_all(dir);
+}
+
+// ------------------------------------------------ v0.67: the environment
+
+#[test]
+fn the_servers_environment_reaches_a_program_only_through_allow_env() {
+    // The server is started with a variable only this test knows; a
+    // program reads it only when the call grants it.
+    let here = std::env::current_dir().unwrap();
+    let mut server = Server::start_with(&here, &[("SARFAR_V067_SERVER_SECRET", "s3cret")]);
+    let reply = server.request(
+        "initialize",
+        json!({"protocolVersion": LATEST_LEGACY, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+    );
+    assert!(reply.get("result").is_some(), "{reply}");
+    let plain = "main {\n    echo(\"started\")\n    echo(env(\"SARFAR_V067_SERVER_SECRET\"))\n}\n";
+    for grant in [json!(null), json!(false), json!([])] {
+        let mut arguments = json!({"source": plain});
+        if !grant.is_null() {
+            arguments["allow_env"] = grant;
+        }
+        let result = server.call("sarfar_run", arguments);
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result.to_string();
+        assert!(!text.contains("s3cret"), "{text}");
+        assert_eq!(structured(&result)["stdout"], "started\n");
+        let d = first_diagnostic(&result);
+        assert_eq!(d["id"], "SFR-E0094", "{result}");
+        assert_eq!(d["category"], "capability");
+        let message = d["message"].as_str().unwrap();
+        assert!(message.contains("`allow_env`"), "{message}");
+        assert!(!message.contains("--allow"), "{message}");
+        let fix = d["suggested_fix"].as_str().unwrap();
+        assert!(
+            fix.contains("`\"allow_env\": [\"SARFAR_V067_SERVER_SECRET\"]`"),
+            "{fix}"
+        );
+    }
+    for grant in [json!(true), json!(["SARFAR_V067_SERVER_SECRET"])] {
+        let result = server.call("sarfar_run", json!({"source": plain, "allow_env": grant}));
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(
+            structured(&result)["stdout"],
+            "started\nOption.Some(value: \"s3cret\")\n"
+        );
+    }
+    // Another name is not this one.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": plain, "allow_env": ["SARFAR_V067_OTHER"]}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0094");
+    assert!(!result.to_string().contains("s3cret"));
+
+    // Declarations: compared with `allow_env` before the program starts.
+    let declared = "@allow(env: \"SARFAR_V067_SERVER_SECRET\")\n\nmain {\n    echo(env(\"SARFAR_V067_SERVER_SECRET\").is_some())\n}\n";
+    let result = server.call("sarfar_run", json!({"source": declared}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0076", "{result}");
+    let fix = d["suggested_fix"].as_str().unwrap();
+    assert!(
+        fix.contains("`\"allow_env\": [\"SARFAR_V067_SERVER_SECRET\"]`"),
+        "{fix}"
+    );
+    assert!(!fix.contains("--allow"), "{fix}");
+    let result = server.call("sarfar_run", json!({"source": declared, "allow_env": true}));
+    assert_eq!(structured(&result)["stdout"], "true\n", "{result}");
+
+    // `sarfar_check` lists the declaration and reports a missing one.
+    let result = server.call("sarfar_check", json!({"source": declared}));
+    let caps = &structured(&result)["capabilities"];
+    assert_eq!(caps[0]["kind"], "env", "{result}");
+    assert_eq!(caps[0]["name"], "SARFAR_V067_SERVER_SECRET");
+    assert_eq!(caps[0]["dir"], Value::Null);
+    let undeclared =
+        "@allow(read)\n\nmain {\n    echo(read_file(\"a\"))\n    echo(env(\"X\"))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": undeclared}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0075", "{result}");
+
+    // `sarfar_test` takes the same argument.
+    let tests = "test \"reads\" {\n    assert_eq(env(\"SARFAR_V067_SERVER_SECRET\").unwrap_or(\"\"), \"s3cret\")\n}\n";
+    let result = server.call("sarfar_test", json!({"source": tests}));
+    assert_eq!(structured(&result)["failed"], 1, "{result}");
+    assert_eq!(
+        structured(&result)["tests"][0]["diagnostics"][0]["id"],
+        "SFR-E0094"
+    );
+    let result = server.call(
+        "sarfar_test",
+        json!({"source": tests, "allow_env": ["SARFAR_V067_SERVER_SECRET"]}),
+    );
+    assert_eq!(structured(&result)["passed"], 1, "{result}");
+
+    // Bad arguments are tool errors the model can fix.
+    for bad in [json!("yes"), json!([""]), json!(["A=B"]), json!([1])] {
+        let result = server.call("sarfar_run", json!({"source": plain, "allow_env": bad}));
+        let text = argument_error(&result);
+        assert!(text.contains("allow_env"), "{text}");
+    }
+    server.finish();
+}
+
+#[test]
+fn explain_knows_the_env_refusal() {
+    let mut server = Server::ready();
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0094"}));
+    assert_eq!(result["isError"], false, "{result}");
+    let text = result.to_string();
+    assert!(text.contains("allow-env"), "{text}");
+    server.finish();
 }

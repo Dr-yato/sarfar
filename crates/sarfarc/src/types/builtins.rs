@@ -496,6 +496,8 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string(), string()],
             Type::Enum("Result".into(), vec![Type::Int, string()]),
         ),
+        // The environment (v0.67).
+        Builtin::Env => (vec![string()], Type::Enum("Option".into(), vec![string()])),
         _ => (Vec::new(), Type::Error),
     }
 }
@@ -774,6 +776,7 @@ fn value_signature(
                 Builtin::CharCode => &["c"],
                 Builtin::ReadFile => &["path"],
                 Builtin::WriteFile => &["path", "text"],
+                Builtin::Env => &["name"],
                 _ => &[],
             };
             let params = types

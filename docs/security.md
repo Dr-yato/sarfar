@@ -21,7 +21,29 @@ Imports (v0.20) are read by the compiler, not by the program, so they need no gr
 
 Inside a package (v0.59) imports are confined to the package's root, and the files of each dependency to that dependency's root, by the same rule (see "Packages" below).
 
-There is still no network, process, or environment access, so a program cannot reach those even with a grant.
+There is still no network or process access, so a program cannot reach those even with a grant. Environment variables can be read since v0.67, only with a grant (below).
+
+## Environment variables (v0.67)
+
+A program reads an environment variable with `env(name)`, an `Option[string]` that is `None` when the variable is not set. It can read one only with permission from the person who runs it, as for files:
+
+```console
+$ sarfar run tool.sfr                              # no variable at all
+$ sarfar run --allow-env=HOME,LANG tool.sfr        # HOME and LANG only
+$ sarfar run --allow-env tool.sfr                  # every variable
+$ SARFAR_GREETING=hello sarfar run --allow-env=SARFAR_GREETING examples/env.sfr
+greeting: hello
+```
+
+- **Denied by default.** Without a grant, a call of `env` stops the program with `SFR-E0094`, `permission denied: reading the environment variable `HOME` needs `--allow-env``, whose fix names the flag (`--allow-env=HOME`). The variable is not read. The library default (`RunOptions::default()`) grants nothing. `sarfar test` takes the same flags, and so do the `sarfar_run` and `sarfar_test` tools of `sarfar mcp` as the `allow_env` argument (below).
+- **A refusal stops the program.** A refused `read_file` is a `Result.Err` the program can handle; a refused `env` is not a value, because an `Option` has no room for the reason, and a `None` for "refused" would read as "not set" and let the program go on with a default the person never chose. Output written before it is kept.
+- **Grants are names.** `--allow-env=HOME,PATH` allows exactly those variables; the flag may be repeated, and the lists add up. `--allow-env` without a list allows every variable. A name that is empty or holds `=` is a usage error on the command line, and `SFR-E0047` in a call of `env`, checked before the grant, since no platform has such a variable.
+- **Case follows the platform.** On Windows, whose variables are looked up without regard to case, `--allow-env=Path` grants `env("PATH")` and `env("path")`, which read the same variable. On Linux and macOS names match exactly. The static check of declarations (`SFR-E0075`) compares names as written on every platform, so it gives the same answer everywhere.
+- **Values are text.** A value that is not valid UTF-8 is returned with U+FFFD in place of the bytes that are not, as a path that is not UTF-8 is shown.
+- **Reading only.** A program cannot set, change, or list variables, so it cannot find out which names exist without a grant of each name or of all of them.
+- **Only the program's calls.** The interpreter itself reads `SARFAR_RECURSION_LIMIT`, as before, to size its call cap; that is the host tool reading its configuration, and the value never reaches the program.
+
+A grant of a variable gives its value to the program, and so to anything the program does with it: its output, the files it may write, and, under `sarfar mcp`, the tool result the agent reads. Grant secrets by name, and only to programs you would hand them to yourself.
 
 ## Declared capabilities (v0.52)
 
@@ -31,6 +53,8 @@ A program can say in its source what file access it needs. The declarations sit 
 @allow(read: "data/")     // read_file, under data/ in the program's directory
 @allow(write: "out/")     // write_file, under out/
 @allow(read)              // read_file, wherever the run's grant allows
+@allow(env: "HOME")       // env("HOME") (v0.67)
+@allow(env)               // env, for whatever variables the run grants
 ```
 
 ```console
@@ -47,23 +71,25 @@ examples/data/notes.txt: 13 words
 
 **Checked against the code (`SFR-E0075`, by `check`, and so before every run and test).**
 
-- **Every call needs a declaration in its own file.** A call of `read_file` needs `@allow(read...)` in the same file, and `write_file` needs `@allow(write...)`. The rule is lexical and deliberately conservative: every call counts, whether or not the program can reach it, in `main`, a test, a function, a method, a default trait method, or a closure. A function of your own named `read_file` is not the built-in and needs nothing.
-- **The file you run is the manifest.** An imported file declares what its own code uses, and the file you run must cover each of those declarations with one of its own of the same kind: an imported `@allow(read)` is covered by any `@allow(read...)`, and an imported `@allow(read: "cache/")` by `@allow(read)` or a directory that contains `cache/`. So a reader sees what a library needs from the library's first lines, and sees everything the program may touch from the first lines of the file they run. A library cannot widen the program's access: at run time only the declarations of the file you run count, and an imported directory is relative to the program's directory, not the library's. A library that leaves the directory to the program declares `@allow(read)` without one. A library imported with an alias (v0.53) follows the same rules: an alias renames its items, not its declarations.
+- **Every call needs a declaration in its own file.** A call of `read_file` needs `@allow(read...)` in the same file, `write_file` needs `@allow(write...)`, and (v0.67) `env` needs `@allow(env...)`. Which name a call of `env` reads is checked when it runs, not by the checker, as which path a call of `read_file` opens is. The rule is lexical and deliberately conservative: every call counts, whether or not the program can reach it, in `main`, a test, a function, a method, a default trait method, or a closure. A function of your own named `read_file` is not the built-in and needs nothing.
+- **The file you run is the manifest.** An imported file declares what its own code uses, and the file you run must cover each of those declarations with one of its own of the same kind: an imported `@allow(read)` is covered by any `@allow(read...)`, and an imported `@allow(read: "cache/")` by `@allow(read)` or a directory that contains `cache/`. So a reader sees what a library needs from the library's first lines, and sees everything the program may touch from the first lines of the file they run. A library cannot widen the program's access: at run time only the declarations of the file you run count, and an imported directory is relative to the program's directory, not the library's. A library that leaves the directory to the program declares `@allow(read)` without one. For `env` (v0.67) an imported `@allow(env: "HOME")` is covered by `@allow(env: "HOME")` or `@allow(env)`, and an imported `@allow(env)` by any `@allow(env...)`; a library that reads a name the program passes it declares `@allow(env)`. A library imported with an alias (v0.53) follows the same rules: an alias renames its items, not its declarations.
 - **No unused declarations.** A declaration that no call of its file needs, and, in the file you run, that covers no imported declaration, is an error, not a warning. The compiler emits no warnings today, and an unused declaration is not harmless: it makes every run ask for access the program never uses.
-- **No redundant declarations.** Two declarations of one kind in one file where one already allows everything the other does (the same directory twice, a directory inside another, or anything beside a bare one) are an error at the one that adds nothing.
+- **No redundant declarations.** Two declarations of one kind in one file where one already allows everything the other does (the same directory twice, a directory inside another, the same variable twice, or anything beside a bare one) are an error at the one that adds nothing.
+- **Names are names.** The name in `@allow(env: "...")` may not be empty or hold `=` or a NUL character. It is not a path: `/` and `..` in it have no meaning, and it is not resolved against anything.
 - **Directories stay inside the program.** A declared directory is relative to the directory of the file you run (for `sarfar mcp`, the call's `root`). It may not be empty (write `"."` for the program's directory), absolute, or contain `..`: `"../"`, `"/etc"`, and `"a/../b"` are errors. Absolute paths are refused, not just paths outside the program, because a declaration describes the program wherever it is copied, and any directory inside the program can be written relative to it.
 
 **Compared with the grant before anything runs (`SFR-E0076`).** `sarfar run`, `sarfar test`, and the `sarfar_run` and `sarfar_test` tools of `sarfar mcp` compare the declarations of the file you run with the grant before the program or any test starts. Each declaration the grant does not cover is reported, with the exact grant that covers it in the words of whoever runs the program, and nothing runs, not even a constant. `sarfar run` and `sarfar test` name the flag (`--allow-read=examples/data`); the `sarfar mcp` tools name the tool argument (`"allow_read": ["data"]`, with the directory relative to `root` since v0.54), as a refused call does since v0.47. Failing before the start, rather than at the first refused call, means a program never stops halfway with some of its files written.
 
 - `@allow(read: "data/")` needs `--allow-read`, or `--allow-read=DIR` for `DIR` that directory or one that contains it. For `sarfar mcp`, `allow_read: true` or a list with such a directory, and a `root`, which is the only way a program given as text has a directory.
 - `@allow(read)` needs some `--allow-read` grant; which one is the person's choice.
+- `@allow(env: "HOME")` (v0.67) needs `--allow-env` or a list with `HOME` (`allow_env: true` or `["HOME"]` for `sarfar mcp`), and `@allow(env)` some `--allow-env` grant. When names are missing, the fix lists them all in one flag, `--allow-env=HOME,LANG`.
 - The declared directory must exist, be a directory, and stay inside the program's directory after symbolic links are resolved.
 
-**A wider grant is narrowed to the declarations.** Once the run may start, a program that declares directories gets exactly those directories, resolved, even under `--allow-read` with no directory; a bare declaration gets the grant as it was given; and a kind the program does not declare gets nothing, whatever was granted. A refused path then reads `permission denied: reading `x` is outside the directories this program declares (`@allow(read: "data/")`)`. All the v0.18 rules still apply inside the narrowed grant.
+**A wider grant is narrowed to the declarations.** Once the run may start, a program that declares directories gets exactly those directories, resolved, even under `--allow-read` with no directory, and a program that declares names gets exactly those variables, even under `--allow-env`; a bare declaration gets the grant as it was given; and a kind the program does not declare gets nothing, whatever was granted. A refused path then reads `permission denied: reading `x` is outside the directories this program declares (`@allow(read: "data/")`)`. All the v0.18 rules still apply inside the narrowed grant.
 
-`sarfar check --output json` and the `sarfar_check` tool list the declarations of the file you check under `capabilities`, with the directory a grant must cover, so a person or an agent can read what a program needs before granting anything (see `diagnostics.md`). `sarfar check` prints one line per declaration, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`. An editor shows the same on hover.
+`sarfar check --output json` and the `sarfar_check` tool list the declarations of the file you check under `capabilities`, with the directory a grant must cover (for `env`, the `name`), so a person or an agent can read what a program needs before granting anything (see `diagnostics.md`). `sarfar check` prints one line per declaration, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`. An editor shows the same on hover.
 
-The declarations cover files only, because files are all a program can reach: there is no network, process, or environment access to declare.
+The declarations cover files and, since v0.67, environment variables, because those are all a program can reach: there is no network or process access to declare.
 
 ## Packages (v0.59)
 
@@ -81,6 +107,7 @@ A package depends on other packages by local path (`packages.md`). What that mea
 
 - **Source as text, no files read.** The tools take the program as a string. `path` is only a name for diagnostics and is never opened. The `files` of the navigation tools (v0.57) are texts too, and their paths must be inside `root` after resolving `..` and symbolic links, like imports; the programs of those files read their own imports only under the file's directory.
 - **Imports only under `root`.** Without the call's `root` argument every `import`, aliased (v0.53) or not, is refused (`SFR-E0051`) and nothing is read. With it, imports are resolved against that directory and confined to it, after resolving `..` and symbolic links, as for `sarfar run`. A `root` with a `sarfar.toml` is a package (v0.59): its dependencies must be inside `root` too, or they are refused, and its lock is reported, not written.
+- **The server's environment stays with the server (v0.67).** `env` is refused (`SFR-E0094`) unless the call passes `allow_env`: `true` is `--allow-env` (every variable of the server's process) and a list of names is `--allow-env=NAME,...`. Without it nothing of the server's environment, which may hold the credentials of the person who started it, reaches the program or the tool result. The refusal names the `allow_env` argument, never the CLI flag. A program that declares `@allow(env...)` is compared with `allow_env` before it starts and narrowed to its names, as under `sarfar run`.
 - **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above. A program that declares `@allow(...)` (v0.52) is compared with the grant before it starts and narrowed to its declarations, as under `sarfar run`; its declared directories are found under `root`. Since v0.54 the paths the tools show for them are relative to `root`, so a client is not told where `root` is on the server's disk (a link out of `root` is refused without its target), and a relative directory in `allow_read` or `allow_write`, like a relative path in the program's `read_file` and `write_file`, is relative to `root` when the call names one. That changes only where a relative path starts: the grant is checked on the resolved path, after `..` and links, as before.
 - **No input, no arguments, no streaming.** `read_line()` returns `None` at once, so a program cannot read the protocol stream, and `args()` is empty. Output is collected, never written to the server's stdout, and returned cut at 64 KiB.
 - **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds, and memory is not limited.
@@ -98,10 +125,10 @@ The interpreter refuses more nested calls than its heap-frame cap (default 10000
 
 ## What is not enforced
 
-- Declarations are optional. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens.
-- Only files can be declared, because there is nothing else to declare: no network, process, or environment access exists.
+- Declarations are optional. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens or which variables a call of `env` reads.
+- Only files and environment variables can be declared, because there is nothing else to declare: no network or process access exists.
 - No OS sandbox around the interpreter.
-- No secret isolation. The process environment is the host's.
+- No secret isolation beyond the grant. Since v0.67 a program reads no environment variable it is not granted, but a granted value is plain text the program may print, write to a granted file, or return to an MCP client; nothing marks or redacts it. The interpreter runs in the host's process, with its environment.
 - No dependency verification beyond noticing changes: since v0.59 `sarfar.lock` records a hash of each local dependency, which is not a signature, and a stale lock is a note, not an error.
 - No audit log.
 - No human-approval gate, because the language cannot yet transfer money, deploy, delete a database, or read credentials.
@@ -110,4 +137,4 @@ A program that `sarfar run` accepts is not a trusted program. v0.1 cannot compil
 
 ## What is planned
 
-Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Still planned: requiring them of every program that touches files, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits, timeouts, and secret isolation belong with that work, described for agents in `ai-native.md`. They are not hidden flags.
+Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Environment variables joined them in v0.67. Still planned: requiring them of every program that touches files or the environment, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits, timeouts, and secret isolation belong with that work, described for agents in `ai-native.md`. They are not hidden flags.

@@ -29,7 +29,8 @@ use sarfarc::package::{self, Graph, LockCheck, LockNote, LockStatus};
 use sarfarc::{
     check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
     report_exit_code, run_source_with, test_source_with, type_at_with, Access, Diagnostic,
-    FileSymbol, Imports, Input, Interface, Location, RunOptions, Span, DEFAULT_MCP_STEPS, VERSION,
+    EnvAccess, FileSymbol, Imports, Input, Interface, Location, RunOptions, Span,
+    DEFAULT_MCP_STEPS, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -840,8 +841,14 @@ fn cap_output(text: String) -> String {
 
 /// The arguments every source tool takes, besides its own.
 const SOURCE_KEYS: [&str; 3] = ["source", "path", "root"];
-const RUN_KEYS: &[&str] = &["max_steps", "allow_read", "allow_write"];
-const TEST_KEYS: &[&str] = &["max_steps", "allow_read", "allow_write", "filter"];
+const RUN_KEYS: &[&str] = &["max_steps", "allow_read", "allow_write", "allow_env"];
+const TEST_KEYS: &[&str] = &[
+    "max_steps",
+    "allow_read",
+    "allow_write",
+    "allow_env",
+    "filter",
+];
 
 /// A source tool's arguments, checked.
 struct Args {
@@ -879,6 +886,9 @@ impl Args {
         // path in the program's `read_file` and `write_file`.
         let read = under_root(access(arguments, "allow_read")?, &imports);
         let write = under_root(access(arguments, "allow_write")?, &imports);
+        // The server's own environment reaches a program only through
+        // `allow_env` (v0.67).
+        let env = env_access(arguments)?;
         let files_dir = match &imports {
             Imports::Under(root) => Some(root.clone()),
             _ => None,
@@ -893,6 +903,7 @@ impl Args {
                 stream: false,
                 read,
                 write,
+                env,
                 max_steps: Some(max_steps),
                 imports,
                 // Advice names `allow_read` and `sarfar_test`, not the
@@ -964,6 +975,32 @@ fn access(arguments: &Map<String, Value>, key: &str) -> Result<Access, String> {
     }
 }
 
+/// `allow_env` (v0.67): `true` is `--allow-env`, a list of names is
+/// `--allow-env=NAME,...`, and `false`, `[]`, or no argument grants nothing.
+fn env_access(arguments: &Map<String, Value>) -> Result<EnvAccess, String> {
+    let bad = || {
+        "`allow_env` must be `true` (every variable of the server's environment) or a list of variable names, none empty or with `=` in it".to_string()
+    };
+    match arguments.get("allow_env") {
+        None | Some(Value::Bool(false)) => Ok(EnvAccess::Denied),
+        Some(Value::Bool(true)) => Ok(EnvAccess::All),
+        Some(Value::Array(items)) if items.is_empty() => Ok(EnvAccess::Denied),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(name)
+                    if !name.is_empty() && !name.contains('=') && !name.contains('\0') =>
+                {
+                    Ok(name.clone())
+                }
+                _ => Err(bad()),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(EnvAccess::Names),
+        Some(_) => Err(bad()),
+    }
+}
+
 /// `access` with each relative directory joined to `root`, when the call
 /// names one (v0.54). Without `root`, relative directories stay relative to
 /// the server's directory.
@@ -1022,6 +1059,13 @@ fn tools() -> Value {
         });
         props["allow_read"] = grant("read", "read_file", "--allow-read");
         props["allow_write"] = grant("create or replace", "write_file", "--allow-write");
+        props["allow_env"] = json!({
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "array", "items": {"type": "string", "minLength": 1}}
+            ],
+            "description": "Let `env` read the server's environment variables: `true` for every variable (like `--allow-env`), or a list of names for those variables (like `--allow-env=HOME,PATH`; on Windows names match without regard to case). Default: none, and a call of `env` stops the program with SFR-E0094, so the server's environment never reaches the program."
+        });
         props
     };
     let object = |props: Value, required: &[&str]| {
@@ -1084,13 +1128,14 @@ fn tools() -> Value {
     check_output = with_lock(check_output);
     check_output["properties"]["capabilities"] = json!({
         "type": "array",
-        "description": "The program's `@allow(...)` declarations, present only when it has some: the file access it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`), or the program does not start (SFR-E0076); a wider grant is narrowed to them.",
+        "description": "The program's `@allow(...)` declarations, present only when it has some: the file access and environment variables it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`, `allow_env` listing `name`), or the program does not start (SFR-E0076); a wider grant is narrowed to them.",
         "items": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["read", "write"]},
+                "kind": {"type": "string", "enum": ["read", "write", "env"]},
                 "dir": {"type": ["string", "null"], "description": "The directory as written; null for a bare declaration, which takes whatever directories the run grants."},
                 "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`, written relative to `root`, as `allow_read` and `allow_write` directories are. Null for a bare declaration or without `root`."},
+                "name": {"type": "string", "description": "For `@allow(env: \"NAME\")` only: the environment variable, which `allow_env` must list. Absent for a bare `@allow(env)` and for `read` and `write`; `dir` and `path` are null for `env`."},
                 "file": {"type": "string"},
                 "span": {"type": "object"}
             },

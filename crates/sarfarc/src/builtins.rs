@@ -64,6 +64,9 @@ pub enum Builtin {
     /// `write_file(path, text) -> Result[int, string]`: bytes written (v0.18).
     /// Needs write access.
     WriteFile,
+    /// `env(name) -> Option[string]` (v0.67): an environment variable of
+    /// the process, `None` when it is not set. Needs `--allow-env`.
+    Env,
     /// `to_float(n: int) -> float` (v0.26).
     ToFloat,
     /// `to_int(x: float) -> int`: toward zero; outside `int` is `SFR-E0020`.
@@ -209,6 +212,7 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Print, "print", 1, true),
     (Builtin::ReadFile, "read_file", 1, true),
     (Builtin::WriteFile, "write_file", 2, true),
+    (Builtin::Env, "env", 1, true),
     (Builtin::ToFloat, "to_float", 1, true),
     (Builtin::ToInt, "to_int", 1, true),
     (Builtin::Floor, "floor", 1, true),

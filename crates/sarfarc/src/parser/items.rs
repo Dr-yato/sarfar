@@ -439,9 +439,10 @@ impl Parser<'_> {
         Some(names)
     }
 
-    /// `@allow(read)` or `@allow(write: "dir/")` (v0.52). `allow`, `read`,
-    /// and `write` are ordinary names everywhere else. One capability per
-    /// declaration; the directory is a plain string, checked later.
+    /// `@allow(read)` or `@allow(write: "dir/")` (v0.52), or `@allow(env)`
+    /// and `@allow(env: "NAME")` (v0.67). `allow`, `read`, `write`, and
+    /// `env` are ordinary names everywhere else. One capability per
+    /// declaration; the directory or name is a plain string, checked later.
     fn parse_allow(&mut self) -> Option<AllowDecl> {
         let start = self.bump().span.start;
         let word = self.peek().clone();
@@ -449,7 +450,7 @@ impl Parser<'_> {
             self.error(
                 word.span,
                 "expected `allow` after `@`: the only declaration is `@allow(...)`",
-                Some("Declare file access with `@allow(read)`, `@allow(read: \"data/\")`, `@allow(write)`, or `@allow(write: \"out/\")`.".into()),
+                Some("Declare file access with `@allow(read)`, `@allow(read: \"data/\")`, `@allow(write)`, or `@allow(write: \"out/\")`, and environment variables with `@allow(env)` or `@allow(env: \"HOME\")`.".into()),
             );
             return None;
         }
@@ -466,10 +467,10 @@ impl Parser<'_> {
             self.error(
                 capability.span,
                 format!(
-                    "`@allow` takes `read` or `write`, found {}",
+                    "`@allow` takes `read`, `write`, or `env`, found {}",
                     capability.kind.describe()
                 ),
-                Some("SARFAR programs can be allowed to read and write files: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`.".into()),
+                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`.".into()),
             );
             return None;
         };

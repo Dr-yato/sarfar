@@ -1,0 +1,3 @@
+main {
+    echo(env("HOME").is_some())
+}

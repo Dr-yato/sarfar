@@ -1,8 +1,10 @@
 //! Capabilities declared in source (v0.52): `@allow(read)`,
-//! `@allow(read: "data/")`, `@allow(write)`, `@allow(write: "out/")`.
+//! `@allow(read: "data/")`, `@allow(write)`, `@allow(write: "out/")`, and
+//! since v0.67 `@allow(env)` and `@allow(env: "HOME")`.
 //!
 //! The person who runs a program grants file access (`--allow-read[=DIR]`,
-//! `--allow-write[=DIR]`, or `allow_read` / `allow_write` for `sarfar mcp`).
+//! `--allow-write[=DIR]`, or `allow_read` / `allow_write` for `sarfar mcp`)
+//! and environment variables (`--allow-env[=NAME,...]`, or `allow_env`).
 //! A declaration never grants anything: it states what the code expects, so
 //! that the checker can compare it with the calls (`check`, `SFR-E0075`)
 //! and a run can compare it with the grant before anything runs (`grant`,
@@ -22,7 +24,7 @@ use crate::lexer::lex;
 use crate::parser::parse;
 use crate::paths::canonicalize;
 use crate::prelude::in_prelude;
-use crate::run_options::{Access, Imports, Interface, RunOptions};
+use crate::run_options::{Access, EnvAccess, Imports, Interface, RunOptions};
 use crate::sources::{file_index, local_line};
 use crate::span::{Pos, Span};
 
@@ -30,7 +32,7 @@ use crate::span::{Pos, Span};
 /// `sarfar check --output json` lists it (v0.52).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capability {
-    /// `read` or `write`.
+    /// `read`, `write`, or (v0.67) `env`.
     pub kind: String,
     /// The directory as written, or `null` for a bare declaration, which
     /// takes whatever directories the run grants.
@@ -42,6 +44,12 @@ pub struct Capability {
     /// for a bare declaration, and for a program given as text without a
     /// directory (`sarfar mcp` without `root`).
     pub path: Option<String>,
+    /// For `@allow(env: "NAME")` (v0.67), the variable's name, which is
+    /// what `--allow-env=` must list; `dir` and `path` are `null` then.
+    /// Left out of the JSON for a bare `@allow(env)` and for the file
+    /// kinds, so their entries are what they were before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub file: String,
     pub span: Span,
 }
@@ -88,13 +96,22 @@ impl Declared {
         self.main()
             .map(|decl| Capability {
                 kind: decl.kind.name().to_string(),
-                dir: decl.dir.as_ref().map(|(dir, _)| dir.clone()),
+                dir: decl
+                    .dir
+                    .as_ref()
+                    .filter(|_| decl.kind.takes_dir())
+                    .map(|(dir, _)| dir.clone()),
                 path: match (&decl.dir, &base) {
-                    (Some((dir, _)), Some(base)) => {
+                    (Some((dir, _)), Some(base)) if decl.kind.takes_dir() => {
                         components(dir).ok().map(|parts| shown(base, &parts))
                     }
                     _ => None,
                 },
+                name: decl
+                    .dir
+                    .as_ref()
+                    .filter(|_| !decl.kind.takes_dir())
+                    .map(|(name, _)| name.clone()),
                 file: path.to_string(),
                 span: decl.span,
             })
@@ -105,11 +122,13 @@ impl Declared {
 // ------------------------------------------------------------ directories
 
 /// What a declaration covers: every directory the run grants, or one
-/// directory, as its parts below the program's directory.
+/// directory, as its parts below the program's directory; for `env`
+/// (v0.67), every variable the run grants, or one variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Scope {
     Bare,
     Dir(Vec<String>),
+    Name(String),
 }
 
 impl Scope {
@@ -117,8 +136,11 @@ impl Scope {
     fn contains(&self, other: &Scope) -> bool {
         match (self, other) {
             (Scope::Bare, _) => true,
-            (Scope::Dir(_), Scope::Bare) => false,
             (Scope::Dir(mine), Scope::Dir(theirs)) => theirs.starts_with(mine),
+            // Names as written: the static check is the same on every
+            // platform, though Windows would read `Home` as `HOME`.
+            (Scope::Name(mine), Scope::Name(theirs)) => mine == theirs,
+            _ => false,
         }
     }
 
@@ -138,6 +160,26 @@ enum BadDir {
     Escapes,
     /// `..` that comes back down, as in `a/../b`.
     DotDot,
+    /// `@allow(env: "")` (v0.67).
+    EmptyName,
+    /// A name with `=` or a NUL in it, which no platform's environment
+    /// can hold (v0.67).
+    NotAName,
+}
+
+/// Why `name` cannot be an environment variable's name (v0.67), or `None`
+/// when it can be: no platform allows an empty name or one with `=` or a
+/// NUL character in it. Anything else is passed to the platform as it is.
+pub(crate) fn env_name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("the name is empty")
+    } else if name.contains('=') {
+        Some("the name has a `=` in it")
+    } else if name.contains('\0') {
+        Some("the name has a NUL character in it")
+    } else {
+        None
+    }
 }
 
 /// The parts of a declared directory below the program's directory. `.`
@@ -176,6 +218,15 @@ fn components(dir: &str) -> Result<Vec<String>, BadDir> {
 fn scope(decl: &AllowDecl) -> Result<Scope, BadDir> {
     match &decl.dir {
         None => Ok(Scope::Bare),
+        Some((name, _)) if !decl.kind.takes_dir() => {
+            if name.is_empty() {
+                Err(BadDir::EmptyName)
+            } else if env_name_problem(name).is_some() {
+                Err(BadDir::NotAName)
+            } else {
+                Ok(Scope::Name(name.clone()))
+            }
+        }
         Some((dir, _)) => components(dir).map(Scope::Dir),
     }
 }
@@ -223,7 +274,7 @@ fn shown(base: &Path, parts: &[String]) -> String {
 
 // --------------------------------------------------------- the static check
 
-/// A call of `read_file` or `write_file` that needs a declaration.
+/// A call of `read_file`, `write_file`, or `env` that needs a declaration.
 struct Call {
     kind: AllowKind,
     span: Span,
@@ -340,6 +391,11 @@ pub(crate) fn check(
         } else {
             format!(", and cover it in the file you run, `{main_path}`")
         };
+        let what = if call.kind.takes_dir() {
+            format!("`@allow({kind}: \"dir/\")` for the directory it uses, or `@allow({kind})` for any directory the run grants")
+        } else {
+            format!("`@allow({kind}: \"NAME\")` for each variable it reads, or `@allow({kind})` for any variable the run grants")
+        };
         emit(
             &mut out,
             call.span,
@@ -348,7 +404,7 @@ pub(crate) fn check(
                 call.kind.function()
             ),
             format!(
-                "Add `@allow({kind}: \"dir/\")` for the directory it uses, or `@allow({kind})` for any directory the run grants, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
+                "Add {what}, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
             ),
         );
     }
@@ -371,8 +427,10 @@ pub(crate) fn check(
         }
         let kind = decl.kind.name();
         let fix = match import {
-            Scope::Bare => format!("Add `@allow({kind})`, or `@allow({kind}: \"dir/\")` for the directory the program uses, to `{main_path}`: the file you run declares everything the program may touch."),
+            Scope::Bare if decl.kind.takes_dir() => format!("Add `@allow({kind})`, or `@allow({kind}: \"dir/\")` for the directory the program uses, to `{main_path}`: the file you run declares everything the program may touch."),
+            Scope::Bare => format!("Add `@allow({kind})`, or `@allow({kind}: \"NAME\")` for each variable the program reads, to `{main_path}`: the file you run declares everything the program may touch."),
             Scope::Dir(_) => format!("Add `{}`, a directory that contains it, or `@allow({kind})` to `{main_path}`: the file you run declares everything the program may touch.", decl.text()),
+            Scope::Name(_) => format!("Add `{}` or `@allow({kind})` to `{main_path}`: the file you run declares everything the program may touch.", decl.text()),
         };
         emit(
             &mut out,
@@ -451,10 +509,18 @@ fn bad_dir(decl: &AllowDecl, bad: BadDir) -> (String, String) {
             format!("the directory of `{text}` has a `..` in it"),
             "Write the directory it names without `..`.".to_string(),
         ),
+        BadDir::EmptyName => (
+            format!("the name of `{text}` is empty"),
+            format!("Write the variable's name, such as `@allow({kind}: \"HOME\")`, or leave the name out: `@allow({kind})`."),
+        ),
+        BadDir::NotAName => (
+            format!("`{text}` is not the name of an environment variable: no platform allows `=` or a NUL character in one"),
+            format!("Write the variable's name alone, such as `@allow({kind}: \"HOME\")`."),
+        ),
     }
 }
 
-/// Every call of `read_file` and `write_file` in the program's own files,
+/// Every call of `read_file`, `write_file`, and `env` in the program's own files,
 /// in program order. Calls in the prelude are left out (it has none).
 fn calls_in(program: &Program) -> Vec<Call> {
     let mut walker = Walker {
@@ -711,11 +777,12 @@ pub(crate) fn grant(
     });
     let mut unmet = Vec::new();
     let mut narrowed = options.clone();
-    for kind in AllowKind::ALL {
+    narrowed.env = grant_env(declared, &options.env, &mut unmet);
+    for kind in [AllowKind::Read, AllowKind::Write] {
         let decls: Vec<&AllowDecl> = declared.main().filter(|d| d.kind == kind).collect();
         let granted = match kind {
             AllowKind::Read => &options.read,
-            AllowKind::Write => &options.write,
+            _ => &options.write,
         };
         let access = if decls.is_empty() {
             Access::Denied
@@ -763,7 +830,7 @@ pub(crate) fn grant(
         };
         match kind {
             AllowKind::Read => narrowed.read = access,
-            AllowKind::Write => narrowed.write = access,
+            _ => narrowed.write = access,
         }
     }
     if unmet.is_empty() {
@@ -788,6 +855,41 @@ pub(crate) fn grant(
             )
         })
         .collect())
+}
+
+/// The environment a program that declares capabilities gets (v0.67),
+/// with every `@allow(env...)` declaration of the file you run that
+/// `granted` does not cover added to `unmet`. No declaration: nothing. A
+/// bare one: the grant as given. Names: exactly those, each of which the
+/// grant must allow.
+fn grant_env<'a>(
+    declared: &'a Declared,
+    granted: &EnvAccess,
+    unmet: &mut Vec<Unmet<'a>>,
+) -> EnvAccess {
+    let decls: Vec<&AllowDecl> = declared
+        .main()
+        .filter(|d| d.kind == AllowKind::Env)
+        .collect();
+    if decls.is_empty() {
+        return EnvAccess::Denied;
+    }
+    if let Some(bare) = decls.iter().find(|d| d.dir.is_none()) {
+        if matches!(granted, EnvAccess::Denied) || *granted == EnvAccess::Names(Vec::new()) {
+            unmet.push(Unmet::NotGranted(bare, None));
+        }
+        return granted.clone();
+    }
+    let mut names = Vec::new();
+    for decl in decls {
+        let Some((name, _)) = &decl.dir else { continue };
+        if granted.allows(name) {
+            names.push(name.clone());
+        } else {
+            unmet.push(Unmet::NotGranted(decl, Some(name.clone())));
+        }
+    }
+    EnvAccess::Names(names)
 }
 
 /// Whether `granted` lets the program at `real`, a resolved directory.
@@ -818,14 +920,29 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
         return None;
     }
     Some(match interface {
-        Interface::Cli => missing
-            .iter()
-            .map(|(kind, dir)| match dir {
-                None => format!("{}[=DIR]", kind.flag()),
-                Some(dir) => format!("{}={dir}", kind.flag()),
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+        Interface::Cli => {
+            let mut flags: Vec<String> = missing
+                .iter()
+                .filter(|(kind, _)| kind.takes_dir())
+                .map(|(kind, dir)| match dir {
+                    None => format!("{}[=DIR]", kind.flag()),
+                    Some(dir) => format!("{}={dir}", kind.flag()),
+                })
+                .collect();
+            // The names of `--allow-env` go in one list (v0.67).
+            let env: Vec<Option<&str>> = missing
+                .iter()
+                .filter(|(kind, _)| *kind == AllowKind::Env)
+                .map(|(_, name)| *name)
+                .collect();
+            if env.contains(&None) {
+                flags.push(format!("{}[=NAME]", AllowKind::Env.flag()));
+            } else if !env.is_empty() {
+                let names: Vec<&str> = env.into_iter().flatten().collect();
+                flags.push(format!("{}={}", AllowKind::Env.flag(), names.join(",")));
+            }
+            flags.join(" ")
+        }
         Interface::Mcp => AllowKind::ALL
             .iter()
             .filter_map(|&kind| {
@@ -855,7 +972,7 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
 
 /// `text` as a quoted JSON string, for an argument to copy into a tool
 /// call (v0.55): a Windows path's `\` is `\\` there.
-fn json_string(text: &str) -> String {
+pub(crate) fn json_string(text: &str) -> String {
     let mut out = String::from('"');
     for c in text.chars() {
         match c {
@@ -875,6 +992,30 @@ fn describe_unmet<'a>(
     all: &str,
 ) -> (&'a AllowDecl, String, String) {
     match unmet {
+        Unmet::NotGranted(decl, dir) if decl.kind == AllowKind::Env => {
+            let (flag, arg) = (AllowKind::Env.flag(), AllowKind::Env.mcp_argument());
+            let fix = match (interface, dir) {
+                (Interface::Cli, None) => format!(
+                    "Run it with `{flag}` (every variable) or `{flag}=NAME` (that variable; separate several with commas).{all}"
+                ),
+                (Interface::Cli, Some(name)) => format!("Run it with `{flag}={name}`.{all}"),
+                (Interface::Mcp, None) => format!(
+                    "Pass `\"{arg}\": true` (every variable) or `\"{arg}\": [\"NAME\"]` (those variables) in the tool call.{all}"
+                ),
+                (Interface::Mcp, Some(name)) => format!(
+                    "Pass `\"{arg}\": [{}]` in the tool call.{all}",
+                    json_string(name)
+                ),
+            };
+            (
+                decl,
+                format!(
+                    "`{}` is not granted, so the program did not start",
+                    decl.text()
+                ),
+                fix,
+            )
+        }
         Unmet::NotGranted(decl, dir) => {
             let kind = decl.kind;
             let fix = match (interface, dir) {
@@ -979,6 +1120,16 @@ fn hover(decl: &AllowDecl) -> String {
         "`{}`\n\nCode in this file may call `{function}`.",
         decl.text()
     );
+    if !kind.takes_dir() {
+        return match &decl.dir {
+            Some((name, _)) => format!(
+                "{head} In the file you run, it lets the program read the environment variable `{name}`, and only when the run grants it (`{flag}` or `{flag}={name}`, or `{mcp}` for `sarfar mcp`); a wider grant is narrowed to it. In an imported file, the file you run must declare it too, or `@allow(env)`."
+            ),
+            None => format!(
+                "{head} In the file you run, it lets the program read any variable the run's grant allows (`{flag}` or `{flag}=NAME,...`, or `{mcp}` for `sarfar mcp`); without a grant the program does not start. In an imported file, any `@allow(env)` declaration of the file you run covers it."
+            ),
+        };
+    }
     match &decl.dir {
         Some((dir, _)) => format!(
             "{head} In the file you run, it lets the program {verb} files under `{dir}`, relative to the program's directory, and only when the run grants that directory (`{flag}`, or `{mcp}` for `sarfar mcp`); a wider grant is narrowed to it. In an imported file, the file you run must declare a directory that contains it."
@@ -1014,6 +1165,21 @@ mod tests {
     }
 
     #[test]
+    fn env_names_are_checked_as_names_not_paths() {
+        let name = |n: &str| Scope::Name(n.to_string());
+        assert!(Scope::Bare.contains(&name("HOME")));
+        assert!(name("HOME").contains(&name("HOME")));
+        assert!(!name("HOME").contains(&name("Home")));
+        assert!(!name("HOME").contains(&Scope::Bare));
+        assert!(name("HOME").covers_import(&Scope::Bare));
+        assert!(env_name_problem("HOME").is_none());
+        assert!(env_name_problem("a/../b").is_none());
+        assert!(env_name_problem("").is_some());
+        assert!(env_name_problem("A=B").is_some());
+        assert!(env_name_problem("A\0B").is_some());
+    }
+
+    #[test]
     fn scopes_contain_and_cover() {
         let dir = |parts: &[&str]| Scope::Dir(parts.iter().map(|p| p.to_string()).collect());
         assert!(Scope::Bare.contains(&dir(&["a"])));
@@ -1035,15 +1201,21 @@ mod tests {
         let options = RunOptions {
             read: Access::Everywhere,
             write: Access::Everywhere,
+            env: EnvAccess::All,
             ..RunOptions::default()
         };
         let narrowed = grant("t.sfr", "", &declared, &options).unwrap();
         assert!(matches!(narrowed.read, Access::Everywhere));
         assert!(matches!(narrowed.write, Access::Denied));
+        // v0.67: nor the environment.
+        assert_eq!(narrowed.env, EnvAccess::Denied);
+        let names = grant("t.sfr", "", &decls("@allow(env: \"A\")\n"), &options).unwrap();
+        assert_eq!(names.env, EnvAccess::Names(vec!["A".to_string()]));
         // Without declarations, the grant is used as given.
         let none = decls("main {\n    echo(1)\n}\n");
         let same = grant("t.sfr", "", &none, &options).unwrap();
         assert!(matches!(same.write, Access::Everywhere));
+        assert_eq!(same.env, EnvAccess::All);
     }
 
     #[test]
