@@ -590,6 +590,9 @@ fn options_are_parsed_and_bad_ones_refused() {
 
 // --- running real processes --------------------------------------------------
 
+// Unix only: its stand-in programs are `#!/bin/sh` scripts made
+// executable with `chmod`, which Windows cannot run as programs. The
+// smoke tests run real programs on every platform.
 #[cfg(unix)]
 #[test]
 fn process_runs_are_timed_and_their_output_and_status_kept() {

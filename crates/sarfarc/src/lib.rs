@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.54.
+//! SARFAR compiler library (`sarfarc`) v0.55.
 //!
 //! Pipeline implemented here:
 //!
@@ -27,6 +27,7 @@ pub mod namespaces;
 pub mod navigation;
 pub mod ownership;
 pub mod parser;
+pub mod paths;
 pub mod prelude;
 pub mod pretty;
 pub mod run_options;

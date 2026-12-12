@@ -4,7 +4,8 @@
 //! completes names and members, and lists a document's symbols; since v0.43
 //! it finds references and renames. Since v0.47 an imported file that is
 //! open is read from the editor's text, saved or not, and files are
-//! compared by resolved path but named by the URIs the editor uses.
+//! compared by resolved path but named by the URIs the editor uses. Since
+//! v0.55 a URI is a Windows path on Windows ([`crate::uri`]).
 //!
 //! Positions: SARFAR spans are 1-based with columns in Unicode scalars; LSP
 //! positions are 0-based with columns in UTF-16 code units.
@@ -19,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::uri::{self, Style};
 use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
@@ -639,45 +641,14 @@ fn symbol_json(symbol: &Symbol, lines: &Lines<'_>) -> Value {
     out
 }
 
+/// The path an editor's URI names, in the platform's spelling (v0.55).
 fn uri_to_path(uri: &str) -> String {
-    let raw = uri.strip_prefix("file://").unwrap_or(uri);
-    percent_decode(raw)
+    uri::uri_to_path(uri, Style::HOST)
 }
 
+/// The URI of a path in the platform's spelling (v0.55).
 fn path_to_uri(path: &str) -> String {
-    let mut out = String::from("file://");
-    for byte in path.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
-}
-
-/// `%XX` escapes to bytes. Works on bytes, so malformed escapes next to
-/// multi-byte characters are kept as they are rather than split.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let hex = |b: u8| (b as char).to_digit(16);
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if let (Some(&hi), Some(&lo)) = (bytes.get(i + 1), bytes.get(i + 2)) {
-                if let (Some(hi), Some(lo)) = (hex(hi), hex(lo)) {
-                    out.push((hi * 16 + lo) as u8);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    uri::path_to_uri(path, Style::HOST)
 }
 
 fn reply(id: Value, result: Value) {
@@ -743,18 +714,5 @@ fn read_message(input: &mut impl BufRead) -> Frame {
     match serde_json::from_slice(&body) {
         Ok(message) => Frame::Message(message),
         Err(_) => Frame::Bad,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn uris_round_trip_and_bad_escapes_are_kept() {
-        let path = "/tmp/my dir/ä.sfr";
-        assert_eq!(uri_to_path(&path_to_uri(path)), path);
-        assert_eq!(percent_decode("a%aé%41"), "a%aéA");
-        assert_eq!(percent_decode("%4"), "%4");
     }
 }
