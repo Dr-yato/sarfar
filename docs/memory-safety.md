@@ -8,7 +8,7 @@ The pass is `crates/sarfarc/src/ownership/` (`mod.rs`, with loan conflicts in `l
 
 | Type | Semantics |
 | --- | --- |
-| `int`, `bool`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46) | Copy. Passing, assigning, or reading one leaves the original usable. |
+| `int`, `bool`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `range` (v0.58) | Copy. Passing, assigning, or reading one leaves the original usable. A range's fields cannot be assigned or lent (`SFR-E0012`, `SFR-E0032`): a range does not change in place, so a new one is assigned to a `mut` binding instead, and `for i in &mut r` is `SFR-E0011`. |
 | `string` | Move. The source binding is empty after the move. |
 | `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
 | An enum value (v0.13) | Move, like a struct, even for a variant without fields. |

@@ -419,12 +419,37 @@ impl Checker {
                             *elem
                         }
                     }
+                    // A `range` value (v0.58): its numbers, one name, no loan.
+                    Type::Range => {
+                        if let Some((_, index_span)) = index {
+                            self.emit(
+                                ErrorId::NotIndexable,
+                                *index_span,
+                                "a range has no index: its numbers are the index",
+                                Some(format!("Write `for {name} in ...` with one name. To count the turns too, keep a counter in a `mut` local.")),
+                                Some("one name".into()),
+                                Some("two names".into()),
+                            );
+                            reported = true;
+                        } else if borrowed == Some(true) {
+                            self.emit(
+                                ErrorId::NotIndexable,
+                                iter.span(),
+                                "a `for` loop cannot change the numbers of a range in place",
+                                Some(format!("Loop over `{place}` itself. To change the range, assign a new one to `{place}`.")),
+                                Some(Type::Range.to_string()),
+                                Some(format!("&mut {}", Type::Range)),
+                            );
+                            reported = true;
+                        }
+                        Type::Int
+                    }
                     Type::Error => Type::Error,
                     other => {
                         self.emit(
                             ErrorId::NotIndexable,
                             iter.span(),
-                            format!("`for` expects an array, a map, or a set, found `{other}`"),
+                            format!("`for` expects an array, a map, a set, or a range, found `{other}`"),
                             Some(
                                 "Iterate an array, for example `for x in [1, 2, 3] { ... }`, or a range, `for i in 0..n`."
                                     .into(),
@@ -668,11 +693,56 @@ impl Checker {
                         }
                     }
                 }
+                // A range's fields are read-only (v0.58).
+                Step::Field { name: field, span }
+                    if target == Type::Range && RANGE_FIELDS.contains(&field.as_str()) =>
+                {
+                    self.range_field_write(name, &path[..depth], field, value, *span);
+                    Type::Error
+                }
                 Step::Field { name: field, span } => self.field_type(&target, field, *span),
             };
         }
         let expected = (target != Type::Error).then_some(target);
         let _ = self.check_expr(value, expected.as_ref());
+    }
+
+    /// `SFR-E0012` for `r.start = v` (v0.58): a range does not change in
+    /// place, so the fix assigns a new one to `r`, the place `name` and
+    /// `steps` spell.
+    fn range_field_write(
+        &mut self,
+        name: &str,
+        steps: &[Step],
+        field: &str,
+        value: &Expr,
+        span: Span,
+    ) {
+        let mut place = name.to_string();
+        for step in steps {
+            match step {
+                Step::Index(index) => {
+                    place.push_str(&format!("[{}]", crate::pretty::expr_text(index)))
+                }
+                Step::Field { name, .. } => place.push_str(&format!(".{name}")),
+            }
+        }
+        let value = crate::pretty::expr_text(value);
+        let new = match field {
+            "start" => format!("{value}..{place}.end"),
+            "end" => format!("{place}.start..{value}"),
+            _ => format!("step({place}, {value})"),
+        };
+        self.emit(
+            ErrorId::ImmutableAssign,
+            span,
+            format!("cannot assign to `{place}.{field}`: a range does not change in place"),
+            Some(format!(
+                "Assign a new range to `{place}` instead, such as `{place} = {new}`."
+            )),
+            None,
+            None,
+        );
     }
 
     /// `SFR-E0012` for writing `name`, declared at `declared`.

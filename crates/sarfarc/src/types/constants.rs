@@ -172,6 +172,8 @@ impl Checker {
             ),
             Expr::Unary { expr, .. } => self.const_expr_problem(expr, consts),
             Expr::Binary { left, right, .. } => self.first_problem([&**left, &**right], consts),
+            // `1..=7` (v0.58); `step(...)` is a call.
+            Expr::Range { start, end, .. } => self.first_problem([&**start, &**end], consts),
             Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 self.first_problem(elems.iter(), consts)
             }
@@ -292,6 +294,11 @@ impl Checker {
             | Expr::Index {
                 recv: left,
                 index: right,
+                ..
+            }
+            | Expr::Range {
+                start: left,
+                end: right,
                 ..
             } => {
                 self.const_names(left, consts, in_default, out);

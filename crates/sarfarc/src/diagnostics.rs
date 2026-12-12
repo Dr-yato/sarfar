@@ -109,6 +109,8 @@ pub enum ErrorId {
     /// A `match` on a `dyn` value, or a pattern that looks inside one
     /// (v0.56).
     MatchOnDyn,
+    /// An open range used as a value, or a step of a literal `0` (v0.58).
+    InvalidRange,
 }
 
 impl ErrorId {
@@ -187,6 +189,7 @@ impl ErrorId {
         ErrorId::AliasConflict,
         ErrorId::NotObjectSafe,
         ErrorId::MatchOnDyn,
+        ErrorId::InvalidRange,
     ];
 
     pub fn code(self) -> &'static str {
@@ -265,6 +268,7 @@ impl ErrorId {
             ErrorId::AliasConflict => "SFR-E0078",
             ErrorId::NotObjectSafe => "SFR-E0079",
             ErrorId::MatchOnDyn => "SFR-E0080",
+            ErrorId::InvalidRange => "SFR-E0082",
         }
     }
 
@@ -344,6 +348,7 @@ impl ErrorId {
             ErrorId::AliasConflict => "sfr-e0078",
             ErrorId::NotObjectSafe => "sfr-e0079",
             ErrorId::MatchOnDyn => "sfr-e0080",
+            ErrorId::InvalidRange => "sfr-e0082",
         }
     }
 
@@ -376,7 +381,8 @@ impl ErrorId {
             | ErrorId::ClosureInference
             | ErrorId::BoundMethodValue
             | ErrorId::NotObjectSafe
-            | ErrorId::MatchOnDyn => Category::Type,
+            | ErrorId::MatchOnDyn
+            | ErrorId::InvalidRange => Category::Type,
             ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
             ErrorId::RecursiveStruct
             | ErrorId::MatchNotExhaustive
@@ -663,7 +669,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 74);
+        assert_eq!(seen.len(), 75);
     }
 
     #[test]

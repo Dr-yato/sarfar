@@ -358,8 +358,9 @@ impl Checker<'_> {
                     }
                     Type::Array(inner) if matches!(iter, Expr::Borrow { .. }) => Type::Ref(inner),
                     Type::Array(inner) => *inner,
-                    // `for i in a..b` (v0.28).
+                    // `for i in a..b` (v0.28), and over a `range` value (v0.58).
                     _ if matches!(iter, Expr::Range { .. }) => Type::Int,
+                    Type::Range => Type::Int,
                     other => other,
                 };
                 let pushed = lent.is_some();

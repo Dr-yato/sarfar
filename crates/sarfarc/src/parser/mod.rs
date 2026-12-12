@@ -37,7 +37,6 @@ pub fn parse(file: &str, source: &str, mut tokens: Vec<Token>) -> ParseOutput {
         diagnostics: Vec::new(),
         depth: 0,
         aborted: false,
-        range_ok: false,
     };
     let program = parser.parse_program();
     ParseOutput {
@@ -63,9 +62,6 @@ struct Parser<'a> {
     depth: u32,
     /// Set after `SFR-E0046`: parsing jumped to the end of the input.
     aborted: bool,
-    /// Set right before parsing a `for` source, the one place a range may
-    /// follow (v0.28). `parse_expr` consumes it.
-    range_ok: bool,
 }
 
 impl Parser<'_> {
@@ -115,7 +111,6 @@ impl Parser<'_> {
     }
 
     fn parse_expr(&mut self) -> Expr {
-        let range_ok = std::mem::take(&mut self.range_ok);
         if !self.enter() {
             self.leave();
             return Expr::Error {
@@ -124,19 +119,6 @@ impl Parser<'_> {
         }
         let expr = self.parse_or();
         self.leave();
-        if !range_ok && (self.at(Tk::DotDot) || self.at(Tk::DotDotEq)) {
-            // `r := 0..3`: one clear error, then skip the end of the range.
-            let span = self.peek().span;
-            self.error(
-                span,
-                "a range `a..b` can only be the source of a `for` loop or a `match` pattern",
-                Some(
-                    "Loop over it directly, `for i in a..b { ... }`, or match a value against it, `a..b { ... }`. Ranges are not values.".into(),
-                ),
-            );
-            self.bump();
-            let _ = self.parse_or();
-        }
         expr
     }
 
@@ -166,7 +148,85 @@ impl Parser<'_> {
     }
 
     fn parse_rel(&mut self) -> Expr {
-        self.parse_binary(&[Tk::Lt, Tk::Le, Tk::Gt, Tk::Ge], |p| p.parse_add())
+        self.parse_binary(&[Tk::Lt, Tk::Le, Tk::Gt, Tk::Ge], |p| p.parse_range())
+    }
+
+    /// `a..b` or `a..=b`: the source of a `for` loop (v0.28), and since
+    /// v0.58 a value of type `range` anywhere. Looser than `+` and tighter
+    /// than comparisons, so `0..n + 1` ends at `n + 1` and `r == 0..3`
+    /// compares `r` with a range. A range does not chain, and both ends are
+    /// written: an open range, `10..` or `..5`, is only a `match` pattern
+    /// (`SFR-E0082` here).
+    fn parse_range(&mut self) -> Expr {
+        let start = self.parse_add();
+        if !self.at(Tk::DotDot) && !self.at(Tk::DotDotEq) {
+            return start;
+        }
+        let inclusive = self.at(Tk::DotDotEq);
+        let dots = self.bump().span;
+        if self.range_end_missing() {
+            let span = start.span().merge(dots);
+            self.open_range(Some(&start), None, inclusive, span);
+            return Expr::Error { span };
+        }
+        let end = self.parse_add();
+        let span = start.span().merge(end.span());
+        if self.at(Tk::DotDot) || self.at(Tk::DotDotEq) {
+            // `0..3..5`: one error, then skip the rest of the chain.
+            let span = self.bump().span;
+            self.error(
+                span,
+                "ranges do not chain: a range has one start and one end",
+                Some("Write one range, `a..b`. To use a range as one side of `..`, which only takes `int`s, take its `.start` or `.end`.".into()),
+            );
+            if !self.range_end_missing() {
+                let _ = self.parse_add();
+            }
+        }
+        Expr::Range {
+            start: Box::new(start),
+            end: Box::new(end),
+            inclusive,
+            span,
+        }
+    }
+
+    /// After `..`: nothing that can start an expression follows, so the
+    /// range has no end. A `{` there opens a block (see the lexer).
+    fn range_end_missing(&self) -> bool {
+        self.at_expr_boundary() || self.at(Tk::LBrace)
+    }
+
+    /// `SFR-E0082` for an open range written where a value goes (v0.58):
+    /// `10..` (`start` given) or `..5` (`end` given).
+    fn open_range(
+        &mut self,
+        start: Option<&Expr>,
+        end: Option<&Expr>,
+        inclusive: bool,
+        span: Span,
+    ) {
+        let dots = if inclusive { "..=" } else { ".." };
+        let start_text = start.map(crate::pretty::expr_text);
+        let end_text = end.map(crate::pretty::expr_text);
+        let written = format!(
+            "{}{dots}{}",
+            start_text.as_deref().unwrap_or(""),
+            end_text.as_deref().unwrap_or("")
+        );
+        let both = format!(
+            "{}{dots}{}",
+            start_text.as_deref().unwrap_or("0"),
+            end_text.as_deref().unwrap_or("n")
+        );
+        self.error_id(
+            span,
+            ErrorId::InvalidRange,
+            format!("an open range `{written}` is not a value"),
+            Some(format!(
+                "A range value has both ends, as in `{both}`. An open range is only a `match` pattern, as in `{written} {{ ... }}`."
+            )),
+        );
     }
 
     fn parse_add(&mut self) -> Expr {

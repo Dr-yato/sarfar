@@ -161,6 +161,11 @@ pub(super) enum Op {
         after: usize,
         span: Span,
     },
+    /// `a..b` or `a..=b` as a value (v0.58): pop the end, then the start,
+    /// and push the range.
+    MakeRange {
+        inclusive: bool,
+    },
     /// `for i in a..b` (v0.28): pop the end, then the start.
     ForRange {
         name: String,
@@ -253,6 +258,7 @@ impl Op {
             | Op::MakeTuple(_)
             | Op::MakeSet(_)
             | Op::MakeMap(_)
+            | Op::MakeRange { .. }
             | Op::Echo
             | Op::Stringify
             | Op::Enter
@@ -299,10 +305,14 @@ pub(super) enum Loop {
         /// of a position.
         keys: Option<Vec<Value>>,
     },
-    /// `for i in a..b` (v0.28): `current` up to and including `last`.
+    /// `for i in a..b` (v0.28): `current` up to and including `last`, by
+    /// `step` (v0.58), which is negative when the range counts down.
+    /// `last` is a whole number of steps from where the loop started, so
+    /// adding `step` never passes it.
     Range {
         current: i64,
         last: i64,
+        step: i64,
         name: String,
     },
 }

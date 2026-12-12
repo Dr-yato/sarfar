@@ -160,20 +160,18 @@ fn range_bounds_are_ints() {
 }
 
 #[test]
-fn a_range_is_only_a_for_source() {
-    assert_static(&main_of("r := 0..3\necho(r)"), "SFR-E0005");
-    assert_static(&main_of("echo(0..3)"), "SFR-E0005");
-    let report = check_source("test.sfr", &main_of("r := 0..=3\necho(r)"));
+fn a_range_outside_a_for_loop_is_a_value_since_v0_58() {
+    // Until v0.58 these were `SFR-E0005`; `range_values.rs` has the rest.
+    assert_run(&main_of("r := 0..3\necho(r)"), "0..3\n");
+    assert_run(&main_of("echo(0..=3)"), "0..=3\n");
+    let report = check_source("test.sfr", &main_of("r := ..3\necho(r)"));
     assert_eq!(
         report.diagnostics.len(),
         1,
         "{}",
         render_human(&report.diagnostics)
     );
-    assert_eq!(
-        report.diagnostics[0].message,
-        "a range `a..b` can only be the source of a `for` loop or a `match` pattern"
-    );
+    assert_eq!(report.diagnostics[0].id, "SFR-E0082");
 }
 
 // ---------------------------------------------------------------- indexed loops

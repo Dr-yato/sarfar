@@ -125,6 +125,11 @@ fn const_refs(expr: &Expr, out: &mut Vec<String>) {
             recv: left,
             index: right,
             ..
+        }
+        | Expr::Range {
+            start: left,
+            end: right,
+            ..
         } => {
             const_refs(left, out);
             const_refs(right, out);
@@ -770,10 +775,19 @@ impl Compiler<'_> {
             Expr::Int { value, .. } => self.code.push(Op::Int(*value)),
             Expr::Float { value, .. } => self.code.push(Op::Float(*value)),
             Expr::Decimal { value, .. } => self.code.push(Op::Decimal(*value)),
-            Expr::Range { span, .. } => self.code.push(Op::Fail {
-                span: *span,
-                message: "a range outside a `for` loop",
-            }),
+            // A `range` value (v0.58).
+            Expr::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => {
+                self.expr(start, Use::Read);
+                self.expr(end, Use::Read);
+                self.code.push(Op::MakeRange {
+                    inclusive: *inclusive,
+                });
+            }
             // A constant (v0.36): a copy of the value computed at start.
             Expr::ConstRef { slot, span } => self.code.push(Op::Load {
                 name: slot.clone(),
@@ -1012,6 +1026,20 @@ impl Compiler<'_> {
                 }
             }
             // `xs[i]` and `p.f` on a named value copy just that part (v0.33).
+            // `r.start` (v0.58): the range is copied whole, then read.
+            Expr::Field {
+                recv, field, span, ..
+            } if self
+                .types
+                .get(&recv.span())
+                .is_some_and(|ty| *ty.referent() == Type::Range) =>
+            {
+                self.expr(recv, Use::Read);
+                self.code.push(Op::Field {
+                    name: field.clone(),
+                    span: *span,
+                });
+            }
             Expr::Index { span, .. } | Expr::Field { span, .. } if self.direct_read(expr) => {
                 self.read_place(expr, *span);
             }

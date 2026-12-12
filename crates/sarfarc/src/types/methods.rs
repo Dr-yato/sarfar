@@ -58,6 +58,18 @@ impl Checker {
             );
             return false;
         }
+        // `range` (v0.58) is built in, but implements no trait yet.
+        if name == "range" {
+            self.emit(
+                ErrorId::UnknownType,
+                block.type_span,
+                "the built-in type `range` cannot have an `impl` block".to_string(),
+                Some("Pass the range to a function instead, `describe(r: range) -> string { ... }`, or keep it in a struct, which can implement the trait.".into()),
+                None,
+                None,
+            );
+            return false;
+        }
         self.emit(
             ErrorId::UnknownType,
             block.type_span,
@@ -303,6 +315,21 @@ impl Checker {
                     args,
                     span,
                 ));
+            }
+            // A range (v0.58) is used through built-in functions, as an
+            // array is.
+            Type::Range => {
+                let r = crate::pretty::expr_text(recv);
+                self.emit(
+                    ErrorId::NoSuchField,
+                    *field_span,
+                    format!("a range has no method `{field}`"),
+                    Some(format!("Call a built-in with the range first: `len({r})`, `contains({r}, n)`, `step({r}, n)`, or `to_array({r})`. Its fields are `{r}.start`, `{r}.end`, and `{r}.step`.")),
+                    None,
+                    Some(field.to_string()),
+                );
+                self.check_args_untyped(args);
+                return Some(Err(Type::Error));
             }
             other => {
                 let other = other.to_string();

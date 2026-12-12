@@ -2261,3 +2261,36 @@ fn the_symbol_tools_know_dyn_types_and_calls() {
     assert!(lines.contains(&18), "{result}");
     server.finish();
 }
+
+#[test]
+fn check_reports_open_ranges_and_zero_steps() {
+    // v0.58 through `sarfar mcp`: the same JSON as `sarfar check`.
+    let src = "main {\n    evens := step(0..10, 2)\n    echo(evens)\n    echo(step(0..10, 0))\n}\n";
+    let dir = temp_dir("zero-step");
+    let file = dir.join("zero.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0082");
+    assert_eq!(d["category"], "type");
+    assert_eq!(d["span"]["start"], json!({"line": 4, "column": 22}));
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": "main {\n    r := 10..\n    echo(r)\n}\n"}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0082", "{result}");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0082"}));
+    assert_eq!(result["isError"], false);
+    let markdown = structured(&result)["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("### SFR-E0082 — "), "{markdown}");
+    // Without the zero step, the program checks and runs.
+    let fixed = src.replace("    echo(step(0..10, 0))\n", "");
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "step(0..10, 2)\n");
+    server.finish();
+}

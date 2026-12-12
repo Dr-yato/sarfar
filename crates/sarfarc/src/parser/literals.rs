@@ -153,6 +153,19 @@ impl Parser<'_> {
         if self.at(Tk::Fn) {
             return self.parse_lambda();
         }
+        // `..5` or `..=5` where a value goes: an open range (v0.58).
+        if self.at(Tk::DotDot) || self.at(Tk::DotDotEq) {
+            let inclusive = self.at(Tk::DotDotEq);
+            let dots = self.bump().span;
+            if self.range_end_missing() {
+                self.open_range(None, None, inclusive, dots);
+                return Expr::Error { span: dots };
+            }
+            let end = self.parse_add();
+            let span = dots.merge(end.span());
+            self.open_range(None, Some(&end), inclusive, span);
+            return Expr::Error { span };
+        }
         let tok = self.bump();
         match tok.kind {
             TokenKind::Int(n) => match i64::try_from(n) {
@@ -386,7 +399,6 @@ impl Parser<'_> {
                         diagnostics: Vec::new(),
                         depth: self.depth,
                         aborted: false,
-                        range_ok: false,
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {

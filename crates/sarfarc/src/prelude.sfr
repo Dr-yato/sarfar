@@ -193,10 +193,12 @@ filter[T](xs: &[T], keep: fn(T) -> bool) -> [T] {
     return out
 }
 
-fold[T, A](xs: &[T], init: A, step: fn(A, T) -> A) -> A {
+// `combine` was `step` until v0.58, when `step` became a built-in, which a
+// call in the prelude always means.
+fold[T, A](xs: &[T], init: A, combine: fn(A, T) -> A) -> A {
     mut acc := init
     for x in &xs {
-        acc = step(clone(acc), clone(x))
+        acc = combine(clone(acc), clone(x))
     }
     return acc
 }

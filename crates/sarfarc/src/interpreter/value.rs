@@ -33,6 +33,8 @@ pub(super) enum Value {
     Decimal(crate::decimal::Dec),
     /// An exact amount in one currency (v0.46).
     Money(crate::money::Money),
+    /// `a..b`, `a..=b`, or a stepped range (v0.58). Copied.
+    Range(super::ranges::RangeVal),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -159,6 +161,7 @@ impl Clone for Value {
                     Value::Float(x) => done.push(Value::Float(*x)),
                     Value::Decimal(d) => done.push(Value::Decimal(*d)),
                     Value::Money(m) => done.push(Value::Money(*m)),
+                    Value::Range(r) => done.push(Value::Range(*r)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
@@ -293,10 +296,14 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal>
             }
             (Value::Bool(a), Value::Bool(b)) if a != b => return Ok(false),
             (Value::Str(a), Value::Str(b)) if a != b => return Ok(false),
+            // Equal when written alike: the same ends, `..` or `..=`, and
+            // step (v0.58).
+            (Value::Range(a), Value::Range(b)) if a != b => return Ok(false),
             (Value::Int(_), Value::Int(_))
             | (Value::Float(_), Value::Float(_))
             | (Value::Decimal(_), Value::Decimal(_))
             | (Value::Bool(_), Value::Bool(_))
+            | (Value::Range(_), Value::Range(_))
             | (Value::Str(_), Value::Str(_)) => {}
             // Only reached through a struct or array that holds functions:
             // two function values are equal when they are the same function
@@ -402,6 +409,8 @@ fn render(root: &Value, nested: bool) -> String {
             Value::Decimal(d) => out.push_str(&d.to_text()),
             // `USD 19.99`: the code, then every place the currency has (v0.46).
             Value::Money(m) => out.push_str(&m.to_text()),
+            // As written: `0..10`, `1..=5`, `step(10..=0, -2)` (v0.58).
+            Value::Range(r) => out.push_str(&r.to_text()),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Str(text) if nested => {
                 out.push('"');
