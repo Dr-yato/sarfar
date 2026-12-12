@@ -90,6 +90,9 @@ impl SourceMap {
             return diag;
         }
         let index = (line / LINES_PER_FILE) as usize;
+        // Items an import list brings in, named in the message and the types
+        // as the file names them (v0.64).
+        self.listed_names(index, &mut diag);
         if index == 0 {
             // Names an import list brings in, as the file writes them (v0.60).
             if let Some(fix) = &diag.suggested_fix {
@@ -112,6 +115,23 @@ impl SourceMap {
             diag.suggested_fix = Some(self.namespaces.local_fix(index, fix));
         }
         diag
+    }
+
+    /// `diag`, from the file at load index `file`, with the items that
+    /// file's import lists bring in written by the names it uses (v0.64).
+    fn listed_names(&self, file: usize, diag: &mut Diagnostic) {
+        let ns = &self.namespaces;
+        diag.message = ns.listed_names(file, &diag.message);
+        for text in [
+            &mut diag.expected_type,
+            &mut diag.actual_type,
+            &mut diag.missing_case,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *text = ns.listed_names(file, text);
+        }
     }
 
     /// The file a span of the loaded program is in, and the span with that

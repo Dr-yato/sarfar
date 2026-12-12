@@ -151,6 +151,11 @@ pub struct Namespaces {
     /// That clash is reported once, at the `import`; the bare name still
     /// means the item.
     clashes: Vec<HashSet<String>>,
+    /// Per file: listed names that clash with a built-in function or an
+    /// item of the prelude (v0.64). That clash is `SFR-E0085` at the
+    /// `import`; a use of the name stands for nothing, so no second error
+    /// follows from checking it as the built-in.
+    listed_clashes: Vec<HashSet<String>>,
     /// Per file: the prefix of a module's items; `None` in the shared
     /// namespace.
     prefixes: Vec<Option<String>>,
@@ -236,6 +241,15 @@ impl Namespaces {
         out
     }
 
+    /// Whether the file at load index `file` has a `pub` item, declared or
+    /// re-exported (v0.64): what makes a file with no `main` a library for
+    /// `sarfar check`.
+    pub fn has_pub_items(&self, file: usize) -> bool {
+        self.members
+            .get(file)
+            .is_some_and(|members| members.values().any(|m| m.public))
+    }
+
     /// Whether the file at load index `file` is a module.
     pub fn is_module(&self, file: usize) -> bool {
         self.prefixes.get(file).is_some_and(Option::is_some)
@@ -278,10 +292,19 @@ impl Namespaces {
     /// `Disc` after `(Circle as Disc)`.
     pub(crate) fn local_fix(&self, file: usize, fix: &str) -> String {
         let fix = self.module_fix(file, fix);
+        self.listed_names(file, &fix)
+    }
+
+    /// `text`, about code in the file at load index `file`, with each item
+    /// an import list of that file brings in written by the name the file
+    /// uses for it (v0.64): `inner.Named` becomes `Named`, or `N` after
+    /// `(Named as N)`. Messages, types, and hover use it; other items keep
+    /// their prefix.
+    pub fn listed_names(&self, file: usize, text: &str) -> String {
         let Some(singles) = self.singles.get(file) else {
-            return fix;
+            return text.to_string();
         };
-        let mut out = fix;
+        let mut out = text.to_string();
         let mut renamed: Vec<(&str, &str)> = singles
             .iter()
             .filter(|(_, single)| single.internal.contains('.'))
@@ -383,6 +406,7 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
         prefixes: vec![None; count],
         aliases: vec![HashMap::new(); count],
         clashes: vec![HashSet::new(); count],
+        listed_clashes: vec![HashSet::new(); count],
         singles: vec![HashMap::new(); count],
         lists: vec![Vec::new(); count],
         ..Namespaces::default()
@@ -913,11 +937,15 @@ fn import_lists(
                 line_of(alias.span)
             ))
         } else if let Some(what) = builtins.get(local) {
+            if *what == "a built-in function" {
+                ns.listed_clashes[entry.file].insert(local.to_string());
+            }
             Some(format!("`{local}` is already the name of {what}"))
         } else if shared[entry.file] && local != member.internal {
             // In the shared namespace, a name another file declares.
             taken.get(local).map(|what| {
                 if what.ends_with("of the prelude") {
+                    ns.listed_clashes[entry.file].insert(local.to_string());
                     format!("`{local}` is already the name of {what}")
                 } else {
                     format!("`{local}` is already the name of {what} of this program")
@@ -1450,6 +1478,9 @@ impl Walker<'_> {
                 // A local named like an alias was reported where it is
                 // declared; its uses are the local's.
                 if self.is_local(name) || self.ns.clashes[self.file].contains(name.as_str()) {
+                } else if self.ns.listed_clashes[self.file].contains(name.as_str()) {
+                    // Reported at the `import` (v0.64).
+                    *expr = Expr::Error { span: *span };
                 } else if self.aliases().contains_key(name.as_str()) {
                     self.diags.push((
                         *span,

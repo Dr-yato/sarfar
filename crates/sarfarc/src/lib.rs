@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.63.
+//! SARFAR compiler library (`sarfarc`) v0.64.
 //!
 //! Pipeline implemented here:
 //!
@@ -544,10 +544,12 @@ pub fn type_at_with(
 ) -> Option<(Span, String)> {
     on_compiler_stack(|| {
         let buffers = sources::Buffers::new(open);
-        let (loaded, _) = sources::load_with(path, source, imports, &|p| buffers.text(p));
+        let (loaded, map) = sources::load_with(path, source, imports, &|p| buffers.text(p));
         let program = prelude::with_prelude(loaded.ok()?);
         let typed = typecheck(path, source, &program);
         let at = (line, column);
+        // A type an import list brings in, as the file names it (v0.64).
+        let named = |ty: &Type| map.namespaces().listed_names(0, &ty.to_string());
         typed
             .types_by_span
             .iter()
@@ -563,7 +565,7 @@ pub fn type_at_with(
                     (span.end.line, span.end.column),
                 )
             })
-            .map(|(span, ty)| (*span, ty.to_string()))
+            .map(|(span, ty)| (*span, named(ty)))
     })
 }
 
@@ -578,7 +580,8 @@ type Compiled = Result<(Program, std::collections::HashMap<Span, Type>), Vec<Dia
 /// What a program is compiled for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// `check`: `main` is required, unless the file declares tests (v0.47).
+    /// `check`: `main` is required, unless the file declares tests (v0.47)
+    /// or has a `pub` item, which makes it a library (v0.64).
     Check,
     /// An editor's check (v0.54): as `Check`, and a file that declares
     /// items is a library, which needs no `main`.
@@ -627,6 +630,11 @@ fn compile_as(
     let declared = capabilities::Declared::collect(&program);
     let program = prelude::with_prelude(program);
     let typed = match mode {
+        // A file with a `pub` item, declared or re-exported, and no `main`
+        // is a library (v0.64), which needs no `main`, as in a package.
+        Mode::Check if map.namespaces().has_pub_items(0) => {
+            types::typecheck_tests(path, source, &program)
+        }
         Mode::Check => types::typecheck(path, source, &program),
         Mode::Editor => types::typecheck_editor(path, source, &program),
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),

@@ -1,0 +1,32 @@
+// Names from an import list (v0.64): messages and hover write `P`, the
+// name this file gives `Point`, not `points.Point`.
+//
+//     sarfar run examples/listed_names/main.sfr
+
+import "points.sfr" (Point as P, Named, dist)
+
+where(p: &P) -> string {
+    match (p.x == 0, p.y == 0) {
+        (true, true) {
+            return "origin"
+        }
+        (true, false) {
+            return "on the y axis"
+        }
+        (false, true) {
+            return "on the x axis"
+        }
+        (false, false) {
+            return "elsewhere"
+        }
+    }
+}
+
+main {
+    all: [dyn Named] := [P(x: 0, y: 0), P(x: 3, y: -4)]
+    for p in &all {
+        echo(p.name())
+    }
+    q := P(x: 0, y: 2)
+    echo("{where(&q)}, {dist(&q)} steps away")
+}

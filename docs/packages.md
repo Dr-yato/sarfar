@@ -81,7 +81,7 @@ A package is found the way Cargo finds one: the nearest `sarfar.toml` in the cur
 
 The files of a package are the `.sfr` files under its root, except in hidden directories and in directories that hold a `sarfar.toml` of their own, which are other packages. Paths are shown from the current directory: `rooms.sfr` at the root, `../rooms.sfr` from a directory below it.
 
-**With a file named, nothing changes.** `sarfar run main.sfr`, `sarfar check rooms.sfr`, `sarfar test tests/`, and `sarfar fmt` work on what they name, exactly as before: `sarfar check rooms.sfr` is still `SFR-E0013`, because the named file is the program. They never read or write the lock. What a package adds is only what an import can reach: dependencies by `name:`, and the package's root as the boundary of imports.
+**With a file named, nothing changes.** `sarfar run main.sfr`, `sarfar check rooms.sfr`, `sarfar test tests/`, and `sarfar fmt` work on what they name, exactly as before: `sarfar check rooms.sfr` is still `SFR-E0013`, because the named file is the program. (Since v0.64 a file named alone that has a `pub` item is a library under `sarfar check`, in a package or not; `rooms.sfr` has none.) They never read or write the lock. What a package adds is only what an import can reach: dependencies by `name:`, and the package's root as the boundary of imports.
 
 **Outside a package, nothing changes.** Without a `sarfar.toml` here or above, `sarfar run`, `check`, and `test` without a file are the usage error (exit 2) they always were, and the message says a package would do; `sarfar lock` is a usage error too.
 

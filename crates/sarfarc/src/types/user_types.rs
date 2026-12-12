@@ -1037,8 +1037,15 @@ impl Checker {
                         format!("`match` on `{tuple}` does not cover: {missing}"),
                         Some(format!("Add an arm for `{missing}`, an arm that binds every element, such as `({})`, or an `else {{ ... }}` arm at the end.", tuple_names(tuple))),
                         None,
-                        Some(missing),
+                        Some(missing.clone()),
                     );
+                    // Labelled `missing case:` (v0.64); `actual_type` keeps
+                    // it for JSON consumers.
+                    if let Some(diag) = self.diagnostics.last_mut() {
+                        if diag.id == ErrorId::MatchNotExhaustive.code() {
+                            diag.missing_case = Some(missing);
+                        }
+                    }
                     return false;
                 }
             }

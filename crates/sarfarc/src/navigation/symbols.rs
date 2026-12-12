@@ -80,7 +80,8 @@ pub struct WorkspaceSymbol {
 pub const MAX_WORKSPACE_SYMBOLS: usize = 1000;
 
 /// The symbols of the file at `path`, read from `source` alone. `None` when
-/// it does not parse.
+/// it does not parse; a file that parses but does not check, such as one
+/// with an open range as a value (`SFR-E0082`), still has them (v0.64).
 pub fn file_symbols(path: &str, source: &str) -> Option<Vec<FileSymbol>> {
     crate::on_compiler_stack(|| parsed(path, source))
 }
@@ -147,9 +148,10 @@ pub fn import_hover_at(
             cx.type_constant(&mut symbol, c);
         }
         let end = word.start.column + word.text.chars().count() as u32;
+        // Written with the names this file uses (v0.64).
         Some((
             Span::new(word.start, crate::span::Pos::new(word.start.line, end)),
-            symbol.signature,
+            ns.listed_names(0, &symbol.signature),
         ))
     })
 }
@@ -330,7 +332,8 @@ fn parsed(path: &str, source: &str) -> Option<Vec<FileSymbol>> {
         return None;
     }
     let parsed = parse(path, source, lexed.tokens);
-    if !parsed.diagnostics.is_empty() {
+    // Also when the parser reported a mistake in code it read whole (v0.64).
+    if !super::parsed_whole(&parsed.diagnostics) {
         return None;
     }
     let here = |span: Span| (path.to_string(), span);

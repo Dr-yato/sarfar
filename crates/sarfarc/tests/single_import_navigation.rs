@@ -152,10 +152,11 @@ fn definition_and_hover_go_through_the_list() {
     assert_eq!(ty, "float");
     let (line, column) = pos_of(MAIN, "c.r)", 0, 0);
     let (_, ty) = type_at(&s.main, MAIN, line, column).expect("a type");
-    assert_eq!(ty, "shapes.Circle");
+    // As the file names it (v0.64).
+    assert_eq!(ty, "Circle");
     let (line, column) = pos_of(MAIN, "(area as", 0, 2);
     let (span, head) = import_hover_at(&s.main, MAIN, line, column, &[]).expect("a head");
-    assert_eq!(head, "pub area(s: &shapes.Shape) -> float");
+    assert_eq!(head, "pub area(s: &Shape) -> float");
     assert_eq!((span.start.line, span.start.column), (1, 26));
     let (line, column) = pos_of(MAIN, "Circle, Shape", 0, 0);
     let (_, head) = import_hover_at(&s.main, MAIN, line, column, &[]).expect("a head");
