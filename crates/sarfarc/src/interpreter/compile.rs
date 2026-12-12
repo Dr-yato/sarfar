@@ -423,7 +423,8 @@ impl Compiler<'_> {
                 // `xs` and moves of `v` in the body, so no one can tell it apart
                 // from iterating `xs` in place.
                 match iter {
-                    // `for v in &mut xs` iterates `xs` in place and lends each element.
+                    // `for v in &mut xs` iterates `xs` in place and lends each
+                    // element; `for k, v in &mut m` (v0.51) each value.
                     Expr::Borrow { mutable: true, .. } => self.expr(iter, Use::Read),
                     Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
                     _ => self.expr(iter, Use::Move),

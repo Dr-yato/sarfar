@@ -1248,3 +1248,42 @@ fn check_reports_a_method_taken_from_a_value() {
     assert_eq!(result["isError"], false, "{result}");
     server.finish();
 }
+
+#[test]
+fn check_knows_loops_over_mut_maps_of_v0_51() {
+    let mut server = Server::ready();
+    // Two names over `&mut m`: accepted, and the run changes the map.
+    let src = "main {\n    mut m := {\"a\": 1, \"b\": 2}\n    for k, v in &mut m {\n        v = v * 10\n    }\n    echo(m)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": src}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(structured(&result)["stdout"], "{\"a\": 10, \"b\": 20}\n");
+    // One name, a write to the key, a use of the map, and a set: the same
+    // diagnostics as `sarfar check --output json`.
+    let dir = temp_dir("mut-map");
+    for (body, id) in [
+        ("for k in &mut m {\n        echo(k)\n    }", "SFR-E0011"),
+        (
+            "for k, v in &mut m {\n        k = \"c\"\n    }",
+            "SFR-E0012",
+        ),
+        (
+            "for k, v in &mut m {\n        m.remove(k)\n    }",
+            "SFR-E0035",
+        ),
+        (
+            "mut s := {1}\n    for x in &mut s {\n        echo(x)\n    }",
+            "SFR-E0011",
+        ),
+    ] {
+        let src = format!("main {{\n    mut m := {{\"a\": 1}}\n    {body}\n}}\n");
+        let file = dir.join("loop.sfr");
+        fs::write(&file, &src).unwrap();
+        let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+        let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+        assert_eq!(result["isError"], true, "{body}");
+        assert_eq!(structured(&result), &cli, "{body}");
+        assert_eq!(first_diagnostic(&result)["id"], id, "{body}");
+    }
+    server.finish();
+}

@@ -101,6 +101,7 @@ Function parameters and the return type are written by the programmer. They are 
 | `repeat count` | `count` must be `int` (`SFR-E0027`). A negative value is runtime `SFR-E0022` |
 | `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type |
 | `for (a, b) in expr` | The element must be a tuple of that many elements (`SFR-E0008`). Each name is an immutable binding of its element's owned type, also over `&expr` (v0.37). Elements are names, `_`, and tuple patterns; a literal, range, variant, or-pattern, or `name @` there is `SFR-E0043` |
+| `for k, v in m` | Over a map (v0.33): `k` is an immutable binding of the key type; `v` is the value type `V` over `m`, `&V` over `&m`, and, since v0.51, `&mut V` over `&mut m`, which can be assigned and lent as `&mut`. One name over `&mut m` (`for k in &mut m`), and a set looped over as `&mut s`, are `SFR-E0011` |
 | `(a, (b, _)) := expr` | `expr` must be a tuple of that shape (`SFR-E0008`). Each name gets its element's type; `_` binds nothing (v0.32, nested in v0.37). The elements are limited as in `for` |
 | `name = expr` | `name` must be a `mut` binding (`SFR-E0012`) and `expr` must have that binding's type |
 | `name[i] = expr` | `name` must be a `mut` array. `i` is `int`. `expr` is the element type |

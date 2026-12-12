@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.50.
+//! Interpreter for SARFAR v0.51.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -37,8 +37,8 @@ mod value;
 use compile::{compile_block, compile_constants, compile_function};
 use ops::{Loop, Op};
 use value::{
-    debug_value, display_value, values_equal, weight, Closure, Fields, MapKey, Shape, Unequal,
-    Value,
+    debug_value, display_value, keys_weight, values_equal, weight, Closure, Fields, MapKey,
+    RefStep, Shape, Unequal, Value,
 };
 
 /// Default number of nested SARFAR calls the interpreter will run.
@@ -763,10 +763,19 @@ impl Vm<'_> {
                     name: owner,
                     path,
                 } => {
-                    let len = match self.value_at(scope, &owner, &path) {
-                        Some(Value::Array(items)) => items.len(),
+                    let (len, keys) = match self.value_at(scope, &owner, &path) {
+                        Some(Value::Array(items)) => (items.len(), None),
+                        // `for key, value in &mut m` (v0.51): the body cannot
+                        // name the map, so the keys taken here stay its keys.
+                        Some(Value::Map(map)) => {
+                            (map.len(), Some(map.keys().cloned().collect::<Vec<_>>()))
+                        }
                         _ => return Err(self.internal(span, "for loop loan was not an array")),
                     };
+                    // Copying the keys counts, as copying a set does (v0.40).
+                    if let Some(keys) = &keys {
+                        self.charge_steps(keys_weight(keys.iter()));
+                    }
                     if len == 0 {
                         self.set_ip(after);
                     } else {
@@ -782,6 +791,7 @@ impl Vm<'_> {
                                 index: 0,
                                 name,
                                 index_name,
+                                keys,
                             });
                     }
                 }
@@ -906,10 +916,22 @@ impl Vm<'_> {
                             index,
                             name,
                             index_name,
+                            keys,
                             ..
                         }) => {
                             let mut path = path.clone();
-                            path.push(*index);
+                            // A map's value is lent by its key, which the
+                            // first name gets as a copy (v0.51).
+                            let position = match keys {
+                                Some(keys) => {
+                                    path.push(RefStep::Key(keys[*index].clone()));
+                                    keys[*index].to_value()
+                                }
+                                None => {
+                                    path.push(RefStep::At(*index));
+                                    Value::Int(*index as i64)
+                                }
+                            };
                             (
                                 name.clone(),
                                 Value::Ref {
@@ -917,7 +939,7 @@ impl Vm<'_> {
                                     name: owner.clone(),
                                     path,
                                 },
-                                index_name.clone().map(|n| (n, Value::Int(*index as i64))),
+                                index_name.clone().map(|n| (n, position)),
                             )
                         }
                         Some(Loop::Range { current, name, .. }) => {

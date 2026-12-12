@@ -1,6 +1,6 @@
 //! The interpreter's instruction set and its per-frame loop state.
 
-use super::value::Value;
+use super::value::{MapKey, RefStep, Value};
 use crate::ast::*;
 use crate::span::Span;
 
@@ -271,11 +271,15 @@ pub(super) enum Loop {
     ForLoan {
         scope: usize,
         owner: String,
-        path: Vec<usize>,
+        path: Vec<RefStep>,
         len: usize,
         index: usize,
         name: String,
         index_name: Option<String>,
+        /// For `for key, value in &mut m` (v0.51): the map's keys, fixed
+        /// when the loop starts, since the map cannot change while it runs.
+        /// Each value is lent by its key, and the first name gets the key.
+        keys: Option<Vec<MapKey>>,
     },
     For {
         items: Vec<Value>,

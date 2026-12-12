@@ -122,9 +122,11 @@ fn a_map_cannot_change_while_a_loop_borrows_it() {
 }
 
 #[test]
-fn a_map_is_not_iterated_mutably() {
+fn a_map_is_not_iterated_mutably_with_one_name() {
+    // v0.51: `for k, v in &mut m` changes values in place (mut_map_loops.rs);
+    // one name over `&mut m` would only lend keys, which cannot change.
     assert_static(
-        &main_of("mut m := {1: 1}\nfor k, v in &mut m {\n    echo(k)\n}"),
+        &main_of("mut m := {1: 1}\nfor k in &mut m {\n    echo(k)\n}"),
         "SFR-E0011",
     );
 }

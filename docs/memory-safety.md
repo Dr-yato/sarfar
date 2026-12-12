@@ -71,7 +71,7 @@ A method call is checked and run as the plain call it stands for: `p.shift(1)` i
 
 ## Maps (v0.19)
 
-A map is moved like an array. Its methods are calls with the map lent first: `m.insert(k, v)` lends `m` as `&mut`, so `m.insert(m.len(), v)` is the existing `SFR-E0035`, and `m.get(k)` lends it as `&` and returns a copy. Nothing hands out a borrow into a map, so a map can be changed while values read from it are still in use.
+A map is moved like an array. Its methods are calls with the map lent first: `m.insert(k, v)` lends `m` as `&mut`, so `m.insert(m.len(), v)` is the existing `SFR-E0035`, and `m.get(k)` lends it as `&` and returns a copy. No method hands out a borrow into a map, so a map can be changed while values read from it are still in use. Only a loop lends its values: `for key, value in &m` (v0.33) and `for key, value in &mut m` (v0.51, rule 17), and only while the loop freezes the map.
 
 ## `?` and temporaries (v0.17)
 
@@ -264,9 +264,23 @@ main {
 
 Why this is sound: the owner exists before the borrow local and lives in the same or an enclosing block, so it outlives the loan. Rule 15 removes every other way to reach the owner during the loan, and rule 16 keeps the loan inside its block. Functions still cannot see a caller's locals.
 
+### `&mut` loops over maps (v0.51)
+
+```sfr
+mut stock := {"apples": [3], "pears": []}
+for name, sold in &mut stock {
+    push(&mut sold, len(name))      (* writes stock in place *)
+}
+echo(stock)                         (* {"apples": [3, 6], "pears": [5]} *)
+```
+
+17. **`for key, value in &mut m` hides `m`, as rule 9 hides `xs`.** The body may not mention `m` at all (`SFR-E0035`), so no entry is added, removed, or replaced while the loop runs, and every loan of a value stays pointed at a live entry. `value` is a `&mut` loan of the current entry's value with every right of the `v` in rule 9: assign it, assign its fields and elements, lend it on as `&mut value`, call its `&mut` methods, or loop over `&mut value`. Moving it is `SFR-E0034`. `key` is an owned, immutable copy of the key (`SFR-E0012`): a key changed in place would break the map's order. `m` must be `mut` or a `&mut` parameter (`SFR-E0033`). One name over `&mut m` is `SFR-E0011` (see `grammar.md`), and a set is never looped over as `&mut s` (`SFR-E0011`), since a value changed in place could break its order.
+
+Why this is sound: it is rule 9 with entries for elements. The loop holds the only way to reach `m`, the body can reach one entry's value at a time through `value`, and a nested loop over `&mut value` lends only that value. Changing a value never moves or reorders an entry, because entries are ordered by their keys, which no one can write.
+
 ### How it runs
 
-The interpreter stores a loan as the owner's scope position, its name, and an index path for an element loan. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place. `for v in &mut xs` iterates the owner in place and lends each element as a loan with a path. A returned borrow is the loan value itself; when the caller reads the result, the interpreter copies what the loan points at right after the call.
+The interpreter stores a loan as the owner's scope position, its name, and a path for an element loan: positions for array elements and struct fields, and, since v0.51, keys for map values. Reads, assignments, and element assignments through a parameter follow the loan to the owner, so `&mut` really writes the caller's binding and nothing is copied back. `for v in &xs` iterates a copy of `xs`; rule 5 means no program can tell that apart from iterating in place. `for v in &mut xs` iterates the owner in place and lends each element as a loan with a path. `for key, value in &mut m` (v0.51) takes the map's keys when the loop starts, which rule 17 keeps valid, and lends each value as a loan whose path ends in its key. A returned borrow is the loan value itself; when the caller reads the result, the interpreter copies what the loan points at right after the call.
 
 ### Evaluation order
 
@@ -292,6 +306,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.
 - Only a place (a name and indexes) can be borrowed. `&(expr)` and `&f()` are rejected; bind a local first.
 - Element loans are not split: two loans of different elements of one array in the same call conflict.
+- A `for key, value in &mut m` loop (v0.51) cannot add or remove entries, even ones it has already passed: collect the changes and `insert` or `remove` them after the loop.
 - `echo`, interpolation, comparisons, and element reads copy. They are not loans. Since v0.33 the interpreter copies only the element read from a variable (`xs[i]`, `p.f`); an element of a temporary still copies the temporary.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
@@ -312,7 +327,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 | `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument, a `for` source, a local's initializer, or a returned value, or on something that is not a place. |
 | `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |
 | `SFR-E0034` | Move of a `string` or array out of a borrow. |
-| `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, or a write to an array a `for` loop is borrowing. |
+| `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, a write to an array or map a `for` loop is borrowing, or any mention of a map a `for key, value in &mut m` loop is lending (v0.51). |
 | `SFR-E0036` | A returned borrow that does not point into a borrowed parameter. |
 | `SFR-E0060` | A closure that uses a borrow from outside it (v0.25). |
 
