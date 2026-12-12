@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.59.
+//! SARFAR compiler library (`sarfarc`) v0.60.
 //!
 //! Pipeline implemented here:
 //!
@@ -50,9 +50,9 @@ pub use navigation::{
 // The symbols of a file and of a workspace, signature help, and the calls
 // `sarfar mcp` makes with its own imports (v0.57).
 pub use navigation::{
-    definition_at_with, file_symbols, file_symbols_open, file_symbols_with, references_at_with,
-    signature_help_at, signature_help_at_open, workspace_symbols, FileSymbol, ParameterLabel,
-    SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
+    definition_at_with, file_symbols, file_symbols_open, file_symbols_with, import_hover_at,
+    references_at_with, signature_help_at, signature_help_at_open, workspace_symbols, FileSymbol,
+    ParameterLabel, SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 pub use package::{LockNote, LockStatus};
 pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};

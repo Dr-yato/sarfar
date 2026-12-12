@@ -2828,3 +2828,107 @@ fn dependency_imports_resolve_for_definition_hover_and_completion() {
     client.finish();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn import_lists_hover_complete_navigate_and_rename_through_the_server() {
+    // v0.60: `import "geo/shapes.sfr" (area, Disk)`.
+    let dir = temp_dir("import-list");
+    std::fs::create_dir_all(dir.join("geo")).unwrap();
+    let shapes_text = "pub struct Disk {\n    r: int\n}\n\npub area(d: &Disk) -> int {\n    return 3 * d.r * d.r\n}\n\nhelper() -> int {\n    return 1\n}\n";
+    std::fs::write(dir.join("geo").join("shapes.sfr"), shapes_text).unwrap();
+    let main = dir.join("main.sfr");
+    let clash =
+        "import \"geo/shapes.sfr\" (area)\n\narea() -> int {\n    return 1\n}\n\nmain {\n}\n";
+    std::fs::write(&main, clash).unwrap();
+    let uri = file_uri(&main);
+    let shapes_uri = file_uri(&dir.join("geo").join("shapes.sfr"));
+    let mut client = initialized();
+    // A name that clashes: SFR-E0085, published at the name in the list.
+    open(&mut client, &uri, clash);
+    let diags = client.diagnostics_for(&uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0085");
+    assert_eq!(diags[0]["range"]["start"], lsp_pos(clash, "area)", 0, 0));
+
+    let text = "import \"geo/shapes.sfr\" (area, Disk)\n\nmain {\n    d := Disk(r: 2)\n    echo(\"😀 {area(&d)}\")\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+    );
+    assert_eq!(client.diagnostics_for(&uri), Vec::<Value>::new());
+    // Hover on a name in the list: the head of the item.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area,", 0, 1)}),
+    );
+    assert_eq!(
+        reply["result"]["contents"]["value"], "```sarfar\npub area(d: &shapes.Disk) -> int\n```",
+        "{reply}"
+    );
+    // Definition from a use, in UTF-16 columns after the emoji.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area(&d)", 0, 1)}),
+    );
+    assert_eq!(reply["result"]["uri"], shapes_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(shapes_text, "area(d", 0, 0)
+    );
+    // Completion inside the list: the file's `pub` items.
+    let typing = text.replace("(area, Disk)", "(area, ");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": typing}]}),
+    );
+    let _ = client.diagnostics_for(&uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&typing, "(area, ", 0, 7)}),
+    );
+    let mut got: Vec<(&str, i64)> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap(),
+                item["kind"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, [("Disk", 22), ("area", 3)], "{reply}");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": text}]}),
+    );
+    let _ = client.diagnostics_for(&uri);
+    // Renaming the item edits the list, the use, and the library.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "area(&d)", 0, 0),
+            "newName": "surface"
+        }),
+    );
+    let changes = &reply["result"]["changes"];
+    let starts: Vec<&Value> = changes[&uri]
+        .as_array()
+        .expect("edits here")
+        .iter()
+        .map(|edit| &edit["range"]["start"])
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            &lsp_pos(text, "area,", 0, 0),
+            &lsp_pos(text, "area(&d)", 0, 0)
+        ],
+        "{reply}"
+    );
+    assert_eq!(changes[&shapes_uri].as_array().unwrap().len(), 1, "{reply}");
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}

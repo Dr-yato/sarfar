@@ -1,0 +1,37 @@
+// Shapes on a plane. `main.sfr` imports some of its names one by one, and
+// `kit.sfr` re-exports two of them.
+
+pub const PI := 3.14
+
+pub struct Circle {
+    r: float
+}
+
+pub enum Shape {
+    Round(c: Circle),
+    Square(side: float),
+    Empty
+}
+
+pub trait Area {
+    area(self: &Self) -> float
+}
+
+impl Area for Circle {
+    area(self: &Circle) -> float {
+        return two_places(PI * self.r * self.r)
+    }
+}
+
+pub area(s: &Shape) -> float {
+    return match s {
+        Round(c) { c.area() }
+        Square(side) { side * side }
+        Empty { 0.0 }
+    }
+}
+
+// Not `pub`: `import "shapes.sfr" (two_places)` would be SFR-E0077.
+two_places(x: float) -> float {
+    return to_float(to_int(x * 100.0)) / 100.0
+}

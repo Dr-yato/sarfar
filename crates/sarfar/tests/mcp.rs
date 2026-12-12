@@ -716,6 +716,45 @@ fn import_aliases_need_the_same_root_and_report_items_that_are_not_pub() {
 }
 
 #[test]
+fn import_lists_and_re_exports_report_their_ids_under_root() {
+    // v0.60: SFR-E0085 and SFR-E0086 through `sarfar_check`.
+    let dir = temp_dir("lists");
+    fs::write(
+        dir.join("land.sfr"),
+        "pub area(w: int) -> int {\n    return w * w\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("a.sfr"), "pub import \"b.sfr\" (x)\n").unwrap();
+    fs::write(dir.join("b.sfr"), "pub import \"a.sfr\" (x)\n").unwrap();
+    fs::write(
+        dir.join("lib.sfr"),
+        "pub import \"land.sfr\" (area as size)\n",
+    )
+    .unwrap();
+    let mut server = Server::ready();
+    let clash = "import \"land.sfr\" (area)\n\narea() -> int {\n    return 1\n}\n\nmain {\n}\n";
+    let result = server.call("sarfar_check", json!({"source": clash, "root": lit(&dir)}));
+    assert_eq!(result["isError"], true, "{result}");
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0085");
+    assert_eq!(diag["file"], "<source>");
+    assert_eq!(diag["span"]["start"]["line"], 1);
+    let cycle = "import \"a.sfr\" (x)\n\nmain {\n}\n";
+    let result = server.call("sarfar_check", json!({"source": cycle, "root": lit(&dir)}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0086", "{result}");
+    // A re-export runs through `sarfar_run`.
+    let ok = "import \"lib.sfr\" as lib\nimport \"lib.sfr\" (size)\n\nmain {\n    echo(lib.size(3) + size(1))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": ok, "root": lit(&dir)}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "10\n");
+    for id in ["SFR-E0085", "SFR-E0086"] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{result}");
+    }
+    server.finish();
+}
+
+#[test]
 fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     // v0.44's `root` rule, v0.52's declarations, and v0.53's aliases
     // together: an aliased import cannot leave `root`, by `..` or by a

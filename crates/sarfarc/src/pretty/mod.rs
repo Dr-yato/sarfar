@@ -75,17 +75,10 @@ impl Printer {
                 let header = format!("test \"{}\"", escape_source(&test.name));
                 self.print_header_block(&header, &test.body);
             }
-            Item::Import(import) => {
-                self.write_indent();
-                self.out
-                    .push_str(&format!("import \"{}\"", escape_source(&import.path)));
-                // `as name` (v0.53).
-                if let Some((alias, _)) = &import.alias {
-                    self.out.push_str(&format!(" as {alias}"));
-                }
-                self.append_trailing_line(import.span.start.line);
-                self.out.push('\n');
-            }
+            // `as name` (v0.53), `pub` and `(names)` (v0.60), on one line,
+            // in the order written; comments inside a list that spanned
+            // lines go above it.
+            Item::Import(import) => self.simple(import.span, &import.text()),
             // `@allow(read: "dir")` on one line (v0.52).
             Item::Allow(decl) => self.simple(decl.span, &decl.text()),
             Item::Impl(block) => {

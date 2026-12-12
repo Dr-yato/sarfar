@@ -1,0 +1,8 @@
+// A library that re-exports two names of `shapes.sfr` (`pub import`), so
+// its users reach them through it, beside its own `ring`.
+
+pub import "shapes.sfr" (Circle, area as shape_area)
+
+pub ring(r: float) -> Circle {
+    return Circle(r: r)
+}

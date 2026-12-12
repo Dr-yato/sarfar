@@ -41,8 +41,8 @@ pub use references::{
 };
 pub use signature::{signature_help_at, signature_help_at_open, ParameterLabel, SignatureHelp};
 pub use symbols::{
-    file_symbols, file_symbols_open, file_symbols_with, workspace_symbols, FileSymbol,
-    WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
+    file_symbols, file_symbols_open, file_symbols_with, import_hover_at, workspace_symbols,
+    FileSymbol, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 
 /// Where something is declared: a file and the span of its name there.
@@ -1326,6 +1326,19 @@ fn completions_here(
             .filter(|c| c.label.starts_with(&prefix))
             .collect();
     }
+    // Inside the list of an import (v0.60): the `pub` items of its file,
+    // from a copy of the source whose line ends before the list.
+    if let Some((path_text, head)) = import_list_before(&chars[..start]) {
+        let cut = end_line_at(source, line, 0, &head);
+        let Some(cx) = Analysis::open(path, &cut, open) else {
+            return Vec::new();
+        };
+        return cx
+            .list_members(&path_text, line)
+            .into_iter()
+            .filter(|c| c.label.starts_with(&prefix))
+            .collect();
+    }
     // One dot is a member; two are `..base` (v0.41) or a range (v0.28),
     // after which comes a name.
     let after_dot = start > 0 && chars[start - 1] == '.' && (start < 2 || chars[start - 2] != '.');
@@ -1371,6 +1384,37 @@ fn completions_here(
         .filter(|c| c.label.starts_with(&prefix) && c.label != PLACEHOLDER)
         .filter(|c| seen.insert(c.label.clone()))
         .collect()
+}
+
+/// Inside the list of an import on this line, where a name goes (v0.60):
+/// `import "geo/shapes.sfr" (` or `(area, ` before the cursor, with `pub`
+/// and an alias allowed, but not right after `as`. The path, and the
+/// import without its list and its `pub`, which loads without them.
+fn import_list_before(before: &[char]) -> Option<(String, String)> {
+    let text: String = before.iter().collect();
+    let rest = text.trim_start();
+    let rest = rest.strip_prefix("pub ").map_or(rest, str::trim_start);
+    let rest = rest.strip_prefix("import")?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let close = rest.find('"')?;
+    let path = &rest[..close];
+    let after = &rest[close + 1..];
+    let paren = after.find('(')?;
+    let head = after[..paren].trim();
+    let alias_ok = head.is_empty()
+        || head
+            .strip_prefix("as ")
+            .is_some_and(|alias| alias.trim().chars().all(is_ident));
+    let inside = &after[paren + 1..];
+    if !alias_ok || inside.contains(')') {
+        return None;
+    }
+    let last = inside.rsplit(',').next().unwrap_or("").trim();
+    if !last.is_empty() {
+        return None;
+    }
+    let head = format!("import \"{path}\" {head}");
+    Some((path.to_string(), head))
 }
 
 /// The name before the dot at `dot`, when nothing but space comes before
@@ -1474,6 +1518,17 @@ impl Analysis {
                 out.extend(self.item_completion(item, label));
             }
         }
+        // The names import lists bring in (v0.60), as the file writes them.
+        for (local, internal, _) in ns.imported_at(pos) {
+            let item = self
+                .program
+                .items
+                .iter()
+                .find(|item| item_name(item).is_some_and(|(n, _)| n == internal));
+            if let Some(found) = item.and_then(|item| self.item_completion(item, local)) {
+                out.push(found);
+            }
+        }
         for (alias, path) in ns.aliases_at(pos) {
             out.push(completion(
                 alias,
@@ -1504,6 +1559,30 @@ impl Analysis {
             Item::Const(c) => completion(label, CompletionKind::Constant, self.const_type(c)),
             _ => return None,
         })
+    }
+
+    /// Inside the list of the import of `path` on line `line` of this file
+    /// (v0.60): the `pub` items of the file it loads.
+    fn list_members(&self, path: &str, line: u32) -> Vec<Completion> {
+        let ns = self.map.namespaces();
+        let Some(list) = ns
+            .imports_at(Pos::new(line, 1))
+            .iter()
+            .find(|list| list.path == path && list.span.start.line == line)
+        else {
+            return Vec::new();
+        };
+        ns.list_members(list)
+            .into_iter()
+            .filter_map(|member| {
+                let item = self
+                    .program
+                    .items
+                    .iter()
+                    .find(|item| item_name(item).is_some_and(|(n, _)| n == member.internal))?;
+                self.item_completion(item, &member.name)
+            })
+            .collect()
     }
 
     /// After `alias.` (v0.53): the `pub` items of the file it names, or

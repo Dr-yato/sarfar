@@ -119,6 +119,8 @@ A `dyn Trait` owns the value behind it and moves like any value that is not copi
 
 These add no rule. An alias only changes which item a name stands for, and that is settled when the files are loaded, before this pass runs: `shapes.area(&c)` is a plain call that lends `c`, `shapes.Circle(r: 2.0)` builds a struct that moves like any other, and a method of an imported type takes its receiver as its `self` type says. A value of a type from another file moves, copies, and is borrowed exactly as it would in one file, and `pub` decides only who may name an item, never who may own or borrow a value.
 
+Import lists and re-exports (v0.60) add none either: `area(&c)` after `import "geo/shapes.sfr" (area)` is the same call as `shapes.area(&c)`, settled at load, and a moved value of a type imported by name is moved (`SFR-E0028`), as the test `ownership_is_unchanged_for_imported_types` checks.
+
 ### Dependencies (v0.59)
 
 These add no rule either. A file of a dependency, `import "geo:shapes.sfr" as shapes`, is loaded like any imported file, so a `shapes.Circle` from another package moves, is cloned, and is borrowed as one from the same directory would be (`types_and_ownership_of_a_dependencys_items_are_checked_as_any_others` in `crates/sarfarc/tests/packages.rs`).

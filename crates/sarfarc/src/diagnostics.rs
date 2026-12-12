@@ -116,6 +116,12 @@ pub enum ErrorId {
     Manifest,
     /// A dependency cannot be found or used (v0.59).
     Dependency,
+    /// A name brought in by an import list clashes with another name of
+    /// the file (v0.60).
+    ImportedNameClash,
+    /// A re-export that cannot be made: a cycle, or `pub` before an import
+    /// without a list (v0.60).
+    Reexport,
 }
 
 impl ErrorId {
@@ -197,6 +203,8 @@ impl ErrorId {
         ErrorId::InvalidRange,
         ErrorId::Manifest,
         ErrorId::Dependency,
+        ErrorId::ImportedNameClash,
+        ErrorId::Reexport,
     ];
 
     pub fn code(self) -> &'static str {
@@ -278,6 +286,8 @@ impl ErrorId {
             ErrorId::InvalidRange => "SFR-E0082",
             ErrorId::Manifest => "SFR-E0083",
             ErrorId::Dependency => "SFR-E0084",
+            ErrorId::ImportedNameClash => "SFR-E0085",
+            ErrorId::Reexport => "SFR-E0086",
         }
     }
 
@@ -360,6 +370,8 @@ impl ErrorId {
             ErrorId::InvalidRange => "sfr-e0082",
             ErrorId::Manifest => "sfr-e0083",
             ErrorId::Dependency => "sfr-e0084",
+            ErrorId::ImportedNameClash => "sfr-e0085",
+            ErrorId::Reexport => "sfr-e0086",
         }
     }
 
@@ -374,7 +386,9 @@ impl ErrorId {
             | ErrorId::DuplicateDef
             | ErrorId::OrPatternBindings
             | ErrorId::NotPublic
-            | ErrorId::AliasConflict => Category::Name,
+            | ErrorId::AliasConflict
+            | ErrorId::ImportedNameClash
+            | ErrorId::Reexport => Category::Name,
             ErrorId::TypeMismatch
             | ErrorId::Arity
             | ErrorId::NotAFunction
@@ -689,7 +703,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 77);
+        assert_eq!(seen.len(), 79);
     }
 
     #[test]

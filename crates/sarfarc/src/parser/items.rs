@@ -3,6 +3,7 @@
 
 use super::Parser;
 use crate::ast::*;
+use crate::diagnostics::ErrorId;
 use crate::lexer::{Tk, TokenKind};
 use crate::span::Span;
 
@@ -20,6 +21,23 @@ impl Parser<'_> {
                 Some(Item::Enum(e)) => e.public = true,
                 Some(Item::Trait(t)) => t.public = true,
                 Some(Item::Const(c)) => c.public = true,
+                // A re-export (v0.60): only of the names it lists.
+                Some(Item::Import(import)) if import.names.is_some() => import.public = true,
+                Some(Item::Import(import)) => {
+                    let what = match &import.alias {
+                        Some((alias, _)) => format!("the alias `{alias}`"),
+                        None => "a whole file".to_string(),
+                    };
+                    self.error_id(
+                        pub_span,
+                        ErrorId::Reexport,
+                        format!("`pub import` re-exports the names it lists, not {what}"),
+                        Some(format!(
+                            "List the items to re-export: `pub import \"{}\" (name, other)`. Their users then reach them through this file.",
+                            import.path
+                        )),
+                    );
+                }
                 Some(_) => {
                     self.error(
                         pub_span,
@@ -370,11 +388,55 @@ impl Parser<'_> {
             }
             alias = Some((name, span));
         }
+        // `(area, Circle as Disc)` (v0.60): newlines are spaces inside.
+        let mut names = None;
+        if self.at(Tk::LParen) {
+            names = Some(self.parse_import_names()?);
+        }
         Some(ImportDecl {
             path,
             span: Span::new(start, self.prev_span.end),
             alias,
+            names,
+            public: false,
         })
+    }
+
+    /// The list of an import (v0.60), from `(` through `)`: names, each
+    /// with an optional `as other`, separated by commas, at least one.
+    fn parse_import_names(&mut self) -> Option<Vec<ImportName>> {
+        self.bump();
+        let mut names = Vec::new();
+        loop {
+            if self.at(Tk::RParen) && !names.is_empty() {
+                break;
+            }
+            if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                self.error_here(
+                    "expected the name of an item to import, such as `import \"shapes.sfr\" (area, Circle)`",
+                    Some("List one or more `pub` items of the file, separated by commas; `name as other` imports one under another name.".into()),
+                );
+                return None;
+            }
+            let (name, span) = self.expect_ident();
+            let mut rename = None;
+            if matches!(&self.peek().kind, TokenKind::Ident(word) if word == "as") {
+                self.bump();
+                let (other, other_span) = self.expect_ident();
+                if other.is_empty() {
+                    return None;
+                }
+                rename = Some((other, other_span));
+            }
+            names.push(ImportName { name, span, rename });
+            if !self.eat(Tk::Comma) {
+                break;
+            }
+        }
+        if !self.expect(Tk::RParen, "`)`") {
+            return None;
+        }
+        Some(names)
     }
 
     /// `@allow(read)` or `@allow(write: "dir/")` (v0.52). `allow`, `read`,
