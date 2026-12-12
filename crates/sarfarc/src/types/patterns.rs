@@ -108,6 +108,20 @@ impl Checker {
         if *ty == Type::Error {
             return self.bind_errors(pattern, seeds);
         }
+        // Only a name or `_` may stand for a `dyn` (v0.56): any other
+        // pattern would look inside it, at a type known only at run time.
+        if matches!(ty.referent(), Type::Dyn(_))
+            && matches!(
+                pattern,
+                Pattern::Literal(_)
+                    | Pattern::Range { .. }
+                    | Pattern::Fields { .. }
+                    | Pattern::Tuple { .. }
+            )
+        {
+            self.match_on_dyn(pattern.span(), ty);
+            return self.bind_errors(pattern, seeds);
+        }
         match pattern {
             Pattern::Name { name, span } => match place {
                 Place::TopEnum => self.top_variant(name, *span, None, ty, seeds),

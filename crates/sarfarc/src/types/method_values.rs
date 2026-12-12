@@ -300,6 +300,7 @@ impl Checker {
             }
             Expr::Field { recv, field, .. } => {
                 self.method_path(recv, field).is_some()
+                    || self.trait_path(recv).is_some()
                     || self.enum_path(recv).is_some_and(|e| {
                         self.enums.get(&e).is_some_and(|variants| {
                             variants
@@ -342,6 +343,12 @@ impl Checker {
             } => match self.method_path(recv, field) {
                 Some(type_name) => {
                     self.synth_method_value(&type_name, field, *field_span, *span, Some(&want))
+                }
+                // `Trait.name` (v0.56), which is not a value.
+                None if self.trait_path(recv).is_some() => {
+                    let trait_name = self.trait_path(recv).unwrap_or_default();
+                    self.trait_method_value(&trait_name, field, *span, Some(&want));
+                    Type::Error
                 }
                 None => {
                     let enum_name = self.enum_path(recv).unwrap_or_default();
@@ -389,6 +396,11 @@ impl Checker {
             Type::Enum(name, _) => name.clone(),
             Type::Param(param) => {
                 return self.bound_method_through_param(&text, param, field, span)
+            }
+            // A `dyn` (v0.56) has the methods of its traits.
+            Type::Dyn(traits) => {
+                let traits = traits.clone();
+                return self.bound_method_through_dyn(&text, &traits, ty, field, span);
             }
             Type::Map(..) | Type::Set(..) => {
                 return self.built_in_method_value(&text, ty, field, span)
@@ -513,6 +525,45 @@ impl Checker {
             Some(format!(
                 "A method value is named through a type, and `{param}` is only known by its bounds. Wrap the call in a closure: `fn({}) {{ {text}.{field}({}) }}`.",
                 params.join(", "),
+                args.join(", ")
+            )),
+            None,
+            Some(own.to_string()),
+        );
+        true
+    }
+
+    /// `s.area` without a call, for `s` a `dyn` (v0.56): there are no bound
+    /// methods, and a `dyn` value's type is only known when it runs.
+    fn bound_method_through_dyn(
+        &mut self,
+        text: &str,
+        traits: &[String],
+        ty: &Type,
+        field: &str,
+        span: Span,
+    ) -> bool {
+        let Some((trait_name, own, names)) = self.trait_method_of(traits, field, ty) else {
+            return false;
+        };
+        let Type::Fn(params, _) = &own else {
+            return false;
+        };
+        let rest: Vec<(String, &Type)> = params
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, ty)| (names.get(i).cloned().unwrap_or_else(|| format!("a{i}")), ty))
+            .collect();
+        let shown: Vec<String> = rest.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+        let args: Vec<&str> = rest.iter().map(|(n, _)| n.as_str()).collect();
+        self.emit(
+            ErrorId::BoundMethodValue,
+            span,
+            format!("`{text}.{field}` takes the method `{field}` of trait `{trait_name}` from a value without calling it"),
+            Some(format!(
+                "A method value is named through a type, and a `{ty}` is only known by its traits. Wrap the call in a closure: `fn({}) {{ {text}.{field}({}) }}`.",
+                shown.join(", "),
                 args.join(", ")
             )),
             None,

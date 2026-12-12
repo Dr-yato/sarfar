@@ -19,6 +19,10 @@ pub(super) struct Shape {
     /// reached through an import alias (v0.53), named `shapes.Circle` in
     /// the program, prints as `Circle(...)` however it was imported.
     pub(super) display: String,
+    /// The type whose methods a value of this shape has (v0.56): the
+    /// struct, or a variant's enum, as named in the program. Empty for a
+    /// tuple.
+    pub(super) owner: String,
 }
 
 pub(super) enum Value {
@@ -264,7 +268,8 @@ pub(super) fn weight(value: &Value) -> u64 {
 
 /// Why two values have no equality.
 pub(super) enum Unequal {
-    /// Different kinds of value, which the type checker rules out.
+    /// Different kinds of value, which the type checker rules out, except
+    /// for those a `dyn` may hold (v0.56), which are simply unequal.
     Kinds,
     /// Money in two currencies (v0.46): `SFR-E0070`.
     Currencies(crate::money::MoneyError),
@@ -335,10 +340,27 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal>
                 }
                 pairs.extend(a.values().zip(b.values()).rev());
             }
+            // Two `dyn` values (v0.56), compared in generic code through a
+            // type parameter, may hold different types: they are unequal.
+            (a, b) if behind_dyn(a) && behind_dyn(b) => return Ok(false),
             _ => return Err(Unequal::Kinds),
         }
     }
     Ok(true)
+}
+
+/// Whether a value of this kind can be what a `dyn` holds: a struct or
+/// variant, or a built-in type that can implement a trait.
+fn behind_dyn(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Struct { .. }
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Str(_)
+            | Value::Bool(_)
+            | Value::Money(_)
+    )
 }
 
 /// One step of iterative printing.

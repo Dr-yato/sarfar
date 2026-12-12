@@ -1870,6 +1870,72 @@ fn method_values_hover_navigate_complete_and_rename() {
 }
 
 #[test]
+fn trait_objects_hover_navigate_complete_and_rename() {
+    // v0.56: `dyn Shape` is a type; its methods are the trait's.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/dyn.sfr";
+    let text = "trait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Square {\n    side: int\n}\n\nimpl Shape for Square {\n    area(self: &Square) -> int {\n        return self.side * self.side\n    }\n}\n\nmain {\n    s: dyn Shape := Square(side: 2)\n    echo(s.area())\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Hover over the local: its type is the `dyn`.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "s.area", 0, 0)}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("dyn Shape"), "{reply}");
+    // Definition on `Shape` after `dyn`: the trait.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "dyn Shape", 0, 5)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "Shape {", 0, 0),
+        "{reply}"
+    );
+    // Definition on the method called through the `dyn`: the trait's.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "s.area", 0, 3)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "area(self: &Self)", 0, 0),
+        "{reply}"
+    );
+    // Rename the trait: its declaration, the `impl`, and the `dyn`.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "dyn Shape", 0, 5), "newName": "Figure"}),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    assert_eq!(edits.len(), 3, "{reply}");
+    // Completion after `s.` lists the trait's method.
+    let typed = text.replace("echo(s.area())", "echo(s.ar)");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": typed}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&typed, "s.ar)", 0, 4)}),
+    );
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert_eq!(labels, ["area"], "{reply}");
+    client.finish();
+}
+
+#[test]
 fn navigation_understands_loops_over_mut_maps() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/map_update.sfr";

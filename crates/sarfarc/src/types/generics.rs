@@ -62,6 +62,8 @@ impl Checker {
                 }
                 Type::Tuple(resolved)
             }
+            // `dyn Shape` (v0.56).
+            Type::Dyn(traits) => self.resolve_dyn(traits, span, report),
             other => other.clone(),
         }
     }
@@ -130,16 +132,17 @@ impl Checker {
         let is_struct = self.structs.contains_key(name);
         if !is_struct && !self.enums.contains_key(name) {
             if report {
-                self.emit(
-                    ErrorId::UnknownType,
-                    span,
-                    format!("unknown type `{name}`"),
-                    Some(format!(
-                        "Declare it with `struct {name} {{ field: type }}` or `enum {name} {{ Variant }}`, or use `int`, `string`, `bool`, or `[T]`."
-                    )),
-                    None,
-                    None,
-                );
+                // A trait is not a type; `dyn Trait` is (v0.56).
+                let (message, fix) = match self.trait_as_type(name) {
+                    Some(fix) => (format!("`{name}` is a trait, not a type"), fix),
+                    None => (
+                        format!("unknown type `{name}`"),
+                        format!(
+                            "Declare it with `struct {name} {{ field: type }}` or `enum {name} {{ Variant }}`, or use `int`, `string`, `bool`, or `[T]`."
+                        ),
+                    ),
+                };
+                self.emit(ErrorId::UnknownType, span, message, Some(fix), None, None);
             }
             return Type::Error;
         }

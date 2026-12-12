@@ -237,6 +237,11 @@ impl Checker {
             }
             return Some(Ok(plain_call(key, *field_span, args.to_vec(), span)));
         }
+        // `Trait.name(...)` (v0.56): a trait's method is called on a value.
+        if let Some(trait_name) = self.trait_path(recv) {
+            self.trait_method_call(&trait_name, field, callee.span(), args);
+            return Some(Err(Type::Error));
+        }
         let recv_ty = self.check_expr(recv, None);
         let type_name = match recv_ty.referent() {
             Type::Error => {
@@ -257,6 +262,20 @@ impl Checker {
                     recv,
                     recv_ty,
                     &param,
+                    field,
+                    *field_span,
+                    args,
+                    span,
+                ));
+            }
+            // A `dyn` has the methods of its traits, dispatched when the
+            // program runs (v0.56).
+            Type::Dyn(traits) => {
+                let traits = traits.clone();
+                return Some(self.dyn_method(
+                    recv,
+                    recv_ty,
+                    &traits,
                     field,
                     *field_span,
                     args,

@@ -389,6 +389,21 @@ impl Parser<'_> {
             let ret = self.parse_return_type();
             return Type::Fn(params, Box::new(ret));
         }
+        // `dyn Shape` and `dyn Shape + Named` (v0.56). `dyn` is a keyword
+        // only here, before a name, so a type or a local may still be called
+        // `dyn`. Whether each name is a trait is a type-checker rule.
+        if matches!(&self.peek().kind, TokenKind::Ident(word) if word == "dyn")
+            && self.tokens.get(self.pos + 1).is_some_and(|t| {
+                builtin_type_word(t.kind.class()).is_some() || t.kind.class() == Tk::Ident
+            })
+        {
+            self.bump();
+            let mut traits = vec![self.dyn_trait()];
+            while self.eat(Tk::Plus) {
+                traits.push(self.dyn_trait());
+            }
+            return Type::Dyn(traits);
+        }
         if self.eat(Tk::TyInt) {
             return Type::Int;
         }
@@ -428,10 +443,20 @@ impl Parser<'_> {
             return Type::Named(name, args);
         }
         self.error_here(
-            "expected a type (`int`, `float`, `decimal`, `string`, `bool`, `[...]`, `&...`, `fn(...) -> ...`, or a struct or enum name)",
+            "expected a type (`int`, `float`, `decimal`, `string`, `bool`, `[...]`, `&...`, `fn(...) -> ...`, `dyn Trait`, or a struct or enum name)",
             Some("Name the type explicitly, for example `int` or `[string]`.".into()),
         );
         Type::Error
+    }
+
+    /// A trait after `dyn` or `+`: a path, or a built-in type's keyword,
+    /// which the type checker then reports as not a trait.
+    fn dyn_trait(&mut self) -> String {
+        if let Some(word) = builtin_type_word(self.peek().kind.class()) {
+            self.bump();
+            return word.to_string();
+        }
+        self.expect_path().0
     }
 
     fn at_expr_boundary(&self) -> bool {
@@ -568,6 +593,18 @@ impl Parser<'_> {
             message,
             suggestion,
         ));
+    }
+}
+
+/// The built-in type a keyword names (`int`), for `dyn int` (v0.56).
+fn builtin_type_word(class: Tk) -> Option<&'static str> {
+    match class {
+        Tk::TyInt => Some("int"),
+        Tk::TyFloat => Some("float"),
+        Tk::TyDecimal => Some("decimal"),
+        Tk::TyString => Some("string"),
+        Tk::TyBool => Some("bool"),
+        _ => None,
     }
 }
 

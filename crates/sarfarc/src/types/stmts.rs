@@ -174,7 +174,9 @@ impl Checker {
                     ann
                 } else {
                     self.allow_borrow = borrow_init;
+                    self.let_name = Some(name.clone());
                     let ty = self.check_expr(init, None);
+                    self.let_name = None;
                     self.allow_borrow = false;
                     ty
                 };

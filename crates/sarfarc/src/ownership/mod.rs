@@ -206,9 +206,17 @@ impl Checker<'_> {
 
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
-            Stmt::Let { name, init, .. } => {
+            Stmt::Let { name, ty, init, .. } => {
                 self.expr(init, Mode::Move);
-                let ty = self.ty(init.span());
+                // A value converted to a `dyn` (v0.56) keeps its own type
+                // where it is written, so `s: dyn Label := n` copies the
+                // `int` `n`; the local has the declared type and moves.
+                let ty = match ty {
+                    Some(declared) if matches!(declared.referent(), Type::Dyn(_)) => {
+                        declared.clone()
+                    }
+                    _ => self.ty(init.span()),
+                };
                 // A borrow local lends its owners until the end of this block.
                 let roots = if ty.is_ref() {
                     self.loan_roots(init)

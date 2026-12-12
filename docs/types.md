@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, or-, range, and `@` patterns in v0.42, closures with inferred signatures in v0.45, and `money` in v0.46)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, or-, range, and `@` patterns in v0.42, closures with inferred signatures in v0.45, `money` in v0.46, and trait objects in v0.56)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -23,6 +23,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `T` | A type parameter, inside the generic item that declares it (v0.16). Opaque: moved, borrowed, compared with `==`, printed. Never a borrow |
 | `(A, B, ...)` | A tuple of two or more values (v0.32). Moved, like a struct; `t.0` reads an element. Taken apart by tuple patterns (v0.37) |
 | `fn(A, B) -> R` | A function value (v0.25): a declared function or a closure. Copied, never moved. A parameter may be a whole borrow; the result holds none. Two function types are equal when their parameter and result types are |
+| `dyn Trait`, `dyn A + B` | A trait object (v0.56): a value of any type that implements every trait named, found when the program runs. Moved, never copied, whatever the value behind it. Two such types are equal when they name the same traits, in any order. Not comparable, ordered, or a key |
 | `&T`, `&mut T` | A borrow of a `T`. Only as the whole type of a function parameter (v0.4), return type (v0.6), or local (v0.7). A `for` loop over `&xs` / `&mut xs` gives its variable `&T` / `&mut T` |
 | `Error` | Internal only, after a diagnostic |
 
@@ -122,9 +123,21 @@ A bound `[T: Trait]` is recorded with the function's signature. At a call, once 
 
 A trait method with a body (v0.29) is checked once as the generic function `[Self: Trait](params) -> ret`, so inside it `Self` is a type parameter with the trait as its only bound. An impl that leaves the method out gets a method `Type.name` that calls that function with `Self` as the type, and lowering copies the default for each such type. `int`, `float`, `string`, and `bool` may be the type of a trait impl; their methods are `int.name` and so on, found from the receiver's type like a struct's.
 
-Method resolution on a value of a known struct or enum type is unchanged from v0.14: `Type.name`, whether the method came from a plain `impl` or from a trait impl. A trait is not a type, so it cannot be written where a type is expected (`SFR-E0039`).
+Method resolution on a value of a known struct or enum type is unchanged from v0.14: `Type.name`, whether the method came from a plain `impl` or from a trait impl. A trait alone is not a type, so it cannot be written where a type is expected (`SFR-E0039`); `dyn Trait` is (v0.56, below).
 
 After checking, the interpreter's program is built by [`types/lower.rs`](../crates/sarfarc/src/types/lower.rs): every function with bounds is copied for each list of type arguments it is called with, starting from `main` and the functions without bounds, and in a copy each call through a bound is renamed to `Type.method` for the type that copy was made for. The move checker reads the program before this step, on the generic function as written.
+
+### Trait objects (v0.56)
+
+`dyn Trait` resolves each name after `dyn` to a trait (`SFR-E0053` otherwise) that can be used this way (`SFR-E0079`): every method, defaults included, takes `self` first and mentions `Self` nowhere else. Which traits can be is computed from their declarations before any type is resolved. The resolved type holds the trait names sorted, so `dyn B + A` is `dyn A + B`.
+
+**Conversion** is the one place where a value's type and the expected type may differ. When `check_expr` has an expected type `dyn T...` (or `&dyn T...`) and the expression's own type is not it, the expression is accepted if its type implements every trait named (a struct or enum with an `impl`, a built-in type with one, or a `dyn` that names them all), or for `&dyn`, if it is a `&` borrow of such a type. `&mut Circle` does not convert to `&mut dyn Shape`. The expression's own type is recorded at its span, and the expected `dyn` type is the result. Conversion is not structural: an array, map, `Option`, or tuple of `Circle` is not one of `dyn Shape`, so only an element or field written where the `dyn` is expected converts. An array literal whose first element sets the element type, and a later element of another type, is `SFR-E0008`; when the two types implement a common trait, the fix suggests the `[dyn Trait]` annotation, naming the local when the array initialises one.
+
+**Methods.** `v.m(args)` for `v: dyn T...` (or a borrow of one) finds `m` in exactly one of the traits (`SFR-E0040` for none or several) and is checked as the plain call `Trait.m(receiver, args)`, as through a bound, with `Self` fixed to the `dyn` type. Lowering names the call `<dyn>.m`, which the interpreter resolves from the receiver's runtime type: a struct or variant value carries its type's name, and `int`, `float`, `string`, `bool`, and `money` are known by their kind. A bounded call whose type argument is a `dyn` lowers the same way. `v.f` on a `dyn` is `SFR-E0040`; `v.m` without a call is `SFR-E0073`.
+
+**Bounds.** A `dyn` satisfies a bound on any trait it names. A bounded function called with a `dyn` type argument is copied for that type like any other.
+
+**Comparisons and patterns.** `==`, `!=`, `contains`, and `assert_eq` reject a type that holds a `dyn` anywhere, through arrays, tuples, maps, type arguments, and the fields of structs and variants (`SFR-E0008`); ordering, map keys, and set values reject it as any unsupported type. A `match` whose subject is a `dyn`, and a pattern other than a name or `_` where the value is a `dyn`, are `SFR-E0080`.
 
 ### Function types (v0.25)
 

@@ -725,10 +725,11 @@ impl Checker {
         );
     }
 
-    /// `==`, `!=`, `assert_eq`, and `contains` cannot compare functions.
+    /// `==`, `!=`, `assert_eq`, and `contains` cannot compare functions,
+    /// nor, since v0.56, values that hold a `dyn`.
     pub(super) fn reject_fn_compare(&mut self, span: Span, ty: &Type, what: &str) -> bool {
         if !matches!(ty, Type::Fn(..)) {
-            return false;
+            return self.reject_dyn_compare(span, ty, what);
         }
         self.emit(
             ErrorId::TypeMismatch,

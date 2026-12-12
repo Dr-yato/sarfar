@@ -804,6 +804,21 @@ impl Walker<'_> {
                     self.ty(elem);
                 }
             }
+            // `dyn shapes.Shape` (v0.56): each trait as after `impl`. A name
+            // the file lacks was reported; the type is then unknown.
+            Type::Dyn(traits) => {
+                for name in traits.iter_mut() {
+                    if let Some((alias, member)) = name.split_once('.') {
+                        if self.aliases().contains_key(alias)
+                            && self.through(alias, member).is_none()
+                        {
+                            *ty = Type::Error;
+                            return;
+                        }
+                    }
+                    self.type_name(name);
+                }
+            }
             Type::Struct(..)
             | Type::Enum(..)
             | Type::Int

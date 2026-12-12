@@ -13,8 +13,11 @@
 //! functions that have no bounds (`main` and everything else). In a
 //! specialised copy, a `Dispatch` call names the implementing type's function,
 //! `Square.show`, and a `Generic` call names the specialised copy of its
-//! callee. The result has no traits, no bounds, and no calls that need a
-//! lookup at run time: dispatch is static.
+//! callee. The result has no traits and no bounds. Only a method called on a
+//! `dyn` value (v0.56), directly or through a bound a `dyn` meets, needs a
+//! lookup at run time: it names `<dyn>.show`, and the interpreter finds the
+//! function from the receiver's type. Everything else is dispatched
+//! statically.
 //!
 //! The move checker does not read the result. It checks the generic functions
 //! once, as written, so an error in one is reported once.
@@ -60,6 +63,10 @@ pub(super) enum CallInfo {
     /// parameter, as seen by the caller (it may mention the caller's own
     /// parameters).
     Generic { params: Vec<(String, Type)> },
+    /// A method called on a `dyn` value (v0.56), checked as the plain call
+    /// `Trait.method(...)`. It names `<dyn>.method`, which the interpreter
+    /// resolves from the receiver's type when the call runs.
+    Dynamic { method: String },
 }
 
 /// A specialised copy still to be written.
@@ -119,8 +126,11 @@ impl Lowering<'_> {
     /// bounded type parameters of the function being copied to their types.
     fn rename(&self, sigma: &HashMap<String, Type>, span: Span, callee: &str) -> Option<String> {
         match self.calls.get(&span)? {
+            CallInfo::Dynamic { method } => Some(super::trait_objects::dyn_callee(method)),
             CallInfo::Dispatch { param, method } => match sigma.get(param)? {
                 Type::Struct(name, _) | Type::Enum(name, _) => Some(method_key(name, method)),
+                // A bound met by a `dyn` (v0.56) dispatches when it runs.
+                Type::Dyn(_) => Some(super::trait_objects::dyn_callee(method)),
                 // `int.show` for an impl on a built-in type (v0.29).
                 other => {
                     super::traits::builtin_impl_name(other).map(|name| method_key(name, method))

@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.55.0"
+        "sarfar 0.56.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.55"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.56"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -786,6 +786,59 @@ fn run_method_values_example() {
         "stdout={}",
         String::from_utf8_lossy(&fmt.stdout)
     );
+}
+
+#[test]
+fn run_shapes_dyn_example() {
+    // v0.56: one array of `dyn Shape` holds circles, squares, and a group.
+    let path = workspace().join("examples/shapes_dyn.sfr");
+    let output = sarfar().arg("run").arg(&path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "- circle with area 3.14\n- a 2.0 by 2.0 square\n- group pair of 2 with area 1.79\n3 shapes\ntotal area: 8.93\nlargest: square\none circle: circle with area 12.57\nSquare(side: 2.0)\n"
+    );
+    // The formatter keeps `dyn Shape` as written.
+    let fmt = sarfar()
+        .args(["fmt", "--check"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        fmt.status.success(),
+        "stdout={}",
+        String::from_utf8_lossy(&fmt.stdout)
+    );
+}
+
+#[test]
+fn an_array_of_two_shapes_without_a_type_suggests_a_dyn() {
+    let path = workspace().join("examples/errors/mixed-shapes.sfr");
+    let output = sarfar()
+        .arg("check")
+        .arg(&path)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0008");
+    assert_eq!((d.span.start.line, d.span.start.column), (29, 26));
+    assert_eq!(d.expected_type.as_deref(), Some("Circle"));
+    assert_eq!(d.actual_type.as_deref(), Some("Square"));
+    let fix = d.suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("`xs: [dyn Shape] := [...]`"), "{fix}");
+    let human = sarfar().arg("check").arg(&path).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("error[SFR-E0008]"), "{stderr}");
+    assert!(stderr.contains("[dyn Shape]"), "{stderr}");
 }
 
 #[test]
