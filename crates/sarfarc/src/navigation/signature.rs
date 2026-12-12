@@ -219,7 +219,26 @@ impl Callee {
         let on_value = receiver.is_some_and(|recv| cx.type_named(recv).is_none());
         if let Some(decl) = cx.resolve(word) {
             // A local, a parameter, or a field: by its function type.
-            return declaration(cx, decl, on_value).or_else(|| by_type(cx, word));
+            let found = declaration(cx, decl, on_value).or_else(|| by_type(cx, word));
+            // A function imported under another name (`total as tally`,
+            // v0.60) is shown with the name the call writes.
+            return found.map(|callee| match callee {
+                Callee::Function {
+                    head,
+                    params,
+                    tail,
+                    self_from_value,
+                } if !after_dot => {
+                    let generics = head.find('[').map_or("", |i| &head[i..]);
+                    Callee::Function {
+                        head: format!("{}{generics}", word.text),
+                        params,
+                        tail,
+                        self_from_value,
+                    }
+                }
+                other => other,
+            });
         }
         if let Some(recv) = receiver.filter(|_| on_value) {
             if let Some(ty) = cx.types.get(&recv.span()) {

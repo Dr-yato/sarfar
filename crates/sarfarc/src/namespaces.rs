@@ -29,6 +29,17 @@
 //! the module writes them by their bare names, as the module does; printed
 //! values use the declared name.
 //!
+//! **Lists and re-exports (v0.60).** `import "geo/shapes.sfr" (area, Circle
+//! as Disc)` makes the listed `pub` items names of the importing file: a
+//! bare use of `area` or `Disc` there is renamed to the item's name in the
+//! loaded program, after locals and the module's own items. A list is not a
+//! plain import, so a file imported only with lists is a module too; its
+//! prefix is its alias if any import gives one, else its file name. `pub
+//! import` adds the listed names to the importing file's `pub` items, so an
+//! alias or a list of that file reaches them; re-exports are resolved until
+//! nothing changes, and a name re-exported in a cycle is `SFR-E0086`. A
+//! listed name that clashes with another name of its file is `SFR-E0085`.
+//!
 //! An alias is only an alias in its own file. It may not be the name of an
 //! item that file sees, of a built-in, of another alias of that file for
 //! another file, or of a local anywhere in that file, and it is not a value
@@ -97,6 +108,30 @@ struct Alias {
     path: String,
 }
 
+/// A name an import list brings into a file (v0.60).
+#[derive(Debug, Clone)]
+struct Single {
+    /// The item's name in the loaded program.
+    internal: String,
+    /// The name in the list, `as other` when there is one.
+    span: Span,
+    /// The path of the import, as written.
+    path: String,
+}
+
+/// One import of a file that resolved, for editors (v0.60).
+#[derive(Debug, Clone)]
+pub struct ImportList {
+    /// The whole `import` line.
+    pub span: Span,
+    /// The path as written.
+    pub path: String,
+    target: usize,
+    /// Each listed name the file uses, with the item's name in the loaded
+    /// program when the file has one of that name.
+    pub names: Vec<(String, Option<String>)>,
+}
+
 /// What a name in an alias path stands for, for editors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mark {
@@ -121,8 +156,14 @@ pub struct Namespaces {
     prefixes: Vec<Option<String>>,
     /// Per file: its top-level items, by declared name.
     members: Vec<HashMap<String, Member>>,
-    /// The names in alias paths, and the aliases in `import` lines, by
-    /// where they start in the loaded program.
+    /// Per file: the names its import lists bring (v0.60), by the name the
+    /// file uses.
+    singles: Vec<HashMap<String, Single>>,
+    /// Per file: its imports that resolved, with their lists (v0.60).
+    lists: Vec<Vec<ImportList>>,
+    /// The names in alias paths, the aliases in `import` lines, and the
+    /// names in import lists (v0.60), by where they start in the loaded
+    /// program.
     marks: HashMap<Pos, Mark>,
     /// Problems found, with spans already in each file's own lines.
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -143,12 +184,56 @@ impl Namespaces {
 
     /// The name `name` written at `pos` has in the loaded program, when it
     /// is not a local: in a module, the module's own item of that name.
+    /// Also a name an import list of that file brings (v0.60).
     pub fn scoped<'a>(&'a self, name: &'a str, pos: Pos) -> &'a str {
         let file = file_of(pos.line);
-        match self.members.get(file) {
-            Some(own) if self.is_module(file) => own.get(name).map_or(name, |m| &m.internal),
-            _ => name,
-        }
+        let own = match self.members.get(file) {
+            Some(own) if self.is_module(file) => own.get(name).map(|m| m.internal.as_str()),
+            _ => None,
+        };
+        own.or_else(|| self.imported(name, pos)).unwrap_or(name)
+    }
+
+    /// The item an import list of the file that holds `pos` brings in as
+    /// `name` (v0.60), by its name in the loaded program.
+    pub fn imported(&self, name: &str, pos: Pos) -> Option<&str> {
+        let single = self.singles.get(file_of(pos.line))?.get(name)?;
+        Some(&single.internal)
+    }
+
+    /// The names the import lists of the file that holds `pos` bring in
+    /// (v0.60): the name the file uses, the item's name in the loaded
+    /// program, and the path of the import.
+    pub fn imported_at(&self, pos: Pos) -> Vec<(&str, &str, &str)> {
+        let mut out: Vec<(&str, &str, &str)> = self
+            .singles
+            .get(file_of(pos.line))
+            .map(|singles| {
+                singles
+                    .iter()
+                    .map(|(name, s)| (name.as_str(), s.internal.as_str(), s.path.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    /// The imports of the file that holds `pos` that resolved, with their
+    /// lists (v0.60).
+    pub fn imports_at(&self, pos: Pos) -> &[ImportList] {
+        self.lists.get(file_of(pos.line)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The `pub` items of the file the import `list` loads, by name: what
+    /// its list may name (v0.60).
+    pub fn list_members(&self, list: &ImportList) -> Vec<&Member> {
+        let mut out: Vec<&Member> = self.members[list.target]
+            .values()
+            .filter(|m| m.public)
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
     }
 
     /// Whether the file at load index `file` is a module.
@@ -187,7 +272,31 @@ impl Namespaces {
     /// In a module, `shapes.Circle.area(&c)` becomes `Circle.area(&c)`:
     /// messages name its items through the prefix, but a fix is an edit to
     /// that file, where the prefix is not a name.
+    ///
+    /// Likewise an item an import list brings in (v0.60) is written by the
+    /// name the file uses for it: `shapes.Circle` becomes `Circle`, or
+    /// `Disc` after `(Circle as Disc)`.
     pub(crate) fn local_fix(&self, file: usize, fix: &str) -> String {
+        let fix = self.module_fix(file, fix);
+        let Some(singles) = self.singles.get(file) else {
+            return fix;
+        };
+        let mut out = fix;
+        let mut renamed: Vec<(&str, &str)> = singles
+            .iter()
+            .filter(|(_, single)| single.internal.contains('.'))
+            .map(|(local, single)| (single.internal.as_str(), local.as_str()))
+            .collect();
+        // Longer names first, so `a.Circle` is not cut by `a.C`.
+        renamed.sort_by_key(|(internal, _)| std::cmp::Reverse(internal.len()));
+        for (internal, local) in renamed {
+            out = replace_name(&out, internal, local);
+        }
+        out
+    }
+
+    /// [`Namespaces::local_fix`] for the module's own items.
+    fn module_fix(&self, file: usize, fix: &str) -> String {
         let (Some(Some(prefix)), Some(own)) = (self.prefixes.get(file), self.members.get(file))
         else {
             return fix.to_string();
@@ -231,6 +340,29 @@ impl Namespaces {
     }
 }
 
+/// `text` with every whole name `from` written `to`: not inside a longer
+/// name or path (`xshapes.Circle`, `a.shapes.Circle`, `shapes.Circles`).
+fn replace_name(text: &str, from: &str, to: &str) -> String {
+    let name_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(from) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + from.len()..].chars().next();
+        out.push_str(&rest[..at]);
+        if before.is_some_and(|c| name_char(c) || c == '.' || c == '#')
+            || after.is_some_and(name_char)
+        {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = &rest[at + from.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Join the files' items into one program, renaming as the module
 /// documentation says. Items of imported files come first, then the main
 /// file's, as in v0.20.
@@ -241,7 +373,8 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
     shared[0] = true;
     for file in &files {
         for (import, target) in &file.imports {
-            if let (None, Some(t)) = (&import.alias, target) {
+            // An import with a list (v0.60) is not a plain one.
+            if let (None, None, Some(t)) = (&import.alias, &import.names, target) {
                 shared[*t] = true;
             }
         }
@@ -250,6 +383,8 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
         prefixes: vec![None; count],
         aliases: vec![HashMap::new(); count],
         clashes: vec![HashSet::new(); count],
+        singles: vec![HashMap::new(); count],
+        lists: vec![Vec::new(); count],
         ..Namespaces::default()
     };
     // Each module's prefix: the first alias that names it.
@@ -272,6 +407,34 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
             ns.prefixes[*t] = Some(prefix);
         }
     }
+    // A file imported only through lists (v0.60) is a module too, whose
+    // prefix is its file name.
+    for (index, file) in files.iter().enumerate() {
+        if shared[index] || ns.prefixes[index].is_some() {
+            continue;
+        }
+        let stem: String = std::path::Path::new(&file.path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let mut prefix = stem.clone();
+        let mut n = 2;
+        while used.contains(&prefix) {
+            prefix = format!("{stem}#{n}");
+            n += 1;
+        }
+        used.insert(prefix.clone());
+        ns.prefixes[index] = Some(prefix);
+    }
     ns.members = files
         .iter()
         .enumerate()
@@ -282,6 +445,7 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
     for (index, file) in files.iter().enumerate() {
         declare_aliases(&mut ns, index, file, &taken, &mut diags);
     }
+    import_lists(&mut ns, &files, &shared, &taken, &mut diags);
     for (index, file) in files.iter().enumerate() {
         if !ns.aliases[index].is_empty() {
             let mut paths = Vec::new();
@@ -387,18 +551,7 @@ fn members(items: &[Item], prefix: Option<&str>) -> HashMap<String, Member> {
 /// What every file sees by a bare name, with what it is: the shared
 /// namespace's items, the prelude's, and the built-ins.
 fn shared_names(files: &[LoadedFile], shared: &[bool]) -> HashMap<String, &'static str> {
-    let mut out: HashMap<String, &'static str> = HashMap::new();
-    for builtin in Builtin::all() {
-        if !builtin.name().contains('.') {
-            out.insert(builtin.name().to_string(), "a built-in function");
-        }
-    }
-    for name in ["Map", "Set", "money", "range"] {
-        out.insert(name.to_string(), "a built-in type");
-    }
-    for name in ["self", "Self"] {
-        out.insert(name.to_string(), "a reserved name");
-    }
+    let mut out = builtin_names();
     for (name, member) in members(&crate::prelude::items(), None) {
         out.insert(name, member.kind.noun());
     }
@@ -603,6 +756,289 @@ fn mark_path(
     }
 }
 
+/// One name in an import list (v0.60), with where it is.
+struct Entry {
+    /// The importing file and the file the import loads.
+    file: usize,
+    target: usize,
+    /// `pub import`: a re-export.
+    public: bool,
+    name: String,
+    name_span: Span,
+    /// The name the importing file uses, and where it is written.
+    local: String,
+    local_span: Span,
+    path: String,
+}
+
+/// Resolve the import lists (v0.60): add re-exports to their files' `pub`
+/// items, bring each listed name into its file, mark the names for
+/// editors, and report a name the file lacks (`SFR-E0006`) or does not
+/// make `pub` (`SFR-E0077`), a cycle of re-exports (`SFR-E0086`), and a
+/// name that clashes with another of the file (`SFR-E0085`).
+fn import_lists(
+    ns: &mut Namespaces,
+    files: &[LoadedFile],
+    shared: &[bool],
+    taken: &HashMap<String, &'static str>,
+    diags: &mut Vec<(usize, Diagnostic)>,
+) {
+    let mut entries: Vec<Entry> = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        for (import, target) in &file.imports {
+            let Some(target) = *target else {
+                continue;
+            };
+            let names = import.names.as_deref().unwrap_or_default();
+            ns.lists[index].push(ImportList {
+                span: import.span,
+                path: import.path.clone(),
+                target,
+                names: Vec::new(),
+            });
+            for listed in names {
+                let (local, local_span) = listed.local();
+                entries.push(Entry {
+                    file: index,
+                    target,
+                    public: import.public,
+                    name: listed.name.clone(),
+                    name_span: listed.span,
+                    local: local.to_string(),
+                    local_span,
+                    path: import.path.clone(),
+                });
+            }
+        }
+    }
+    // Re-exports join their file's `pub` items, also those of a file that
+    // re-exports a re-export: until nothing changes.
+    let mut added = vec![false; entries.len()];
+    loop {
+        let mut changed = false;
+        for (i, entry) in entries.iter().enumerate() {
+            if added[i] || !entry.public {
+                continue;
+            }
+            let Some(member) = ns.members[entry.target].get(&entry.name) else {
+                continue;
+            };
+            added[i] = true;
+            changed = true;
+            if !member.public {
+                continue;
+            }
+            let member = Member {
+                name: entry.local.clone(),
+                ..member.clone()
+            };
+            ns.members[entry.file]
+                .entry(entry.local.clone())
+                .or_insert(member);
+        }
+        if !changed {
+            break;
+        }
+    }
+    let builtins = builtin_names();
+    for entry in &entries {
+        let file = &files[entry.file];
+        let diag = |id: ErrorId, span: Span, message: String, fix: String| {
+            (
+                entry.file,
+                Diagnostic::new(&file.path, &file.text, id, span, message, Some(fix)),
+            )
+        };
+        let Some(member) = ns.members[entry.target].get(&entry.name).cloned() else {
+            if let Some(problem) = unresolved(ns, &entries, entry) {
+                diags.push(diag(problem.0, entry.name_span, problem.1, problem.2));
+            }
+            continue;
+        };
+        ns.marks
+            .insert(entry.name_span.start, Mark::Item(member.internal.clone()));
+        ns.marks
+            .insert(entry.local_span.start, Mark::Item(member.internal.clone()));
+        if let Some(list) = ns.lists[entry.file]
+            .iter_mut()
+            .find(|list| contains(list.span, entry.name_span.start))
+        {
+            list.names
+                .push((entry.local.clone(), Some(member.internal.clone())));
+        }
+        if !member.public {
+            let what = if entry.public { "re-export" } else { "import" };
+            diags.push(diag(
+                ErrorId::NotPublic,
+                entry.name_span,
+                format!(
+                    "`{}` is not `pub` in `{}`, so this file cannot {what} it",
+                    entry.name, entry.path
+                ),
+                format!(
+                    "Write `pub` before {} `{}` in `{}`. Only `pub` functions, structs, enums, traits, and constants can be imported by name.",
+                    member.kind.noun(),
+                    entry.name,
+                    entry.path
+                ),
+            ));
+        }
+        let local = entry.local.as_str();
+        let line_of = |span: Span| crate::sources::local_line(span.start.line);
+        let clash = if let Some(earlier) = ns.singles[entry.file].get(local) {
+            (earlier.internal != member.internal).then(|| {
+                format!(
+                    "`{local}` is already imported from `{}` in this file (line {})",
+                    earlier.path,
+                    line_of(earlier.span)
+                )
+            })
+        } else if let Some(own) = file_items(&file.items).get(local) {
+            Some(format!(
+                "`{local}` is already the name of {} in this file",
+                own.noun()
+            ))
+        } else if let Some(alias) = ns.aliases[entry.file].get(local) {
+            Some(format!(
+                "`{local}` is already an import alias in this file (line {})",
+                line_of(alias.span)
+            ))
+        } else if let Some(what) = builtins.get(local) {
+            Some(format!("`{local}` is already the name of {what}"))
+        } else if shared[entry.file] && local != member.internal {
+            // In the shared namespace, a name another file declares.
+            taken
+                .get(local)
+                .map(|what| format!("`{local}` is already the name of {what} of this program"))
+        } else {
+            None
+        };
+        match clash {
+            Some(message) => {
+                let other = if entry.local == entry.name {
+                    format!("{}_", entry.name)
+                } else {
+                    format!("{}_", entry.local)
+                };
+                diags.push(diag(
+                    ErrorId::ImportedNameClash,
+                    entry.local_span,
+                    message,
+                    format!(
+                        "Import it under another name, such as `{} as {other}`, or import the file with an alias and write `alias.{}`.",
+                        entry.name, entry.name
+                    ),
+                ));
+            }
+            None => {
+                ns.singles[entry.file].insert(
+                    entry.local.clone(),
+                    Single {
+                        internal: member.internal.clone(),
+                        span: entry.local_span,
+                        path: entry.path.clone(),
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Why a listed name has no item: the file does not declare it
+/// (`SFR-E0006`), or it re-exports it in a cycle (`SFR-E0086`). `None`
+/// when the name leads to a re-export that fails elsewhere, which is
+/// reported there.
+fn unresolved(
+    ns: &Namespaces,
+    entries: &[Entry],
+    start: &Entry,
+) -> Option<(ErrorId, String, String)> {
+    // Follow re-exports of the name until one has no next step, or the
+    // chain comes back to where it started.
+    let next = |file: usize, name: &str| {
+        entries
+            .iter()
+            .find(|e| e.public && e.file == file && e.local == name)
+    };
+    let mut seen: Vec<(usize, &str)> = Vec::new();
+    let (mut file, mut name) = (start.target, start.name.as_str());
+    while let Some(step) = next(file, name) {
+        if step.file == start.file && step.local == start.local {
+            return Some((
+                ErrorId::Reexport,
+                format!(
+                    "`{}` is re-exported in a cycle: `{}` re-exports it from a file that re-exports it from here",
+                    start.name, start.path
+                ),
+                "Re-export the item from the file that declares it.".to_string(),
+            ));
+        }
+        if seen.contains(&(step.file, step.local.as_str())) {
+            return None;
+        }
+        seen.push((step.file, step.local.as_str()));
+        (file, name) = (step.target, step.name.as_str());
+    }
+    if !seen.is_empty() {
+        return None;
+    }
+    let mut public: Vec<&str> = ns.members[start.target]
+        .values()
+        .filter(|m| m.public)
+        .map(|m| m.name.as_str())
+        .collect();
+    public.sort_unstable();
+    let fix = if public.is_empty() {
+        format!(
+            "`{}` has no `pub` items. Mark the ones to share with `pub`.",
+            start.path
+        )
+    } else {
+        let shown: Vec<String> = public.iter().take(12).map(|n| format!("`{n}`")).collect();
+        format!(
+            "Check the spelling. `{}` makes these `pub`: {}.",
+            start.path,
+            shown.join(", ")
+        )
+    };
+    Some((
+        ErrorId::UndefinedName,
+        format!("`{}` declares no `{}`", start.path, start.name),
+        fix,
+    ))
+}
+
+/// The names a file declares itself, with what each is.
+fn file_items(items: &[Item]) -> HashMap<String, MemberKind> {
+    members(items, None)
+        .into_iter()
+        .map(|(name, member)| (name, member.kind))
+        .collect()
+}
+
+/// The built-in functions and types, and `self` / `Self`, with what each
+/// is: names an import list cannot bring in.
+fn builtin_names() -> HashMap<String, &'static str> {
+    let mut out: HashMap<String, &'static str> = HashMap::new();
+    for builtin in Builtin::all() {
+        if !builtin.name().contains('.') {
+            out.insert(builtin.name().to_string(), "a built-in function");
+        }
+    }
+    for name in ["Map", "Set", "money", "range"] {
+        out.insert(name.to_string(), "a built-in type");
+    }
+    for name in ["self", "Self"] {
+        out.insert(name.to_string(), "a reserved name");
+    }
+    out
+}
+
+fn contains(span: Span, pos: Pos) -> bool {
+    (span.start.line, span.start.column) <= (pos.line, pos.column)
+        && (pos.line, pos.column) < (span.end.line, span.end.column)
+}
+
 /// Renames the uses in one file's items.
 struct Walker<'a> {
     ns: &'a Namespaces,
@@ -637,6 +1073,16 @@ impl Walker<'_> {
     fn rename_decl(&self, name: &mut String) {
         if let Some(member) = self.own(name) {
             *name = member.internal.clone();
+        }
+    }
+
+    /// A use of a bare name that is not a local: the module's own item of
+    /// that name, or the item an import list brings in as it (v0.60).
+    fn rename_use(&self, name: &mut String) {
+        if let Some(member) = self.own(name) {
+            *name = member.internal.clone();
+        } else if let Some(single) = self.ns.singles[self.file].get(name.as_str()) {
+            *name = single.internal.clone();
         }
     }
 
@@ -768,7 +1214,7 @@ impl Walker<'_> {
                 *name = self.through(alias, member).unwrap_or_else(|| name.clone());
             }
         } else if !self.type_params.iter().any(|p| p == name) {
-            self.rename_decl(name);
+            self.rename_use(name);
         }
     }
 
@@ -999,7 +1445,7 @@ impl Walker<'_> {
                     ));
                     *expr = Expr::Error { span: *span };
                 } else {
-                    self.rename_decl(name);
+                    self.rename_use(name);
                 }
             }
             Expr::Field {
@@ -1056,8 +1502,8 @@ impl Walker<'_> {
                             None => poisoned = true,
                         }
                     }
-                    Some((enum_name, _)) => self.rename_decl(enum_name),
-                    None => self.rename_decl(name),
+                    Some((enum_name, _)) => self.rename_use(enum_name),
+                    None => self.rename_use(name),
                 }
                 for init in fields.iter_mut() {
                     self.expr(&mut init.value);

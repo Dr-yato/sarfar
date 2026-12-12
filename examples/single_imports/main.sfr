@@ -1,0 +1,33 @@
+// Importing single names, and re-exports (v0.60): `area`, `Shape`, and
+// `Area` are names of this file, and `kit.sfr` passes on two of shapes.sfr's.
+//
+//     sarfar run examples/single_imports/main.sfr
+
+import "shapes.sfr" (Shape, Area, area)
+import "kit.sfr" as kit (ring)
+
+struct Square {
+    side: float
+}
+
+// A trait imported by name is implemented and used as `dyn` like any other.
+impl Area for Square {
+    area(self: &Square) -> float {
+        return self.side * self.side
+    }
+}
+
+main {
+    parts: [Shape] := [Shape.Round(c: ring(1.0)), Shape.Square(side: 1.5), Shape.Empty]
+    for part in &parts {
+        echo("{part}: {area(&part)}")
+    }
+    all: [dyn Area] := [ring(2.0), Square(side: 3.0)]
+    for a in &all {
+        echo(a.area())
+    }
+    // Re-exported by kit.sfr: the same Circle and area, under its names.
+    disc: kit.Circle := kit.Circle(r: 0.5)
+    whole := Shape.Round(c: disc)
+    echo("through the kit: {kit.shape_area(&whole)}")
+}

@@ -1,0 +1,10 @@
+import "examples/single_imports/shapes.sfr" (Circle, area)
+
+area(c: &Circle) -> float {
+    return c.r * c.r
+}
+
+main {
+    c := Circle(r: 1.0)
+    echo(area(&c))
+}

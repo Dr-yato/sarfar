@@ -114,6 +114,46 @@ pub fn file_symbols_with(
     })
 }
 
+/// For hover (v0.60): at a name in an import list of the file at `path`,
+/// the span of that name and the head of the item it imports, as the
+/// symbols write it (`pub area(s: &shapes.Shape) -> float`). `None`
+/// anywhere else, or when the program does not load. `open` is as for
+/// [`file_symbols_open`].
+pub fn import_hover_at(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Option<(Span, String)> {
+    crate::on_compiler_stack(|| {
+        let word = super::word_at(source, line, column)?;
+        let cx = Analysis::open(path, source, open)?;
+        let ns = cx.map.namespaces();
+        ns.imports_at(word.start)
+            .iter()
+            .find(|list| super::contains(list.span, word.start))?;
+        let Some(crate::namespaces::Mark::Item(internal)) = ns.mark_at(word.start) else {
+            return None;
+        };
+        let item = cx
+            .program
+            .items
+            .iter()
+            .find(|item| item_name(item).is_some_and(|(n, _)| n == internal))?;
+        let place = |span: Span| (String::new(), span);
+        let mut symbol = symbol_of(item, &place)?;
+        if let Item::Const(c) = item {
+            cx.type_constant(&mut symbol, c);
+        }
+        let end = word.start.column + word.text.chars().count() as u32;
+        Some((
+            Span::new(word.start, crate::span::Pos::new(word.start.line, end)),
+            symbol.signature,
+        ))
+    })
+}
+
 /// The symbols of the workspace whose name matches `query`, best first:
 /// those of each open file (`open`, as (path, text)), of the files they
 /// import, and of every `.sfr` file under `roots`. A symbol matches when
@@ -519,16 +559,27 @@ fn symbol_of(item: &Item, place: &Place<'_>) -> Option<FileSymbol> {
                 place,
             )
         }
-        Item::Import(ImportDecl {
-            path,
-            span,
-            alias: Some((alias, alias_span)),
-        }) => leaf(
+        // Named by its alias; an import with only a list (v0.60), by its
+        // path.
+        Item::Import(
+            import @ ImportDecl {
+                alias: Some((alias, alias_span)),
+                ..
+            },
+        ) => leaf(
             alias.clone(),
             SymbolKind::Module,
-            format!("import \"{path}\" as {alias}"),
-            *span,
+            import.text(),
+            import.span,
             *alias_span,
+            place,
+        ),
+        Item::Import(import @ ImportDecl { names: Some(_), .. }) => leaf(
+            import.path.clone(),
+            SymbolKind::Module,
+            import.text(),
+            import.span,
+            import.span,
             place,
         ),
         Item::Import(_) | Item::Allow(_) => return None,
@@ -552,7 +603,11 @@ impl Analysis {
                         self.type_constant(symbol, c);
                     }
                 }
-                SymbolKind::Module => symbol.children = self.reached(symbol),
+                SymbolKind::Module => {
+                    let mut children = self.reached(symbol);
+                    children.extend(self.listed(symbol));
+                    symbol.children = children;
+                }
                 _ => {}
             }
         }
@@ -567,6 +622,41 @@ impl Analysis {
                 symbol.signature.push_str(&format!(": {ty}"));
             }
         }
+    }
+
+    /// The items the list of the import `module` brings in (v0.60), by
+    /// the names this file uses for them, in the order listed.
+    fn listed(&self, module: &FileSymbol) -> Vec<FileSymbol> {
+        let ns = self.map.namespaces();
+        let Some(list) = ns
+            .imports_at(module.span.start)
+            .iter()
+            .find(|list| list.span == module.span)
+        else {
+            return Vec::new();
+        };
+        let place = |span: Span| {
+            self.map
+                .locate(span)
+                .unwrap_or_else(|| (String::new(), span))
+        };
+        list.names
+            .iter()
+            .filter_map(|(local, internal)| {
+                let internal = internal.as_deref()?;
+                let item = self
+                    .program
+                    .items
+                    .iter()
+                    .find(|item| item_name(item).is_some_and(|(n, _)| n == internal))?;
+                let mut symbol = symbol_of(item, &place)?;
+                symbol.name = local.clone();
+                if let Item::Const(c) = item {
+                    self.type_constant(&mut symbol, c);
+                }
+                Some(symbol)
+            })
+            .collect()
     }
 
     /// The `pub` items the alias `module` reaches, as `alias.name`.

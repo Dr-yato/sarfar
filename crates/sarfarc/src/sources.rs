@@ -4,7 +4,8 @@
 //! Every file is loaded once, however many files import it, so chains,
 //! diamonds, and cycles are all fine. All items share one namespace, except
 //! those of a file only ever imported with an alias, `import "path" as name`
-//! (v0.53), which [`namespaces`] keeps apart.
+//! (v0.53), or only with a list, `import "path" (name)` (v0.60), which
+//! [`namespaces`] keeps apart.
 //!
 //! Inside a package (v0.59), a directory with a `sarfar.toml` at or above
 //! the main file, `import "geo:shapes.sfr"` names a file of the dependency
@@ -90,6 +91,10 @@ impl SourceMap {
         }
         let index = (line / LINES_PER_FILE) as usize;
         if index == 0 {
+            // Names an import list brings in, as the file writes them (v0.60).
+            if let Some(fix) = &diag.suggested_fix {
+                diag.suggested_fix = Some(self.namespaces.local_fix(0, fix));
+            }
             return diag;
         }
         let Some((path, source)) = self.files.get(index) else {

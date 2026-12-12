@@ -171,6 +171,60 @@ pub struct ImportDecl {
     /// namespace and are reached as `name.item`. `None` is the v0.20
     /// import, whose items join the program's one shared namespace.
     pub alias: Option<(String, Span)>,
+    /// `(area, Circle as Disc)` (v0.60): the `pub` items of the file that
+    /// become names of the importing file, each under its own name or the
+    /// one after `as`. `None` without a list.
+    pub names: Option<Vec<ImportName>>,
+    /// `pub import "inner.sfr" (area)` (v0.60): the listed names are also
+    /// `pub` items of the importing file, a re-export.
+    pub public: bool,
+}
+
+impl ImportDecl {
+    /// The import as the formatter writes it, on one line:
+    /// `pub import "geo/shapes.sfr" as shapes (area, Circle as Disc)`.
+    pub fn text(&self) -> String {
+        let mut out = format!(
+            "{}import \"{}\"",
+            if self.public { "pub " } else { "" },
+            crate::pretty::escape_source(&self.path)
+        );
+        if let Some((alias, _)) = &self.alias {
+            out.push_str(&format!(" as {alias}"));
+        }
+        if let Some(names) = &self.names {
+            let listed: Vec<String> = names.iter().map(ImportName::text).collect();
+            out.push_str(&format!(" ({})", listed.join(", ")));
+        }
+        out
+    }
+}
+
+/// One name in the list of an import (v0.60): `area`, or `area as a`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportName {
+    /// The item's name in the imported file.
+    pub name: String,
+    pub span: Span,
+    /// `as other`: the name it has in the importing file.
+    pub rename: Option<(String, Span)>,
+}
+
+impl ImportName {
+    /// The name the importing file uses, and where it is written.
+    pub fn local(&self) -> (&str, Span) {
+        match &self.rename {
+            Some((name, span)) => (name, *span),
+            None => (&self.name, self.span),
+        }
+    }
+
+    fn text(&self) -> String {
+        match &self.rename {
+            Some((rename, _)) => format!("{} as {rename}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// A set of method signatures a type can implement (v0.23). Every method

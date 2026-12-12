@@ -28,8 +28,9 @@ use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
     allow_at, check_source_open, completions_at_open, definition_at_open, file_symbols_open,
-    format_source, prepare_rename_at_open, references_at, rename_at, signature_help_at_open,
-    type_at_open, workspace_symbols, CompletionKind, Diagnostic, FileSymbol, Pos, Span, SymbolKind,
+    format_source, import_hover_at, prepare_rename_at_open, references_at, rename_at,
+    signature_help_at_open, type_at_open, workspace_symbols, CompletionKind, Diagnostic,
+    FileSymbol, Pos, Span, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -286,11 +287,19 @@ impl Server {
                 "range": Lines::new(text).range(span)
             });
         }
-        match type_at_open(&path, text, pos.line, pos.column, &self.others(uri)) {
+        let open = self.others(uri);
+        match type_at_open(&path, text, pos.line, pos.column, &open) {
             Some((_, ty)) => json!({
                 "contents": {"kind": "markdown", "value": format!("```sarfar\n{ty}\n```")}
             }),
-            None => Value::Null,
+            // A name in an import list (v0.60): the head of what it imports.
+            None => match import_hover_at(&path, text, pos.line, pos.column, &open) {
+                Some((span, head)) => json!({
+                    "contents": {"kind": "markdown", "value": format!("```sarfar\n{head}\n```")},
+                    "range": Lines::new(text).range(span)
+                }),
+                None => Value::Null,
+            },
         }
     }
 

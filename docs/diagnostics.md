@@ -115,7 +115,7 @@ Category `parse`. The tokens are not a sentence of `docs/grammar.md`. The messag
 <a id="sfr-e0006"></a>
 ### SFR-E0006 — undefined name
 
-Category `name`. The name is not a local binding or a top-level function. Since v0.53 this is also a name after an import alias that the aliased file does not declare, `shapes.volume` (the suggestion lists the names the alias can reach), and a bare name for an item of a file imported only with an alias: such items are reached as `alias.name`.
+Category `name`. The name is not a local binding or a top-level function. Since v0.53 this is also a name after an import alias that the aliased file does not declare, `shapes.volume` (the suggestion lists the names the alias can reach), and a bare name for an item of a file imported only with an alias: such items are reached as `alias.name`. Since v0.60 it is also a name in an import list, `import "geo/shapes.sfr" (volume)`, that the file does not declare and does not re-export; the diagnostic points at the name in the list, and the suggestion lists the file's `pub` names. A name the file only re-exports in a cycle is `SFR-E0086`.
 
 <a id="sfr-e0007"></a>
 ### SFR-E0007 — duplicate definition
@@ -488,6 +488,8 @@ Failing before the start is deliberate: a program stopped halfway may already ha
 
 Category `name`. A name reached through an import alias (v0.53), as `shapes.helper` after `import "geo/shapes.sfr" as shapes`, names an item of that file that is not marked `pub`. Only `pub` functions, structs, enums, traits, and constants can be used through an alias, in an expression, a type (`c: shapes.Circle`), an `impl` header (`impl shapes.Area for Square`), or a bound (`[T: shapes.Area]`). A `pub` struct brings all its fields, an enum all its variants, and a type all its methods: those have no `pub` of their own. Write `pub` before the item's declaration, `pub helper() -> int { ... }`, or use another item. The diagnostic points at the item's name after the alias, in the importing file. A plain `import "file.sfr"` (v0.20) ignores `pub`: its items join the program's shared namespace as before. A name the file does not declare at all is `SFR-E0006`, whose suggestion lists the file's `pub` items.
 
+Since v0.60 the same holds for a name in an import list, `import "geo/shapes.sfr" (helper)`, and for a re-export, `pub import "inner.sfr" (helper)`: the diagnostic points at the name in the list, in the file that imports it. A plain import still ignores `pub`, so a file imported both ways must make the listed items `pub`.
+
 <a id="sfr-e0078"></a>
 ### SFR-E0078 — import alias clashes or stands alone
 
@@ -522,6 +524,16 @@ Category `package`. A package's manifest, `sarfar.toml` (v0.59), is not one SARF
 ### SFR-E0084 — dependency problem
 
 Category `package`. A dependency (v0.59) cannot be found or used. At an `import`: `name:` is not a dependency of the importing file's package (`import "geom:shapes.sfr"` when `sarfar.toml` declares `geo`), and the fix lists the dependencies the package declares and shows the line to add; or the importing file is not in a package at all, and the fix says to create a `sarfar.toml` (outside a package, an existing file whose name holds a colon is still imported by its path, as before v0.59). At a line of a manifest: the dependency's `path` does not exist, is not a directory, holds no `sarfar.toml`, is the package itself, or is a package with another name (the dependency's key is the name of the package it points at); two different directories of one program are packages of the same name; or, under `sarfar mcp`, the dependency is outside the call's `root`, which the server never reads past, with a fix that says to put it inside the package, such as `vendor/geo`, or to use the command line. Messages under `sarfar mcp` name the manifest relative to `root`. A file missing inside a dependency that exists is `SFR-E0051`, as for any import, and a dependency's own malformed manifest is `SFR-E0083`. Nothing is checked or run. See `examples/errors/unknown-dependency/` and `packages.md`.
+
+<a id="sfr-e0085"></a>
+### SFR-E0085 — imported name clashes
+
+Category `name`. A name an import list brings into a file (v0.60), `import "geo/shapes.sfr" (area)` or `(area as shape_area)`, must mean only that item there. This error covers a listed name, or the name after its `as`, that is already the name of an item the file declares itself; of another item an import list of the file brings in (the same item listed twice, by one import or two, is fine); of an import alias of the file; of a built-in function or type (`len`, `Map`), or `self` / `Self`; and, in a file of the program's shared namespace (the file you run, and any file imported without an alias or a list), of an item of that namespace or of the prelude declared in another file. A file imported only with an alias or a list has a namespace of its own, so there an imported name hides the shared namespace's, as the file's own items do. A local of the name is not a clash: it hides the imported name in its scope. The diagnostic points at the name in the list, and the fix imports it under another name, `area as area_`, or suggests an alias.
+
+<a id="sfr-e0086"></a>
+### SFR-E0086 — re-export problem
+
+Category `name`. A re-export (v0.60), `pub import "inner.sfr" (area)`, makes the listed names `pub` items of the importing file, so a file that imports it with an alias or a list reaches them (`lib.area`). This error covers `pub` before an import without a list, `pub import "inner.sfr"` or `pub import "inner.sfr" as inner`: a whole file or an alias is not re-exported, only listed names, and the fix shows the list to write. It also covers a name re-exported in a cycle, `a.sfr` re-exporting `x` from `b.sfr` and `b.sfr` re-exporting it from `a.sfr`, where no file declares it: each re-export of the cycle is reported, at its name. Re-exporting an item that is not `pub` is `SFR-E0077`, and one the file does not declare `SFR-E0006`.
 
 ## `sarfar test` report
 
