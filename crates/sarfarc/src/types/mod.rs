@@ -31,6 +31,8 @@ mod traits;
 mod user_types;
 mod values;
 
+pub(crate) use builtins::ZERO_STEP_FIX;
+
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::run_options::Interface;
 use crate::span::Span;
@@ -718,11 +720,12 @@ impl Checker {
                 self.synth_lambda(params, ret, body, *span, want)
             }
             Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
-            // Only a `for` source, which the statement checks itself.
+            // A `range` value (v0.58). A `for` loop checks the range it is
+            // written with itself.
             Expr::Range { start, end, .. } => {
                 let _ = self.check_expr(start, Some(&Type::Int));
                 let _ = self.check_expr(end, Some(&Type::Int));
-                Type::Error
+                Type::Range
             }
             Expr::FuncRef { name, span } => self.fn_value(name, *span, expected),
             // Only the rewrite of a constant's use creates it.

@@ -45,7 +45,14 @@ impl Checker {
         match which {
             Builtin::Len => {
                 let ty = self.check_expr(&args[0], None);
-                self.expect_sequence(&args[0], &ty, name);
+                // Also the numbers of a range (v0.58).
+                match ty.referent() {
+                    Type::Array(_) | Type::String | Type::Range | Type::Error => {}
+                    other => {
+                        let other = other.clone();
+                        self.builtin_mismatch(&args[0], name, "array, string, or range", &other);
+                    }
+                }
                 Type::Int
             }
             Builtin::Contains => {
@@ -59,15 +66,36 @@ impl Checker {
                     Type::String => {
                         let _ = self.check_expr(&args[1], Some(&Type::String));
                     }
+                    // `contains(r, n)`: one of the range's numbers (v0.58).
+                    Type::Range => {
+                        let _ = self.check_expr(&args[1], Some(&Type::Int));
+                    }
                     Type::Error => {
                         let _ = self.check_expr(&args[1], None);
                     }
                     other => {
-                        self.builtin_mismatch(&args[0], name, "array or string", &other);
+                        self.builtin_mismatch(&args[0], name, "array, string, or range", &other);
                         let _ = self.check_expr(&args[1], None);
                     }
                 }
                 Type::Bool
+            }
+            // `step(r, n)` (v0.58). A step of a literal `0` would never
+            // reach the end, so it is reported before the program runs.
+            Builtin::Step => {
+                let _ = self.check_expr(&args[0], Some(&Type::Range));
+                let _ = self.check_expr(&args[1], Some(&Type::Int));
+                if is_literal_zero(&args[1]) {
+                    self.emit(
+                        ErrorId::InvalidRange,
+                        args[1].span(),
+                        "a step of 0 would never reach the end of the range",
+                        Some(ZERO_STEP_FIX.into()),
+                        Some("a step other than 0".into()),
+                        Some("0".into()),
+                    );
+                }
+                Type::Range
             }
             Builtin::Slice => {
                 let ty = self.check_expr(&args[0], None);
@@ -285,6 +313,23 @@ impl Checker {
     }
 }
 
+/// The fix for a step of 0 (v0.58), before the run (`SFR-E0082`) and
+/// during it (`SFR-E0047`).
+pub(crate) const ZERO_STEP_FIX: &str = "Use a step other than 0: a positive step counts up, as in `step(0..10, 2)`, and a negative one counts down, as in `step(10..=0, -1)`.";
+
+/// `0` or `-0`, as written.
+fn is_literal_zero(expr: &Expr) -> bool {
+    match expr {
+        Expr::Int { value: 0, .. } => true,
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => is_literal_zero(expr),
+        _ => false,
+    }
+}
+
 /// Parameter and result types of the built-ins with a fixed signature.
 fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
     let string = || Type::String;
@@ -345,6 +390,9 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string(), string()],
             Type::Enum("Option".into(), vec![string()]),
         ),
+        // Ranges (v0.58). `step` is typed apart, for its literal `0`.
+        Builtin::Step => (vec![Type::Range, Type::Int], Type::Range),
+        Builtin::ToArray => (vec![Type::Range], Type::Array(Box::new(Type::Int))),
         Builtin::CharCode => (vec![string()], Type::Int),
         Builtin::FromCharCode => (vec![Type::Int], string()),
         Builtin::IsDigit | Builtin::IsAlpha | Builtin::IsSpace => (vec![string()], Type::Bool),
@@ -418,6 +466,7 @@ fn name_for(ty: &Type) -> &'static str {
         Type::Float => "x",
         Type::Decimal => "d",
         Type::Money => "m",
+        Type::Range => "r",
         Type::String => "s",
         Type::Bool => "b",
         Type::Array(_) => "xs",
@@ -445,7 +494,9 @@ fn value_signature(
     let string = Type::String;
     match which {
         Builtin::Len => match (&first, &first_ref) {
-            (Some(h), Some(Type::String | Type::Array(_))) if !matches!(h, Type::RefMut(_)) => {
+            (Some(h), Some(Type::String | Type::Array(_) | Type::Range))
+                if !matches!(h, Type::RefMut(_)) =>
+            {
                 (vec![(name_for(h), h.clone())], int)
             }
             _ => (vec![("s", string)], int),
@@ -455,6 +506,10 @@ fn value_signature(
                 let xs = fit(0, &Type::Array(elem.clone()));
                 (vec![("xs", xs), ("value", fit(1, &elem))], Type::Bool)
             }
+            Some(Type::Range) => (
+                vec![("r", fit(0, &Type::Range)), ("n", fit(1, &int))],
+                Type::Bool,
+            ),
             _ => (
                 vec![("s", fit(0, &string)), ("part", fit(1, &string))],
                 Type::Bool,
@@ -581,6 +636,7 @@ fn value_signature(
                 Builtin::Find | Builtin::LastFind => &["s", "part"],
                 Builtin::PadStart | Builtin::PadEnd => &["s", "width", "fill"],
                 Builtin::Repeated => &["s", "n"],
+                Builtin::Step => &["r", "by"],
                 Builtin::CharCode => &["c"],
                 Builtin::ReadFile => &["path"],
                 Builtin::WriteFile => &["path", "text"],

@@ -405,26 +405,15 @@ impl Parser<'_> {
                 Some("Write `for name in array { ... }`.".into()),
             );
         }
-        self.range_ok = true;
-        let mut iter = self.parse_expr();
-        // `for i in 0..n` and `for i in 1..=n` (v0.28).
-        let inclusive = self.at(Tk::DotDotEq);
-        if self.eat(Tk::DotDot) || self.eat(Tk::DotDotEq) {
-            let end = self.parse_expr();
-            let span = iter.span().merge(end.span());
-            iter = Expr::Range {
-                start: Box::new(iter),
-                end: Box::new(end),
-                inclusive,
-                span,
-            };
-            if let Some((_, index_span)) = &index {
-                self.error(
-                    *index_span,
-                    "a range has no index: its numbers are the index",
-                    Some(format!("Write `for {name} in ...` with one name.")),
-                );
-            }
+        // `for i in 0..n` and `for i in 1..=n` (v0.28): a range written in
+        // the loop counts without making a `range` value.
+        let iter = self.parse_expr();
+        if let (Expr::Range { .. }, Some((_, index_span))) = (&iter, &index) {
+            self.error(
+                *index_span,
+                "a range has no index: its numbers are the index",
+                Some(format!("Write `for {name} in ...` with one name.")),
+            );
         }
         let body = self.parse_block();
         Stmt::For {

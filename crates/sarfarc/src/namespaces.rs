@@ -393,7 +393,7 @@ fn shared_names(files: &[LoadedFile], shared: &[bool]) -> HashMap<String, &'stat
             out.insert(builtin.name().to_string(), "a built-in function");
         }
     }
-    for name in ["Map", "Set", "money"] {
+    for name in ["Map", "Set", "money", "range"] {
         out.insert(name.to_string(), "a built-in type");
     }
     for name in ["self", "Self"] {
@@ -825,6 +825,7 @@ impl Walker<'_> {
             | Type::Float
             | Type::Decimal
             | Type::Money
+            | Type::Range
             | Type::String
             | Type::Bool
             | Type::Param(_)

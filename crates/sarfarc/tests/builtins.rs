@@ -84,9 +84,10 @@ main {
 #[test]
 fn len_needs_one_array_or_string() {
     let report = assert_static("main {\n    echo(len(5))\n}\n", "SFR-E0008");
+    // A range has a length too since v0.58.
     assert_eq!(
         report.diagnostics[0].expected_type.as_deref(),
-        Some("array or string")
+        Some("array, string, or range")
     );
     assert_static("main {\n    echo(len([1], [2]))\n}\n", "SFR-E0009");
 }

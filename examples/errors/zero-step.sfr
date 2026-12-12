@@ -1,0 +1,8 @@
+// A step of 0 would never reach the end of the range: SFR-E0082 (v0.58).
+// A positive step counts up, and a negative one counts down.
+
+main {
+    for i in step(0..10, 0) {
+        echo(i)
+    }
+}

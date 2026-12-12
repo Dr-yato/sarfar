@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.57)
+# SARFAR grammar (v0.58)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -94,7 +94,7 @@ type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | "(", type, ",", type, { ",", type }, ")"             (* tuple, v0.32 *)
-             | path, [ "[", type, { ",", type }, "]" ]   (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
+             | path, [ "[", type, { ",", type }, "]" ]   (* a struct, enum, or type parameter; `Map`, `money` (v0.46), and `range` (v0.58) *)
              | "dyn", path, { "+", path } ;              (* a trait object, v0.56; `dyn` is an ident *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
@@ -128,15 +128,15 @@ repeat       = "repeat", expr, block ;
 while        = "while", expr, block ;
 break        = "break" ;
 continue     = "continue" ;
-for          = "for", [ ident, "," ], ( ident | tuple pattern ), "in", ( expr | range ), block ;
+for          = "for", [ ident, "," ], ( ident | tuple pattern ), "in", expr, block ;
                                      (* index, range: v0.28; tuple pattern: v0.37; `&mut` map: v0.51 *)
-range        = expr, ( ".." | "..=" ), expr ;
 
 expr         = or ;
 or           = and, { "||", and } ;
 and          = equality, { "&&", equality } ;
 equality     = relation, { ( "==" | "!=" ), relation } ;
-relation     = addition, { ( "<" | "<=" | ">" | ">=" ), addition } ;
+relation     = range, { ( "<" | "<=" | ">" | ">=" ), range } ;
+range        = addition, [ ( ".." | "..=" ), addition ] ;      (* a value: v0.58; one `..` only *)
 addition     = multiplication, { ( "+" | "-" ), multiplication } ;
 multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
 unary        = ( "-" | "!" ), unary | borrow | postfix ;
@@ -674,7 +674,7 @@ The prelude (v0.25) adds functions over arrays, written in SARFAR. Each borrows 
 | --- | --- |
 | `map(&xs, f: fn(T) -> U)` | `[U]`: `f` of each element, in order |
 | `filter(&xs, keep: fn(T) -> bool)` | `[T]`: the elements `keep` accepts |
-| `fold(&xs, init: A, step: fn(A, T) -> A)` | `A`: `step` applied left to right, starting from `init` |
+| `fold(&xs, init: A, combine: fn(A, T) -> A)` | `A`: `combine` applied left to right, starting from `init` (the parameter was `step` until v0.58) |
 | `any(&xs, test: fn(T) -> bool)`, `all(&xs, test)` | `bool` |
 | `count(&xs, test: fn(T) -> bool)` | `int`: how many elements pass (v0.33) |
 | `position(&xs, test: fn(T) -> bool)` | `Option[int]`: the index of the first element that passes (v0.33) |
@@ -958,6 +958,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
+| `range` | The `int`s of `a..b` or `a..=b`, counted by a step (v0.58) |
 | `Name` | A declared struct (v0.12) or enum (v0.13) |
 | `fn(T) -> U` | A function value: a declared function or a closure (v0.25) |
 
@@ -968,6 +969,7 @@ Precedence, tightest first:
 | unary `-` `!` | — | `int`, `float`, or `bool` |
 | `*` `/` `%` | left | `int` or `float` |
 | `+` `-` | left | `int`, `float`, or `string` (`+` only) |
+| `..` `..=` | none (one per range, v0.58) | `range` |
 | `<` `<=` `>` `>=` | left | `bool` |
 | `==` `!=` | left | `bool` |
 | `&&` | left | `bool` |
@@ -1078,9 +1080,9 @@ A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a resu
 
 `while cond { ... }` (v0.11) evaluates `cond`, a `bool` (`SFR-E0026` otherwise), before every iteration. `break` leaves the innermost `while`, `for`, or `repeat`; `continue` starts its next iteration. Either one outside a loop is `SFR-E0038`, and statements after them in the same block are unreachable (`SFR-E0017`). `while`, `break`, and `continue` are reserved words since v0.11.
 
-`for i in a..b { ... }` (v0.28) counts `i` through the `int`s from `a` up to but not including `b`; `a..=b` includes `b`. Both bounds are `int`s (`SFR-E0008`), evaluated once before the first iteration, and a range whose end is not after its start (`5..2`, `3..=2`) runs no times. Counting never overflows, even up to the largest `int`. `i` is an immutable `int`. A range is only the source of a `for` loop or, since v0.42, a `match` pattern: written anywhere else it is a syntax error (`SFR-E0005`).
+`for i in a..b { ... }` (v0.28) counts `i` through the `int`s from `a` up to but not including `b`; `a..=b` includes `b`. Both bounds are `int`s (`SFR-E0008`), evaluated once before the first iteration, and a range whose end is not after its start (`5..2`, `3..=2`) runs no times. Counting never overflows, even up to the largest `int`. `i` is an immutable `int`. Until v0.58 a range was only the source of a `for` loop or, since v0.42, a `match` pattern, and written anywhere else it was a syntax error (`SFR-E0005`). Since v0.58 it is a value of type `range` wherever an expression goes, and `for` goes through a range value, with its step, the same way; see "Ranges as values and steps (v0.58)".
 
-`for i, x in xs { ... }` (v0.28) also binds the position of each element, from 0, to the first name, as an immutable `int`. It works with `xs`, `&xs`, and `&mut xs`, with the same move and borrow rules as `for x in ...`. A range has no separate index (`SFR-E0005`).
+`for i, x in xs { ... }` (v0.28) also binds the position of each element, from 0, to the first name, as an immutable `int`. It works with `xs`, `&xs`, and `&mut xs`, with the same move and borrow rules as `for x in ...`. A range has no separate index (`SFR-E0005` for `for i, x in 0..3`, and since v0.58 `SFR-E0011` for a range value, `for i, x in r`).
 
 `for key in &m` (v0.33) loops over a map's keys, in key order, and `for key, value in &m` over its entries, with `value` a read-only borrow of each value. `for key, value in m` moves the map in and owns each entry. While a loop borrows a map, the map cannot be changed (`SFR-E0035`).
 
@@ -1112,8 +1114,10 @@ A function, struct, or enum you declare yourself with one of these names takes p
 
 | Call | Result | Notes |
 | --- | --- | --- |
-| `len(x)` | `int` | Elements of an array, or Unicode scalars of a string. Reads `x`. |
-| `contains(xs, v)` | `bool` | Whether some element equals `v`. For two strings (v0.15), whether `v` occurs in `xs`. Reads both. |
+| `len(x)` | `int` | Elements of an array, or Unicode scalars of a string. Reads `x`. Since v0.58 the numbers of a range, `SFR-E0020` at run time when they are more than the largest `int`. |
+| `contains(xs, v)` | `bool` | Whether some element equals `v`. For two strings (v0.15), whether `v` occurs in `xs`. Since v0.58, whether the `int` `v` is one of the numbers of a range. Reads both. |
+| `step(r, n)` | `range` | `r` counted by `n` instead of its own step (v0.58). A negative `n` counts down. A literal `0` is `SFR-E0082`; a 0 found at run time is `SFR-E0047`. |
+| `to_array(r)` | `[int]` | The numbers of the range `r`, in order (v0.58). More than 1,000,000 is `SFR-E0047` at run time. |
 | `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
 | `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
 | `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
@@ -1274,6 +1278,47 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.57 leaves out
+## Ranges as values and steps (v0.58)
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+```sfr
+main {
+    week := 1..=7
+    echo(week)                         (* 1..=7 *)
+    echo(len(week))                    (* 7 *)
+    evens := step(0..10, 2)
+    echo(evens)                        (* step(0..10, 2) *)
+    echo("{evens.start} to {evens.end} by {evens.step}")   (* 0 to 10 by 2 *)
+    for n in step(10..=0, -5) {        (* 10, 5, 0 *)
+        echo(n)
+    }
+    xs := to_array(evens)
+    echo(map(&xs, fn(n) { n * n }))    (* [0, 4, 16, 36, 64] *)
+    echo(contains(evens, 4))           (* true *)
+}
+```
+
+`a..b` and `a..=b`, with `int` bounds (`SFR-E0008` otherwise), is a value of the built-in type `range`, written anywhere an expression goes: bound with `:=`, passed and returned, kept in an array, a tuple, a struct field, or a map's value, captured by a closure, and given to `echo`. `range` is a type name like `money`, not a reserved word: a local or a function may still be named `range`, while a struct, enum, trait, or constant of that name is `SFR-E0007` and `range[int]` is `SFR-E0048`. A range is copied, like an `int`, so using it never moves it.
+
+**Precedence.** `..` and `..=` bind looser than `+` and `-` and tighter than comparisons, so `0..n + 1` is `0..(n + 1)` and `r == 0..3` compares `r` with `0..3`. A range has one `..`: `0..3..5` is `SFR-E0005`. A field of a range literal needs parentheses, `(0..3).end`. Before v0.58 a range could only be a `for` source or a pattern, so every program that checked before keeps its meaning. The formatter writes ranges without spaces around `..`, and parentheses only where they are needed.
+
+**Printing and equality.** `echo`, interpolation, and `to_string` write a range as it is written, `0..10` or `0..=10`, and one with a step other than 1 as the call that makes it, `step(10..=0, -2)`. Two ranges are equal when they are written alike: the same start, end, `..` or `..=`, and step. So `0..=9 != 0..10`, though their numbers are the same, and `step(0..10, 1) == 0..10`. Ordered comparisons, `min`, `max`, and `sort` do not take ranges (`SFR-E0008`).
+
+**Fields.** `r.start`, `r.end`, and `r.step` are `int`s. They are read only: a range does not change in place, so `r.start = 1` is `SFR-E0012` even for a `mut r` (assign a new range, `r = 1..r.end`), and `&r.start` is `SFR-E0032`. Another field is `SFR-E0040`, and so is a method call, `r.len()`, whose fix names the built-ins below.
+
+**Built-ins.** `len(r)` is how many numbers the range has, `contains(r, n)` whether the `int` `n` is one of them, `step(r, n)` the range counted by `n`, and `to_array(r)` its numbers as an `[int]`, which `map`, `filter`, and `fold` take: `xs := to_array(r)`, then `map(&xs, f)`. They are free functions, as `len` and `contains` are for arrays and strings; a built-in type has no methods of its own. A function you declare named `step` or `to_array` takes their place, as for any built-in. (The prelude's `fold` named its function parameter `step` until v0.58; it is now `combine`.) `len` of a range with more numbers than the largest `int`, such as every `int`, is `SFR-E0020`, and `to_array` of more than 1,000,000 numbers is `SFR-E0047`, whose fix is to loop over the range, which needs no array.
+
+**Steps.** A range counts from `start` toward `end` by its step, 1 unless `step` set another. `step(r, n)` replaces the step of `r`, so `step(step(0..10, 2), 3)` is `step(0..10, 3)`. A positive step counts up and a negative one down: `step(10..=0, -2)` is 10, 8, 6, 4, 2, 0. `..` leaves the end out and `..=` counts it, in either direction, but only when the count reaches it: `step(0..=10, 3)` is 0, 3, 6, 9, and `step(10..0, -2)` stops at 2. A step that points away from the end gives no numbers, as `5..2` does: `step(0..10, -1)` is empty. A step of a literal `0` (or `-0`) would never reach the end and is `SFR-E0082` before the program runs; a step of 0 found when it runs, `step(r, n)` with `n` 0, stops it with `SFR-E0047`.
+
+A step is a function rather than loop syntax such as `for i in 0..10 step 2`. The function works wherever a range does (a stepped range can be bound, passed, stored, and printed, not only looped over), needs no new reserved word or statement form, and leaves `for` with one rule: it goes through the numbers of its range, whatever made it.
+
+**Loops.** `for i in r` binds `i` to each number of `r` in turn, as `for i in a..b` does (v0.28), by the step. Counting, `len`, `contains`, and `step` never overflow, even at the ends of `int` (`step(-9223372036854775808..=9223372036854775807, 9223372036854775807)` has 3 numbers). A range value has no index, so `for i, x in r` is `SFR-E0011`, and its numbers cannot change, so `for i in &mut r` is `SFR-E0011` too; `for i in &r` is the same as `for i in r`. Every turn counts toward the step limit (v0.40) of `sarfar test` and `sarfar mcp`, and the array `to_array` builds counts its size, as other built-ins' results do.
+
+**Open ranges.** A range without a start or an end, `..5`, `..=5`, or `10..`, is a range pattern of `match` (v0.42), and nothing else. Where a value goes, such as after `:=`, as a `for` source, or as a call argument, it is `SFR-E0082`, and the fix writes both ends (`0..5`, `10..n`) or a `match` arm. `..base` at the end of a struct literal (v0.41) is not a range and is unchanged.
+
+**Constants.** A range of constant expressions is one: `const WEEK := 1..=7`. A `step(...)` is a call, so `const EVENS := step(0..10, 2)` is `SFR-E0062`.
+
+There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
+
+## What v0.58 leaves out
+
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

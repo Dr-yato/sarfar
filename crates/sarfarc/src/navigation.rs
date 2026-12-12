@@ -1599,6 +1599,11 @@ impl Analysis {
                 .enumerate()
                 .map(|(i, t)| completion(&i.to_string(), CompletionKind::Field, t.to_string()))
                 .collect(),
+            // `r.start`, `r.end`, `r.step` (v0.58).
+            Type::Range => RANGE_FIELDS
+                .iter()
+                .map(|f| completion(f, CompletionKind::Field, Type::Int.to_string()))
+                .collect(),
             Type::Param(param) => {
                 let mut out = Vec::new();
                 for name in self.bounds_at(param, pos) {

@@ -156,6 +156,27 @@ impl Checker {
         if base == Type::Error {
             return Type::Error;
         }
+        // `&r.start` (v0.58): a range's fields are numbers it is made of,
+        // not places of their own.
+        if let Expr::Field { recv, field, .. } = inner {
+            let of_range = self
+                .types_by_span
+                .get(&recv.span())
+                .is_some_and(|ty| *ty.referent() == Type::Range);
+            if of_range {
+                let recv_text = crate::pretty::expr_text(recv);
+                let amp = if mutable { "&mut " } else { "&" };
+                self.emit(
+                    ErrorId::BorrowPosition,
+                    span,
+                    format!("cannot lend `{recv_text}.{field}`: the fields of a range are not places"),
+                    Some(format!("Copy the number into a local first, `{field} := {recv_text}.{field}`, then lend `{amp}{field}`; to change the range, assign a new one to `{recv_text}`.")),
+                    Some("name".into()),
+                    Some("range field".into()),
+                );
+                return Type::Error;
+            }
+        }
         if !mutable {
             return Type::Ref(Box::new(base));
         }

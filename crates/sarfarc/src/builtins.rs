@@ -6,14 +6,16 @@
 /// A built-in function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
-    /// `len(x)`: elements of an array or Unicode scalars of a string (v0.8).
+    /// `len(x)`: elements of an array or Unicode scalars of a string (v0.8),
+    /// or the numbers of a range (v0.58).
     Len,
     /// `push(&mut xs, v)`: append `v`, return the new length (v0.10).
     Push,
     /// `pop(&mut xs)`: remove and return the last element (v0.10).
     Pop,
     /// `contains(xs, v)` for an element, `contains(s, part)` for a substring
-    /// (v0.10, strings since v0.15).
+    /// (v0.10, strings since v0.15), `contains(r, n)` for a number of a
+    /// range (v0.58).
     Contains,
     /// `slice(x, start, end)`: copy of elements or scalars `start..end` (v0.10).
     Slice,
@@ -133,6 +135,13 @@ pub enum Builtin {
     /// `assert_eq(left, right) -> bool`: stop with `SFR-E0059`, showing both
     /// values, unless they are equal (v0.24). Returns `true`.
     AssertEq,
+    /// `step(r: range, n: int) -> range` (v0.58): `r` counting by `n`,
+    /// down when `n` is negative. A literal `0` is `SFR-E0082`; a `0` at
+    /// run time is `SFR-E0047`.
+    Step,
+    /// `to_array(r: range) -> [int]` (v0.58): the numbers of `r`, at most
+    /// 1,000,000 (`SFR-E0047` otherwise).
+    ToArray,
     /// Map methods (v0.19), named `Map.name`, which no program can write, so
     /// they are only reached through `m.name(...)`.
     MapInsert,
@@ -216,6 +225,8 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Panic, "panic", 1, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),
+    (Builtin::Step, "step", 2, true),
+    (Builtin::ToArray, "to_array", 1, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
     (Builtin::MapRemove, "Map.remove", 2, false),
     (Builtin::MapGet, "Map.get", 2, true),

@@ -360,18 +360,30 @@ pub enum Type {
     /// checker resolves them and keeps them sorted, so `dyn B + A` and
     /// `dyn A + B` are one type. Moved, never copied, whatever is inside.
     Dyn(Vec<String>),
+    /// `range` (v0.58): the value of `a..b` or `a..=b`, with a step.
+    /// Written `range`, a built-in type name that is not a reserved word.
+    /// Copied, like an `int`.
+    Range,
     Error,
 }
 
+/// The fields of a `range` (v0.58), `r.start`, `r.end`, and `r.step`: all
+/// `int`s, and read-only.
+pub const RANGE_FIELDS: [&str; 3] = ["start", "end", "step"];
+
 impl Type {
-    /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`, and
-    /// function values (v0.25) are copied. `string`, `[T]`, maps, structs, and
-    /// enums are moved.
+    /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`,
+    /// `range` (v0.58), and function values (v0.25) are copied. `string`,
+    /// `[T]`, maps, structs, and enums are moved.
     pub fn is_copy(&self) -> bool {
         match self {
-            Type::Int | Type::Float | Type::Decimal | Type::Money | Type::Bool | Type::Fn(..) => {
-                true
-            }
+            Type::Int
+            | Type::Float
+            | Type::Decimal
+            | Type::Money
+            | Type::Bool
+            | Type::Range
+            | Type::Fn(..) => true,
             // `money` as written, before the type checker resolves it: no
             // declared type can have that name (v0.46).
             Type::Named(name, args) => name == "money" && args.is_empty(),
@@ -431,6 +443,7 @@ impl Type {
             | Type::Money
             | Type::String
             | Type::Bool
+            | Type::Range
             | Type::Param(_)
             | Type::Dyn(_) => false,
         }
@@ -444,6 +457,7 @@ impl std::fmt::Display for Type {
             Type::Float => write!(f, "float"),
             Type::Decimal => write!(f, "decimal"),
             Type::Money => write!(f, "money"),
+            Type::Range => write!(f, "range"),
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
             Type::Array(inner) => write!(f, "[{inner}]"),
@@ -959,8 +973,10 @@ pub enum Expr {
         slot: String,
         span: Span,
     },
-    /// `start..end` or `start..=end` (v0.28). Only ever the source of a
-    /// `for` loop, which counts through the `int`s from `start` to `end`.
+    /// `start..end` or `start..=end` (v0.28). The source of a `for` loop,
+    /// which counts through the `int`s from `start` to `end`, and since
+    /// v0.58 anywhere else a value of type `range`. Binds looser than `+`
+    /// and tighter than comparisons, and does not chain.
     Range {
         start: Box<Expr>,
         end: Box<Expr>,
@@ -1202,14 +1218,15 @@ impl BinOp {
     }
 
     /// Higher binds tighter. Used by the formatter to reinsert parentheses.
+    /// A range, `a..b`, sits at 5, between comparisons and `+` (v0.58).
     pub fn precedence(self) -> u8 {
         match self {
             BinOp::Or => 1,
             BinOp::And => 2,
             BinOp::Eq | BinOp::NotEq => 3,
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => 4,
-            BinOp::Add | BinOp::Sub => 5,
-            BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+            BinOp::Add | BinOp::Sub => 6,
+            BinOp::Mul | BinOp::Div | BinOp::Rem => 7,
         }
     }
 }

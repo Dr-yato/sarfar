@@ -252,6 +252,21 @@ impl Checker {
                 );
                 return Type::Error;
             }
+            // `r.start`, `r.end`, and `r.step` (v0.58).
+            Type::Range => {
+                if RANGE_FIELDS.contains(&field) {
+                    return Type::Int;
+                }
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("a range has no field `{field}`"),
+                    Some("A range has `start`, `end`, and `step`, all `int`s. Its length is `len(r)`, and its numbers `to_array(r)`.".into()),
+                    None,
+                    Some(field.to_string()),
+                );
+                return Type::Error;
+            }
             Type::Enum(name, _) => {
                 self.emit(
                     ErrorId::NoSuchField,
@@ -450,6 +465,26 @@ impl Checker {
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
+        // `len(..5)` parses as `..base` (v0.41); for a function it can only
+        // be an open range, which is not a value (v0.58).
+        if let (None, true, Some(base)) = (enum_name, inits.is_empty(), base) {
+            let callable = self.lookup(name).is_some()
+                || self.functions.contains_key(name)
+                || Builtin::from_name(name).is_some();
+            if callable && !self.structs.contains_key(name) {
+                let bound = crate::pretty::expr_text(base);
+                self.emit(
+                    ErrorId::InvalidRange,
+                    base.span(),
+                    format!("an open range `..{bound}` is not a value"),
+                    Some(format!("A range value has both ends, as in `0..{bound}`. An open range is only a `match` pattern, as in `..{bound} {{ ... }}`.")),
+                    None,
+                    None,
+                );
+                let _ = self.check_expr(base, None);
+                return Type::Error;
+            }
+        }
         let target = match enum_name {
             Some((enum_name, enum_span)) => {
                 self.variant_target(enum_name, *enum_span, name, name_span)

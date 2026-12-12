@@ -1,4 +1,4 @@
-# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, or-, range, and `@` patterns in v0.42, closures with inferred signatures in v0.45, `money` in v0.46, and trait objects in v0.56)
+# SARFAR types (v0.2, extended with borrow types in v0.4 to v0.7 structs in v0.12, enums in v0.13, methods in v0.14, and generics in v0.16, `?` in v0.17, maps in v0.19, `if` / `match` expressions in v0.22, traits in v0.23, function types in v0.25, `float` in v0.26, default trait methods in v0.29, `decimal` in v0.30, tuples in v0.32, tuple patterns in v0.37, or-, range, and `@` patterns in v0.42, closures with inferred signatures in v0.45, `money` in v0.46, trait objects in v0.56, and `range` in v0.58)
 
 The type pass is `crates/sarfarc/src/types.rs`. `sarfar check` and `sarfar run` both run it after a clean parse and before any execution. A program with a type, name, or structure diagnostic does not start, and `run` leaves stdout empty.
 
@@ -16,6 +16,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type |
 | `string` | Unicode scalars |
 | `bool` | `true` or `false` |
+| `range` | The `int`s of `a..b` or `a..=b`, counted by a step (v0.58). Copied. Read-only fields `start`, `end`, and `step`, all `int` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]` |
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
 | `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
@@ -36,6 +37,8 @@ A call to a function returning `&T` has type `T` where it is read, and `&T` wher
 Arithmetic (`+ - * / %`), unary `-`, and ordered comparison take two operands of one numeric type, `int`, `float` (v0.26), or `decimal` (v0.30); the left operand decides, and the right is checked against it. `abs`, `min`, `max`, and `pow` take arguments of one numeric type and return it. There is no implicit conversion between `int`, `float`, and `decimal`; `to_decimal` goes from `int` to `decimal`, and `to_float` and `to_int` also take a `decimal`. Between `int` and `float`: `to_float` and `to_int` are the only way across, and a mismatch between the two is `SFR-E0008` with that conversion as the suggested fix.
 
 `money` (v0.46) has its own operator rules: `+` and `-` take two `money` values, `*` takes `money` and an `int` or a `decimal` in either order, unary `-` and ordered comparison take `money`, and `abs`, `min`, `max`, and `sort` accept it. `money * money`, a number added to or compared with money, `/`, and `%` are `SFR-E0008`. Which currency a value has is only known at run time, so two currencies meeting is the run-time error `SFR-E0070`, not a type error. `money` is written as a name, like `Map`, and resolves to the built-in type; declaring a struct, enum, trait, or constant named `money` is `SFR-E0007`, and `money[...]` is `SFR-E0048`. See "Money (v0.46)" in `grammar.md`.
+
+`range` (v0.58) is the type of `a..b` and `a..=b`, whose bounds must be `int`s (`SFR-E0008`). `..` binds looser than `+` and `-` and tighter than comparisons. Two ranges compare with `==` and `!=`; ordered comparison, arithmetic, `min`, `max`, and `sort` do not take them (`SFR-E0008`). `len(r)` and `contains(r, n)` take a range as they take an array, and `step(r: range, n: int) -> range` and `to_array(r: range) -> [int]` take only ranges; a literal `0` step is `SFR-E0082`, and so is an open range, `..5` or `10..`, where a value goes. `r.start`, `r.end`, and `r.step` are `int`s that cannot be assigned (`SFR-E0012`) or lent (`SFR-E0032`); another field, or any method call, is `SFR-E0040`. `range` is written as a name, like `money`; declaring a struct, enum, trait, or constant named `range` is `SFR-E0007`, `range[...]` is `SFR-E0048`, and `impl ... for range` is `SFR-E0039`. A range is not a map key, a set value, or a `match` subject. See "Ranges as values and steps (v0.58)" in `grammar.md`.
 
 There is no implicit conversion between `int`, `string`, and `bool`. The one exception is string interpolation: `"n {expr}"` is a `string`, and `expr` keeps its own type. The interpreter prints that value inside the string. It does not change the type of `+` or of a binding.
 
@@ -93,6 +96,7 @@ Function parameters and the return type are written by the programmer. They are 
 | `if c { a } else { b }` | The common type of the branches. `c` must be `bool` (`SFR-E0026`), a missing `else` or a branch without a value is `SFR-E0052`, and a branch of a different type is `SFR-E0008` (v0.22) |
 | `match e { ... }` | The common type of the arms, with the same arm and exhaustiveness rules as the statement (`SFR-E0043`, `SFR-E0044`). Arms that end in `return` yield no value and fit any type (v0.22) |
 | `[]` | The element type from the expected context, such as `xs: [int] := []` or a parameter of type `[int]`. With no expected array type, `SFR-E0018` |
+| `a..b`, `a..=b` | `range` (v0.58). Both bounds must be `int` (`SFR-E0008`). A missing bound is `SFR-E0082` |
 
 ## Statements
 
@@ -100,7 +104,7 @@ Function parameters and the return type are written by the programmer. They are 
 | --- | --- |
 | `if cond` | `cond` must be `bool` (`SFR-E0026`) |
 | `repeat count` | `count` must be `int` (`SFR-E0027`). A negative value is runtime `SFR-E0022` |
-| `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type |
+| `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type. Over a `range` (v0.58), `x` is an `int`; two names, or `&mut`, over a range value are `SFR-E0011` |
 | `for (a, b) in expr` | The element must be a tuple of that many elements (`SFR-E0008`). Each name is an immutable binding of its element's owned type, also over `&expr` (v0.37). Elements are names, `_`, and tuple patterns; a literal, range, variant, or-pattern, or `name @` there is `SFR-E0043` |
 | `for k, v in m` | Over a map (v0.33): `k` is an immutable binding of the key type; `v` is the value type `V` over `m`, `&V` over `&m`, and, since v0.51, `&mut V` over `&mut m`, which can be assigned and lent as `&mut`. One name over `&mut m` (`for k in &mut m`), and a set looped over as `&mut s`, are `SFR-E0011` |
 | `(a, (b, _)) := expr` | `expr` must be a tuple of that shape (`SFR-E0008`). Each name gets its element's type; `_` binds nothing (v0.32, nested in v0.37). The elements are limited as in `for` |

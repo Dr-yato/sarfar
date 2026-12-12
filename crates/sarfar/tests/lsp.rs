@@ -2635,3 +2635,70 @@ fn completion_works_in_a_call_opened_on_an_earlier_line() {
     }
     client.finish();
 }
+
+#[test]
+fn hover_completion_and_diagnostics_know_range_values() {
+    // v0.58: a range is a value of type `range`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/ranges.sfr";
+    let text = "main {\n    r := step(0..10, 2)\n    echo(r)\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "r)", 0, 0)}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("range"), "{reply}");
+    let uri = "file:///tmp/sarfar-lsp-demo/ranges-dot.sfr";
+    let text = "main {\n    r := step(0..10, 2)\n    echo(r.)\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "r.)", 0, 2)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    let got: Vec<(&str, i64, &str)> = items
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap(),
+                item["kind"].as_i64().unwrap(),
+                item["detail"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    // Field = 5.
+    assert_eq!(
+        got,
+        [("start", 5, "int"), ("end", 5, "int"), ("step", 5, "int")],
+        "{reply}"
+    );
+    let uri = "file:///tmp/sarfar-lsp-demo/ranges-name.sfr";
+    let text = "main {\n    r := 0..3\n    echo(to_)\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "to_)", 0, 3)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    // Function = 3.
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "to_array" && item["kind"] == 3),
+        "{reply}"
+    );
+    // An open range is published as SFR-E0082.
+    let bad = "file:///tmp/sarfar-lsp-demo/open-range.sfr";
+    open(&mut client, bad, "main {\n    r := 10..\n    echo(r)\n}\n");
+    let diags = client.diagnostics_for(bad);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0082");
+    client.finish();
+}

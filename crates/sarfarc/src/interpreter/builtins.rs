@@ -8,6 +8,21 @@ use crate::span::Span;
 
 impl Vm<'_> {
     pub(super) fn builtin(&mut self, which: Builtin, span: Span) -> Rt<()> {
+        // `len` and `contains` of a range, `step`, and `to_array` (v0.58).
+        let on_range = match which {
+            Builtin::Step | Builtin::ToArray => true,
+            Builtin::Len => matches!(self.stack.last(), Some(Value::Range(_))),
+            Builtin::Contains => {
+                let len = self.stack.len();
+                len >= 2 && matches!(self.stack[len - 2], Value::Range(_))
+            }
+            _ => false,
+        };
+        if on_range {
+            let value = self.range_builtin(which, span)?;
+            self.stack.push(value);
+            return Ok(());
+        }
         match which {
             Builtin::Len => {
                 let len = match self.pop(span)? {

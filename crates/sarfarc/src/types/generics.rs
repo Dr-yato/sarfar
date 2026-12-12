@@ -109,6 +109,23 @@ impl Checker {
         if name == "Set" {
             return self.resolve_set(args, span, report);
         }
+        // v0.58: so is `range`.
+        if name == "range" {
+            if !args.is_empty() {
+                if report {
+                    self.emit(
+                        ErrorId::GenericArgs,
+                        span,
+                        format!("`range` takes 0 type arguments, found {}", args.len()),
+                        Some("Write `range` without `[...]`: a range always counts `int`s.".into()),
+                        None,
+                        None,
+                    );
+                }
+                return Type::Error;
+            }
+            return Type::Range;
+        }
         // v0.46: `money` is a built-in type, written like a declared one.
         if name == "money" {
             if !args.is_empty() {
@@ -480,9 +497,9 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
 }
 
 /// The built-in types written like declared ones, which no program may
-/// declare again: `Map` (v0.19), `Set` (v0.38), and `money` (v0.46). A
-/// declaration is judged by its declared name, so a file reached through an
-/// import alias (v0.53) cannot declare them either.
+/// declare again: `Map` (v0.19), `Set` (v0.38), `money` (v0.46), and
+/// `range` (v0.58). A declaration is judged by its declared name, so a file
+/// reached through an import alias (v0.53) cannot declare them either.
 pub(super) fn is_builtin_type_name(name: &str) -> bool {
-    matches!(declared_name(name), "Map" | "Set" | "money")
+    matches!(declared_name(name), "Map" | "Set" | "money" | "range")
 }

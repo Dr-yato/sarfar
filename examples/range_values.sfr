@@ -1,0 +1,49 @@
+// Ranges as values (v0.58): `a..b` and `a..=b` are values of type `range`,
+// copied like an `int`. `step(r, n)` counts by `n`, down when `n` is
+// negative, and `to_array` gives the numbers as an `[int]` for `map` and
+// `filter`.
+
+struct Shift {
+    name: string,
+    hours: range
+}
+
+impl Shift {
+    length(self: &Shift) -> int {
+        return len(self.hours)
+    }
+}
+
+// The hours of a shift at which a round starts, one every `every` hours.
+rounds(shift: &Shift, every: int) -> [int] {
+    return to_array(step(shift.hours, every))
+}
+
+main {
+    day := 0..24
+    echo(day)
+    echo(len(day))
+
+    shifts := [Shift(name: "early", hours: 6..14), Shift(name: "late", hours: 14..=22)]
+    for shift in &shifts {
+        echo("{shift.name}: {shift.hours}, {shift.length()} hours, rounds at {rounds(&shift, 3)}")
+    }
+    echo(map(&shifts, Shift.length))
+    hour := 15
+    if contains(shifts[1].hours, hour) {
+        echo("{hour}:00 is in the late shift")
+    }
+
+    countdown := step(10..=0, -2)
+    echo(countdown)
+    echo("from {countdown.start} to {countdown.end} by {countdown.step}")
+    mut line := ""
+    for n in countdown {
+        line = line + "{n} "
+    }
+    echo(trim(line))
+
+    evens := to_array(step(0..20, 2))
+    echo(filter(&evens, fn(n) { n % 3 == 0 }))
+    echo(step(0..10, 1) == 0..10)
+}

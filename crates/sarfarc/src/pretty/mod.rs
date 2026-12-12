@@ -19,8 +19,10 @@ mod values;
 
 use values::{fmt_if_value, fmt_lambda, fmt_match_value};
 
-const UNARY_PREC: u8 = 7;
-const POSTFIX_PREC: u8 = 8;
+/// `a..b` (v0.58 as a value): looser than `+`, tighter than comparisons.
+const RANGE_PREC: u8 = 5;
+const UNARY_PREC: u8 = 8;
+const POSTFIX_PREC: u8 = 9;
 
 pub fn format_program(program: &Program, source: &str, comments: &[Comment]) -> String {
     let mut printer = Printer {
@@ -888,6 +890,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             let shown: Vec<String> = elems.iter().map(|e| fmt_expr(e, 0)).collect();
             format!("({})", shown.join(", "))
         }
+        // Ranges do not chain, so a range on either side is parenthesized.
         Expr::Range {
             start,
             end,
@@ -895,7 +898,11 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
             ..
         } => {
             let dots = if *inclusive { "..=" } else { ".." };
-            format!("{}{dots}{}", fmt_expr(start, 0), fmt_expr(end, 0))
+            format!(
+                "{}{dots}{}",
+                fmt_expr(start, RANGE_PREC + 1),
+                fmt_expr(end, RANGE_PREC + 1)
+            )
         }
         Expr::Error { .. } => "<error>".to_string(),
     };
@@ -909,6 +916,7 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
 fn expr_prec(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => op.precedence(),
+        Expr::Range { .. } => RANGE_PREC,
         Expr::Unary { .. } | Expr::Borrow { .. } => UNARY_PREC,
         Expr::Call { .. }
         | Expr::Apply { .. }
@@ -919,7 +927,7 @@ fn expr_prec(expr: &Expr) -> u8 {
         // that is really the left side of an operator. A closure called on
         // the spot is parenthesized the same way (v0.25).
         Expr::If { .. } | Expr::Match { .. } | Expr::Lambda { .. } => 0,
-        _ => 9,
+        _ => 10,
     }
 }
 

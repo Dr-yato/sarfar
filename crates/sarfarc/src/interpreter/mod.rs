@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.57.
+//! Interpreter for SARFAR v0.58.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -30,12 +30,14 @@ mod maps;
 mod memory;
 mod money;
 mod ops;
+mod ranges;
 mod sets;
 mod text;
 mod value;
 
 use compile::{compile_block, compile_constants, compile_function};
 use ops::{Loop, Op};
+use ranges::RangeVal;
 use value::{
     debug_value, display_value, keys_weight, values_equal, weight, Closure, Fields, MapKey,
     RefStep, Shape, Unequal, Value,
@@ -501,6 +503,11 @@ impl Vm<'_> {
                     let i = self.field_slot(&shape, &name, span)?;
                     self.stack.push(fields.swap_remove(i));
                 }
+                // `r.start`, `r.end`, `r.step` (v0.58).
+                Value::Range(range) => match range.field(&name) {
+                    Some(n) => self.stack.push(Value::Int(n)),
+                    None => return Err(self.internal(span, "unknown field of a range")),
+                },
                 _ => return Err(self.internal(span, "field of a non-struct")),
             },
             Op::IsVariant { key, span } => match self.pop(span)? {
@@ -758,9 +765,17 @@ impl Vm<'_> {
                         .push(Loop::Range {
                             current: start,
                             last,
+                            step: 1,
                             name,
                         }),
                 }
+            }
+            Op::MakeRange { inclusive } => {
+                let span = Span::point(1, 1);
+                let end = self.pop_int(span)?;
+                let start = self.pop_int(span)?;
+                self.stack
+                    .push(Value::Range(RangeVal::new(start, end, inclusive)));
             }
             Op::For {
                 name,
@@ -866,6 +881,21 @@ impl Vm<'_> {
                             });
                     }
                 }
+                // A `range` value (v0.58), with its step.
+                Value::Range(range) => match range.last() {
+                    None => self.set_ip(after),
+                    Some(last) => self
+                        .frames
+                        .last_mut()
+                        .expect("frame")
+                        .loops
+                        .push(Loop::Range {
+                            current: range.start,
+                            last,
+                            step: range.step,
+                            name,
+                        }),
+                },
                 _ => return Err(self.internal(span, "for loop value was not an array")),
             },
             Op::ForNext { body } => {
@@ -879,14 +909,19 @@ impl Vm<'_> {
                         *index += 1;
                         *index >= *len
                     }
-                    Some(Loop::Range { current, last, .. }) => {
-                        if *current == *last {
-                            true
-                        } else {
-                            *current += 1;
+                    Some(Loop::Range {
+                        current,
+                        last,
+                        step,
+                        ..
+                    }) => match current.checked_add(*step) {
+                        // Never past `last`, so this always adds.
+                        Some(next) if *current != *last => {
+                            *current = next;
                             false
                         }
-                    }
+                        _ => true,
+                    },
                     _ => {
                         return Err(
                             self.internal(Span::point(1, 1), "for continuation without a for")
