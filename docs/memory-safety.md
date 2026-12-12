@@ -137,11 +137,43 @@ These add no rule. A `match` still reads its subject, and every name a pattern b
 
 A closure owns copies of what it captures. When the closure is made, each capture is used like an argument moved into a call: an `int`, `bool`, or function value is copied, and anything else is moved, so `name` is gone after `f := fn() -> string { name }` (`SFR-E0028` on a later use), and making such a closure inside a loop from a value declared outside it is `SFR-E0030`. In a call, a closure argument that captures `xs` next to `&xs` is `SFR-E0035`, as a move next to a loan always is.
 
-The body is checked like a separate function, whose locals are the captures and the parameters. Every call binds a fresh deep copy of the captured values, so the body may move a capture out (return it, pass it on) and the next call has it again. Assigning a capture, or lending it as `&mut`, is rejected by the type pass because the change would be lost (`SFR-E0012`, `SFR-E0033`).
+The body is checked like a separate function, whose locals are the captures and the parameters. Every call binds a fresh deep copy of the captured values, so the body may move a capture out (return it, pass it on) and the next call has it again. A capture that the body assigns, or lends as `&mut`, is not copied: since v0.62 the closure holds a loan of it instead, under the rules of the next section. A capture that is not `mut` cannot be changed at all (`SFR-E0012`, `SFR-E0033`).
 
-A closure never holds a loan. Capturing a borrow is `SFR-E0060`, and a function type's result cannot be a borrow (`SFR-E0031`), so a function value can be stored anywhere and outlive any block. Borrow parameters of a function value are loans for one call, checked at that call like those of any function. A closure parameter whose type is inferred from such a function type (v0.45), `fn(v) { len(v) }` for `fn(&[int]) -> int`, is a borrow parameter like a written one: it cannot be moved out of (`SFR-E0034`), captured (`SFR-E0060`), or lent as `&mut` unless it is `&mut` (`SFR-E0033`). Function values themselves are immutable and copied; copies share the captured values, which no one can change.
+A closure that changes nothing never holds a loan. Capturing a borrow is `SFR-E0060`, and a function type's result cannot be a borrow (`SFR-E0031`), so a function value can be stored anywhere and outlive any block. Borrow parameters of a function value are loans for one call, checked at that call like those of any function. A closure parameter whose type is inferred from such a function type (v0.45), `fn(v) { len(v) }` for `fn(&[int]) -> int`, is a borrow parameter like a written one: it cannot be moved out of (`SFR-E0034`), captured (`SFR-E0060`), or lent as `&mut` unless it is `&mut` (`SFR-E0033`). Function values themselves are immutable and copied; copies share the captured values, which no one can change.
 
 A method or associated function named through its type, `Point.norm` (v0.50), is a function value like a declared function: it captures nothing and holds no loan, and its receiver is an ordinary first parameter, checked at each call by its type. `norm(&p)` lends `p` for the call as `p.norm()` does; for a by-value `self`, `pair := Point.into_pair` and `pair(p)` move `p`, so a later use of `p` is `SFR-E0028`; for `&mut self`, the call needs `&mut c` of a mutable `c` (`SFR-E0033`). Where a function named as a value takes `&T` and is used as a `fn(T)` (`map(&points, Point.norm)`), each call moves its argument in, a copy made by the caller, and the function borrows that value for the call; nothing outlives the call. A `&mut T` parameter is never used this way (`SFR-E0008`), so a function value cannot change a copy and lose the change. `value.method` without a call is `SFR-E0073`: SARFAR has no bound methods, which would hold the receiver or a loan of it.
+
+### Closures that change their captures (v0.62)
+
+```sfr
+main {
+    xs := [1, 2, 3, 4]
+    mut total := 0
+    big := count(&xs, fn(x) {
+        total = total + x
+        x > 2
+    })
+    echo("{big} {total}")      (* 2 10 *)
+}
+```
+
+A closure **changes** a capture when its body assigns it, assigns a part of it, or lends it as `&mut` (a `&mut self` method and `for v in &mut capture` included). Such a capture is not copied into the closure. Making the closure lends the local to it, exactly as `&mut total` written at the same place would, and inside the body the capture is that `&mut` loan: reading it copies the value, assigning it writes the caller's local, and moving it out is `SFR-E0034`. The interpreter does the same: it stores a loan of the caller's slot in the closure, so each call reads and writes the local itself.
+
+The rules that make this safe:
+
+18. **Only a `mut` local.** The local must be declared `mut` (`SFR-E0012`, `SFR-E0033` otherwise), and it must be owned: a borrow is still never captured (`SFR-E0060`), so a closure never holds a loan of a loan.
+19. **Only straight into a call that only calls it.** The closure must be written as an argument of a call of a declared function (a method of a type included), and that function's parameter must be *call-only*: written as a function type, and in the body only called, `f(x)`, or passed, by itself, to a call-only parameter of a declared function. Any other place is `SFR-E0088`: a binding, a `return`, a field, an element, a closure called where it is written, a function value's argument, a trait's method (through a bound or a `dyn`, whose implementation is chosen later), a parameter of a type parameter's type, and a parameter the function may keep, by binding, returning, storing, or capturing it, passing it to a function value, or passing it to itself as an argument. The checker finds the call-only parameters of the whole program first, as the largest set that obeys the rule, so a function may pass its parameter to itself.
+20. **The loan is one argument of that call.** It is checked as `&mut total` would be in that argument (rule 3): no other argument of the call may mention `total`, including another closure that reads it (`SFR-E0035`); two closures that both change it are `SFR-E0089`. It is also blocked by a loan that is live around the call, from a loop over `total` or a borrow local of it (rules 5, 9, and 15), and, since nothing moves, making the closure inside a loop is fine.
+
+**Why this is sound.** A `&mut` argument is safe because the loan cannot outlive the call and nothing else reaches the owner while the call runs. Both hold for the closure's loan:
+
+- *It cannot outlive the call.* The closure is never bound to a name in the caller (rule 19), so the only copies of it are the callee's call-only parameters. By the definition of call-only, the callee can only call it or pass it to another call-only parameter, which can do no more; none of these stores, returns, or captures it, and SARFAR has no global variables, no stored references, and no concurrency. So when the call returns, no copy of the closure is left anywhere, and the loan ends with the call, as any call's loan does (see "Borrows are second-class").
+- *Nothing else reaches the local during the call.* The caller is suspended inside the call. The other arguments were checked not to mention the local (rule 20), and the callee cannot name the caller's locals. So the closure is the only path to the local. The closure cannot run inside itself: that would need it as an argument of its own call or of another function value, and either makes the parameter not call-only. Two closures holding the same local are refused (`SFR-E0089`). So at most one call of the body runs at a time, and while it runs, its loan is the only way to the local, which the body uses under all the usual rules for a `&mut` loan.
+- *Nested closures* follow the same rules from the inside: a closure inside the body that changes the local re-lends the outer closure's loan, which is again confined to one call, and a closure that is kept and changes the local is `SFR-E0088` wherever it is.
+
+A closure that changes only its own locals, or those of a closure it is inside, holds no loan from outside and may be kept as before. Method values (v0.50) and trait objects (v0.56) are unchanged: neither captures anything, and a function value that is not a closure literal is never a changing closure.
+
+**Why not a capture list.** An explicit list, `fn [mut total](x) { ... }`, was considered. It would say which captures change, which the checker already knows from the body, and it would not make a kept closure safe: the loan would still have to end with the call. The smaller design adds no syntax and refuses every closure that could outlive its loan. **Why no `each`.** A closure, like every function, has a result type, so a closure for `each(&xs, fn(x) { ... })` would need a function type without a result, a change to the function syntax of `grammar.md` that this version does not make. `count`, `fold`, `map`, `any`, and a `for` loop cover the uses.
 
 ## Borrows
 
@@ -181,7 +213,7 @@ A borrow is never a value you can keep. That is the whole design, and it is why 
 - `&T` and `&mut T` are only legal as the **whole type** of a function parameter, a return type, or (v0.7) a local binding (`SFR-E0031` inside other types: `[&int]`, `-> [&int]`).
 - `&x` and `&mut x` are only legal **directly as a call argument**, as the **source of a `for` loop**, as the **initializer of a local** (v0.7), or as the value of `return` in a function that returns a borrow, and only on a **place**: a name, or a name followed by indexes (`xs[i]`, `grid[r][c]`). Anything else is `SFR-E0032`: `y := &x`, `echo(&x)`, `&(1 + 2)`, `&f()`.
 
-SARFAR has no global variables, so a function can only reach a caller's value through a parameter. A loan made for a call therefore ends when the call returns (or, for a returned borrow, when the enclosing expression finishes), and a loan made for a loop ends when the loop ends. Nothing can outlive its owner, and the checker never has to reason about lifetimes.
+SARFAR has no global variables, so a function can only reach a caller's value through a parameter. A loan made for a call therefore ends when the call returns (or, for a returned borrow, when the enclosing expression finishes), and a loan made for a loop ends when the loop ends. Nothing can outlive its owner, and the checker never has to reason about lifetimes. A closure that changes a capture (v0.62) holds a loan too, and is held to the same place, straight as a call argument (rule 19), so its loan also ends when the call returns.
 
 Inside the callee, a borrowed parameter reads like the value it points at: `p + 1`, `"{p}"`, `p == q`, `p[i]`, and `clone(p)` all work. It can be lent again, `&p` for a `&T` or `&mut p` for a `&mut T`, and the new loan points at the original owner.
 

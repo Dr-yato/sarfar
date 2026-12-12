@@ -1,0 +1,67 @@
+// Closures that change what they capture (v0.62). A closure written
+// straight as an argument of a call may assign a `mut` local around it, or
+// lend it as `&mut`, when the function only calls the closure. The closure
+// holds a `&mut` loan of the local for that one call, so nothing else
+// touches the local until the call returns. Keeping such a closure in a
+// local, a field, or a result is SFR-E0088.
+
+struct Tally {
+    words: int,
+    letters: int
+}
+
+impl Tally {
+    add(self: &mut Tally, word: &string) -> int {
+        self.words = self.words + 1
+        self.letters = self.letters + len(word)
+        return self.words
+    }
+}
+
+// Calls `visit` on every number from `n` down to 1. It only calls `visit`,
+// or passes it on to itself, so it may be given a closure that changes a
+// local.
+countdown(n: int, visit: fn(int) -> bool) -> int {
+    if n == 0 {
+        return 0
+    }
+    kept := if visit(n) { 1 } else { 0 }
+    return kept + countdown(n - 1, visit)
+}
+
+main {
+    words := ["pear", "fig", "pear", "plum", "fig", "pear"]
+
+    // Count each word into a map, and the letters into a struct, while
+    // `count` answers its own question.
+    mut freq: Map[string, int] := {}
+    mut tally := Tally(words: 0, letters: 0)
+    long := count(&words, fn(w) {
+        seen := freq.get(clone(w)).unwrap_or(0)
+        freq.insert(clone(w), seen + 1)
+        tally.add(&w)
+        len(w) > 3
+    })
+    echo(freq)
+    echo("{tally.words} words, {tally.letters} letters, {long} long")
+
+    // How many comparisons does `sort_by` make?
+    mut sorted := clone(words)
+    mut compared := 0
+    sort_by(&mut sorted, fn(a, b) {
+        compared = compared + 1
+        a < b
+    })
+    echo(sorted)
+    echo("{compared} comparisons")
+
+    // A function of the program takes one too.
+    mut total := 0
+    mut log: [int] := []
+    even := countdown(5, fn(n) {
+        total = total + n
+        push(&mut log, n)
+        n % 2 == 0
+    })
+    echo("{even} even, total {total}, visited {log}")
+}

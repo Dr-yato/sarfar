@@ -839,7 +839,7 @@ main {
     only(
         "\
 main {
-    mut count := 0
+    count := 0
     f: fn(int) -> int := fn(n) {
         count = n
         n
@@ -848,6 +848,21 @@ main {
 }
 ",
         "SFR-E0012",
+    );
+    // A `mut` one may be changed only by a closure passed straight to a
+    // call (v0.62); this one is kept.
+    only(
+        "\
+main {
+    mut count := 0
+    f: fn(int) -> int := fn(n) {
+        count = n
+        n
+    }
+    echo(f(1))
+}
+",
+        "SFR-E0088",
     );
 }
 

@@ -1093,6 +1093,11 @@ pub struct ClosureParam {
 pub struct Capture {
     pub name: String,
     pub ty: Type,
+    /// The body assigns it, assigns a part of it, or lends it as `&mut`
+    /// (v0.62). Such a capture is not copied into the closure: the closure
+    /// holds a `&mut` loan of the local, so it may only be passed straight
+    /// to a call that only calls it.
+    pub changed: bool,
 }
 
 /// `name: value` inside a struct literal.

@@ -13,6 +13,11 @@
 //! - within one call, a `&mut x` is the only mention of `x`, and a `&x` is not
 //!   next to a move of `x` (`SFR-E0035`),
 //! - inside `for v in &xs`, `xs` is not assigned or mutably borrowed (`SFR-E0035`).
+//!
+//! A closure that changes a capture (v0.62) lends it as `&mut` where it is
+//! made, and must be written straight as an argument for a parameter that
+//! only calls it (`escapes.rs`, `SFR-E0088`), so that loan, too, lasts one
+//! call; two such closures changing one local in a call are `SFR-E0089`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +25,7 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
 
+mod escapes;
 mod last_use;
 mod loans;
 
@@ -51,6 +57,20 @@ struct Mention {
     arg: usize,
     touch: Touch,
     span: Span,
+    /// The loan of a closure that changes the binding (v0.62).
+    by_closure: bool,
+}
+
+/// Where a closure that changes a capture (v0.62) is written.
+enum Site<'a> {
+    /// Straight as argument `index` of a call of `callee`, a declared
+    /// function, or of a function value when `callee` is `None`.
+    Arg {
+        callee: Option<&'a str>,
+        index: usize,
+    },
+    /// Anywhere else: bound, returned, stored, or called where it is written.
+    Kept,
 }
 
 /// A live loan of a binding: lent to a `for` loop over `&xs` / `&mut xs`, or
@@ -110,6 +130,16 @@ pub fn check_moves(
             })
             .collect(),
         in_guard: false,
+        call_only: escapes::call_only_params(program),
+        trait_methods: program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(func) if func.body.stmts.is_empty() => Some(func.name.clone()),
+                _ => None,
+            })
+            .collect(),
+        closure_loan: false,
     };
     for item in &program.items {
         match item {
@@ -153,6 +183,14 @@ struct Checker<'a> {
     borrow_fns: HashSet<String>,
     /// Checking a `match` guard, which may not move anything (v0.27).
     in_guard: bool,
+    /// For each declared function, which parameters only call the function
+    /// value they are given (v0.62, `escapes.rs`).
+    call_only: HashMap<String, Vec<bool>>,
+    /// Trait methods, which are functions without a body here.
+    trait_methods: HashSet<String>,
+    /// Set while a closure takes its `&mut` loans of the captures it
+    /// changes, so the mentions say who holds them (v0.62).
+    closure_loan: bool,
 }
 
 impl Checker<'_> {
@@ -531,12 +569,12 @@ impl Checker<'_> {
                 captures,
                 span,
                 ..
-            } => self.lambda(params, body, captures, *span),
+            } => self.lambda(params, body, captures, *span, Site::Kept),
             // The function value is read (it is copied), then the arguments
             // are checked like any call's.
             Expr::Apply { callee, args, .. } => {
                 self.expr(callee, Mode::Read);
-                self.call_args(args);
+                self.call_args(args, None);
             }
             Expr::Str { parts, .. } => {
                 for part in parts {
@@ -599,7 +637,11 @@ impl Checker<'_> {
                 }
             }
             Expr::Call { callee, args, span } => {
-                self.call_args(args);
+                let name = match callee.as_ref() {
+                    Expr::Name { name, .. } => Some(name.as_str()),
+                    _ => None,
+                };
+                self.call_args(args, name);
                 self.borrowed_result(callee, *span, mode);
             }
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
@@ -639,8 +681,9 @@ impl Checker<'_> {
     }
 
     /// The arguments of one call: each is moved, or lent if it is a borrow,
-    /// and no two may conflict (`SFR-E0035`).
-    fn call_args(&mut self, args: &[Expr]) {
+    /// and no two may conflict (`SFR-E0035`). `callee` names the declared
+    /// function called; `None` is a call of a function value.
+    fn call_args(&mut self, args: &[Expr], callee: Option<&str>) {
         self.calls.push(CallCx {
             floor: self.scopes.len(),
             arg: 0,
@@ -650,7 +693,23 @@ impl Checker<'_> {
             if let Some(cx) = self.calls.last_mut() {
                 cx.arg = i;
             }
-            self.expr(arg, Mode::Move);
+            match arg {
+                // A closure written straight as an argument (v0.62).
+                Expr::Lambda {
+                    params,
+                    body,
+                    captures,
+                    span,
+                    ..
+                } => self.lambda(
+                    params,
+                    body,
+                    captures,
+                    *span,
+                    Site::Arg { callee, index: i },
+                ),
+                _ => self.expr(arg, Mode::Move),
+            }
         }
         if let Some(cx) = self.calls.pop() {
             self.call_conflicts(&cx.mentions);
@@ -661,9 +720,33 @@ impl Checker<'_> {
     /// captures are used where the closure is written. The body is checked
     /// like a function's, on its own: its captures and parameters are owned
     /// locals, since each call gets its own copy of the captures.
-    fn lambda(&mut self, params: &[ClosureParam], body: &Block, captures: &[Capture], span: Span) {
+    ///
+    /// A capture the body changes (v0.62) is lent to the closure as `&mut`
+    /// instead, and is a `&mut` loan inside the body. That is only sound
+    /// while the closure cannot outlive the call it is passed to, so the
+    /// closure must be written straight as an argument for a call-only
+    /// parameter of a declared function (`SFR-E0088`), and the loan is a
+    /// mention of the call like `&mut total` would be (`SFR-E0035`, and
+    /// `SFR-E0089` for two closures).
+    fn lambda(
+        &mut self,
+        params: &[ClosureParam],
+        body: &Block,
+        captures: &[Capture],
+        span: Span,
+        site: Site,
+    ) {
+        if let Some(changed) = captures.iter().find(|c| c.changed) {
+            self.check_site(&changed.name, span, site);
+        }
         for capture in captures {
-            self.use_name(&capture.name, span, Mode::Move);
+            if capture.changed {
+                self.closure_loan = true;
+                self.use_name(&capture.name, span, Mode::Borrow { mutable: true });
+                self.closure_loan = false;
+            } else {
+                self.use_name(&capture.name, span, Mode::Move);
+            }
         }
         let scopes = std::mem::take(&mut self.scopes);
         let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
@@ -671,7 +754,12 @@ impl Checker<'_> {
         let loans = std::mem::take(&mut self.loop_borrows);
         self.scopes.push(HashMap::new());
         for capture in captures {
-            self.define(&capture.name, capture.ty.clone());
+            let ty = if capture.changed {
+                Type::RefMut(Box::new(capture.ty.clone()))
+            } else {
+                capture.ty.clone()
+            };
+            self.define(&capture.name, ty);
         }
         // The type checker's rewrite gives every parameter its type, the
         // inferred ones included (v0.45), so a borrow parameter is one here.
@@ -685,6 +773,45 @@ impl Checker<'_> {
         self.loop_depth = loop_depth;
         self.calls = calls;
         self.loop_borrows = loans;
+    }
+
+    /// `SFR-E0088` unless a closure that changes `name` is written where it
+    /// cannot outlive one call: straight as an argument for a call-only
+    /// parameter of a declared function (v0.62).
+    fn check_site(&mut self, name: &str, span: Span, site: Site) {
+        let message = match site {
+            Site::Arg {
+                callee: Some(callee),
+                index,
+            } => match self.call_only.get(callee) {
+                Some(params) if params.get(index).copied().unwrap_or(false) => return,
+                Some(_) if self.trait_methods.contains(callee) => format!(
+                    "this closure changes `{name}`, but `{callee}` is a trait's method, and the implementation that runs may keep the function it is given"
+                ),
+                Some(_) => format!(
+                    "this closure changes `{name}`, but `{callee}` may keep the function it is given here, so the closure could outlive the call"
+                ),
+                None => format!(
+                    "this closure changes `{name}`, but `{callee}` is not a declared function that only calls the function it is given"
+                ),
+            },
+            Site::Arg { callee: None, .. } => format!(
+                "this closure changes `{name}`, but it is passed to a function value, which may keep it"
+            ),
+            Site::Kept => format!(
+                "this closure changes `{name}`, so it cannot be kept: it may only be passed straight to a function that only calls it"
+            ),
+        };
+        self.emit(
+            ErrorId::ChangingClosureKept,
+            span,
+            message,
+            Some(format!(
+                "A closure that changes `{name}` holds a `&mut` loan of it for one call. Change `{name}` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut {name}`."
+            )),
+            Some("closure passed straight to a call".into()),
+            Some("kept closure".into()),
+        );
     }
 
     /// An element (`recv[index]`) or a field (`recv.f`, no index) of `recv`.

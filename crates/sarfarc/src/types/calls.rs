@@ -207,11 +207,13 @@ impl Checker {
                     Some("&mut".into()),
                     Some("&".into()),
                 ),
+                // A closure may lend a `mut` local around it (v0.62).
+                _ if !binding.mutable && self.change_capture(name) => {}
                 _ if !binding.mutable && self.is_capture(name) => self.emit(
                     ErrorId::BorrowMutability,
                     span,
-                    format!("cannot borrow `{name}` as mutable inside a closure that captured it"),
-                    Some(format!("A closure gets its own copy of `{name}` on every call, so a change would be lost. Pass the value in as a `&mut` parameter instead.")),
+                    format!("cannot borrow `{name}` as mutable inside this closure because `{name}` is not declared `mut`"),
+                    Some(format!("Declare it with `mut {name} := ...` where it is declared. A closure passed straight to a call may then change it; one that is kept cannot (`SFR-E0088`).")),
                     Some("mut binding".into()),
                     Some("captured value".into()),
                 ),

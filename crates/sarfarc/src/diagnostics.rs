@@ -125,6 +125,11 @@ pub enum ErrorId {
     /// A literal number of places or base that a formatting built-in
     /// cannot use (v0.61).
     FormatArgument,
+    /// A closure that changes a capture is kept, or passed where it could
+    /// be kept (v0.62).
+    ChangingClosureKept,
+    /// Two closures in one call change the same local (v0.62).
+    TwoClosuresChange,
 }
 
 impl ErrorId {
@@ -209,6 +214,8 @@ impl ErrorId {
         ErrorId::ImportedNameClash,
         ErrorId::Reexport,
         ErrorId::FormatArgument,
+        ErrorId::ChangingClosureKept,
+        ErrorId::TwoClosuresChange,
     ];
 
     pub fn code(self) -> &'static str {
@@ -293,6 +300,8 @@ impl ErrorId {
             ErrorId::ImportedNameClash => "SFR-E0085",
             ErrorId::Reexport => "SFR-E0086",
             ErrorId::FormatArgument => "SFR-E0087",
+            ErrorId::ChangingClosureKept => "SFR-E0088",
+            ErrorId::TwoClosuresChange => "SFR-E0089",
         }
     }
 
@@ -378,6 +387,8 @@ impl ErrorId {
             ErrorId::ImportedNameClash => "sfr-e0085",
             ErrorId::Reexport => "sfr-e0086",
             ErrorId::FormatArgument => "sfr-e0087",
+            ErrorId::ChangingClosureKept => "sfr-e0088",
+            ErrorId::TwoClosuresChange => "sfr-e0089",
         }
     }
 
@@ -434,7 +445,9 @@ impl ErrorId {
             | ErrorId::MoveOutOfBorrow
             | ErrorId::BorrowConflict
             | ErrorId::ReturnedBorrowOrigin
-            | ErrorId::InvalidCapture => Category::Ownership,
+            | ErrorId::InvalidCapture
+            | ErrorId::ChangingClosureKept
+            | ErrorId::TwoClosuresChange => Category::Ownership,
             ErrorId::MissingMain
             | ErrorId::DuplicateMain
             | ErrorId::MissingReturn
@@ -710,7 +723,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 80);
+        assert_eq!(seen.len(), 82);
     }
 
     #[test]

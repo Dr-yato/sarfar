@@ -486,6 +486,37 @@ fn check_reports_what_sarfar_check_reports() {
 }
 
 #[test]
+fn check_reports_closures_that_change_captures() {
+    // v0.62: SFR-E0088 and SFR-E0089 come back from `sarfar_check`, and
+    // `sarfar_explain` knows them.
+    let mut server = Server::ready();
+    let kept = "main {\n    mut n := 0\n    add := fn(x: int) -> int {\n        n = n + x\n        n\n    }\n    echo(add(1))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": kept}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0088", "{result}");
+    assert_eq!(d["category"], "ownership");
+    let both = "both(f: fn(int) -> int, g: fn(int) -> int) -> int {\n    return f(1) + g(2)\n}\n\nmain {\n    mut n := 0\n    r := both(fn(x) {\n        n = n + x\n        n\n    }, fn(x) {\n        n = n * x\n        n\n    })\n    echo(r)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": both}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0089", "{result}");
+    // Passed straight to a call, the closure runs and changes `n`.
+    let fine = "main {\n    xs := [1, 2, 3]\n    mut n := 0\n    big := count(&xs, fn(x) {\n        n = n + x\n        x > 1\n    })\n    echo(\"{big} {n}\")\n}\n";
+    let result = server.call("sarfar_run", json!({"source": fine}));
+    assert_eq!(structured(&result)["stdout"], "2 6\n", "{result}");
+    for (id, title) in [
+        ("SFR-E0088", "a closure that changes a capture is kept"),
+        (
+            "SFR-E0089",
+            "two closures in one call change the same local",
+        ),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(structured(&result)["title"], title, "{result}");
+    }
+    server.finish();
+}
+
+#[test]
 fn run_returns_the_output_exit_status_and_diagnostics() {
     let mut server = Server::ready();
     let result = server.call(
