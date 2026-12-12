@@ -400,6 +400,17 @@ pub(super) fn closure_for(which: Builtin, expected: Option<&Type>) -> String {
     )
 }
 
+/// A built-in's parameters, named, and its result, for signature help
+/// (v0.57): the form that `first`, the type of its first argument, calls
+/// for (`len` of an array or of a string), else its first form, as
+/// [`closure_for`] shows it.
+pub(crate) fn builtin_signature(
+    which: Builtin,
+    first: Option<&Type>,
+) -> (Vec<(&'static str, Type)>, Type) {
+    value_signature(which, &[first.cloned()], None)
+}
+
 /// A parameter's name in [`closure_for`], from its type.
 fn name_for(ty: &Type) -> &'static str {
     match ty.referent() {

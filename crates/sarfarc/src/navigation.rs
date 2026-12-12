@@ -10,7 +10,11 @@
 //! Definitions inside the prelude (`Option`, `Result`, `map`, ...) have no
 //! file to go to, so they are not found.
 //!
-//! Find references and rename (v0.43) are in `navigation/references.rs`.
+//! Find references and rename (v0.43) are in `navigation/references.rs`;
+//! the symbols of a file and of a workspace (v0.57) in
+//! `navigation/symbols.rs`, signature help (v0.57) in
+//! `navigation/signature.rs`, and the brackets completion closes in code
+//! that does not parse yet (v0.57) in `navigation/brackets.rs`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,10 +30,19 @@ use crate::run_options::Imports;
 use crate::sources::{self, SourceMap};
 use crate::span::{Pos, Span};
 
+mod brackets;
 mod references;
+mod signature;
+mod symbols;
 
 pub use references::{
-    prepare_rename_at, prepare_rename_at_open, references_at, rename_at, TextEdit,
+    prepare_rename_at, prepare_rename_at_open, references_at, references_at_with, rename_at,
+    TextEdit,
+};
+pub use signature::{signature_help_at, signature_help_at_open, ParameterLabel, SignatureHelp};
+pub use symbols::{
+    file_symbols, file_symbols_open, file_symbols_with, workspace_symbols, FileSymbol,
+    WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 
 /// Where something is declared: a file and the span of its name there.
@@ -65,7 +78,8 @@ pub struct Completion {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SymbolKind {
     Function,
     Method,
@@ -79,6 +93,8 @@ pub enum SymbolKind {
     Test,
     /// A top-level `const` (v0.36).
     Constant,
+    /// An import alias, `import "geo/shapes.sfr" as shapes` (v0.57).
+    Module,
 }
 
 /// A declaration in a file, with the declarations inside it.
@@ -126,12 +142,26 @@ pub fn definition_at_open(
     column: u32,
     open: &[(String, String)],
 ) -> Option<Location> {
+    definition_at_with(path, source, line, column, open, &Imports::FileDir)
+}
+
+/// [`definition_at_open`] with imports read as `imports` says (v0.57), for
+/// `sarfar mcp`, whose source has no directory of its own: imports are
+/// read under its `root`, or not at all.
+pub fn definition_at_with(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+    imports: &Imports,
+) -> Option<Location> {
     crate::on_compiler_stack(|| {
         let word = word_at(source, line, column)?;
         if !ident_starts_at(&lex(path, source).tokens, word.start) {
             return None;
         }
-        let cx = Analysis::open(path, source, open)?;
+        let cx = Analysis::open_in(path, source, open, imports)?;
         let span = cx.resolve(&word)?;
         let (file, span) = cx.map.locate(span)?;
         Some(Location { file, span })
@@ -285,18 +315,30 @@ impl Analysis {
     /// The program of `path`, with imported files that the editor has open
     /// read from their text (v0.47).
     fn open(path: &str, source: &str, open: &[(String, String)]) -> Option<Analysis> {
+        Analysis::open_in(path, source, open, &Imports::FileDir)
+    }
+
+    /// [`Analysis::open`] with imports read as `imports` says (v0.57).
+    fn open_in(
+        path: &str,
+        source: &str,
+        open: &[(String, String)],
+        imports: &Imports,
+    ) -> Option<Analysis> {
         let buffers = sources::Buffers::new(open);
-        Analysis::load(path, source, &|p| buffers.text(p)).map(|(cx, _)| cx)
+        Analysis::load_in(path, source, imports, &|p| buffers.text(p)).map(|(cx, _)| cx)
     }
 
     /// Like [`Analysis::open`], with imported files that `open` has text for
     /// read from there (v0.43), and the type pass's diagnostics.
-    fn load(
+    /// Imports are read as `imports` says (v0.57).
+    fn load_in(
         path: &str,
         source: &str,
+        imports: &Imports,
         open: &dyn Fn(&Path) -> Option<String>,
     ) -> Option<(Analysis, Vec<Diagnostic>)> {
-        let (loaded, map) = sources::load_with(path, source, &Imports::FileDir, open);
+        let (loaded, map) = sources::load_with(path, source, imports, open);
         let program = crate::prelude::with_prelude(loaded.ok()?);
         let typed = crate::types::typecheck(path, source, &program);
         // With the problems of import aliases (v0.53), so that a rename
@@ -1297,11 +1339,11 @@ fn completions_here(
         let patched = insert_at(source, line, cursor, PLACEHOLDER);
         cx = Analysis::open(path, &patched, open);
     }
-    // A call, index, or array not closed yet on the cursor's line, as in
-    // `map(&points, Point.` (v0.54): complete in a copy whose line ends at
-    // the cursor with what closes them.
+    // A call, index, or array not closed yet, as in `map(&points, Point.`
+    // (v0.54), also when it was opened on an earlier line (v0.57): complete
+    // in a copy whose line ends at the cursor with what closes them.
     if cx.is_none() {
-        if let Some(close) = closers(&chars[..cursor]) {
+        if let Some(close) = brackets::scan(source, line, cursor).closers(line) {
             let name = if after_dot && prefix.is_empty() {
                 PLACEHOLDER
             } else {
@@ -1390,39 +1432,6 @@ fn insert_at(source: &str, line: u32, index: usize, text: &str) -> String {
     out.push_str(text);
     out.push_str(&source[at..]);
     out
-}
-
-/// What closes the brackets that `before`, a line up to the cursor, opens
-/// and leaves open, innermost first; `None` when it leaves none open
-/// (v0.54). Strings and a `//` comment are passed over, and a closing
-/// bracket of an earlier line is ignored.
-fn closers(before: &[char]) -> Option<String> {
-    let mut open = Vec::new();
-    let mut chars = before.iter().copied().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                let mut escaped = false;
-                for d in chars.by_ref() {
-                    match d {
-                        _ if escaped => escaped = false,
-                        '\\' => escaped = true,
-                        '"' => break,
-                        _ => {}
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'/') => break,
-            '(' => open.push(')'),
-            '[' => open.push(']'),
-            '{' => open.push('}'),
-            ')' | ']' | '}' if open.last() == Some(&c) => {
-                open.pop();
-            }
-            _ => {}
-        }
-    }
-    (!open.is_empty()).then(|| open.iter().rev().collect())
 }
 
 /// `source` with line `line` cut at scalar `index` and ended with `text`.

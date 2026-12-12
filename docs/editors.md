@@ -1,4 +1,4 @@
-# Editor support (v0.21, navigation since v0.39, references and rename since v0.43, open imports since v0.47)
+# Editor support (v0.21, navigation since v0.39, references and rename since v0.43, open imports since v0.47, symbols and signature help since v0.57)
 
 `sarfar lsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server. It reads and writes LSP messages on stdin and stdout. Any editor with an LSP client can use it.
 
@@ -12,12 +12,14 @@ What it does:
 | The type of the expression under the cursor, of a name a pattern binds, such as `age` in `for (name, age) in &people`, of a loop's names, such as `&mut decimal` for `price` and `string` for `name` in `for name, price in &mut prices` (v0.51), or of a closure parameter, including types a closure leaves out (v0.45). On a closure's `fn`, its parameter list, or its braces, the closure's own type, also when it spans several lines (v0.47). Of a method named as a value, `Point.norm`, its own function type, `fn(&Point) -> int` (v0.50). A trait object shows as written, `dyn Shape` or `&dyn Shape` (v0.56), and a value converted to one shows its own type where it is written | `textDocument/hover` |
 | What an `@allow(...)` declaration lets the file do, and the flag a run needs for it (v0.52) | `textDocument/hover` |
 | Go to the declaration of the name under the cursor, also in an imported file (v0.39) | `textDocument/definition` |
-| Complete names, and fields and methods after `.` (v0.39) | `textDocument/completion` |
-| An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39) | `textDocument/documentSymbol` |
+| Complete names, and fields and methods after `.` (v0.39), also in a call opened on an earlier line (v0.57) | `textDocument/completion` |
+| An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39); each with its signature, and import aliases with the items they reach (v0.57) | `textDocument/documentSymbol` |
+| Search the symbols of the open files, the files they import, and every `.sfr` file under the workspace's roots (v0.57) | `workspace/symbol` |
+| The signature of the call being written and the parameter its argument is for, after `(` and `,` (v0.57) | `textDocument/signatureHelp` |
 | Find every use of the name under the cursor, across the program's files (v0.43) | `textDocument/references` |
 | Rename the name under the cursor everywhere it is used, or say why it cannot be renamed (v0.43) | `textDocument/rename`, `textDocument/prepareRename` |
 
-The server syncs whole documents and checks the open file on every change. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n`, `\r\n`, or (since v0.47) a lone `\r`, mixed in one file or not, as LSP and the lexer allow. A request about a document that is not open, or without a usable position, gets `null`. Workspace symbols and signature help are not implemented yet.
+The server syncs whole documents and checks the open file on every change. Positions are exchanged in UTF-16 units, as LSP requires, and lines may end in `\n`, `\r\n`, or (since v0.47) a lone `\r`, mixed in one file or not, as LSP and the lexer allow. A request about a document that is not open, or without a usable position, gets `null`.
 
 **Open files are what imports read (v0.47).** An imported file that is open in the editor is read from the editor's text, saved or not, and even when it was never saved: `import "util.sfr"` of a new, unsaved `util.sfr` works in the editor, for diagnostics, hover, definition, completion, references, and rename. Other imported files are read from disk. The directory rule is the same as for `sarfar run`: an import, open or not, must stay inside the directory of the file being checked. Opening, changing, or closing a file checks again every open file whose program read it, or whose imports failed, so an error goes away as soon as the file it needs is open. An open file shows the diagnostics of its own check; an imported file that is not open shows the errors the files importing it find in it. `sarfar run`, `check`, and `test` read the disk only, and so does `sarfar mcp`, which has no editor.
 
@@ -45,11 +47,56 @@ A declaration in an imported file opens that file. Through an import alias (v0.5
 
 **Completion** runs as you type and after `.`. For a name it offers the locals and parameters in scope at the cursor, the program's functions, types, traits, and constants (imported files and the prelude included), the built-in functions, and keywords, filtered by what is already typed. After `value.` it offers the fields and methods of the value's type (also `0`, `1`, ... for a tuple, the map methods for a map, the set methods for a set (v0.38), and the bound traits' methods for a type parameter, and since v0.56 the methods of its traits for a `dyn Trait` value); after `Type.`, its variants, associated functions, and methods, also where a method value is being written as an argument (`map(&points, Point.)`, v0.50), and after `int.` (and `float.`, `string.`, `bool.`, `money.`) the methods of its trait impls. Import aliases (v0.53) are offered as modules, and after `alias.` only the `pub` items of the file it names; the items of a file imported only with an alias are offered by their bare names in that file alone. Each item says what it is and shows a signature or a type; a constant shows its type.
 
-**Document symbols** list the open file's declarations: structs with their fields, enums with their variants, traits and `impl` blocks with their methods, functions, constants (with their type when it is written), `main`, and tests.
+**Document symbols** list the open file's declarations: structs with their fields, enums with their variants, traits and `impl` blocks with their methods, functions, constants, `main`, and tests. Since v0.57 each symbol's detail is its signature (see below), and an import with an alias is a module symbol.
 
 **Capability declarations** (v0.52). Hover on `@allow(read: "data/")` says which built-in it lets the file call, which directory it covers, and the flag that grants it (`--allow-read`, or `allow_read` for `sarfar mcp`), and that a wider grant is narrowed to it; on a bare `@allow(read)`, that any grant will do. After `@` at the start of a line completion offers `allow`, and inside `@allow(` it offers `read` and `write`, even before the line parses. The words of a declaration are not names: go to definition, references, and rename skip them, so a function named `read` is not renamed through `@allow(read)`. A call without a declaration, and the other `SFR-E0075` errors, show as you type, as `sarfar check` reports them; whether the run grants a declaration (`SFR-E0076`) is only known when it runs.
 
-Definition and completion read the program with its imports and run the type checker, so they work in a program with type errors, but every file must parse. A line that ends in a `.` is completed even though it does not parse yet. So is a line that opens a call, an index, an array, or a block and does not close it yet, as in `map(&points, Point.`, `echo(to_string(p.`, or `total := max(1, cou` (v0.54): completion reads a copy of the text in which the cursor's line ends at the cursor with the brackets that close it, `)`, `]`, or `}`, innermost first; brackets in strings and comments are passed over. Only the cursor's line is repaired, so a call opened on an earlier line, or another line that does not parse, still gets no completion. Document symbols need only the open file to parse. When it does not, the server answers with nothing rather than a guess.
+Definition and completion read the program with its imports and run the type checker, so they work in a program with type errors, but every file must parse. A line that ends in a `.` is completed even though it does not parse yet. So is a line that opens a call, an index, an array, or a block and does not close it yet, as in `map(&points, Point.`, `echo(to_string(p.`, or `total := max(1, cou` (v0.54): completion reads a copy of the text in which the cursor's line ends at the cursor with the brackets that close it, `)`, `]`, or `}`, innermost first; brackets in strings, their interpolations, and comments are passed over. Since v0.57 the brackets are read from the start of the file, so a call or an array opened on an earlier line is closed too:
+
+```sfr
+    total := max(
+        1,
+        p.
+```
+
+completes the fields and methods of `p`. What is closed is every bracket opened after the last `{` that an earlier line opens and leaves open, which is a block the rest of the file closes; so a closure opened on the cursor's line, `map(xs, fn(x) { x.`, is closed with `})`, as before. The rest of the cursor's line is left out of the copy, and the lines after it are kept, so another line that does not parse still stops completion. Document symbols need only the open file to parse. When it does not, the server answers with nothing rather than a guess.
+
+## Symbols and signature help (v0.57)
+
+**Signatures.** Every document symbol, and every symbol `sarfar_symbols` returns under `sarfar mcp`, carries the head of its declaration as SARFAR writes it, without the body:
+
+| Symbol | Signature |
+| --- | --- |
+| function, method, associated function | `pub largest[T: Area](xs: &[T], fallback: T) -> T`, `norm(self: &Point) -> int`, `origin() -> Point` |
+| struct, enum, trait | `pub struct Pair[A, B]`, `enum Mood`, `pub trait Area` |
+| field, variant | `x: int`, `Sad(level: int, why: string)`, `Happy` |
+| trait method | `area(self: &Self) -> int` |
+| `impl` block | `impl Area for Point` |
+| constant | `const LIMIT: int`, with the type the checker gave the value when none is written and the program loads |
+| `main`, test | `main`, `test "adds"` |
+| import alias | `import "geo/shapes.sfr" as shapes` |
+
+A function is written as SARFAR declares it, `area(s: &Shape) -> float`, without a `fn`: `fn` starts a closure or a function type, never a declaration. A field's default value is not shown.
+
+**Import aliases.** `import "geo/shapes.sfr" as shapes` (v0.53) is a module symbol named `shapes`. When the program loads, it lists the `pub` items the alias reaches, named as the importing file writes them (`shapes.area`, `shapes.Circle`), each with its own members (a struct's fields, an enum's variants). Their signatures name the module's types as diagnostics do, by the alias of the first import that names the file (`pub area(s: &shapes.Shape) -> float`). Those items are declared in another file, and an LSP document symbol cannot point into another document, so the outline shows them at the `import` line; go to definition on `shapes.area` opens the file. A plain `import`, and `@allow`, are not symbols. The library calls are `sarfarc::file_symbols` (the file alone), `file_symbols_open` (with the editor's open files), and `file_symbols_with` (with imports read as `sarfar mcp` reads them).
+
+**Workspace symbols** (`workspace/symbol`) search, for each request:
+
+1. every file open in the editor, with the editor's text, saved or not;
+2. every `.sfr` file under the workspace's roots: the `workspaceFolders` that `initialize` names, or else its `rootUri`, or else its `rootPath`. Files are found as `sarfar test <dir>` finds them (v0.40): names that start with `.` are left out, links to directories are not followed, and only regular files, or links to them, are read. A link that leads out of the root is left out, so the search stays inside the roots. A file that cannot be read, or is not UTF-8, is skipped, and so is one that does not parse;
+3. every file an open file imports, directly or not, by the import rules (inside the importing file's directory), also when it is outside the roots.
+
+Each file is read once, by its resolved path: an open file's text wins over the disk. Without roots, only the open files and their imports are searched. The query matches a symbol, ignoring case, when it is the symbol's name, starts it, or is part of it, in that order of rank; then when it is part of the name with its container (`point.x` finds the field `x` of `Point`); then when its letters appear in the name in order (`pntl` finds `PointList`). An empty query matches every symbol. Symbols are sorted by rank, then by name, file, and position, and at most 1,000 are returned. An `impl` block is not listed, but its functions are, with the type as their container; a field's container is its struct, a variant's its enum, and a trait method's its trait. Each is a `SymbolInformation` whose location is the symbol's name, in UTF-16 columns, under the URI the editor uses for an open file and the root's spelling for the others. Files are read again for every search; there is no index. The library call is `sarfarc::workspace_symbols`.
+
+**Signature help** (`textDocument/signatureHelp`, triggered by `(` and `,`) shows the signature of the call the cursor is in, with the parameter its argument is for. The call is the innermost `(` open at the cursor, read from the start of the file, so a call opened on an earlier line counts; an array inside the call does not hide it, but a block or a closure body inside it does, and so does a keyword before the `(` (`echo(`, a closure's `fn(`). The name before the `(` is resolved as go to definition resolves it, in the program as it is or, while the call is not closed yet, in a copy closed at the cursor (first as it is, then with a placeholder argument, then without the call's arguments). It covers:
+
+- functions, with their type parameters and bounds (`pick[T: Area](a: T, b: T) -> T`), also from imported files and through an import alias (`shapes.area(`);
+- methods and associated functions, of the program's types, of the prelude's `Option` and `Result` (`unwrap_or(self: Option[T], fallback: T) -> T`), and through a bound. Called on a value, `p.dist(q)`, a method takes `self` from the value, so the first argument is for its second parameter; called through its type, `Point.dist(&p, &q)`, every argument counts;
+- the prelude's functions (`map[T, U](xs: &[T], f: fn(T) -> U) -> [U]`) and the built-ins, in the form the first argument's type calls for when it is known (`len(xs: [int]) -> int` or `len(s: string) -> int`), and the methods of maps and sets with their key, value, or element types (`get(key: string) -> Option[int]`);
+- struct and variant literals (`Point(x: int, y: int)`, `Shape.Rect(w: int, h: int)`), whose active parameter is the field being written, since fields are named and may come in any order;
+- any other callee of a function type, such as a closure in a local, shown with its parameter types (`f(int, string) -> bool`).
+
+The active parameter is past the last one when the call has more arguments than the callee takes. SARFAR has no doc comments (a `//` comment is not attached to a declaration, see `grammar.md`), so signatures come without documentation. The library calls are `sarfarc::signature_help_at` and `signature_help_at_open`.
 
 ## References and rename (v0.43)
 

@@ -15,8 +15,8 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Tool | Job |
 | --- | --- |
 | Project inspection | Workspace layout, entry file, package identity |
-| Symbol discovery | Functions, bindings, their spans |
-| Type info | Type of an expression or binding |
+| Symbol discovery | Functions, bindings, their spans. A file's declarations with their kinds, signatures, and spans, and the definition and references of a name, as the MCP tools `sarfar_symbols`, `sarfar_definition`, and `sarfar_references` (v0.57); the language server also searches the symbols of a workspace |
+| Type info | Type of an expression or binding, as the MCP tool `sarfar_type_at` (v0.57) |
 | Dependencies | Lockfile, checksums, direct and transitive packages |
 | Format | The canonical printer, already available as `sarfar fmt` and the MCP tool `sarfar_fmt` |
 | Static analysis | Name, type, and capability diagnostics, as CLI JSON and the MCP tool `sarfar_check`. Capability diagnostics (v0.52) compare a program's `@allow(...)` declarations with its file calls (`SFR-E0075`) and with a run's grant (`SFR-E0076`) |
@@ -26,7 +26,7 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Security analysis | Capability use and sandbox results. `sarfar_check` lists the file access a program declares (v0.52); there is no sandbox |
 | Tool schemas | Machine-readable descriptions of these tools. The MCP tools have JSON Schemas for their input and output (v0.44) |
 
-LSP and MCP are the ways that protocol is exposed. `sarfar lsp` (v0.21) serves editors. `sarfar mcp` (v0.44) serves agents with the check, run, test, format, and explain tools; project inspection, symbols, types, dependencies, compile, profiling, and security analysis are not tools yet. The CLI JSON remains an agent interface too. Human output remains the default for people.
+LSP and MCP are the ways that protocol is exposed. `sarfar lsp` (v0.21) serves editors. `sarfar mcp` (v0.44) serves agents with the check, run, test, format, and explain tools, and since v0.57 with symbols, the type at a position, definitions, and references; project inspection, dependencies, compile, profiling, and security analysis are not tools yet. The CLI JSON remains an agent interface too. Human output remains the default for people.
 
 ## Fast agent loop (planned)
 

@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.56.
+//! SARFAR compiler library (`sarfarc`) v0.57.
 //!
 //! Pipeline implemented here:
 //!
@@ -45,6 +45,13 @@ pub use navigation::{
     completions_at, completions_at_open, definition_at, definition_at_open, document_symbols,
     prepare_rename_at, prepare_rename_at_open, references_at, rename_at, Completion,
     CompletionKind, Location, Symbol, SymbolKind, TextEdit,
+};
+// The symbols of a file and of a workspace, signature help, and the calls
+// `sarfar mcp` makes with its own imports (v0.57).
+pub use navigation::{
+    definition_at_with, file_symbols, file_symbols_open, file_symbols_with, references_at_with,
+    signature_help_at, signature_help_at_open, workspace_symbols, FileSymbol, ParameterLabel,
+    SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
 pub use span::{Pos, Span};
@@ -352,8 +359,12 @@ pub fn test_files(dir: &std::path::Path) -> Vec<TestFile> {
 }
 
 /// Every regular `.sfr` file under `dir` (or link to one), and every
-/// directory or entry that could not be read, with the reason.
-fn collect_sfr_files(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Option<String>)>) {
+/// directory or entry that could not be read, with the reason. Also how
+/// the language server's workspace symbols (v0.57) find files.
+pub(crate) fn collect_sfr_files(
+    dir: &std::path::Path,
+    out: &mut Vec<(std::path::PathBuf, Option<String>)>,
+) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
@@ -459,9 +470,22 @@ pub fn type_at_open(
     column: u32,
     open: &[(String, String)],
 ) -> Option<(Span, String)> {
+    type_at_with(path, source, line, column, open, &Imports::FileDir)
+}
+
+/// [`type_at_open`] with imports read as `imports` says (v0.57), for the
+/// `sarfar_type_at` tool of `sarfar mcp`.
+pub fn type_at_with(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+    imports: &Imports,
+) -> Option<(Span, String)> {
     on_compiler_stack(|| {
         let buffers = sources::Buffers::new(open);
-        let (loaded, _) = sources::load_with(path, source, &Imports::FileDir, &|p| buffers.text(p));
+        let (loaded, _) = sources::load_with(path, source, imports, &|p| buffers.text(p));
         let program = prelude::with_prelude(loaded.ok()?);
         let typed = typecheck(path, source, &program);
         let at = (line, column);

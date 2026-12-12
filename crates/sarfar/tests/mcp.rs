@@ -16,12 +16,17 @@ use serde_json::{json, Value};
 const LATEST_LEGACY: &str = "2025-11-25";
 /// The current revision, which has no handshake.
 const MODERN: &str = "2026-07-28";
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 9] = [
     "sarfar_check",
     "sarfar_run",
     "sarfar_test",
     "sarfar_fmt",
     "sarfar_explain",
+    // v0.57.
+    "sarfar_symbols",
+    "sarfar_type_at",
+    "sarfar_definition",
+    "sarfar_references",
 ];
 
 struct Server {
@@ -289,7 +294,10 @@ fn an_older_revision_is_kept_and_an_unknown_one_gets_the_latest() {
         // The session works in the agreed revision.
         server.notify("notifications/initialized", json!({}));
         let list = server.request("tools/list", json!({}));
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            list["result"]["tools"].as_array().unwrap().len(),
+            TOOLS.len()
+        );
         server.finish();
     }
     let mut server = Server::start();
@@ -326,7 +334,10 @@ fn modern_requests_carry_their_version_and_need_no_handshake() {
     assert_eq!(list["result"]["resultType"], "complete");
     assert!(list["result"]["ttlMs"].as_u64().is_some(), "{list}");
     assert_eq!(list["result"]["cacheScope"], "public");
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        list["result"]["tools"].as_array().unwrap().len(),
+        TOOLS.len()
+    );
 
     let call = server.request(
         "tools/call",
@@ -395,10 +406,31 @@ fn tools_list_gives_every_tool_its_schemas() {
             assert_eq!(tool["annotations"]["readOnlyHint"], true);
             continue;
         }
-        assert_eq!(input["required"], json!(["source"]), "{name}");
         for key in ["source", "path", "root"] {
             assert_eq!(props[key]["type"], "string", "{name}.{key}");
         }
+        // The navigation tools (v0.57) also take other files' texts, and
+        // all but `sarfar_symbols` a position.
+        let navigates = TOOLS[5..].contains(&name);
+        assert_eq!(props.contains_key("files"), navigates, "{name}");
+        if navigates {
+            assert_eq!(props["files"]["type"], "object", "{name}");
+            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+            let required = if name == "sarfar_symbols" {
+                json!(["source"])
+            } else {
+                assert_eq!(props["line"]["minimum"], 1, "{name}");
+                assert_eq!(props["column"]["minimum"], 1, "{name}");
+                json!(["source", "line", "column"])
+            };
+            assert_eq!(input["required"], required, "{name}");
+            assert_eq!(
+                props.contains_key("include_declaration"),
+                name == "sarfar_references"
+            );
+            continue;
+        }
+        assert_eq!(input["required"], json!(["source"]), "{name}");
         let runs = name == "sarfar_run" || name == "sarfar_test";
         for key in ["max_steps", "allow_read", "allow_write"] {
             assert_eq!(props.contains_key(key), runs, "{name}.{key}");
@@ -1747,4 +1779,485 @@ fn paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so() {
     );
     server.finish();
     let _ = fs::remove_dir_all(root);
+}
+
+// ---------------------------------------------------------------- v0.57
+
+const NAV_SOURCE: &str = "import \"lib/util.sfr\"
+
+struct Point {
+    x: int,
+    y: int
+}
+
+impl Point {
+    norm(self: &Point) -> int {
+        return self.x + self.y
+    }
+}
+
+const LIMIT := 10
+
+main {
+    p := Point(x: 1, y: 2)
+    total := double(p.norm()) + LIMIT
+    echo(total)
+}
+";
+
+const UTIL: &str = "double(n: int) -> int {\n    return n * 2\n}\n\nquad(n: int) -> int {\n    return double(double(n))\n}\n";
+
+/// The 1-based line and column of the `nth` occurrence of `needle` in
+/// `text`, moved `offset` scalars into it.
+fn line_column(text: &str, needle: &str, nth: usize, offset: u32) -> (u32, u32) {
+    let index = text.match_indices(needle).nth(nth).expect(needle).0;
+    let before = &text[..index];
+    let line = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() as u32 + 1;
+    (line, column + offset)
+}
+
+/// `arguments` with the position of `needle` in `NAV_SOURCE` added.
+fn at(mut arguments: Value, needle: &str, nth: usize, offset: u32) -> Value {
+    let (line, column) = line_column(NAV_SOURCE, needle, nth, offset);
+    arguments["line"] = json!(line);
+    arguments["column"] = json!(column);
+    arguments
+}
+
+fn nav_project(label: &str) -> PathBuf {
+    let root = temp_dir(label);
+    fs::create_dir_all(root.join("lib")).unwrap();
+    fs::write(root.join("lib").join("util.sfr"), UTIL).unwrap();
+    root
+}
+
+#[test]
+fn symbols_list_the_declarations_with_their_signatures() {
+    let root = nav_project("symbols");
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": NAV_SOURCE, "path": "main.sfr", "root": lit(&root)}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let out = structured(&result);
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["diagnostics"], json!([]));
+    let symbols = out["symbols"].as_array().unwrap();
+    let top: Vec<(&str, &str, &str)> = symbols
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap(),
+                s["kind"].as_str().unwrap(),
+                s["signature"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        top,
+        [
+            ("Point", "struct", "struct Point"),
+            ("impl Point", "impl", "impl Point"),
+            ("LIMIT", "constant", "const LIMIT: int"),
+            ("main", "main", "main"),
+        ]
+    );
+    let norm = &symbols[1]["children"][0];
+    assert_eq!(norm["name"], "norm");
+    assert_eq!(norm["kind"], "method");
+    assert_eq!(norm["signature"], "norm(self: &Point) -> int");
+    assert_eq!(norm["file"], "main.sfr");
+    let (line, column) = line_column(NAV_SOURCE, "norm", 0, 0);
+    assert_eq!(
+        norm["name_span"],
+        json!({"start": {"line": line, "column": column}, "end": {"line": line, "column": column + 4}})
+    );
+    assert_eq!(symbols[0]["children"][1]["signature"], "y: int");
+    assert_eq!(symbols[0]["span"]["start"], json!({"line": 3, "column": 1}));
+
+    // An alias lists the `pub` items it reaches, in their file, relative to
+    // `root`; `files` gives an unsaved version of that file.
+    let source = "import \"lib/shapes.sfr\" as shapes\n\nmain {\n    echo(shapes.area(2))\n}\n";
+    let shapes = "pub area(side: int) -> int {\n    return side * side\n}\n\nhelper() -> int {\n    return 1\n}\n";
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": source, "root": lit(&root), "files": {"lib/shapes.sfr": shapes}}),
+    );
+    let module = &structured(&result)["symbols"][0];
+    assert_eq!(module["kind"], "module", "{result}");
+    assert_eq!(module["signature"], "import \"lib/shapes.sfr\" as shapes");
+    assert_eq!(module["file"], "<source>");
+    let reached = &module["children"];
+    assert_eq!(reached.as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(reached[0]["name"], "shapes.area");
+    assert_eq!(reached[0]["signature"], "pub area(side: int) -> int");
+    assert_eq!(
+        reached[0]["file"],
+        lit(&Path::new("lib").join("shapes.sfr"))
+    );
+    assert_eq!(
+        reached[0]["name_span"]["start"],
+        json!({"line": 1, "column": 5})
+    );
+
+    // A source that does not parse has no symbols, and says why.
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": "main {\n    x := (\n}\n"}),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    let out = structured(&result);
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["symbols"], json!([]));
+    assert!(out["diagnostics"][0]["id"]
+        .as_str()
+        .unwrap()
+        .starts_with("SFR-E"));
+    // A position is not an argument of this tool.
+    let text = argument_error(&server.call("sarfar_symbols", json!({"source": "", "line": 1})));
+    assert!(text.contains("`line`"), "{text}");
+    server.finish();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn type_at_gives_the_type_under_a_position() {
+    let root = nav_project("type");
+    let mut server = Server::ready();
+    let args = json!({"source": NAV_SOURCE, "root": lit(&root)});
+    let result = server.call("sarfar_type_at", at(args.clone(), "LIMIT\n", 0, 2));
+    assert_eq!(result["isError"], false, "{result}");
+    let out = structured(&result);
+    assert_eq!(out["found"], true, "{result}");
+    assert_eq!(out["type"], "int");
+    let (line, column) = line_column(NAV_SOURCE, "LIMIT\n", 0, 0);
+    assert_eq!(
+        out["span"],
+        json!({"start": {"line": line, "column": column}, "end": {"line": line, "column": column + 5}})
+    );
+    assert_eq!(out["diagnostics"], json!([]));
+    let result = server.call("sarfar_type_at", at(args.clone(), "p.norm", 0, 0));
+    assert_eq!(structured(&result)["type"], "Point", "{result}");
+    // Nothing typed there: not found, and not an error.
+    let result = server.call("sarfar_type_at", at(args.clone(), "struct", 0, 0));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        structured(&result),
+        &json!({"found": false, "type": null, "span": null, "diagnostics": []})
+    );
+    // Without `root` the import fails: that is why nothing is found.
+    let result = server.call(
+        "sarfar_type_at",
+        at(json!({"source": NAV_SOURCE}), "LIMIT\n", 0, 0),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    assert_eq!(structured(&result)["found"], false);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0051");
+    // A position is required, and counts from 1.
+    for bad in [
+        json!({"source": NAV_SOURCE, "line": 1}),
+        json!({"source": NAV_SOURCE, "line": 0, "column": 1}),
+        json!({"source": NAV_SOURCE, "line": 1, "column": "2"}),
+    ] {
+        let text = argument_error(&server.call("sarfar_type_at", bad));
+        assert!(text.contains("from 1"), "{text}");
+    }
+    server.finish();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn definition_goes_to_the_declaration_in_the_source_or_under_root() {
+    let root = nav_project("definition");
+    let mut server = Server::ready();
+    let args = json!({"source": NAV_SOURCE, "path": "main.sfr", "root": lit(&root)});
+    let definition = |server: &mut Server, needle: &str, nth: usize| {
+        let result = server.call("sarfar_definition", at(args.clone(), needle, nth, 0));
+        assert_eq!(result["isError"], false, "{result}");
+        structured(&result).clone()
+    };
+    // In the source: a method, a constant, a local.
+    let out = definition(&mut server, "norm()", 0);
+    assert_eq!(out["found"], true, "{out}");
+    let (line, column) = line_column(NAV_SOURCE, "norm(self", 0, 0);
+    assert_eq!(
+        out["definition"],
+        json!({"file": "main.sfr", "span": {"start": {"line": line, "column": column}, "end": {"line": line, "column": column + 4}}})
+    );
+    let out = definition(&mut server, "LIMIT\n", 0);
+    assert_eq!(
+        out["definition"]["span"]["start"],
+        json!({"line": 14, "column": 7})
+    );
+    let out = definition(&mut server, "total)", 0);
+    assert_eq!(out["definition"]["span"]["start"]["line"], 18);
+    // In an imported file, named relative to `root`.
+    let out = definition(&mut server, "double(p", 0);
+    assert_eq!(
+        out["definition"],
+        json!({"file": lit(&Path::new("lib").join("util.sfr")), "span": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 7}}})
+    );
+    // A built-in and a keyword have no declaration in a file.
+    let out = definition(&mut server, "echo", 0);
+    assert_eq!(
+        out,
+        json!({"found": false, "definition": null, "diagnostics": []})
+    );
+    // `files`: the imported file as the agent has it, unsaved.
+    let edited = format!("\n\n{UTIL}");
+    let result = server.call(
+        "sarfar_definition",
+        at(
+            json!({"source": NAV_SOURCE, "root": lit(&root), "files": {"lib/util.sfr": edited}}),
+            "double(p",
+            0,
+            0,
+        ),
+    );
+    assert_eq!(
+        structured(&result)["definition"]["span"]["start"],
+        json!({"line": 3, "column": 1}),
+        "{result}"
+    );
+    server.finish();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn references_list_every_use_with_or_without_the_declaration() {
+    let root = nav_project("references");
+    let mut server = Server::ready();
+    let args = json!({"source": NAV_SOURCE, "path": "main.sfr", "root": lit(&root)});
+    let util = lit(&Path::new("lib").join("util.sfr"));
+    let starts = |result: &Value| -> Vec<(String, u32, u32)> {
+        structured(result)["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["file"].as_str().unwrap().to_string(),
+                    r["span"]["start"]["line"].as_u64().unwrap() as u32,
+                    r["span"]["start"]["column"].as_u64().unwrap() as u32,
+                )
+            })
+            .collect()
+    };
+    // `double`: used in the source and twice in the file that declares it.
+    let result = server.call("sarfar_references", at(args.clone(), "double(p", 0, 0));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        starts(&result),
+        [
+            ("main.sfr".to_string(), 18, 14),
+            (util.clone(), 1, 1),
+            (util.clone(), 6, 12),
+            (util.clone(), 6, 19),
+        ]
+    );
+    let mut without = at(args.clone(), "double(p", 0, 0);
+    without["include_declaration"] = json!(false);
+    let result = server.call("sarfar_references", without);
+    assert_eq!(starts(&result).len(), 3, "{result}");
+    assert!(!starts(&result).contains(&(util.clone(), 1, 1)));
+    // A field, by its uses in literals, after a dot, and its declaration.
+    let result = server.call("sarfar_references", at(args.clone(), "x: int", 0, 0));
+    assert_eq!(
+        starts(&result),
+        [
+            ("main.sfr".to_string(), 4, 5),
+            ("main.sfr".to_string(), 10, 21),
+            ("main.sfr".to_string(), 17, 16),
+        ]
+    );
+    // Nothing there: no references, and not an error.
+    let result = server.call("sarfar_references", at(args.clone(), "struct", 0, 0));
+    assert_eq!(
+        structured(&result),
+        &json!({"references": [], "diagnostics": []})
+    );
+    let mut bad = at(args, "double(p", 0, 0);
+    bad["include_declaration"] = json!("yes");
+    let text = argument_error(&server.call("sarfar_references", bad));
+    assert!(text.contains("include_declaration"), "{text}");
+    server.finish();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn navigation_tools_never_read_outside_root() {
+    // v0.44's `root` rule for the v0.57 tools: imports, and the paths of
+    // `files`, must stay inside `root`, after `..` and links. A refused
+    // import is a diagnostic; a refused `files` path is a bad argument.
+    let dir = temp_dir("nav-root");
+    let root = dir.join("app");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        dir.join("secret.sfr"),
+        "secret_value() -> int {\n    return 4242\n}\n",
+    )
+    .unwrap();
+    let mut server = Server::ready();
+    let escape = "import \"../secret.sfr\"\n\nmain {\n    echo(secret_value())\n}\n";
+    let (line, column) = line_column(escape, "secret_value()", 0, 0);
+    for tool in ["sarfar_definition", "sarfar_type_at", "sarfar_references"] {
+        let result = server.call(
+            tool,
+            json!({"source": escape, "root": lit(&root), "line": line, "column": column}),
+        );
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        let diag = first_diagnostic(&result);
+        assert_eq!(diag["id"], "SFR-E0051", "{tool}: {result}");
+        assert!(
+            diag["message"].as_str().unwrap().contains("outside"),
+            "{diag}"
+        );
+        assert!(!result.to_string().contains("4242"), "{tool}: {result}");
+    }
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": escape, "root": lit(&root)}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(!result.to_string().contains("4242"), "{result}");
+    // `files` paths: relative to `root` and inside it.
+    let outside = vec![
+        "../secret.sfr".to_string(),
+        lit(&dir.join("secret.sfr")),
+        String::new(),
+    ];
+    // A link inside `root` to a directory outside it. Unix only: making a
+    // symbolic link on Windows needs administrator rights or Developer Mode.
+    #[cfg(unix)]
+    let outside = {
+        std::os::unix::fs::symlink(&dir, root.join("up")).unwrap();
+        let mut outside = outside;
+        outside.push("up/secret.sfr".to_string());
+        let through = "import \"up/secret.sfr\"\n\nmain {\n    echo(secret_value())\n}\n";
+        let result = server.call(
+            "sarfar_definition",
+            json!({"source": through, "root": lit(&root), "line": line, "column": column}),
+        );
+        assert_eq!(first_diagnostic(&result)["id"], "SFR-E0051", "{result}");
+        assert!(!result.to_string().contains("4242"), "{result}");
+        outside
+    };
+    for path in outside {
+        for tool in ["sarfar_symbols", "sarfar_definition"] {
+            let result = server.call(
+                tool,
+                json!({"source": escape, "root": lit(&root), "line": 1, "column": 1, "files": {path.clone(): "x() -> int {\n    return 1\n}\n"}})
+                .as_object()
+                .map(|args| {
+                    let mut args = args.clone();
+                    if tool == "sarfar_symbols" {
+                        args.remove("line");
+                        args.remove("column");
+                    }
+                    Value::Object(args)
+                })
+                .unwrap(),
+            );
+            let text = argument_error(&result);
+            assert!(text.contains("outside `root`"), "{tool} {path:?}: {text}");
+        }
+    }
+    // A file of `files` is read with its imports confined to its own
+    // directory, inside `root`: one that imports from outside is not
+    // searched, and the file outside is not read.
+    fs::create_dir_all(root.join("lib")).unwrap();
+    fs::write(root.join("lib").join("util.sfr"), UTIL).unwrap();
+    fs::write(
+        dir.join("user.sfr"),
+        "import \"app/lib/util.sfr\"\n\nsecret_user() -> int {\n    return double(4242)\n}\n",
+    )
+    .unwrap();
+    let references = |server: &mut Server, other: &str| {
+        let result = server.call(
+            "sarfar_references",
+            at(
+                json!({"source": NAV_SOURCE, "path": "main.sfr", "root": lit(&root), "files": {"other.sfr": other}}),
+                "double(p",
+                0,
+                0,
+            ),
+        );
+        assert!(!result.to_string().contains("4242"), "{result}");
+        let files: Vec<String> = structured(&result)["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["file"].as_str().unwrap().to_string())
+            .collect();
+        files
+    };
+    let inside = "import \"lib/util.sfr\"\n\nmain {\n    echo(double(1))\n}\n";
+    let files = references(&mut server, inside);
+    assert_eq!(files.len(), 5, "{files:?}");
+    assert!(files.contains(&"other.sfr".to_string()), "{files:?}");
+    let escaping = "import \"../user.sfr\"\nimport \"lib/util.sfr\"\n\nmain {\n    echo(double(secret_user()))\n}\n";
+    let files = references(&mut server, escaping);
+    assert_eq!(files.len(), 4, "{files:?}");
+    assert!(files.iter().all(|f| !f.contains("user")), "{files:?}");
+    // `files` needs `root`, and is an object of texts.
+    let text = argument_error(&server.call(
+        "sarfar_symbols",
+        json!({"source": escape, "files": {"util.sfr": "x"}}),
+    ));
+    assert!(text.contains("needs `root`"), "{text}");
+    let text = argument_error(&server.call(
+        "sarfar_symbols",
+        json!({"source": escape, "root": lit(&root), "files": {"util.sfr": 1}}),
+    ));
+    assert!(text.contains("util.sfr"), "{text}");
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_symbol_tools_know_dyn_types_and_calls() {
+    // Added at integration with v0.56: `dyn` types in signatures, the type
+    // of a `dyn` value, and a method called on one, whose declaration is
+    // the trait's and whose uses include the call.
+    let source = "trait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Circle {\n    r: int\n}\n\nimpl Shape for Circle {\n    area(self: &Circle) -> int {\n        return 3 * self.r * self.r\n    }\n}\n\ntotal(shapes: &[dyn Shape]) -> int {\n    mut sum := 0\n    for s in &shapes {\n        sum = sum + s.area()\n    }\n    return sum\n}\n\nmain {\n    xs: [dyn Shape] := [Circle(r: 1)]\n    echo(total(&xs))\n}\n";
+    let position = |needle: &str, offset: u32| {
+        let index = source.find(needle).expect(needle);
+        let before = &source[..index];
+        let line = before.matches('\n').count() as u32 + 1;
+        let column = before.rsplit('\n').next().unwrap().chars().count() as u32 + 1 + offset;
+        json!({"source": source, "line": line, "column": column})
+    };
+    let mut server = Server::ready();
+    let result = server.call("sarfar_symbols", json!({"source": source}));
+    let symbols = structured(&result)["symbols"].clone();
+    let total = symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "total")
+        .unwrap();
+    assert_eq!(total["signature"], "total(shapes: &[dyn Shape]) -> int");
+    let result = server.call("sarfar_type_at", position("s.area()", 0));
+    assert_eq!(structured(&result)["type"], "dyn Shape", "{result}");
+    let result = server.call("sarfar_type_at", position("xs))", 0));
+    assert_eq!(structured(&result)["type"], "[dyn Shape]", "{result}");
+    // Definition of `area` in `s.area()`: the trait's method, line 2.
+    let result = server.call("sarfar_definition", position("s.area()", 2));
+    assert_eq!(
+        structured(&result)["definition"]["span"]["start"],
+        json!({"line": 2, "column": 5}),
+        "{result}"
+    );
+    // Its uses include the call through `dyn`, on line 18.
+    let result = server.call("sarfar_references", position("area(self: &Self)", 0));
+    let lines: Vec<u64> = structured(&result)["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["span"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(lines.contains(&18), "{result}");
+    server.finish();
 }
