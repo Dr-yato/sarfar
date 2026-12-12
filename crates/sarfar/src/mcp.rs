@@ -611,9 +611,10 @@ fn string(arguments: &Map<String, Value>, key: &str) -> Result<Option<String>, S
 }
 
 /// `root`: an existing directory, resolved, relative to the server's
-/// working directory.
+/// working directory. Paths shown under it have no `\\?\` prefix on
+/// Windows (v0.55).
 fn directory(root: &str) -> Result<PathBuf, String> {
-    match Path::new(root).canonicalize() {
+    match sarfarc::paths::canonicalize(Path::new(root)) {
         Ok(dir) if dir.is_dir() => Ok(dir),
         _ => Err(format!(
             "`root` must be an existing directory, not `{root}`"

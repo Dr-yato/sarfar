@@ -16,7 +16,7 @@ fn temp_dir(label: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&path).unwrap()
 }
 
 fn run_with(src: &str, options: &RunOptions) -> String {
@@ -137,6 +137,9 @@ fn paths_cannot_escape_the_allowed_directory() {
         "main {{\n    echo(read_file(\"{dotdot}\"))\n    echo(write_file(\"{}/../new.txt\", \"x\"))\n",
         lit(&inner)
     );
+    // Unix only: making a symbolic link on Windows needs administrator
+    // rights or Developer Mode, and a link there is a file link or a
+    // directory link, so `std` has no one call for it.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(outer.join("secret.txt"), inner.join("link.txt")).unwrap();
@@ -174,6 +177,9 @@ fn everywhere_access() {
     assert_eq!(out, "Result.Ok(value: \"A\")\n");
 }
 
+// Unix only: making a symbolic link on Windows needs administrator
+// rights or Developer Mode, and a link there is a file link or a
+// directory link, so `std` has no one call for it.
 #[cfg(unix)]
 #[test]
 fn a_dangling_link_cannot_write_outside_the_allowed_directory() {

@@ -209,7 +209,10 @@ impl Vm<'_> {
 }
 
 /// The canonical path a read or write would touch. A file being written may
-/// not exist yet, so its parent directory is resolved instead.
+/// not exist yet, so its parent directory is resolved instead. It is
+/// compared with roots resolved the same way and then opened, never shown,
+/// so on Windows it keeps the `\\?\` prefix `std` gives it, unlike the
+/// paths of [`crate::paths`].
 fn resolve(path: &Path, need: Need) -> std::io::Result<PathBuf> {
     match need {
         Need::Read => path.canonicalize(),

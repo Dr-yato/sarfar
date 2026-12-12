@@ -958,7 +958,7 @@ fn method_values_of_an_unsaved_import_check_hover_and_navigate() {
     std::fs::create_dir_all(&dir).unwrap();
     // Locations come back as resolved paths, and the temporary directory may
     // sit behind a symbolic link (`/var` on macOS), so resolve it first.
-    let dir = dir.canonicalize().unwrap();
+    let dir = sarfarc::paths::canonicalize(&dir).unwrap();
     let main = dir.join("main.sfr");
     std::fs::write(&main, USES_GEO).unwrap();
     let main_path = main.to_str().unwrap();

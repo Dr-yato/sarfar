@@ -7,6 +7,7 @@
 
 mod lsp;
 mod mcp;
+mod uri;
 
 use std::env;
 use std::ffi::OsString;

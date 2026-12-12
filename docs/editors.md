@@ -25,6 +25,8 @@ A file that declares `test` blocks and no `main` is a test file (v0.47): the ser
 
 Files are compared by their real path, with symbolic links resolved (v0.47), and answered with the URIs the editor uses: an open file by the URI it was opened with, and an imported file that is not open by its path inside the importing file's directory, spelled as the editor spelled that directory. So a workspace reached through a link (on macOS, `/var` is a link to `/private/var`) gets diagnostics, definitions, references, and edits under the editor's own URIs.
 
+On Windows (v0.55) a `file://` URI names a Windows path: `file:///C:/Users/me/x.sfr`, and VS Code's `file:///c%3A/Users/me/x.sfr`, are `C:\Users\me\x.sfr`, and `file://server/share/x.sfr` is the share `\\server\share\x.sfr`. The URIs the server makes spell a path the same way, `file:///C:/Users/me/geo.sfr`, with every byte that is not a letter, a digit, `-`, `.`, `_`, `~`, or `/` percent-encoded (and the drive's `:` kept), and without the `\\?\` prefix that resolving a path gives on Windows. That prefix stays only on a path whose plain spelling would name something else, such as one with a device name (`CON`, `NUL`) or a name that ends in a dot or a space.
+
 ## Navigation (v0.39)
 
 **Go to definition** works on any name in code, not in comments or in the text of a string (an interpolation, `"{name}"`, is code):

@@ -584,7 +584,7 @@ fn definition_in_an_imported_file_names_that_files_uri() {
     let main = dir.join("main.sfr");
     let text = "import \"geo.sfr\"\n\nmain {\n    d := Disk(r: 2)\n    echo(d.area())\n}\n";
     std::fs::write(&main, text).unwrap();
-    let uri = format!("file://{}", main.display());
+    let uri = file_uri(&main);
     let mut client = initialized();
     open(&mut client, &uri, text);
     let _ = client.diagnostics_for(&uri);
@@ -719,11 +719,24 @@ fn document_symbols_are_nested_with_utf16_ranges() {
     client.finish();
 }
 
-/// A `file://` URI for `path`, with every byte outside the unreserved set
-/// and `/` percent-encoded, as editors send them.
+/// A `file://` URI for `path`, as editors send them: every byte outside
+/// the unreserved set and `/` percent-encoded. On Windows (v0.55) `\` is
+/// `/` and the drive comes after a `/`, with its colon: `C:\x\y.sfr` is
+/// `file:///C:/x/y.sfr`.
 fn file_uri(path: &std::path::Path) -> String {
+    let text = path.to_str().unwrap();
     let mut out = String::from("file://");
-    for byte in path.to_str().unwrap().bytes() {
+    let rest = if cfg!(windows) {
+        let slashed = text.replace('\\', "/");
+        let (drive, rest) = slashed.split_at(2);
+        assert!(drive.ends_with(':'), "not a drive path: {text}");
+        out.push('/');
+        out.push_str(drive);
+        rest.to_string()
+    } else {
+        text.to_string()
+    };
+    for byte in rest.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(byte as char)
@@ -738,7 +751,7 @@ fn file_uri(path: &std::path::Path) -> String {
 fn constants_navigate_across_imports_in_paths_that_need_escaping() {
     // A space and a non-ASCII letter in the directory: both are escaped in
     // the URIs the editor sends and the server returns.
-    let dir = temp_dir("const dir ä").canonicalize().unwrap();
+    let dir = sarfarc::paths::canonicalize(&temp_dir("const dir ä")).unwrap();
     let config = dir.join("config.sfr");
     std::fs::write(&config, "// settings\nconst PORT: int := 8080\n").unwrap();
     let main = dir.join("main.sfr");
@@ -1109,8 +1122,8 @@ fn references_and_rename_reach_imported_files_in_utf16_columns() {
     let main = dir.join("main.sfr");
     let text = "import \"geo.sfr\"\n\nmain {\n    d := Disk(r: 2)\n    echo(\"😀\" + label(&d) + \"{d.r}\")\n}\n";
     std::fs::write(&main, text).unwrap();
-    let uri = format!("file://{}", main.display());
-    let geo_uri = format!("file://{}", dir.join("geo.sfr").display());
+    let uri = file_uri(&main);
+    let geo_uri = file_uri(&dir.join("geo.sfr"));
     let mut client = initialized();
     open(&mut client, &uri, text);
     let _ = client.diagnostics_for(&uri);
@@ -1192,8 +1205,8 @@ fn references_from_an_imported_file_include_the_open_files_that_import_it() {
     let main = dir.join("main.sfr");
     let text = "import \"geo.sfr\"\n\nmain {\n    echo(double(1))\n}\n";
     std::fs::write(&main, text).unwrap();
-    let uri = format!("file://{}", main.display());
-    let geo_uri = format!("file://{}", dir.join("geo.sfr").display());
+    let uri = file_uri(&main);
+    let geo_uri = file_uri(&dir.join("geo.sfr"));
     let mut client = initialized();
     open(&mut client, &geo_uri, geo_text);
     let _ = client.diagnostics_for(&geo_uri);
@@ -1626,13 +1639,16 @@ fn an_unsaved_import_open_in_the_editor_is_used_everywhere() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Unix only: making a symbolic link on Windows needs administrator
+// rights or Developer Mode, and a link there is a file link or a
+// directory link, so `std` has no one call for it.
 #[cfg(unix)]
 #[test]
 fn a_workspace_behind_a_symbolic_link_keeps_the_editors_uris() {
     // v0.47: on macOS `/var` is a link to `/private/var`. The editor opens
     // files by the linked path; the server compares files by their real
     // path but answers with the URIs the editor uses.
-    let real = temp_dir("real").canonicalize().unwrap();
+    let real = sarfarc::paths::canonicalize(&temp_dir("real")).unwrap();
     let link = real.with_file_name(format!(
         "{}-link",
         real.file_name().unwrap().to_str().unwrap()
@@ -1938,8 +1954,8 @@ fn import_aliases_navigate_complete_and_rename_through_the_server() {
     let main = dir.join("main.sfr");
     let broken = "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    echo(shapes.helper())\n}\n";
     std::fs::write(&main, broken).unwrap();
-    let uri = format!("file://{}", main.display());
-    let shapes_uri = format!("file://{}", dir.join("geo/shapes.sfr").display());
+    let uri = file_uri(&main);
+    let shapes_uri = file_uri(&dir.join("geo").join("shapes.sfr"));
     let mut client = initialized();
     // An item that is not `pub`, through the alias: SFR-E0077, published.
     open(&mut client, &uri, broken);
@@ -2046,13 +2062,16 @@ fn import_aliases_navigate_complete_and_rename_through_the_server() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Unix only: making a symbolic link on Windows needs administrator
+// rights or Developer Mode, and a link there is a file link or a
+// directory link, so `std` has no one call for it.
 #[cfg(unix)]
 #[test]
 fn an_unsaved_library_imported_with_an_alias_behind_a_link() {
     // v0.47's editor buffers and linked paths with v0.53's aliases: the
     // library was never saved, and the editor names both files through a
     // link to the workspace.
-    let real = temp_dir("alias-unsaved").canonicalize().unwrap();
+    let real = sarfarc::paths::canonicalize(&temp_dir("alias-unsaved")).unwrap();
     let link = real.with_file_name(format!(
         "{}-link",
         real.file_name().unwrap().to_str().unwrap()

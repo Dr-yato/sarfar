@@ -1,7 +1,7 @@
 //! CLI tests. Every command listed as working or explicitly stubbed is covered.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sarfarc::Report;
@@ -12,6 +12,11 @@ fn sarfar() -> Command {
 
 fn workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// `path` inside a SARFAR string literal: a Windows path's `\` escaped.
+fn lit(path: &Path) -> String {
+    path.display().to_string().replace('\\', "\\\\")
 }
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -266,7 +271,7 @@ fn test_grants_file_access_only_when_asked() {
         &file,
         format!(
             "test \"reads\" {{\n    text := read_file(\"{}\")?\n    assert_eq(text, \"hello\")\n}}\n",
-            path.display()
+            lit(&path)
         ),
     )
     .unwrap();
@@ -495,7 +500,8 @@ fn test_runs_every_test_file_in_a_directory() {
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let a = dir.join("a.sfr").display().to_string();
-    let b = dir.join("sub/b.sfr").display().to_string();
+    // Printed with the platform's separator (v0.55): `sub\b.sfr` on Windows.
+    let b = dir.join("sub").join("b.sfr").display().to_string();
     let d = dir.join("d.sfr").display().to_string();
     assert!(
         stdout.starts_with("running 3 tests in 3 files\n"),
@@ -1004,7 +1010,7 @@ fn test_list_prints_json_for_a_file_and_a_directory() {
     let file = dir.join("pair.sfr");
     fs::write(&file, PAIR).unwrap();
     // Listing does not type-check, so this file's test is listed too.
-    let typed_wrong = dir.join("sub/wrong.sfr");
+    let typed_wrong = dir.join("sub").join("wrong.sfr");
     fs::create_dir_all(typed_wrong.parent().unwrap()).unwrap();
     fs::write(
         &typed_wrong,
@@ -1089,7 +1095,7 @@ fn test_list_needs_each_file_to_parse() {
 fn test_list_and_run_a_directory_with_tuple_patterns_and_sets() {
     let dir = temp_dir("test-list-patterns");
     let crossing = dir.join("crossing.sfr");
-    let tags = dir.join("sub/tags.sfr");
+    let tags = dir.join("sub").join("tags.sfr");
     fs::create_dir_all(tags.parent().unwrap()).unwrap();
     fs::write(
         &crossing,
@@ -1634,7 +1640,7 @@ fn run_passes_arguments_reads_stdin_and_needs_permission_for_files() {
         &prog,
         format!(
             "main {{\n    echo(args())\n    echo(read_line())\n    echo(read_file(\"{}\").is_ok())\n}}\n",
-            data.display()
+            lit(&data)
         ),
     )
     .unwrap();
@@ -1726,21 +1732,41 @@ fn imports_stay_inside_the_directory_of_a_bare_file_name() {
     assert_eq!(report["diagnostics"][0]["id"], "SFR-E0051");
 }
 
+/// `before`, a character that is not Unicode, then `after`, as an
+/// argument: a Latin-1 `\xe9` on Unix, where arguments are bytes, and an
+/// unpaired surrogate on Windows, where they are UTF-16 (v0.55). Either is
+/// shown as U+FFFD.
+#[cfg(unix)]
+fn not_unicode(before: &str, after: &str) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    let mut bytes = before.as_bytes().to_vec();
+    bytes.push(0xe9);
+    bytes.extend_from_slice(after.as_bytes());
+    std::ffi::OsString::from_vec(bytes)
+}
+
+#[cfg(windows)]
+fn not_unicode(before: &str, after: &str) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    let mut wide: Vec<u16> = before.encode_utf16().collect();
+    wide.push(0xd800);
+    wide.extend(after.encode_utf16());
+    std::ffi::OsString::from_wide(&wide)
+}
+
 /// v0.47: a path that is not valid UTF-8 is a clean `SFR-E0024`, exit 3,
 /// for every command that takes one, never a panic; any other argument that
 /// is not UTF-8 is a usage error, exit 2.
-#[cfg(unix)]
 #[test]
 fn a_non_utf8_argument_is_a_clean_error_not_a_panic() {
     use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
 
     let dir = temp_dir("non-utf8");
-    // `caf\xe9.sfr`: Latin-1, not UTF-8.
-    let mut bytes = dir.to_str().unwrap().as_bytes().to_vec();
-    bytes.extend_from_slice(b"/caf\xe9.sfr");
-    let path = OsString::from_vec(bytes);
-    let shown = format!("{}/caf\u{fffd}.sfr", dir.display());
+    // `caf?.sfr` with a `?` that is not Unicode. The file is not made, so
+    // this runs on macOS too, and on Windows since v0.55.
+    let sep = std::path::MAIN_SEPARATOR;
+    let path = not_unicode(&format!("{}{sep}caf", dir.display()), ".sfr");
+    let shown = format!("{}{sep}caf\u{fffd}.sfr", dir.display());
     let hello = workspace().join("examples/hello.sfr");
 
     let cases: Vec<Vec<OsString>> = vec![
@@ -1777,20 +1803,14 @@ fn a_non_utf8_argument_is_a_clean_error_not_a_panic() {
     }
 
     // A directory to grant is a path too.
-    let mut grant = b"--allow-read=".to_vec();
-    grant.extend_from_slice(path.as_encoded_bytes());
-    let output = sarfar()
-        .arg("run")
-        .arg(OsString::from_vec(grant))
-        .arg(&hello)
-        .output()
-        .unwrap();
+    let grant = not_unicode(&format!("--allow-read={}{sep}caf", dir.display()), ".sfr");
+    let output = sarfar().arg("run").arg(grant).arg(&hello).output().unwrap();
     assert_eq!(output.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0024]"));
 
     // Anything else is a usage error: a program argument (`args()` gives
     // strings), a filter, a command.
-    let bad = OsString::from_vec(b"caf\xe9".to_vec());
+    let bad = not_unicode("caf", "");
     let usage: Vec<Vec<OsString>> = vec![
         vec!["run".into(), hello.clone().into(), "--".into(), bad.clone()],
         vec![
@@ -1933,8 +1953,11 @@ fn run_allow_example_needs_its_grant_before_it_starts() {
         "{stderr}"
     );
     assert!(stderr.contains("--> examples/allow.sfr:10:1"), "{stderr}");
+    // The directory is the file's, as typed, joined with the platform's
+    // separator (v0.55): `examples\data` on Windows.
+    let data = Path::new("examples").join("data").display().to_string();
     assert!(
-        stderr.contains("Run it with `--allow-read=examples/data`"),
+        stderr.contains(&format!("Run it with `--allow-read={data}`")),
         "{stderr}"
     );
     // Only the flag: the MCP argument means nothing on the command line.
@@ -1976,10 +1999,7 @@ fn run_allow_example_needs_its_grant_before_it_starts() {
         report.diagnostics[0].category,
         sarfarc::Category::Capability
     );
-    assert_eq!(
-        report.capabilities[0].path.as_deref(),
-        Some("examples/data")
-    );
+    assert_eq!(report.capabilities[0].path, Some(data));
 }
 
 #[test]
@@ -1991,12 +2011,14 @@ fn check_lists_what_a_program_declares() {
         .unwrap();
     assert!(output.status.success());
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    // `examples\data` on Windows (v0.55).
+    let data = Path::new("examples").join("data").display().to_string();
     assert_eq!(
         json["capabilities"],
         serde_json::json!([{
             "kind": "read",
             "dir": "data/",
-            "path": "examples/data",
+            "path": data,
             "file": "examples/allow.sfr",
             "span": {"start": {"line": 10, "column": 1}, "end": {"line": 10, "column": 22}}
         }])
@@ -2011,7 +2033,7 @@ fn check_lists_what_a_program_declares() {
     assert!(output.stderr.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "examples/allow.sfr:10:1: @allow(read: \"data/\") needs --allow-read=examples/data\n"
+        format!("examples/allow.sfr:10:1: @allow(read: \"data/\") needs --allow-read={data}\n")
     );
     // A program without declarations prints and lists nothing, as before.
     let output = sarfar()
@@ -2105,12 +2127,11 @@ fn testing_a_directory_narrows_each_declaring_file_on_its_own() {
     // v0.40's `sarfar test <dir>` with v0.52's declarations: a file that
     // declares is narrowed to what it declares, and the others get the
     // grant as given.
-    let dir = temp_dir("allow-suite").canonicalize().unwrap();
+    let dir = sarfarc::paths::canonicalize(&temp_dir("allow-suite")).unwrap();
     fs::create_dir_all(dir.join("data")).unwrap();
     fs::write(dir.join("data/in.txt"), "inside").unwrap();
     fs::write(dir.join("secret.txt"), "secret").unwrap();
-    let lit = |p: PathBuf| p.display().to_string().replace('\\', "\\\\");
-    let (inside, secret) = (lit(dir.join("data/in.txt")), lit(dir.join("secret.txt")));
+    let (inside, secret) = (lit(&dir.join("data/in.txt")), lit(&dir.join("secret.txt")));
     fs::write(
         dir.join("a_plain.sfr"),
         format!("test \"reads anything\" {{\n    assert(read_file(\"{secret}\").is_ok())\n}}\n"),

@@ -20,6 +20,7 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::lexer::lex;
 use crate::parser::parse;
+use crate::paths::canonicalize;
 use crate::prelude::in_prelude;
 use crate::run_options::{Access, Imports, Interface, RunOptions};
 use crate::sources::{file_index, local_line};
@@ -689,9 +690,9 @@ pub(crate) fn grant(
     let base = program_dir(path, &options.imports);
     let real_base = base.as_ref().map(|dir| {
         if dir.as_os_str().is_empty() {
-            Path::new(".").canonicalize()
+            canonicalize(Path::new("."))
         } else {
-            dir.canonicalize()
+            canonicalize(dir)
         }
     });
     let mut unmet = Vec::new();
@@ -726,7 +727,7 @@ pub(crate) fn grant(
                     Ok(real_base) => {
                         let mut joined = real_base.clone();
                         joined.extend(&parts);
-                        joined.canonicalize().ok().filter(|real| real.is_dir())
+                        canonicalize(&joined).ok().filter(|real| real.is_dir())
                     }
                     Err(_) => None,
                 };
@@ -781,7 +782,7 @@ fn covers(granted: &Access, real: &Path) -> bool {
         Access::Denied => false,
         Access::Everywhere => true,
         Access::Under(roots) => roots.iter().any(|root| {
-            root.canonicalize()
+            canonicalize(root)
                 .map(|root| real.starts_with(root))
                 .unwrap_or(false)
         }),
@@ -824,11 +825,8 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
                 } else if of_kind.contains(&None) {
                     Some(format!("\"{}\": true", kind.mcp_argument()))
                 } else {
-                    let dirs: Vec<String> = of_kind
-                        .iter()
-                        .flatten()
-                        .map(|d| format!("\"{d}\""))
-                        .collect();
+                    let dirs: Vec<String> =
+                        of_kind.iter().flatten().map(|d| json_string(d)).collect();
                     Some(format!(
                         "\"{}\": [{}]",
                         kind.mcp_argument(),
@@ -839,6 +837,22 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
             .collect::<Vec<_>>()
             .join(", "),
     })
+}
+
+/// `text` as a quoted JSON string, for an argument to copy into a tool
+/// call (v0.55): a Windows path's `\` is `\\` there.
+fn json_string(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn describe_unmet<'a>(
@@ -862,8 +876,9 @@ fn describe_unmet<'a>(
                     arg = kind.mcp_argument(),
                 ),
                 (Interface::Mcp, Some(dir)) => format!(
-                    "Pass `\"{}\": [\"{dir}\"]` in the tool call.{all}",
-                    kind.mcp_argument()
+                    "Pass `\"{}\": [{}]` in the tool call.{all}",
+                    kind.mcp_argument(),
+                    json_string(dir)
                 ),
             };
             (
@@ -1007,5 +1022,14 @@ mod tests {
         let none = decls("main {\n    echo(1)\n}\n");
         let same = grant("t.sfr", "", &none, &options).unwrap();
         assert!(matches!(same.write, Access::Everywhere));
+    }
+
+    #[test]
+    fn a_directory_in_a_tool_call_argument_is_a_json_string() {
+        // v0.55: a Windows path is valid JSON once its `\` are escaped.
+        assert_eq!(json_string(r"C:\Users\me\data"), r#""C:\\Users\\me\\data""#);
+        assert_eq!(json_string("/tmp/a \"b\""), r#""/tmp/a \"b\"""#);
+        assert_eq!(json_string("a\tb\u{1}"), r#""a\u0009b\u0001""#);
+        assert_eq!(json_string("café"), "\"café\"");
     }
 }

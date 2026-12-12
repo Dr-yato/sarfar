@@ -195,7 +195,7 @@ fn temp_dir(label: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&path).unwrap()
 }
 
 fn cli_json(args: &[&str]) -> Value {
@@ -225,6 +225,11 @@ fn argument_error(result: &Value) -> String {
 
 fn lit(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// `path` inside a SARFAR string literal: a Windows path's `\` escaped.
+fn quoted(path: &Path) -> String {
+    lit(path).replace('\\', "\\\\")
 }
 
 #[test]
@@ -526,8 +531,8 @@ fn file_access_is_denied_unless_the_call_grants_it() {
     fs::write(dir.join("data.txt"), "hello").unwrap();
     let source = format!(
         "main {{\n    echo(read_file(\"{}\"))\n    echo(write_file(\"{}\", \"x\"))\n}}\n",
-        lit(&dir.join("data.txt")),
-        lit(&dir.join("out.txt"))
+        quoted(&dir.join("data.txt")),
+        quoted(&dir.join("out.txt"))
     );
     let mut server = Server::ready();
 
@@ -566,7 +571,7 @@ fn file_access_is_denied_unless_the_call_grants_it() {
     // Tests get the same rules.
     let tests = format!(
         "test \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
-        lit(&dir.join("data.txt"))
+        quoted(&dir.join("data.txt"))
     );
     let denied = server.call("sarfar_test", json!({"source": tests}));
     assert_eq!(structured(&denied)["failed"], 1, "{denied}");
@@ -684,12 +689,16 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     )
     .unwrap();
     let mut server = Server::ready();
-    let mut escapes = vec!["../out.sfr"];
+    // The link only on Unix: making a symbolic link on Windows needs
+    // administrator rights or Developer Mode, and a link there is a file
+    // link or a directory link, so `std` has no one call for it.
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.join("out.sfr"), root.join("link.sfr")).unwrap();
-        escapes.push("link.sfr");
-    }
+    std::os::unix::fs::symlink(dir.join("out.sfr"), root.join("link.sfr")).unwrap();
+    let escapes: &[&str] = if cfg!(unix) {
+        &["../out.sfr", "link.sfr"]
+    } else {
+        &["../out.sfr"]
+    };
     for path in escapes {
         let source = format!("import \"{path}\" as out\n\nmain {{\n    echo(out.one())\n}}\n");
         let result = server.call(
@@ -705,7 +714,7 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     }
     let source = format!(
         "import \"reader.sfr\" as reader\n\n@allow(read: \"data/\")\n\nmain {{\n    echo(reader.first(\"{}\"))\n}}\n",
-        lit(&root.join("data/in.txt"))
+        quoted(&root.join("data/in.txt"))
     );
     let result = server.call(
         "sarfar_check",
@@ -1242,8 +1251,8 @@ fn a_refused_file_call_names_the_tool_argument_not_the_cli_flag() {
     // `allow_read` and `allow_write` arguments are what grant files here.
     let dir = temp_dir("refusal");
     fs::write(dir.join("data.txt"), "hello").unwrap();
-    let data = lit(&dir.join("data.txt"));
-    let out = lit(&dir.join("out.txt"));
+    let data = quoted(&dir.join("data.txt"));
+    let out = quoted(&dir.join("out.txt"));
     let mut server = Server::ready();
 
     // As a value: the error text the program sees.
@@ -1398,8 +1407,8 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     let file = dir.join("tool.sfr");
     let source = format!(
         "@allow(read: \"data/\")\n\nmain {{\n    echo(\"started\")\n    echo(read_file(\"{}\"))\n    echo(read_file(\"{}\"))\n}}\n",
-        lit(&dir.join("data/in.txt")),
-        lit(&dir.join("secret.txt"))
+        quoted(&dir.join("data/in.txt")),
+        quoted(&dir.join("secret.txt"))
     );
     fs::write(&file, &source).unwrap();
     let mut server = Server::ready();
@@ -1435,7 +1444,11 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     assert_eq!(diagnostic["id"], "SFR-E0076");
     let fix = diagnostic["suggested_fix"].as_str().unwrap();
     assert!(
-        fix.contains(&format!("\"allow_read\": [\"{}\"]", lit(&dir.join("data")))),
+        // A JSON string to copy: a Windows path's `\` escaped (v0.55).
+        fix.contains(&format!(
+            "\"allow_read\": [{}]",
+            json!(lit(&dir.join("data")))
+        )),
         "{fix}"
     );
     // Only the argument: the CLI's flag means nothing to an MCP client.
@@ -1467,7 +1480,7 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     // Tests follow the same rule.
     let tests = format!(
         "@allow(read: \"data\")\n\ntest \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
-        lit(&dir.join("data/in.txt"))
+        quoted(&dir.join("data/in.txt"))
     );
     let denied = server.call("sarfar_test", json!({"source": tests, "root": lit(&dir)}));
     assert_eq!(denied["isError"], true);

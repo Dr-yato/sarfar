@@ -27,6 +27,7 @@ pub mod namespaces;
 pub mod navigation;
 pub mod ownership;
 pub mod parser;
+pub mod paths;
 pub mod prelude;
 pub mod pretty;
 pub mod run_options;

@@ -24,7 +24,7 @@ fn project(label: &str, files: &[(&str, &str)]) -> PathBuf {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    dir.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&dir).unwrap()
 }
 
 /// Line and column (1-based, in Unicode scalars) of the `nth` occurrence of

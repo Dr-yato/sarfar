@@ -25,6 +25,11 @@ fn project(label: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
+/// `path` inside a SARFAR string literal: a Windows path's `\` escaped.
+fn lit(path: &Path) -> String {
+    path.display().to_string().replace('\\', "\\\\")
+}
+
 fn run_main(dir: &Path) -> sarfarc::Report {
     let main = dir.join("main.sfr");
     let source = fs::read_to_string(&main).unwrap();
@@ -248,10 +253,7 @@ fn imports_stay_inside_the_program_s_directory() {
     );
     let inner = outer.join("app");
     fs::create_dir_all(&inner).unwrap();
-    for path in [
-        outer.join("secret.sfr").display().to_string(),
-        "../secret.sfr".to_string(),
-    ] {
+    for path in [lit(&outer.join("secret.sfr")), "../secret.sfr".to_string()] {
         fs::write(
             inner.join("main.sfr"),
             format!("import \"{path}\"\nmain {{\n}}\n"),
@@ -283,7 +285,12 @@ fn imports_stay_inside_the_program_s_directory() {
         .iter()
         .find(|d| d.id == "SFR-E0008")
         .unwrap_or_else(|| panic!("{}", render_human(&report.diagnostics)));
-    assert!(diag.file.ends_with("shared/b.sfr"), "{}", diag.file);
+    // By component, so `shared\b.sfr` on Windows counts (v0.55).
+    assert!(
+        Path::new(&diag.file).ends_with("shared/b.sfr"),
+        "{}",
+        diag.file
+    );
     assert!(!diag.file.contains(".."), "{}", diag.file);
 }
 
@@ -302,7 +309,7 @@ fn imports_can_be_refused_for_source_that_is_not_a_file() {
     let dir = project("refused", &[("geo.sfr", GEO)]);
     let src = format!(
         "import \"{}\"\nimport \"geo.sfr\"\n\nmain {{\n    echo(origin().dist2())\n}}\n",
-        dir.join("geo.sfr").display()
+        lit(&dir.join("geo.sfr"))
     );
     let refused = imports(Imports::Denied);
     for report in [
