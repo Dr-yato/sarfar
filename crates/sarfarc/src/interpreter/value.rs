@@ -15,6 +15,10 @@ use std::rc::Rc;
 pub(super) struct Shape {
     pub(super) name: String,
     pub(super) fields: Vec<String>,
+    /// How a value prints: the name as declared, so an item of a file
+    /// reached through an import alias (v0.53), named `shapes.Circle` in
+    /// the program, prints as `Circle(...)` however it was imported.
+    pub(super) display: String,
 }
 
 pub(super) enum Value {
@@ -432,9 +436,9 @@ fn render(root: &Value, nested: bool) -> String {
                     }
                 }
             }
-            Value::Struct { shape, fields } if fields.is_empty() => out.push_str(&shape.name),
+            Value::Struct { shape, fields } if fields.is_empty() => out.push_str(&shape.display),
             Value::Struct { shape, fields } => {
-                out.push_str(&shape.name);
+                out.push_str(&shape.display);
                 out.push('(');
                 pieces.push(Piece::Text(")".into()));
                 for (i, (name, field)) in shape.fields.iter().zip(fields.iter()).enumerate().rev() {

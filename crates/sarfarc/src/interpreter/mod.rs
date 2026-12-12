@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.52.
+//! Interpreter for SARFAR v0.53.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -192,12 +192,15 @@ impl Prepared {
             });
             funcs.len() - 1
         });
+        let displays = shape_displays(program);
         let shapes = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
+                let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
                 let shape = Rc::new(Shape {
                     name: name.clone(),
                     fields,
+                    display,
                 });
                 (name, shape)
             })
@@ -615,6 +618,7 @@ impl Vm<'_> {
                 let shape = Rc::new(Shape {
                     name: String::new(),
                     fields: (0..count).map(|i| i.to_string()).collect(),
+                    display: String::new(),
                 });
                 self.stack.push(Value::Struct {
                     shape,
@@ -1350,4 +1354,27 @@ fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {
             "This is a bug in sarfarc, not in your program. The checker should have rejected this before execution.".into(),
         ),
     )
+}
+
+/// How each struct and variant shape prints (v0.53): `Circle` and
+/// `Shape.Square` for `shapes.Circle` and `shapes.Shape.Square`.
+fn shape_displays(program: &Program) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::Struct(s) => {
+                out.insert(s.name.clone(), declared_name(&s.name).to_string());
+            }
+            Item::Enum(e) => {
+                for v in &e.variants {
+                    out.insert(
+                        variant_key(&e.name, &v.name),
+                        variant_key(declared_name(&e.name), &v.name),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }

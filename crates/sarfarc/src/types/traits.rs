@@ -689,6 +689,7 @@ fn default_function(trait_name: &str, method: &TraitMethod) -> Function {
             span: method.span,
         }),
         span: method.span,
+        public: false,
     }
 }
 
@@ -748,5 +749,6 @@ fn forwarder(trait_name: &str, method: &TraitMethod, line: u32) -> Function {
             span: body_span,
         },
         span: body_span,
+        public: false,
     }
 }

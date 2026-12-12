@@ -2,19 +2,22 @@
 //!
 //! `import "path"` names a file relative to the importing file's directory.
 //! Every file is loaded once, however many files import it, so chains,
-//! diamonds, and cycles are all fine. All items share one namespace.
+//! diamonds, and cycles are all fine. All items share one namespace, except
+//! those of a file only ever imported with an alias, `import "path" as name`
+//! (v0.53), which [`namespaces`](crate::namespaces) keeps apart.
 //!
 //! File `i` is lexed from line `i * LINES_PER_FILE + 1`, so no two files
 //! share a span (types and rewrites are keyed by span). [`SourceMap::fix`]
 //! turns a diagnostic's line back into the file and line it came from.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::ast::{ImportDecl, Item, Program};
 use crate::diagnostics::{snippet_line, Diagnostic, ErrorId};
 use crate::lexer::lex_at;
 use crate::lines::lines;
+use crate::namespaces::{self, LoadedFile, Namespaces};
 use crate::parser::parse;
 use crate::prelude::in_prelude;
 use crate::run_options::Imports;
@@ -55,9 +58,22 @@ pub fn file_index(line: u32) -> Option<usize> {
 /// Every file of one program, in load order. The first is the main file.
 pub struct SourceMap {
     files: Vec<(String, String)>,
+    namespaces: Namespaces,
 }
 
 impl SourceMap {
+    /// The program's import aliases and modules (v0.53).
+    pub fn namespaces(&self) -> &Namespaces {
+        &self.namespaces
+    }
+
+    /// Problems with import aliases and `pub` (v0.53), pointing at their
+    /// files. They belong with the type checker's diagnostics: loading
+    /// still gives a program, so editors keep working.
+    pub fn name_diagnostics(&self) -> &[Diagnostic] {
+        &self.namespaces.diagnostics
+    }
+
     /// Point a diagnostic at the file and line it belongs to.
     pub fn fix(&self, mut diag: Diagnostic) -> Diagnostic {
         let line = diag.span.start.line;
@@ -78,6 +94,10 @@ impl SourceMap {
             diag.span.end.line -= base;
         }
         diag.snippet = snippet_line(source, diag.span);
+        // A fix inside a module writes its items as that file does (v0.53).
+        if let Some(fix) = &diag.suggested_fix {
+            diag.suggested_fix = Some(self.namespaces.local_fix(index, fix));
+        }
         diag
     }
 
@@ -132,15 +152,17 @@ pub fn load_with(
 ) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
+        namespaces: Namespaces::default(),
     };
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    // Each file loaded, by resolved path, with its load index.
+    let mut seen: HashMap<PathBuf, usize> = HashMap::new();
     // Imports must stay inside one directory, so checking an untrusted
     // program cannot read (and echo) other files: the directory of the
     // file being run, or the one the caller chose. `main_dir` is where the
     // main file's own imports are resolved.
     let (root, main_dir) = match imports {
         Imports::FileDir => {
-            seen.insert(key(Path::new(path)));
+            seen.insert(key(Path::new(path)), 0);
             // A bare file name has an empty parent, which every path would
             // start with (v0.44 fix): use the working directory.
             let dir = Path::new(path)
@@ -152,14 +174,13 @@ pub fn load_with(
         Imports::Under(dir) => {
             // As if the main file were at `path` inside `dir`, so a cycle
             // back to it is recognised.
-            seen.insert(key(&dir.join(path)));
+            seen.insert(key(&dir.join(path)), 0);
             (Some(key(dir)), dir.clone())
         }
         Imports::Denied => (None, PathBuf::new()),
     };
     let mut diagnostics = Vec::new();
-    let mut items: Vec<Item> = Vec::new();
-    let mut main_items: Vec<Item> = Vec::new();
+    let mut loaded: Vec<LoadedFile> = Vec::new();
     let mut index = 0;
     while index < map.files.len() {
         let (file, text) = map.files[index].clone();
@@ -170,6 +191,7 @@ pub fn load_with(
             index += 1;
             continue;
         }
+        let tokens = lexed.tokens.clone();
         let parsed = parse(&file, &text, lexed.tokens);
         diagnostics.extend(parsed.diagnostics);
         let dir = if index == 0 {
@@ -180,6 +202,8 @@ pub fn load_with(
                 .map(Path::to_path_buf)
                 .unwrap_or_default()
         };
+        let mut items = Vec::new();
+        let mut imports = Vec::new();
         for item in parsed.program.items {
             match item {
                 Item::Import(import) => {
@@ -189,8 +213,12 @@ pub fn load_with(
                         file: &file,
                         text: &text,
                     };
-                    if let Err(diag) = queue(&mut map, &mut seen, &importer, &import, open) {
-                        diagnostics.push(*diag);
+                    match queue(&mut map, &mut seen, &importer, &import, open) {
+                        Ok(target) => imports.push((import, Some(target))),
+                        Err(diag) => {
+                            diagnostics.push(*diag);
+                            imports.push((import, None));
+                        }
                     }
                 }
                 Item::Main(main) if index > 0 => diagnostics.push(Diagnostic::new(
@@ -201,15 +229,24 @@ pub fn load_with(
                     "an imported file cannot have a `main` block",
                     Some("Keep `main` in the file you run, and only declarations in the files it imports.".into()),
                 )),
-                item if index == 0 => main_items.push(item),
                 item => items.push(item),
             }
         }
+        loaded.push(LoadedFile {
+            path: file,
+            text,
+            items,
+            imports,
+            tokens,
+        });
         index += 1;
     }
     let result = if diagnostics.is_empty() {
-        // Imported declarations first, then the main file's.
-        items.extend(main_items);
+        // Imported declarations first, then the main file's, with the
+        // names of import aliases resolved (v0.53).
+        let (items, mut found) = namespaces::resolve(loaded);
+        found.diagnostics = map.fix_all(std::mem::take(&mut found.diagnostics));
+        map.namespaces = found;
         Ok(Program { items })
     } else {
         Err(map.fix_all(diagnostics))
@@ -228,13 +265,14 @@ struct Importer<'a> {
 }
 
 /// Add the file `import` names to the map, unless it is already there.
+/// Either way, its load index.
 fn queue(
     map: &mut SourceMap,
-    seen: &mut HashSet<PathBuf>,
+    seen: &mut HashMap<PathBuf, usize>,
     importer: &Importer<'_>,
     import: &ImportDecl,
     open: &dyn Fn(&Path) -> Option<String>,
-) -> Result<(), Box<Diagnostic>> {
+) -> Result<usize, Box<Diagnostic>> {
     let fail = |message: String, fix: &str| {
         Box::new(Diagnostic::new(
             importer.file,
@@ -276,9 +314,12 @@ fn queue(
             "Imports must stay inside the directory of the file you run (and its subdirectories). Move or copy the file there.",
         ));
     }
-    if !seen.insert(target.clone()) {
-        return Ok(());
+    if let Some(index) = seen.get(&target) {
+        return Ok(*index);
     }
+    // Claimed before reading, so a file that cannot be read is reported
+    // once. The index is only used when every file loads.
+    seen.insert(target.clone(), map.files.len());
     if map.files.len() >= MAX_FILES {
         return Err(fail(
             format!("a program can have at most {MAX_FILES} files"),
@@ -305,7 +346,7 @@ fn queue(
         ));
     }
     map.files.push((target.display().to_string(), text));
-    Ok(())
+    Ok(map.files.len() - 1)
 }
 
 /// The identity of a file: its resolved path when it exists.

@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.52.0"
+        "sarfar 0.53.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.52"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.53"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -835,6 +835,69 @@ fn a_constant_example_with_a_call_reports_sfr_e0062() {
         .unwrap();
     assert_eq!(human.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0062]"));
+}
+
+#[test]
+fn run_namespaces_example_with_two_libraries_that_both_declare_area() {
+    let dir = workspace().join("examples/namespaces");
+    let output = sarfar()
+        .arg("run")
+        .arg(dir.join("main.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Shape.Round(c: Circle(r: 2.0)): 12.56\nShape.Square(side: 1.5): 2.25\nShape.Empty: 0.0\ntotal: 14.81\npi is about 3.14\ngarden: 12 m x 8 m = 96 m2\nhouse: 102 m2\n"
+    );
+    for file in ["main.sfr", "land.sfr", "geo/shapes.sfr"] {
+        let fmt = sarfar()
+            .args(["fmt", "--check"])
+            .arg(dir.join(file))
+            .output()
+            .unwrap();
+        assert!(
+            fmt.status.success(),
+            "{file}: stdout={}",
+            String::from_utf8_lossy(&fmt.stdout)
+        );
+    }
+    // A copy that uses `shapes.round`, which is not `pub`: SFR-E0077, in
+    // the main file, at `round`.
+    let copy = temp_dir("namespaces");
+    fs::create_dir_all(copy.join("geo")).unwrap();
+    for file in ["land.sfr", "geo/shapes.sfr"] {
+        fs::copy(dir.join(file), copy.join(file)).unwrap();
+    }
+    let main = fs::read_to_string(dir.join("main.sfr")).unwrap().replace(
+        "    // echo(shapes.round(1.0)) would be SFR-E0077: `round` is not `pub`.",
+        "    echo(shapes.round(1.0))",
+    );
+    fs::write(copy.join("main.sfr"), &main).unwrap();
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(copy.join("main.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0077");
+    assert_eq!(d.category, sarfarc::Category::Name);
+    assert!(d.file.ends_with("main.sfr"), "{}", d.file);
+    let line = main
+        .lines()
+        .position(|l| l.contains("shapes.round"))
+        .unwrap() as u32
+        + 1;
+    assert_eq!((d.span.start.line, d.span.start.column), (line, 17));
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0077");
+    let _ = fs::remove_dir_all(copy);
 }
 
 #[test]

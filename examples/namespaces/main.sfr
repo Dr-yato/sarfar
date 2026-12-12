@@ -1,0 +1,33 @@
+// Namespaced imports (v0.53): two libraries that both declare `area`,
+// each reached through its own alias, beside the program's own `area`.
+//
+//     sarfar run examples/namespaces/main.sfr
+
+import "geo/shapes.sfr" as shapes
+import "land.sfr" as land
+
+// The program's own `area`: the libraries' do not clash with it.
+area(rooms: [land.Plot]) -> int {
+    mut sum := 0
+    for room in &rooms {
+        sum = sum + land.area(&room)
+    }
+    return sum
+}
+
+main {
+    wheel := shapes.Circle(r: 2.0)
+    disc := shapes.Shape.Round(c: wheel)
+    parts: [shapes.Shape] := [disc, shapes.Shape.Square(side: 1.5), shapes.Shape.Empty]
+    for part in &parts {
+        echo("{part}: {shapes.area(&part)}")
+    }
+    echo("total: {shapes.total(&parts)}")
+    echo("pi is about {shapes.PI}")
+    // echo(shapes.round(1.0)) would be SFR-E0077: `round` is not `pub`.
+
+    garden := land.Plot(width: 12, depth: 8)
+    echo("garden: {garden.describe()} = {land.area(&garden)} m2")
+    house := [land.Plot(width: 10, depth: 9), land.Plot(width: 4, depth: 3)]
+    echo("house: {area(house)} m2")
+}

@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.52.
+//! SARFAR compiler library (`sarfarc`) v0.53.
 //!
 //! Pipeline implemented here:
 //!
@@ -23,6 +23,7 @@ pub mod interpreter;
 pub mod lexer;
 pub mod lines;
 pub mod money;
+pub mod namespaces;
 pub mod navigation;
 pub mod ownership;
 pub mod parser;
@@ -423,8 +424,10 @@ fn analyze_source_here(path: &str, source: &str) -> Result<Analysis, Vec<Diagnos
     let (loaded, map) = sources::load(path, source);
     let program = prelude::with_prelude(loaded?);
     let typed = typecheck(path, source, &program);
+    let mut diagnostics = map.name_diagnostics().to_vec();
+    diagnostics.extend(map.fix_all(typed.diagnostics));
     Ok(Analysis {
-        diagnostics: map.fix_all(typed.diagnostics),
+        diagnostics,
         expr_types: typed.expr_types,
     })
 }
@@ -534,8 +537,12 @@ fn compile_as(
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
         Mode::Tests => types::typecheck_tests(path, source, &program),
     };
-    if !typed.diagnostics.is_empty() {
-        let diagnostics = map.fix_all(typed.diagnostics);
+    // Problems with import aliases and `pub` (v0.53) are reported with the
+    // type checker's, before them.
+    if !typed.diagnostics.is_empty() || !map.name_diagnostics().is_empty() {
+        let mut diagnostics = map.name_diagnostics().to_vec();
+        diagnostics.extend(map.fix_all(typed.diagnostics));
+        diagnostics.truncate(diagnostics::MAX_DIAGNOSTICS);
         return done(Err(diagnostics), map, declared);
     }
     // The move checker reads the program with method calls rewritten (v0.14)

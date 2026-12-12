@@ -78,6 +78,12 @@ pub fn with_prelude(program: Program) -> Program {
     Program { items }
 }
 
+/// The prelude's items, as they are before any program is added.
+pub(crate) fn items() -> Vec<Item> {
+    let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
+    parse("<prelude>", SOURCE, lexed.tokens).program.items
+}
+
 /// True for a line that belongs to the prelude.
 pub fn in_prelude(line: u32) -> bool {
     line >= PRELUDE_FIRST_LINE

@@ -1928,3 +1928,180 @@ fn allow_declarations_hover_complete_and_report_like_check() {
     assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
     client.finish();
 }
+
+#[test]
+fn import_aliases_navigate_complete_and_rename_through_the_server() {
+    let dir = temp_dir("alias");
+    std::fs::create_dir_all(dir.join("geo")).unwrap();
+    let shapes_text = "pub struct Disk {\n    r: int\n}\n\npub area(d: &Disk) -> int {\n    return 3 * d.r * d.r\n}\n\nhelper() -> int {\n    return area(&Disk(r: 1))\n}\n";
+    std::fs::write(dir.join("geo/shapes.sfr"), shapes_text).unwrap();
+    let main = dir.join("main.sfr");
+    let broken = "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    echo(shapes.helper())\n}\n";
+    std::fs::write(&main, broken).unwrap();
+    let uri = format!("file://{}", main.display());
+    let shapes_uri = format!("file://{}", dir.join("geo/shapes.sfr").display());
+    let mut client = initialized();
+    // An item that is not `pub`, through the alias: SFR-E0077, published.
+    open(&mut client, &uri, broken);
+    let diags = client.diagnostics_for(&uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0077");
+    assert_eq!(diags[0]["range"]["start"], lsp_pos(broken, "helper", 0, 0));
+
+    let text = "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    d := shapes.Disk(r: 2)\n    echo(\"😀 {shapes.area(&d)}\")\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+    );
+    assert_eq!(client.diagnostics_for(&uri), Vec::<Value>::new());
+    // Definition: of the item, in its file; of the alias, its `import`.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area(&d)", 0, 1)}),
+    );
+    assert_eq!(reply["result"]["uri"], shapes_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(shapes_text, "area(d", 0, 0)
+    );
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "shapes.area", 0, 1)}),
+    );
+    assert_eq!(reply["result"]["uri"], uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(text, "as shapes", 0, 3)
+    );
+    // Completion after `shapes.`: the `pub` items only.
+    let typing = text.replace("    d := ", "    x := shapes.\n    d := ");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": typing}]}),
+    );
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&typing, "x := shapes.", 0, 12)}),
+    );
+    let mut got: Vec<(&str, i64)> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap(),
+                item["kind"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort_unstable();
+    // Struct = 22, Function = 3.
+    assert_eq!(got, [("Disk", 22), ("area", 3)], "{reply}");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": text}]}),
+    );
+    // The alias itself completes as a module (9).
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "shapes.Disk", 0, 3)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    assert!(
+        items
+            .iter()
+            .any(|i| i["label"] == "shapes" && i["kind"] == 9),
+        "{reply}"
+    );
+    // Renaming the item edits the library and the path after the alias,
+    // in UTF-16 columns.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "area(&d)", 0, 0),
+            "newName": "surface"
+        }),
+    );
+    let changes = &reply["result"]["changes"];
+    assert_eq!(changes[&uri].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(
+        changes[&uri][0]["range"]["start"],
+        lsp_pos(text, "area(&d)", 0, 0)
+    );
+    assert_eq!(changes[&shapes_uri].as_array().unwrap().len(), 2, "{reply}");
+    // Renaming the alias edits this file only.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "shapes.Disk", 0, 0),
+            "newName": "geo"
+        }),
+    );
+    let changes = reply["result"]["changes"].as_object().expect("changes");
+    assert_eq!(changes.len(), 1, "{reply}");
+    assert_eq!(changes[&uri].as_array().unwrap().len(), 3, "{reply}");
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unsaved_library_imported_with_an_alias_behind_a_link() {
+    // v0.47's editor buffers and linked paths with v0.53's aliases: the
+    // library was never saved, and the editor names both files through a
+    // link to the workspace.
+    let real = temp_dir("alias-unsaved").canonicalize().unwrap();
+    let link = real.with_file_name(format!(
+        "{}-link",
+        real.file_name().unwrap().to_str().unwrap()
+    ));
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let text = "import \"geo.sfr\" as geo\n\nmain {\n    echo(geo.area(3))\n}\n";
+    std::fs::write(real.join("main.sfr"), text).unwrap();
+    let uri = file_uri(&link.join("main.sfr"));
+    let lib_uri = file_uri(&link.join("geo.sfr"));
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    assert_eq!(client.settle()[&uri][0]["code"], "SFR-E0051");
+    let lib =
+        "pub area(n: int) -> int {\n    return n * n\n}\n\nhelper() -> int {\n    return 1\n}\n";
+    open(&mut client, &lib_uri, lib);
+    let published = client.settle();
+    assert_eq!(published[&uri], Vec::<Value>::new(), "{published:?}");
+    let at = |text: &str, needle: &str, offset: usize| json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)});
+    let reply = client.request("textDocument/definition", at(text, "area(3)", 0));
+    assert_eq!(reply["result"]["uri"], lib_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        json!({"line": 0, "character": 4}),
+        "{reply}"
+    );
+    // After `geo.`, the buffer's `pub` items only.
+    let typing = text.replace("geo.area(3)", "geo.");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": typing}]}),
+    );
+    let _ = client.settle();
+    let reply = client.request("textDocument/completion", at(&typing, "geo.)", 4));
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["area"], "{reply}");
+    // An item that is not `pub`, reached through the alias.
+    let private = text.replace("geo.area(3)", "geo.helper()");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": private}]}),
+    );
+    let published = client.settle();
+    assert_eq!(published[&uri][0]["code"], "SFR-E0077", "{published:?}");
+    client.finish();
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(real);
+}

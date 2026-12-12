@@ -98,6 +98,11 @@ pub enum ErrorId {
     CapabilityDeclaration,
     /// A declared capability is not granted by the run (v0.52).
     CapabilityNotGranted,
+    /// An item that is not `pub` used through an import alias (v0.53).
+    NotPublic,
+    /// An import alias that clashes with another name, or is used alone
+    /// (v0.53).
+    AliasConflict,
 }
 
 impl ErrorId {
@@ -172,6 +177,8 @@ impl ErrorId {
         ErrorId::BoundMethodValue,
         ErrorId::CapabilityDeclaration,
         ErrorId::CapabilityNotGranted,
+        ErrorId::NotPublic,
+        ErrorId::AliasConflict,
     ];
 
     pub fn code(self) -> &'static str {
@@ -246,6 +253,8 @@ impl ErrorId {
             ErrorId::BoundMethodValue => "SFR-E0073",
             ErrorId::CapabilityDeclaration => "SFR-E0075",
             ErrorId::CapabilityNotGranted => "SFR-E0076",
+            ErrorId::NotPublic => "SFR-E0077",
+            ErrorId::AliasConflict => "SFR-E0078",
         }
     }
 
@@ -321,6 +330,8 @@ impl ErrorId {
             ErrorId::BoundMethodValue => "sfr-e0073",
             ErrorId::CapabilityDeclaration => "sfr-e0075",
             ErrorId::CapabilityNotGranted => "sfr-e0076",
+            ErrorId::NotPublic => "sfr-e0077",
+            ErrorId::AliasConflict => "sfr-e0078",
         }
     }
 
@@ -331,9 +342,11 @@ impl ErrorId {
             | ErrorId::InvalidEscape
             | ErrorId::IntOutOfRange => Category::Lex,
             ErrorId::Parse | ErrorId::TooDeep => Category::Parse,
-            ErrorId::UndefinedName | ErrorId::DuplicateDef | ErrorId::OrPatternBindings => {
-                Category::Name
-            }
+            ErrorId::UndefinedName
+            | ErrorId::DuplicateDef
+            | ErrorId::OrPatternBindings
+            | ErrorId::NotPublic
+            | ErrorId::AliasConflict => Category::Name,
             ErrorId::TypeMismatch
             | ErrorId::Arity
             | ErrorId::NotAFunction
@@ -636,7 +649,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 70);
+        assert_eq!(seen.len(), 72);
     }
 
     #[test]

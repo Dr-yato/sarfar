@@ -409,11 +409,11 @@ impl Parser<'_> {
             self.expect(Tk::RBracket, "`]`");
             return Type::Array(Box::new(inner));
         }
-        if let TokenKind::Ident(name) = &self.peek().kind {
+        if let TokenKind::Ident(_) = &self.peek().kind {
             // Whether a struct or enum by that name exists is a type-checker
-            // rule (SFR-E0039).
-            let name = name.clone();
-            self.bump();
+            // rule (SFR-E0039). `shapes.Circle` (v0.53) names a type through
+            // an import alias.
+            let (name, _) = self.expect_path();
             // `Pair[int, string]` (v0.16).
             let mut args = Vec::new();
             if self.eat(Tk::LBracket) {

@@ -8,6 +8,29 @@ use crate::span::Span;
 
 impl Parser<'_> {
     pub(super) fn parse_item(&mut self) -> Option<Item> {
+        // `pub` (v0.53) before a function, struct, enum, trait, or constant.
+        // Anywhere else `pub` is an ordinary name, so a function named
+        // `pub` (`pub(x: int) -> int`) keeps working.
+        if self.pub_follows() {
+            let pub_span = self.bump().span;
+            let mut item = self.parse_item();
+            match &mut item {
+                Some(Item::Function(f)) => f.public = true,
+                Some(Item::Struct(s)) => s.public = true,
+                Some(Item::Enum(e)) => e.public = true,
+                Some(Item::Trait(t)) => t.public = true,
+                Some(Item::Const(c)) => c.public = true,
+                Some(_) => {
+                    self.error(
+                        pub_span,
+                        "`pub` marks a function, struct, enum, trait, or constant",
+                        Some("Remove `pub`. Imports, `impl` blocks, tests, and `main` are never reached through an import alias; an `impl`'s methods go wherever its type goes.".into()),
+                    );
+                }
+                None => {}
+            }
+            return item;
+        }
         if self.at(Tk::Main) {
             let span = self.peek().span;
             self.bump();
@@ -72,6 +95,7 @@ impl Parser<'_> {
                 type_params,
                 fields,
                 span: Span::new(start, self.prev_span.end),
+                public: false,
             };
         }
         self.skip_nl();
@@ -83,6 +107,9 @@ impl Parser<'_> {
         }
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
             let field_start = self.peek().span.start;
+            self.reject_member_pub(
+                "a struct's fields go wherever the struct goes; write `pub struct`",
+            );
             let (fname, fname_span) = self.expect_ident();
             if fname.is_empty() {
                 break;
@@ -133,6 +160,7 @@ impl Parser<'_> {
             type_params,
             fields,
             span: Span::new(start, self.prev_span.end),
+            public: false,
         }
     }
 
@@ -153,6 +181,7 @@ impl Parser<'_> {
                 type_params,
                 variants,
                 span: Span::new(start, self.prev_span.end),
+                public: false,
             };
         }
         self.skip_nl();
@@ -208,6 +237,7 @@ impl Parser<'_> {
             type_params,
             variants,
             span: Span::new(start, self.prev_span.end),
+            public: false,
         }
     }
 
@@ -306,10 +336,12 @@ impl Parser<'_> {
             ty,
             init,
             span: Span::new(start, self.prev_span.end),
+            public: false,
         }
     }
 
-    /// `import "path"` (v0.20). The path is a plain string: no interpolation.
+    /// `import "path"` (v0.20), or `import "path" as name` (v0.53). The
+    /// path is a plain string: no interpolation. `as` is only special here.
     fn parse_import(&mut self) -> Option<ImportDecl> {
         let start = self.peek().span.start;
         self.bump();
@@ -329,9 +361,19 @@ impl Parser<'_> {
             );
             return None;
         };
+        let mut alias = None;
+        if matches!(&self.peek().kind, TokenKind::Ident(word) if word == "as") {
+            self.bump();
+            let (name, span) = self.expect_ident();
+            if name.is_empty() {
+                return None;
+            }
+            alias = Some((name, span));
+        }
         Some(ImportDecl {
             path,
             span: Span::new(start, self.prev_span.end),
+            alias,
         })
     }
 
@@ -409,6 +451,34 @@ impl Parser<'_> {
         })
     }
 
+    /// `pub` followed by something other than `(` or `[`: the start of a
+    /// public item (v0.53), not a function named `pub`.
+    fn pub_follows(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(name) if name == "pub")
+            && !matches!(
+                self.tokens.get(self.pos + 1).map(|t| t.kind.class()),
+                Some(Tk::LParen | Tk::LBracket | Tk::Newline | Tk::Eof)
+            )
+    }
+
+    /// `pub` before a field or a method (v0.53): one error, then go on
+    /// as if it were not there.
+    fn reject_member_pub(&mut self, why: &str) {
+        let is_pub = matches!(&self.peek().kind, TokenKind::Ident(name) if name == "pub")
+            && matches!(
+                self.tokens.get(self.pos + 1).map(|t| t.kind.class()),
+                Some(Tk::Ident)
+            );
+        if is_pub {
+            let span = self.bump().span;
+            self.error(
+                span,
+                format!("`pub` cannot go here: {why}"),
+                Some("Remove `pub` here. Only top-level functions, structs, enums, traits, and constants are marked `pub`.".into()),
+            );
+        }
+    }
+
     /// `test` followed by a string (v0.24). Anywhere else `test` is an
     /// ordinary name, so programs that use it as one keep working.
     fn test_follows(&self) -> bool {
@@ -473,6 +543,7 @@ impl Parser<'_> {
         }
         self.skip_nl();
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            self.reject_member_pub("an `impl`'s methods go wherever its type goes");
             if !self.at(Tk::Ident) {
                 self.error_here(
                     "expected a function inside `impl`",
@@ -496,18 +567,37 @@ impl Parser<'_> {
         }
     }
 
-    /// The type an `impl` is for: a struct or enum name, or a built-in type
-    /// `int`, `float`, `string`, or `bool` (v0.29).
+    /// The type an `impl` is for: a struct or enum name, `alias.Name`
+    /// through an import alias (v0.53), or a built-in type `int`, `float`,
+    /// `string`, or `bool` (v0.29). Also the trait of `impl Trait for`.
     fn expect_impl_type(&mut self) -> (String, Span) {
         let name = match self.peek().kind {
             TokenKind::TyInt => "int",
             TokenKind::TyFloat => "float",
             TokenKind::TyString => "string",
             TokenKind::TyBool => "bool",
-            _ => return self.expect_ident(),
+            _ => return self.expect_path(),
         };
         let span = self.bump().span;
         (name.to_string(), span)
+    }
+
+    /// A name, or `alias.Name` (v0.53) as one dotted name spanning both.
+    pub(super) fn expect_path(&mut self) -> (String, Span) {
+        let (name, span) = self.expect_ident();
+        if name.is_empty() || !self.at(Tk::Dot) {
+            return (name, span);
+        }
+        let follows = matches!(
+            self.tokens.get(self.pos + 1).map(|t| t.kind.class()),
+            Some(Tk::Ident)
+        );
+        if !follows {
+            return (name, span);
+        }
+        self.bump();
+        let (member, member_span) = self.expect_ident();
+        (format!("{name}.{member}"), span.merge(member_span))
     }
 
     pub(super) fn parse_function(&mut self) -> Function {
@@ -527,6 +617,7 @@ impl Parser<'_> {
             ret,
             body,
             span,
+            public: false,
         }
     }
 
@@ -544,10 +635,14 @@ impl Parser<'_> {
                 name_span,
                 methods,
                 span: Span::new(start, self.prev_span.end),
+                public: false,
             };
         }
         self.skip_nl();
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            self.reject_member_pub(
+                "a trait's methods go wherever the trait goes; write `pub trait`",
+            );
             if !self.at(Tk::Ident) {
                 self.error_here(
                     "expected a method signature inside `trait`",
@@ -567,6 +662,7 @@ impl Parser<'_> {
             name_span,
             methods,
             span: Span::new(start, self.prev_span.end),
+            public: false,
         }
     }
 
@@ -668,7 +764,7 @@ impl Parser<'_> {
             }
             if bounds_allowed && self.eat(Tk::Colon) {
                 loop {
-                    let (trait_name, trait_span) = self.expect_ident();
+                    let (trait_name, trait_span) = self.expect_path();
                     if trait_name.is_empty() {
                         break;
                     }

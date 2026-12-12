@@ -20,6 +20,7 @@ use crate::builtins::Builtin;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, StringPiece, Token, TokenKind};
 use crate::lines::LineIndex;
+use crate::namespaces::Mark;
 use crate::parser::parse;
 use crate::run_options::Imports;
 use crate::sources::{self, SourceMap};
@@ -51,6 +52,8 @@ pub enum CompletionKind {
     Trait,
     /// A top-level `const` (v0.36).
     Constant,
+    /// An import alias (v0.53).
+    Module,
 }
 
 /// One completion: the text to insert, what it is, and a short detail such
@@ -100,7 +103,7 @@ const KEYWORDS: &[&str] = &[
 ];
 
 /// Offered by completion in addition to [`KEYWORDS`].
-const CONTEXTUAL: &[&str] = &["test"];
+const CONTEXTUAL: &[&str] = &["test", "pub"];
 
 /// A name used as a placeholder at the cursor, so that `p.` parses.
 const PLACEHOLDER: &str = "__sarfar_complete__";
@@ -295,12 +298,16 @@ impl Analysis {
         let (loaded, map) = sources::load_with(path, source, &Imports::FileDir, open);
         let program = crate::prelude::with_prelude(loaded.ok()?);
         let typed = crate::types::typecheck(path, source, &program);
+        // With the problems of import aliases (v0.53), so that a rename
+        // that would make one is refused.
+        let mut diagnostics = map.name_diagnostics().to_vec();
+        diagnostics.extend(typed.diagnostics);
         let cx = Analysis {
             program,
             map,
             types: typed.types_by_span,
         };
-        Some((cx, typed.diagnostics))
+        Some((cx, diagnostics))
     }
 
     /// The span of the declaration the word names.
@@ -319,6 +326,12 @@ impl Analysis {
         if let Some(found) = self.declared_at(pos) {
             return Some(found);
         }
+        // An import alias, or a name after one (v0.53).
+        match self.map.namespaces().mark_at(pos) {
+            Some(Mark::Alias(span)) => return Some(*span),
+            Some(Mark::Item(name)) => return self.item(name),
+            None => {}
+        }
         if let Some(found) = self.syntactic(pos) {
             return found;
         }
@@ -326,7 +339,8 @@ impl Analysis {
         if let Some(local) = locals.iter().rev().find(|b| b.name == word.text) {
             return Some(local.span);
         }
-        self.item(&word.text)
+        // In a file imported only with an alias, its own item of the name.
+        self.item(self.map.namespaces().scoped(&word.text, pos))
     }
 
     /// The name of a declaration at `pos`: an item, a method, a field, or a
@@ -1279,7 +1293,11 @@ fn completions_here(
     };
     let at = Pos::new(line, start as u32 + 1);
     let all = if after_dot {
-        cx.members_at(at)
+        // `alias.` (v0.53): what the alias reaches.
+        match alias_before(&chars, start - 1).and_then(|alias| cx.alias_members(&alias, at)) {
+            Some(members) => members,
+            None => cx.members_at(at),
+        }
     } else {
         cx.names_at(at)
     };
@@ -1288,6 +1306,19 @@ fn completions_here(
         .filter(|c| c.label.starts_with(&prefix) && c.label != PLACEHOLDER)
         .filter(|c| seen.insert(c.label.clone()))
         .collect()
+}
+
+/// The name before the dot at `dot`, when nothing but space comes before
+/// it: `shapes.`, but not `p.shapes.`.
+fn alias_before(chars: &[char], dot: usize) -> Option<String> {
+    let mut start = dot;
+    while start > 0 && is_ident(chars[start - 1]) {
+        start -= 1;
+    }
+    if start == dot || (start > 0 && chars[start - 1] == '.') {
+        return None;
+    }
+    Some(chars[start..dot].iter().collect())
 }
 
 /// After `@` at the start of a line, `allow`; inside `@allow(`, the two
@@ -1347,7 +1378,9 @@ fn completion(label: &str, kind: CompletionKind, detail: String) -> Completion {
 }
 
 impl Analysis {
-    /// Locals first, then the program's items, built-ins, and keywords.
+    /// Locals first, then the program's items, import aliases, built-ins,
+    /// and keywords. The items of a file imported only with an alias are
+    /// offered in that file alone; elsewhere, after its alias (v0.53).
     fn names_at(&self, pos: Pos) -> Vec<Completion> {
         let mut out: Vec<Completion> = self
             .bindings_at(pos)
@@ -1355,27 +1388,21 @@ impl Analysis {
             .rev()
             .map(|b| completion(&b.name, CompletionKind::Variable, b.detail()))
             .collect();
+        let ns = self.map.namespaces();
         for item in &self.program.items {
-            match item {
-                Item::Function(f) => out.push(completion(
-                    &f.name,
-                    CompletionKind::Function,
-                    function_signature(f),
-                )),
-                Item::Struct(s) => {
-                    out.push(completion(&s.name, CompletionKind::Struct, "struct".into()))
-                }
-                Item::Enum(e) => out.push(completion(&e.name, CompletionKind::Enum, "enum".into())),
-                Item::Trait(t) => {
-                    out.push(completion(&t.name, CompletionKind::Trait, "trait".into()))
-                }
-                Item::Const(c) => out.push(completion(
-                    &c.name,
-                    CompletionKind::Constant,
-                    self.const_type(c),
-                )),
-                _ => {}
+            let Some((name, at)) = item_name(item) else {
+                continue;
+            };
+            if let Some(label) = ns.visible_name(name, at, pos) {
+                out.extend(self.item_completion(item, label));
             }
+        }
+        for (alias, path) in ns.aliases_at(pos) {
+            out.push(completion(
+                alias,
+                CompletionKind::Module,
+                format!("import \"{path}\""),
+            ));
         }
         for builtin in Builtin::all().filter(|b| !b.is_map() && !b.is_set()) {
             out.push(completion(
@@ -1388,6 +1415,36 @@ impl Analysis {
             out.push(completion(word, CompletionKind::Keyword, String::new()));
         }
         out
+    }
+
+    /// The completion for a top-level item, under `label`.
+    fn item_completion(&self, item: &Item, label: &str) -> Option<Completion> {
+        Some(match item {
+            Item::Function(f) => completion(label, CompletionKind::Function, function_signature(f)),
+            Item::Struct(_) => completion(label, CompletionKind::Struct, "struct".into()),
+            Item::Enum(_) => completion(label, CompletionKind::Enum, "enum".into()),
+            Item::Trait(_) => completion(label, CompletionKind::Trait, "trait".into()),
+            Item::Const(c) => completion(label, CompletionKind::Constant, self.const_type(c)),
+            _ => return None,
+        })
+    }
+
+    /// After `alias.` (v0.53): the `pub` items of the file it names, or
+    /// `None` when `alias` is not an import alias at `pos`.
+    fn alias_members(&self, alias: &str, pos: Pos) -> Option<Vec<Completion>> {
+        let members = self.map.namespaces().alias_members(alias, pos)?;
+        Some(
+            members
+                .into_iter()
+                .filter_map(|member| {
+                    let item =
+                        self.program.items.iter().find(|item| {
+                            item_name(item).is_some_and(|(n, _)| n == member.internal)
+                        })?;
+                    self.item_completion(item, &member.name)
+                })
+                .collect(),
+        )
     }
 
     /// A constant's type: as written, or as the type pass found it.
@@ -1600,8 +1657,27 @@ fn signature(
     out
 }
 
+/// A function's signature, under the name it was declared with.
 fn function_signature(f: &Function) -> String {
-    signature(&f.name, &f.type_params, &f.bounds, &f.params, &f.ret)
+    signature(
+        declared_name(&f.name),
+        &f.type_params,
+        &f.bounds,
+        &f.params,
+        &f.ret,
+    )
+}
+
+/// A top-level item's name in the program, and where it is declared.
+fn item_name(item: &Item) -> Option<(&str, Pos)> {
+    match item {
+        Item::Function(f) => Some((&f.name, f.name_span.start)),
+        Item::Struct(s) => Some((&s.name, s.name_span.start)),
+        Item::Enum(e) => Some((&e.name, e.name_span.start)),
+        Item::Trait(t) => Some((&t.name, t.name_span.start)),
+        Item::Const(c) => Some((&c.name, c.name_span.start)),
+        _ => None,
+    }
 }
 
 fn variant_text(enum_name: &str, v: &VariantDecl) -> String {

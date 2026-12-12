@@ -463,7 +463,9 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
 }
 
 /// The built-in types written like declared ones, which no program may
-/// declare again: `Map` (v0.19), `Set` (v0.38), and `money` (v0.46).
+/// declare again: `Map` (v0.19), `Set` (v0.38), and `money` (v0.46). A
+/// declaration is judged by its declared name, so a file reached through an
+/// import alias (v0.53) cannot declare them either.
 pub(super) fn is_builtin_type_name(name: &str) -> bool {
-    name == "Map" || name == "Set" || name == "money"
+    matches!(declared_name(name), "Map" | "Set" | "money")
 }
