@@ -742,7 +742,7 @@ pub fn relative_path(from: &Path, to: &Path) -> String {
 pub fn render_lock(entries: &[LockEntry]) -> String {
     let mut out = String::from(
         "# sarfar.lock: the dependencies this package was last checked with (v0.59).\n\
-         # Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.\n\
+         # Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.\n\
          # A hash notices a change to a dependency's files; it is not a signature.\n",
     );
     out.push_str(&format!("version = {LOCK_VERSION}\n\n[packages]\n"));

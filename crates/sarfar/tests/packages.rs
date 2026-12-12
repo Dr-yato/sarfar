@@ -338,10 +338,9 @@ fn sarfar_test_in_a_package_runs_its_test_files_but_not_a_package_inside_it() {
         stdout(&output),
         format!("running 2 tests in 2 files\n\n{a}\ntest doubles ... ok\n\n{b}\ntest zero ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 filtered out\n")
     );
-    assert_eq!(
-        stderr(&output),
-        "note: wrote `sarfar.lock`, locking 0 dependencies\n"
-    );
+    // No dependency, nothing to lock (v0.63): no file, and no note.
+    assert_eq!(stderr(&output), "");
+    assert!(!dir.join("sarfar.lock").exists());
     let listed = run_in(&dir, &["test", "--list"]);
     assert_eq!(stdout(&listed), format!("{a}: doubles\n{b}: zero\n"));
     // From below, the paths start from there.
@@ -489,15 +488,204 @@ fn sarfar_new_makes_a_package_that_runs_without_a_file() {
     let ran = run_in(&demo, &["run"]);
     assert!(ran.status.success(), "{}", stderr(&ran));
     assert_eq!(stdout(&ran), "Hello from demo\n");
-    assert_eq!(
-        stderr(&ran),
-        "note: wrote `sarfar.lock`, locking 0 dependencies\n"
-    );
-    let ran = run_in(&demo, &["run"]);
+    // No dependency, nothing to lock (v0.63).
     assert_eq!(stderr(&ran), "");
+    assert!(!demo.join("sarfar.lock").exists());
     // The help names the new forms.
     let help = stdout(&sarfar().arg("--help").output().unwrap());
     assert!(help.contains("    lock "), "{help}");
     assert!(help.contains("run [<file>]"), "{help}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+// ------------------------------------------------- v0.63: when the lock is written
+
+#[test]
+fn a_missing_lock_is_written_only_when_the_command_succeeds_and_there_is_a_dependency() {
+    let dir = app_and_geo("lock-when");
+    let app = dir.join("app");
+    let lock = app.join("sarfar.lock");
+    let missing = |command: &str| {
+        format!("note: `sarfar.lock` is missing, so the dependencies are not locked; it is written when {command}, or by `sarfar lock`\n")
+    };
+    // A check that fails writes nothing, and says the lock is missing.
+    write(
+        &app,
+        &[(
+            "broken.sfr",
+            "import \"geo:shapes.sfr\" as shapes\n\nf() -> int {\n    return \"x\"\n}\n",
+        )],
+    );
+    let checked = run_in(&app, &["check"]);
+    assert_eq!(checked.status.code(), Some(1));
+    let message = stderr(&checked);
+    assert!(
+        message.starts_with(&missing("the check passes")),
+        "{message}"
+    );
+    assert!(message.contains("SFR-E0008"), "{message}");
+    assert!(!lock.exists());
+    let report = json(&run_in(&app, &["check", "--output", "json"]));
+    assert_eq!(report["lock"]["status"], "missing", "{report}");
+    assert!(!lock.exists());
+    // So does a program that does not check or fails as it runs, and a
+    // test run that fails or that has no test file to run.
+    fs::write(
+        app.join("main.sfr"),
+        "import \"geo:shapes.sfr\" as shapes\n\nmain {\n    panic(\"no\")\n}\n",
+    )
+    .unwrap();
+    let ran = run_in(&app, &["run"]);
+    assert_ne!(ran.status.code(), Some(0));
+    assert!(
+        stderr(&ran).starts_with(&missing("the program runs without an error")),
+        "{}",
+        stderr(&ran)
+    );
+    let tested = run_in(&app, &["test"]);
+    assert!(tested.status.success(), "{}", stdout(&tested));
+    assert_eq!(stderr(&tested), missing("the tests pass"));
+    write(
+        &app,
+        &[(
+            "a_test.sfr",
+            "import \"geo:shapes.sfr\" as shapes\n\ntest \"area\" {\n    d := shapes.Disk(r: 1)\n    assert_eq(shapes.area(&d), 4)\n}\n",
+        )],
+    );
+    let tested = run_in(&app, &["test"]);
+    assert_eq!(tested.status.code(), Some(1));
+    assert_eq!(stderr(&tested), missing("the tests pass"));
+    let listed = run_in(&app, &["test", "--list"]);
+    assert!(listed.status.success());
+    assert!(!lock.exists());
+    // Passing tests write it, after they ran.
+    fs::write(
+        app.join("a_test.sfr"),
+        "import \"geo:shapes.sfr\" as shapes\n\ntest \"area\" {\n    d := shapes.Disk(r: 1)\n    assert_eq(shapes.area(&d), 3)\n}\n",
+    )
+    .unwrap();
+    let tested = run_in(&app, &["test"]);
+    assert!(tested.status.success(), "{}", stdout(&tested));
+    assert_eq!(
+        stderr(&tested),
+        "note: wrote `sarfar.lock`, locking 1 dependency\n"
+    );
+    assert!(lock.is_file());
+    // A check that passes writes it.
+    fs::remove_file(&lock).unwrap();
+    fs::remove_file(app.join("broken.sfr")).unwrap();
+    let checked = run_in(&app, &["check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert_eq!(
+        stderr(&checked),
+        "note: wrote `sarfar.lock`, locking 1 dependency\n"
+    );
+    assert!(lock.is_file());
+    // A run that succeeds writes it, after the program's output.
+    fs::remove_file(&lock).unwrap();
+    fs::write(
+        app.join("main.sfr"),
+        "import \"geo:shapes.sfr\" as shapes\n\nmain {\n    d := shapes.Disk(r: 1)\n    echo(shapes.area(&d))\n}\n",
+    )
+    .unwrap();
+    let report = json(&run_in(&app, &["run", "--output", "json"]));
+    assert_eq!(report["stdout"], "3\n");
+    assert_eq!(report["lock"]["status"], "written", "{report}");
+    assert!(lock.is_file());
+
+    // A package with no dependency has nothing to lock: no file, no note.
+    let geo = dir.join("geo");
+    write(
+        &geo,
+        &[
+            ("main.sfr", "main {\n    echo(1)\n}\n"),
+            ("t_test.sfr", "test \"one\" {\n    assert(true)\n}\n"),
+        ],
+    );
+    for args in [
+        &["check"][..],
+        &["run"],
+        &["test"],
+        &["check", "--output", "json"],
+    ] {
+        let output = run_in(&geo, args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert_eq!(stderr(&output), "", "{args:?}");
+        assert!(!stdout(&output).contains("\"lock\""), "{args:?}");
+    }
+    assert!(!geo.join("sarfar.lock").exists());
+    // `sarfar lock` still writes one when asked.
+    let locked = run_in(&geo, &["lock"]);
+    assert!(locked.status.success());
+    assert_eq!(stdout(&locked), "wrote `sarfar.lock`: 0 dependencies\n");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_example_packages_leave_no_lock_behind() {
+    // The examples as they sit in the repository, copied with their
+    // layout: `unknown-dependency` reaches `geo` by `../../packages/geo`.
+    let dir = temp_dir("examples-lock");
+    copy_dir(
+        &workspace().join("examples").join("packages"),
+        &dir.join("packages"),
+    );
+    copy_dir(
+        &workspace()
+            .join("examples")
+            .join("errors")
+            .join("unknown-dependency"),
+        &dir.join("errors").join("unknown-dependency"),
+    );
+    let geo = dir.join("packages").join("geo");
+    let broken = dir.join("errors").join("unknown-dependency");
+    for (place, args) in [
+        (&geo, &["check"][..]),
+        (&geo, &["run"]),
+        (&geo, &["test"]),
+        (&broken, &["check"]),
+        (&broken, &["run"]),
+        (&broken, &["test"]),
+    ] {
+        let _ = run_in(place, args);
+        assert!(
+            !place.join("sarfar.lock").exists(),
+            "{args:?} in {}",
+            place.display()
+        );
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sarfar_lock_rewrites_a_current_lock_whose_comments_are_older() {
+    // Added at integration with v0.63, which changed when `check`, `run`,
+    // and `test` write a missing lock and so the header that says so. A
+    // lock of the same dependencies with an older header is still current
+    // for `check`, and `sarfar lock` writes it in the form it writes now.
+    let dir = app_and_geo("lock-header");
+    let app = dir.join("app");
+    let lock = app.join("sarfar.lock");
+    let entries = sarfarc::package::lock_entries(
+        &sarfarc::package::Graph::load(&app.join("sarfar.toml"), "sarfar.toml", None).unwrap(),
+    );
+    let now = sarfarc::package::render_lock(&entries);
+    let old = now.replace(
+        "# Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.\n",
+        "# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.\n",
+    );
+    assert_ne!(old, now);
+    fs::write(&lock, &old).unwrap();
+    let checked = run_in(&app, &["check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert_eq!(stderr(&checked), "");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), old);
+    let locked = run_in(&app, &["lock"]);
+    assert!(locked.status.success(), "{}", stderr(&locked));
+    assert_eq!(
+        stdout(&locked),
+        "`sarfar.lock` is up to date: 1 dependency\n"
+    );
+    assert_eq!(fs::read_to_string(&lock).unwrap(), now);
     let _ = fs::remove_dir_all(dir);
 }

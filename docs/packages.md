@@ -89,7 +89,7 @@ The files of a package are the `.sfr` files under its root, except in hidden dir
 
 ```toml
 # sarfar.lock: the dependencies this package was last checked with (v0.59).
-# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.
+# Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.
 # A hash notices a change to a dependency's files; it is not a signature.
 version = 1
 
@@ -101,13 +101,28 @@ One line per package the program depends on, directly or through another depende
 
 The hash is SHA-256 (written in SARFAR's own code, `sarfarc::package`, without a dependency), over the dependency's `sarfar.toml` and its `.sfr` files (those `sarfar check` would check there), in order of their path relative to its root. Each file contributes its path, a zero byte, its length as 8 bytes (big-endian), and its bytes, with `\r\n` read as `\n`, so a checkout with Windows line ends locks the same. Renaming, adding, or removing a file changes it; files that are not `.sfr` (notes, data) do not.
 
-**When it is written.** `sarfar check`, `run`, and `test` in a package, without a file, write it when it is missing, and say so on stderr: ``note: wrote `sarfar.lock`, locking 1 dependency``. When it exists and a dependency no longer matches it (its version, its path, its files, or a dependency added or removed), they say what changed and leave it as it is:
+**When it is written.** `sarfar check`, `run`, and `test` in a package, without a file, write it when it is missing and the command succeeded, and say so on stderr: ``note: wrote `sarfar.lock`, locking 1 dependency``. Since v0.63 that means:
+
+- `sarfar check` writes it only when the check passes;
+- `sarfar run` only when the program checked and ran without an error, after it ran (so the note follows the program's output);
+- `sarfar test` only when at least one test file ran and every test passed, after the tests; `sarfar test --list` never writes it;
+- and none of them for a package with no dependency, which has nothing to lock: no file is written and nothing is said. `sarfar lock` still writes one when asked.
+
+When a command fails, the lock stays missing and the note says so, and when it will be written:
+
+```text
+note: `sarfar.lock` is missing, so the dependencies are not locked; it is written when the check passes, or by `sarfar lock`
+```
+
+So a broken package, a library package with no dependency such as `examples/packages/geo`, or `examples/errors/unknown-dependency`, whose check fails, leaves no new file behind. (In v0.59 a failed check, or a package with no dependency, wrote one.)
+
+When it exists and a dependency no longer matches it (its version, its path, its files, or a dependency added or removed), they say what changed and leave it as it is:
 
 ```text
 note: a dependency changed since `sarfar.lock` was written: `geo`: its files changed; run `sarfar lock` to accept the change, which writes it again
 ```
 
-The command still runs: the note is for the person, who decides whether the change is wanted. `sarfar lock` writes the lock again and lists the changes it accepted (``updated `sarfar.lock`: 1 dependency``), or says it is up to date. A lock that is not in the format counts as changed. With `--output json` the same note is the report's `lock` field, `{"status": "written" | "stale", "file", "message"}`, left out when the lock is current; `sarfar test` puts it in the suite report.
+The command still runs: the note is for the person, who decides whether the change is wanted. `sarfar lock` writes the lock again and lists the changes it accepted (``updated `sarfar.lock`: 1 dependency``), or says it is up to date. A lock that is up to date but has an older header (before v0.63, it said a missing lock is always written) is written again in the current form, and still reported as up to date. A lock that is not in the format counts as changed. With `--output json` the same note is the report's `lock` field, `{"status": "written" | "missing" | "stale", "file", "message"}`, left out when the lock is current, and when it is missing in a package with no dependency; `sarfar test` puts it in the suite report.
 
 **What it protects against.** The lock notices changes; it does not stop attacks. Whoever can change a dependency's files can usually change the lock beside them, and nothing is signed. It tells a person that the code they depend on is not the code they last locked, as when a sibling directory moved on to another branch. Dependencies are read from the local disk only, so no network fetch can swap them.
 
@@ -117,7 +132,7 @@ A dependency's `@allow(...)` declarations (v0.52) follow the rule for any import
 
 ## `sarfar mcp`
 
-The tools take source as text and read imports only under `root`. When `root` holds a `sarfar.toml`, it is a package: `sarfar_check`, `sarfar_run`, and `sarfar_test` read the manifest there, and `name:` imports resolve. Nothing outside `root` is read, so a dependency whose path leads outside `root` is `SFR-E0084` with a clear message, and its fix says to put it inside the package (for example `vendor/geo`) or use the CLI. The server never writes `sarfar.lock`, since writing a file needs a grant and the lock is not the program's to write: instead each result has a `lock` field, `{"status": "missing" | "stale", "file": "sarfar.lock", "message"}`, when the lock is missing or a dependency changed, and none when it is current. Paths in these messages are relative to `root`. See `mcp.md`.
+The tools take source as text and read imports only under `root`. When `root` holds a `sarfar.toml`, it is a package: `sarfar_check`, `sarfar_run`, and `sarfar_test` read the manifest there, and `name:` imports resolve. Nothing outside `root` is read, so a dependency whose path leads outside `root` is `SFR-E0084` with a clear message, and its fix says to put it inside the package (for example `vendor/geo`) or use the CLI. The server never writes `sarfar.lock`, since writing a file needs a grant and the lock is not the program's to write: instead each result has a `lock` field, `{"status": "missing" | "stale", "file": "sarfar.lock", "message"}`, when the lock is missing or a dependency changed, and none when it is current or, since v0.63, missing in a package with no dependency. Paths in these messages are relative to `root`. See `mcp.md`.
 
 ## Editors
 

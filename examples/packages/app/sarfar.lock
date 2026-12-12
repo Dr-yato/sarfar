@@ -1,5 +1,5 @@
 # sarfar.lock: the dependencies this package was last checked with (v0.59).
-# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.
+# Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.
 # A hash notices a change to a dependency's files; it is not a signature.
 version = 1
 

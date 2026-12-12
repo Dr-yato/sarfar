@@ -13,6 +13,12 @@
 //! built-ins and the map and set methods, struct and variant literals, and
 //! any other callee of a function type, such as a closure in a local.
 //!
+//! A built-in whose parameters follow the type of its first argument
+//! (`len`, `contains`, `slice`, `abs`, ...) has a signature for each form
+//! (v0.63): before that argument's type is known, every form is shown and
+//! the first is active; then the form of that type is active, with its
+//! types (`len(xs: [int]) -> int`).
+//!
 //! SARFAR has no doc comments (`//` comments are not attached to
 //! declarations), so a signature comes without documentation.
 
@@ -31,6 +37,7 @@ use crate::span::{Pos, Span};
 pub struct SignatureHelp {
     /// The callee as declared: `area(s: &Shape) -> float`,
     /// `map[T, U](xs: &[T], f: fn(T) -> U) -> [U]`, `Point(x: int, y: int)`.
+    /// For a built-in with several forms, the active one's (v0.63).
     pub label: String,
     /// Each parameter, with where its text is in `label`.
     pub parameters: Vec<ParameterLabel>,
@@ -39,6 +46,24 @@ pub struct SignatureHelp {
     /// so its first argument is for its second parameter. Past the end
     /// when the call has more arguments than the callee takes.
     pub active: usize,
+    /// Every signature of the callee (v0.63): `label` and `parameters`
+    /// alone, or for a built-in with a form for each type of its first
+    /// argument (`len`, `contains`), every form.
+    pub signatures: Vec<Signature>,
+    /// The index in `signatures` of the one the call uses, the one `label`
+    /// shows: the form its first argument's type calls for, the first one
+    /// before that type is known.
+    pub active_signature: usize,
+}
+
+/// One signature of a [`SignatureHelp`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Signature {
+    /// The callee as declared: `area(s: &Shape) -> float`,
+    /// `map[T, U](xs: &[T], f: fn(T) -> U) -> [U]`, `Point(x: int, y: int)`.
+    pub label: String,
+    /// Each parameter, with where its text is in `label`.
+    pub parameters: Vec<ParameterLabel>,
 }
 
 /// A parameter of a [`SignatureHelp`].
@@ -210,6 +235,13 @@ enum Callee {
         head: String,
         fields: Vec<(String, Type)>,
     },
+    /// A built-in with a form for each type of its first argument
+    /// (v0.63): each form's parameters and result, and the one in use.
+    Forms {
+        head: String,
+        forms: Vec<(Vec<String>, String)>,
+        active: usize,
+    },
 }
 
 impl Callee {
@@ -258,16 +290,19 @@ impl Callee {
     }
 
     fn help(&self, scanned: &Scan, call: &Open) -> SignatureHelp {
-        let (head, params, tail, active) = match self {
+        let one = |head: &str, params: Vec<String>, tail: &str, active: usize| {
+            help_of(vec![signature(head, params, tail)], 0, active)
+        };
+        match self {
             Callee::Function {
                 head,
                 params,
                 tail,
                 self_from_value,
-            } => (
+            } => one(
                 head,
                 params.clone(),
-                tail.as_str(),
+                tail,
                 call.commas + usize::from(*self_from_value),
             ),
             Callee::Literal { head, fields } => {
@@ -286,31 +321,56 @@ impl Callee {
                     .iter()
                     .map(|(name, ty)| format!("{name}: {ty}"))
                     .collect();
-                (head, params, "", active)
+                one(head, params, "", active)
             }
-        };
-        let mut label = format!("{head}(");
-        let mut parameters = Vec::new();
-        for (i, text) in params.into_iter().enumerate() {
-            if i > 0 {
-                label.push_str(", ");
-            }
-            let start = label.len();
-            label.push_str(&text);
-            parameters.push(ParameterLabel {
-                text,
-                start,
-                end: label.len(),
-            });
-        }
-        label.push(')');
-        label.push_str(tail);
-        SignatureHelp {
-            label,
-            parameters,
-            active,
+            Callee::Forms {
+                head,
+                forms,
+                active,
+            } => help_of(
+                forms
+                    .iter()
+                    .map(|(params, tail)| signature(head, params.clone(), tail))
+                    .collect(),
+                *active,
+                call.commas,
+            ),
         }
     }
+}
+
+/// The help for `signatures`, of which the one at `active_signature` is
+/// in use, with the parameter `active`.
+fn help_of(signatures: Vec<Signature>, active_signature: usize, active: usize) -> SignatureHelp {
+    let current = signatures[active_signature].clone();
+    SignatureHelp {
+        label: current.label,
+        parameters: current.parameters,
+        active,
+        signatures,
+        active_signature,
+    }
+}
+
+/// `head(params) tail`, with where each parameter is in it.
+fn signature(head: &str, params: Vec<String>, tail: &str) -> Signature {
+    let mut label = format!("{head}(");
+    let mut parameters = Vec::new();
+    for (i, text) in params.into_iter().enumerate() {
+        if i > 0 {
+            label.push_str(", ");
+        }
+        let start = label.len();
+        label.push_str(&text);
+        parameters.push(ParameterLabel {
+            text,
+            start,
+            end: label.len(),
+        });
+    }
+    label.push(')');
+    label.push_str(tail);
+    Signature { label, parameters }
 }
 
 /// The callee a declaration span stands for: a function, a method of an
@@ -426,21 +486,44 @@ fn type_params_text(type_params: &[(String, Span)], bounds: &[Bound]) -> String 
 }
 
 /// A built-in, in the form its first argument's type calls for when that
-/// is known (`len` of an array or of a string), else its first form.
+/// is known (`len` of an array or of a string), else its first form. A
+/// built-in with a form for each type of its first argument shows them all
+/// (v0.63), the one in use with the argument's types.
 fn builtin_callee(cx: &Analysis, builtin: Builtin, at: Pos) -> Callee {
     let first = call_with_callee_at(cx, at)
         .and_then(|args| args.first())
         .and_then(|arg| cx.types.get(&arg.span()))
         .filter(|ty| !ty.contains_error());
-    let (params, ret) = crate::types::builtin_signature(builtin, first);
-    Callee::Function {
-        head: builtin.name().to_string(),
-        params: params
+    let shown = |first: Option<&Type>| {
+        let (params, ret) = crate::types::builtin_signature(builtin, first);
+        let params: Vec<String> = params
             .iter()
             .map(|(name, ty)| format!("{name}: {ty}"))
-            .collect(),
-        tail: format!(" -> {ret}"),
-        self_from_value: false,
+            .collect();
+        (params, format!(" -> {ret}"))
+    };
+    let forms = crate::types::builtin_forms(builtin);
+    if forms.is_empty() {
+        let (params, tail) = shown(first);
+        return Callee::Function {
+            head: builtin.name().to_string(),
+            params,
+            tail,
+            self_from_value: false,
+        };
+    }
+    // The form whose kind of type the first argument has.
+    let kind = |ty: &Type| std::mem::discriminant(ty.referent());
+    let active = first.and_then(|ty| forms.iter().position(|form| kind(form) == kind(ty)));
+    let forms = forms
+        .iter()
+        .enumerate()
+        .map(|(i, form)| shown(if Some(i) == active { first } else { Some(form) }))
+        .collect();
+    Callee::Forms {
+        head: builtin.name().to_string(),
+        forms,
+        active: active.unwrap_or(0),
     }
 }
 

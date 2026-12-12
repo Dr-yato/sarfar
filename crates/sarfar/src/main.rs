@@ -160,12 +160,13 @@ COMMANDS:
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
     lock                                 Write the package's sarfar.lock again, after a dependency
-                                         changed (check, run, and test write it when it is missing)
+                                         changed (check, run, and test write a missing one when
+                                         they succeed)
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain, and symbols, types,
                                          definitions, and references (docs/mcp.md)
-    build                                Not implemented in v0.62
+    build                                Not implemented in v0.63
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -174,7 +175,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.62
+    2    usage error, or a command that is not implemented in v0.63
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -183,9 +184,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.62");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.63");
     eprintln!(
-        "note: v0.62 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.63 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -214,7 +215,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     }
     let (file, output) = parse_file_output(&own)?;
     // Without a file, inside a package: its main file (v0.59).
-    let (file, lock) = match file {
+    let (file, package) = match file {
         Some(file) => (file, None),
         None => {
             let here = package_here("run")?;
@@ -222,9 +223,12 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
                 Ok(graph) => graph,
                 Err(report) => return Ok(emit(&report, output)),
             };
-            let lock = here.lock(&graph);
             let main = here.file(&graph.root().main);
             if !main.is_file() {
+                let lock = here.lock(&graph, false, RUN_PASSES);
+                if output == Output::Human {
+                    print_lock_note(lock.as_ref());
+                }
                 let mut diagnostic = io_diagnostic(&main.display().to_string(), "no such file");
                 diagnostic.suggested_fix = Some(format!(
                     "`sarfar run` runs the package's main file: `{}`, unless sarfar.toml names another with `main = \"...\"` under `[package]`. Create it, or set `main`.",
@@ -235,15 +239,25 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
                     output,
                 ));
             }
-            (main.display().to_string(), lock)
+            (main.display().to_string(), Some((here, graph)))
         }
     };
-    if output == Output::Human {
-        print_lock_note(lock.as_ref());
-    }
+    // After the run (v0.63): the lock is written only when it succeeded.
+    let lock = |ok: bool| {
+        let lock = package
+            .as_ref()
+            .and_then(|(here, graph)| here.lock(graph, ok, RUN_PASSES));
+        if output == Output::Human {
+            print_lock_note(lock.as_ref());
+        }
+        lock
+    };
     let source = match read_source(&file) {
         Ok(source) => source,
-        Err(report) => return Ok(emit(&report, output)),
+        Err(report) => {
+            let lock = lock(false);
+            return Ok(emit(&with_lock(report, lock), output));
+        }
     };
     let options = RunOptions {
         args: program_args,
@@ -261,8 +275,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // Paths start from where the command runs.
         files_dir: None,
     };
-    let report = with_lock(run_source_with(&file, &source, &options), lock);
-    Ok(emit(&report, output))
+    let report = run_source_with(&file, &source, &options);
+    let lock = lock(report.ok);
+    Ok(emit(&with_lock(report, lock), output))
 }
 
 /// `sarfar test <file|dir>` (v0.24, directories since v0.40): check the
@@ -407,14 +422,19 @@ fn test_whole_package(here: &Here, options: &TestOptions, output: Output, list: 
         Ok(graph) => graph,
         Err(report) => return emit(&report, output),
     };
-    let lock = here.lock(&graph);
-    if output == Output::Human {
-        print_lock_note(lock.as_ref());
-    }
     if list {
+        if output == Output::Human {
+            print_lock_note(here.lock(&graph, false, TESTS_PASS).as_ref());
+        }
         return list_files(package_test_files(&here.root), options, output);
     }
     let mut suite = test_package(&here.root, options);
+    // After the tests (v0.63): the lock is written only when some ran and
+    // all passed.
+    let lock = here.lock(&graph, suite.ok && !suite.files.is_empty(), TESTS_PASS);
+    if output == Output::Human {
+        print_lock_note(lock.as_ref());
+    }
     suite.lock = lock.map(Box::new);
     print_suite(&suite, output)
 }
@@ -668,10 +688,6 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
 /// a diagnostic that several files reach (in a file they all import) once.
 fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
     let graph = here.load()?;
-    let lock = here.lock(&graph);
-    if output == Output::Human {
-        print_lock_note(lock.as_ref());
-    }
     let files: Vec<(PathBuf, Option<String>)> = package::package_files(&here.root)
         .into_iter()
         .map(|(path, problem)| (without_dot(&here.root, path), problem))
@@ -703,6 +719,11 @@ fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
             }
         }
         capabilities.extend(report.capabilities);
+    }
+    // After the check (v0.63): the lock is written only when it passed.
+    let lock = here.lock(&graph, diagnostics.is_empty(), CHECK_PASSES);
+    if output == Output::Human {
+        print_lock_note(lock.as_ref());
     }
     let report = if diagnostics.is_empty() {
         Report::success("")
@@ -776,7 +797,12 @@ impl Here {
     /// Compare `sarfar.lock` with the dependencies as they are, and write
     /// it when it is missing. A lock that a dependency no longer matches
     /// is left as it is, with a note: `sarfar lock` writes it again.
-    fn lock(&self, graph: &Graph) -> Option<LockNote> {
+    ///
+    /// Since v0.63 a missing lock is written only when the command
+    /// succeeded (`ok`), with a note saying `when` it will be otherwise,
+    /// and never for a package with no dependency, which has nothing to
+    /// lock: no file, and no note.
+    fn lock(&self, graph: &Graph, ok: bool, when: &str) -> Option<LockNote> {
         let entries = package::lock_entries(graph);
         let file = self.file(package::LOCK);
         let shown = file.display().to_string();
@@ -788,6 +814,16 @@ impl Here {
                 "run `sarfar lock` to accept the change, which writes it again",
             );
         }
+        if entries.is_empty() {
+            return None;
+        }
+        if !ok {
+            return LockNote::about(
+                &check,
+                &shown,
+                &format!("it is written when {when}, or by `sarfar lock`"),
+            );
+        }
         match fs::write(&file, package::render_lock(&entries)) {
             Ok(()) => Some(LockNote::written(&shown, &entries)),
             Err(err) => {
@@ -796,6 +832,12 @@ impl Here {
         }
     }
 }
+
+/// When `sarfar check`, `run`, and `test` write a missing lock (v0.63), in
+/// the words of their notes.
+const CHECK_PASSES: &str = "the check passes";
+const RUN_PASSES: &str = "the program runs without an error";
+const TESTS_PASS: &str = "the tests pass";
 
 /// `report` with the note about `sarfar.lock`, if there is one.
 fn with_lock(mut report: Report, lock: Option<LockNote>) -> Report {
@@ -833,11 +875,22 @@ fn cmd_lock(args: &[String]) -> Result<i32, String> {
         n => format!("{n} dependencies"),
     };
     let check = package::check_lock(&file, &entries);
+    let text = package::render_lock(&entries);
     if check == LockCheck::Current {
+        // The same dependencies; the lock is written again only when its
+        // text differs, as after a change to the header's comments, so it
+        // is always in the form `sarfar lock` writes (added at integration
+        // with v0.63).
+        if fs::read_to_string(&file).is_ok_and(|old| old != text) {
+            if let Err(err) = fs::write(&file, &text) {
+                let report = Report::failure("", vec![io_diagnostic(&shown, &err.to_string())]);
+                return Ok(emit(&report, Output::Human));
+            }
+        }
         println!("`{shown}` is up to date: {count}");
         return Ok(0);
     }
-    if let Err(err) = fs::write(&file, package::render_lock(&entries)) {
+    if let Err(err) = fs::write(&file, text) {
         let report = Report::failure("", vec![io_diagnostic(&shown, &err.to_string())]);
         return Ok(emit(&report, Output::Human));
     }

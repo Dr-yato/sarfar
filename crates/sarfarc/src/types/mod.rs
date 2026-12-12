@@ -40,7 +40,7 @@ use crate::run_options::Interface;
 use crate::span::Span;
 use money::money_fix;
 
-pub(crate) use builtins::builtin_signature;
+pub(crate) use builtins::{builtin_forms, builtin_signature};
 use std::collections::HashSet;
 
 /// Diagnostics plus the type of every expression, in postorder.
@@ -174,6 +174,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         dyn_traits: trait_objects::DynTraits::default(),
         mixed_hint: None,
         let_name: None,
+        annotation: None,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -327,6 +328,10 @@ struct Checker {
     /// type. `synth` consumes it; an array literal passes it to its
     /// elements' `mixed_hint`.
     let_name: Option<String>,
+    /// Where a local's type is written, `: [dyn Same]` in
+    /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
+    /// `SFR-E0079` can point at the `dyn` type rather than at the name.
+    annotation: Option<Span>,
 }
 
 impl Checker {

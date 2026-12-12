@@ -39,7 +39,9 @@ pub use references::{
     prepare_rename_at, prepare_rename_at_open, references_at, references_at_with, rename_at,
     TextEdit,
 };
-pub use signature::{signature_help_at, signature_help_at_open, ParameterLabel, SignatureHelp};
+pub use signature::{
+    signature_help_at, signature_help_at_open, ParameterLabel, Signature, SignatureHelp,
+};
 pub use symbols::{
     file_symbols, file_symbols_open, file_symbols_with, import_hover_at, workspace_symbols,
     FileSymbol, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,

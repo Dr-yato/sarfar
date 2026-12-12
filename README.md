@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.62 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.63 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1613 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1623 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.62.0.
+All of the output shown in this README comes from actually running `sarfar` 0.63.0.
 
 ## Install and build from source
 
@@ -109,17 +109,17 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.62 |
+| Command | What it does in v0.63 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
 | `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--timeout-steps N] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json]` | Check the program, then run each `test "name" { ... }` block on its own and report every result (v0.24). A directory runs every test file under it; `--skip` leaves tests out, `--list` only names them, and a test stops after 50,000,000 interpreter steps unless `--timeout-steps` says otherwise (v0.40). Without either, inside a package, runs every test file of the package (v0.59) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps `//` comments and is idempotent |
 | `sarfar new <name>` | Create a package: `<name>/main.sfr` and, since v0.59, `<name>/sarfar.toml` |
-| `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write it when it is missing (v0.59). See [docs/packages.md](docs/packages.md) |
+| `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.62.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.63.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -130,14 +130,14 @@ Since v0.47 an argument that is not valid UTF-8 is a clean error, not a crash (e
 $ sarfar check $'caf\xe9.sfr'
 error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
   --> caf�.sfr:1:1
-   |
-   = suggested fix: SARFAR reads paths as UTF-8 text. Rename the file or directory to a UTF-8 name.
-   = docs: docs/diagnostics.md#sfr-e0024
+  |
+  = suggested fix: SARFAR reads paths as UTF-8 text. Rename the file or directory to a UTF-8 name.
+  = docs: docs/diagnostics.md#sfr-e0024
 ```
 
 ## Language tour
 
-Every snippet below was run against v0.62. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.63. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -356,11 +356,11 @@ error[SFR-E0082]: a step of 0 would never reach the end of the range
   |
 5 |     for i in step(0..10, 0) {
   |                          ^
-   |
-   = expected type: a step other than 0
-   = actual type: 0
-   = suggested fix: Use a step other than 0: a positive step counts up, as in `step(0..10, 2)`, and a negative one counts down, as in `step(10..=0, -1)`.
-   = docs: docs/diagnostics.md#sfr-e0082
+  |
+  = expected type: a step other than 0
+  = actual type: 0
+  = suggested fix: Use a step other than 0: a positive step counts up, as in `step(0..10, 2)`, and a negative one counts down, as in `step(10..=0, -1)`.
+  = docs: docs/diagnostics.md#sfr-e0082
 ```
 
 ### Nested assignment and `len`
@@ -594,9 +594,9 @@ error[SFR-E0041]: the default of `port` is not a constant: a call runs only when
   |
 7 |     port: int := default_port()
   |                  ^^^^^^^^^^^^^^
-   |
-   = suggested fix: Build a default like a constant: from literals, constants, operators, and array, tuple, map, set, struct, or variant literals. Pass anything computed in the literal instead.
-   = docs: docs/diagnostics.md#sfr-e0041
+  |
+  = suggested fix: Build a default like a constant: from literals, constants, operators, and array, tuple, map, set, struct, or variant literals. Pass anything computed in the literal instead.
+  = docs: docs/diagnostics.md#sfr-e0041
 ```
 
 `Name(field: value, ..base)` is an update literal: the fields not written come from `base`, a value of the same struct. The written values run first, then `base`, which is moved whole, so write `..clone(base)` to keep using it. `..base` comes last, and enum variants take neither defaults nor `..base`.
@@ -986,10 +986,10 @@ error[SFR-E0044]: `match` on `(bool, bool)` does not cover: (false, _)
   |
 2 |     return match (green, walkers) {
   |                  ^^^^^^^^^^^^^^^^
-   |
-   = actual type: (false, _)
-   = suggested fix: Add an arm for `(false, _)`, an arm that binds every element, such as `(a, b)`, or an `else { ... }` arm at the end.
-   = docs: docs/diagnostics.md#sfr-e0044
+  |
+  = actual type: (false, _)
+  = suggested fix: Add an arm for `(false, _)`, an arm that binds every element, such as `(a, b)`, or an `else { ... }` arm at the end.
+  = docs: docs/diagnostics.md#sfr-e0044
 ```
 
 ### Or-patterns, range patterns, and `@`
@@ -1121,18 +1121,18 @@ error[SFR-E0065]: `r` is bound in the first alternative of this or-pattern but n
   |
 8 |         Circle(r) | Square(side) { r }
   |                     ^^^^^^
-   |
-   = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
-   = docs: docs/diagnostics.md#sfr-e0065
+  |
+  = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
+  = docs: docs/diagnostics.md#sfr-e0065
 
 error[SFR-E0065]: `side` is bound here but not in the first alternative of this or-pattern
   --> sizes.sfr:8:28
   |
 8 |         Circle(r) | Square(side) { r }
   |                            ^^^^
-   |
-   = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
-   = docs: docs/diagnostics.md#sfr-e0065
+  |
+  = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
+  = docs: docs/diagnostics.md#sfr-e0065
 ```
 
 ### `if` and `match` as values
@@ -1522,11 +1522,11 @@ error[SFR-E0087]: `to_fixed` takes places from 0 to 17, found 20
   |
 5 |     echo(to_fixed(3.14159, 20))
   |                            ^^
-   |
-   = expected type: places from 0 to 17
-   = actual type: 20
-   = suggested fix: Pass a number of places from 0 to 17.
-   = docs: docs/diagnostics.md#sfr-e0087
+  |
+  = expected type: places from 0 to 17
+  = actual type: 20
+  = suggested fix: Pass a number of places from 0 to 17.
+  = docs: docs/diagnostics.md#sfr-e0087
 ```
 
 The rules, and why there are no format specs, are in [docs/grammar.md](docs/grammar.md#formatting-numbers-and-text-v061).
@@ -2012,9 +2012,9 @@ error[SFR-E0070]: `+` needs money in one currency, found `USD` and `EUR`
   |
 6 |     echo(dollars + euros)
   |          ^^^^^^^^^^^^^^^
-   |
-   = suggested fix: SARFAR never converts on its own. Convert one side first with a rate you supply, for example `convert(m, "USD", rate)`, or keep the currencies apart.
-   = docs: docs/diagnostics.md#sfr-e0070
+  |
+  = suggested fix: SARFAR never converts on its own. Convert one side first with a rate you supply, for example `convert(m, "USD", rate)`, or keep the currencies apart.
+  = docs: docs/diagnostics.md#sfr-e0070
 ```
 
 `money * money`, a number added to money, `/`, and `%` are type errors (`SFR-E0008`), each with a fix. Money is copied like a `decimal`. It works in arrays, maps (as a value), structs, closures with inferred types (`sort_by(&mut prices, fn(a, b) { a < b })`), and `impl Trait for money`. It is not a set value, a map key, or a `match` scrutinee. A constant or a struct field default cannot hold it, because building one is a call.
@@ -2079,9 +2079,9 @@ error[SFR-E0062]: the value of constant `COUNT` must be known before the program
   |
 2 | const COUNT := len(NAMES)
   |                ^^^^^^^^^^
-   |
-   = suggested fix: Build a constant from literals, other constants, operators, and array, tuple, map, set, struct, or variant literals. Compute anything else in a function.
-   = docs: docs/diagnostics.md#sfr-e0062
+  |
+  = suggested fix: Build a constant from literals, other constants, operators, and array, tuple, map, set, struct, or variant literals. Compute anything else in a function.
+  = docs: docs/diagnostics.md#sfr-e0062
 ```
 
 ### Closures and function values
@@ -2250,11 +2250,11 @@ error[SFR-E0088]: this closure changes `total`, so it cannot be kept: it may onl
   |
 8 |     add := fn(n: int) -> int {
   |            ^^^^^^^^^^^^^^^^^^^
-   |
-   = expected type: closure passed straight to a call
-   = actual type: kept closure
-   = suggested fix: A closure that changes `total` holds a `&mut` loan of it for one call. Change `total` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut total`.
-   = docs: docs/diagnostics.md#sfr-e0088
+  |
+  = expected type: closure passed straight to a call
+  = actual type: kept closure
+  = suggested fix: A closure that changes `total` holds a `&mut` loan of it for one call. Change `total` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut total`.
+  = docs: docs/diagnostics.md#sfr-e0088
 ```
 
 No other argument of the call may use the local (`SFR-E0035`), and two closures in one call that change it are `SFR-E0089`. The rules and why they are sound are in [docs/memory-safety.md](docs/memory-safety.md#closures-that-change-their-captures-v062).
@@ -2344,9 +2344,9 @@ error[SFR-E0069]: cannot infer the type of closure parameter `n`: no function ty
   |
 2 |     bump := fn(n) { n + 1 }
   |                ^
-   |
-   = suggested fix: Write the type, for example `fn(n: int)`, with the type you mean, or give the binding a function type, as in `f: fn(int) -> int := fn(x) { ... }`.
-   = docs: docs/diagnostics.md#sfr-e0069
+  |
+  = suggested fix: Write the type, for example `fn(n: int)`, with the type you mean, or give the binding a function type, as in `f: fn(int) -> int := fn(x) { ... }`.
+  = docs: docs/diagnostics.md#sfr-e0069
 ```
 
 ### Methods as values
@@ -2695,9 +2695,9 @@ error[SFR-E0075]: this file calls `write_file` without declaring `@allow(write)`
   |
 5 |     echo(write_file("copy.txt", text))
   |          ^^^^^^^^^^
-   |
-   = suggested fix: Add `@allow(write: "dir/")` for the directory it uses, or `@allow(write)` for any directory the run grants, at the top of this file. Once a program declares capabilities, every file declares the access its own code uses.
-   = docs: docs/diagnostics.md#sfr-e0075
+  |
+  = suggested fix: Add `@allow(write: "dir/")` for the directory it uses, or `@allow(write)` for any directory the run grants, at the top of this file. Once a program declares capabilities, every file declares the access its own code uses.
+  = docs: docs/diagnostics.md#sfr-e0075
 ```
 
 Under `sarfar mcp`, the `sarfar_run` and `sarfar_test` tools apply the same rules, with a declared directory found under the call's `root`, and `SFR-E0076`'s fix names the `allow_read` or `allow_write` argument instead of the flag. The rules are in [docs/security.md](docs/security.md).
@@ -2894,10 +2894,10 @@ error[SFR-E0035]: cannot use `prices` while a `for` loop borrows it with `&mut`
   |
 4 |         prices.insert("scone", price)
   |         ^^^^^^
-   |
-   = actual type: mutably borrowed
-   = suggested fix: Reach `prices` only through a `for` loop until that loan ends: the end of the loop, or the end of the block that declares the borrow local. Copy anything else you need before the borrow.
-   = docs: docs/diagnostics.md#sfr-e0035
+  |
+  = actual type: mutably borrowed
+  = suggested fix: Reach `prices` only through a `for` loop until that loan ends: the end of the loop, or the end of the block that declares the borrow local. Copy anything else you need before the borrow.
+  = docs: docs/diagnostics.md#sfr-e0035
 ```
 
 One name over `&mut m`, `for k in &mut m`, is `SFR-E0011`: one name gives the keys, which cannot be changed in place, and the fix names the value too. A tuple pattern for the value is `SFR-E0043`, and a set cannot be looped over with `&mut` (`SFR-E0011`), because changing an element could change its order.
@@ -2960,11 +2960,11 @@ error[SFR-E0008]: set values must be `int` or `string`, found `float`
   |
 2 |     prices := {1.5, 2.5}
   |                ^^^
-   |
-   = expected type: int or string
-   = actual type: float
-   = suggested fix: Use `int` or `string` values, for example ids or names.
-   = docs: docs/diagnostics.md#sfr-e0008
+  |
+  = expected type: int or string
+  = actual type: float
+  = suggested fix: Use `int` or `string` values, for example ids or names.
+  = docs: docs/diagnostics.md#sfr-e0008
 ```
 
 ### Imports: programs in several files
@@ -3094,9 +3094,9 @@ error[SFR-E0077]: `round` is not `pub` in `examples/namespaces/geo/shapes.sfr`, 
   |
 6 |     echo(shapes.round(3.14159))
   |                 ^^^^^
-   |
-   = suggested fix: Write `pub` before a function `round` in `examples/namespaces/geo/shapes.sfr`. Only `pub` functions, structs, enums, traits, and constants can be used through an import alias.
-   = docs: docs/diagnostics.md#sfr-e0077
+  |
+  = suggested fix: Write `pub` before a function `round` in `examples/namespaces/geo/shapes.sfr`. Only `pub` functions, structs, enums, traits, and constants can be used through an import alias.
+  = docs: docs/diagnostics.md#sfr-e0077
 ```
 
 An alias that is already the name of an item, a built-in, a local, or another file's alias in the same file is `SFR-E0078`, and so is an alias used as a value on its own. Go to definition, hover, completion (after `shapes.`, the `pub` items only), references, and rename all work through aliases in `sarfar lsp`. The rules are in [docs/grammar.md](docs/grammar.md#namespaced-imports-and-pub-v053).
@@ -3184,9 +3184,9 @@ error[SFR-E0085]: `area` is already the name of a function in this file
   |
 1 | import "examples/single_imports/shapes.sfr" (Circle, area)
   |                                                      ^^^^
-   |
-   = suggested fix: Import it under another name, such as `area as area_`, or import the file with an alias and write `alias.area`.
-   = docs: docs/diagnostics.md#sfr-e0085
+  |
+  = suggested fix: Import it under another name, such as `area as area_`, or import the file with an alias and write `alias.area`.
+  = docs: docs/diagnostics.md#sfr-e0085
 ```
 
 A listed name that is not `pub` is `SFR-E0077`, as through an alias. `pub` before an import without a list, and a cycle of re-exports, are `SFR-E0086`. Go to definition, hover, completion inside the list, references, and rename work through lists and re-exports in `sarfar lsp`. The rules are in [docs/grammar.md](docs/grammar.md#single-names-and-re-exports-v060).
@@ -3236,13 +3236,13 @@ hall: 4 m2
 total: 16 m2
 ```
 
-When `sarfar.lock` is missing, they write it and say so on stderr. It records each dependency with its version, its path, and a SHA-256 of its `sarfar.toml` and `.sfr` files:
+When `sarfar.lock` is missing and the package has a dependency, they write it if they succeed, and say so on stderr; since v0.63 a failed check, run, or test leaves it missing, with a note. It records each dependency with its version, its path, and a SHA-256 of its `sarfar.toml` and `.sfr` files:
 
 ```console
 $ cd examples/packages/app && rm sarfar.lock && sarfar check && cat sarfar.lock
 note: wrote `sarfar.lock`, locking 1 dependency
 # sarfar.lock: the dependencies this package was last checked with (v0.59).
-# Written by `sarfar check`, `run`, and `test` when it is missing, and by `sarfar lock`.
+# Written by `sarfar lock`, and by `sarfar check`, `run`, and `test` when it is missing and they succeed.
 # A hash notices a change to a dependency's files; it is not a signature.
 version = 1
 
@@ -3263,15 +3263,15 @@ The hash notices a change; it is not a signature. A dependency that `sarfar.toml
 
 ```console
 $ cd examples/errors/unknown-dependency && sarfar check
-note: wrote `sarfar.lock`, locking 1 dependency
+note: `sarfar.lock` is missing, so the dependencies are not locked; it is written when the check passes, or by `sarfar lock`
 error[SFR-E0084]: cannot import `geom:shapes.sfr`: `geom` is not a dependency of the package `broken`
   --> main.sfr:3:1
   |
 3 | import "geom:shapes.sfr" as shapes
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = suggested fix: `sarfar.toml` declares `geo`. Add `geom = { path = "../geom" }` under `[dependencies]` there, with the path to the package `geom`, or import from a dependency it declares.
-   = docs: docs/diagnostics.md#sfr-e0084
+  |
+  = suggested fix: `sarfar.toml` declares `geo`. Add `geom = { path = "../geom" }` under `[dependencies]` there, with the path to the package `geom`, or import from a dependency it declares.
+  = docs: docs/diagnostics.md#sfr-e0084
 ```
 
 A dependency's files import only files under its own root, aliases and `pub` work across packages as between files, and a dependency's `@allow` declarations must be covered by the file you run. Under `sarfar mcp`, a `root` that holds a `sarfar.toml` is a package: a dependency must be inside `root`, and the tools report a missing or stale lock but never write it. `sarfar new` makes a package:
@@ -3354,12 +3354,12 @@ error[SFR-E0013]: this file has no `main` block
   |
 1 | add(a: int, b: int) -> int {
   | ^
-   |
-   = suggested fix: This file has `test` blocks and no `main`: run its tests with `sarfar test math.sfr`, or add an entry block:
+  |
+  = suggested fix: This file has `test` blocks and no `main`: run its tests with `sarfar test math.sfr`, or add an entry block:
 main {
     echo("hello")
 }
-   = docs: docs/diagnostics.md#sfr-e0013
+  = docs: docs/diagnostics.md#sfr-e0013
 ```
 
 Tests in an imported file do not make the importing file a test file, and a file with neither tests nor `main` is still `SFR-E0013` for `check`.
@@ -3461,9 +3461,9 @@ error[SFR-E0020]: integer overflow evaluating `+`
   |
 2 |     echo(9223372036854775807 + 1)
   |          ^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = suggested fix: SARFAR integers are signed 64-bit and checked. They do not wrap. Use a smaller magnitude or split the computation.
-   = docs: docs/diagnostics.md#sfr-e0020
+  |
+  = suggested fix: SARFAR integers are signed 64-bit and checked. They do not wrap. Use a smaller magnitude or split the computation.
+  = docs: docs/diagnostics.md#sfr-e0020
 
 $ sarfar run examples/errors/div-zero.sfr
 error[SFR-E0019]: division by zero
@@ -3471,9 +3471,9 @@ error[SFR-E0019]: division by zero
   |
 2 |     echo(1 / 0)
   |          ^^^^^
-   |
-   = suggested fix: Guard the right-hand side so it cannot be zero.
-   = docs: docs/diagnostics.md#sfr-e0019
+  |
+  = suggested fix: Guard the right-hand side so it cannot be zero.
+  = docs: docs/diagnostics.md#sfr-e0019
 
 $ sarfar run bounds.sfr          # scores := [95, 80, 60]; echo(scores[5])
 error[SFR-E0021]: index 5 is out of bounds for an array of length 3
@@ -3481,9 +3481,9 @@ error[SFR-E0021]: index 5 is out of bounds for an array of length 3
   |
 3 |     echo(scores[5])
   |          ^^^^^^^^^
-   |
-   = suggested fix: Use an index from 0 up to the array length minus one.
-   = docs: docs/diagnostics.md#sfr-e0021
+  |
+  = suggested fix: Use an index from 0 up to the array length minus one.
+  = docs: docs/diagnostics.md#sfr-e0021
 ```
 
 Division truncates toward zero, and the remainder takes the sign of the dividend.
@@ -3512,11 +3512,11 @@ error[SFR-E0028]: use of moved value `title`
   |
 4 |     echo(title)
   |          ^^^^^
-   |
-   = expected type: string
-   = actual type: moved
-   = suggested fix: Clone it before the move with `clone(title)`, or pass `&title` to a function that borrows it.
-   = docs: docs/diagnostics.md#sfr-e0028
+  |
+  = expected type: string
+  = actual type: moved
+  = suggested fix: Clone it before the move with `clone(title)`, or pass `&title` to a function that borrows it.
+  = docs: docs/diagnostics.md#sfr-e0028
 ```
 
 ### Borrowing
@@ -3577,10 +3577,10 @@ error[SFR-E0035]: `xs` is lent as `&mut xs` and used again in the same call
   |
 8 |     copy_first(&mut xs, &xs)
   |                          ^^
-   |
-   = actual type: borrowed
-   = suggested fix: A `&mut` borrow must be the only use of `xs` in a call. Copy what you need into a local first, for example `first := xs[0]`.
-   = docs: docs/diagnostics.md#sfr-e0035
+  |
+  = actual type: borrowed
+  = suggested fix: A `&mut` borrow must be the only use of `xs` in a call. Copy what you need into a local first, for example `first := xs[0]`.
+  = docs: docs/diagnostics.md#sfr-e0035
 ```
 
 You can also lend one element, and loop with write access. [`examples/grid.sfr`](examples/grid.sfr):
@@ -3741,9 +3741,9 @@ error[SFR-E0012]: cannot assign to `price` because it is not mutable
   |
 8 |         price = price * 2
   |         ^^^^^
-   |
-   = suggested fix: `price` is a loop variable, which cannot be declared `mut`. To change the elements of `prices` in place, loop with `for price in &mut prices`; to change only this copy, copy it into a `mut` local first, `mut price2 := price`, and assign to that.
-   = docs: docs/diagnostics.md#sfr-e0012
+  |
+  = suggested fix: `price` is a loop variable, which cannot be declared `mut`. To change the elements of `prices` in place, loop with `for price in &mut prices`; to change only this copy, copy it into a `mut` local first, `mut price2 := price`, and assign to that.
+  = docs: docs/diagnostics.md#sfr-e0012
 ```
 
 Other known gaps fixed in v0.54:
@@ -3797,8 +3797,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.62.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.62.0"}}}
+sarfar mcp 0.63.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.63.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -3882,7 +3882,7 @@ What these numbers are, and are not:
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -3951,12 +3951,12 @@ What these numbers are, and are not:
 | Larger standard library (strings, maps, I/O), concurrency | 🗓️ Planned |
 | Declared capabilities: `@allow(read)`, `@allow(read: "data/")`, `@allow(write...)`, opt-in, checked against the code (`SFR-E0075`) and against the grant before the program starts (`SFR-E0076`), a wider grant narrowed to them, listed as `capabilities` by `check --output json` and `sarfar_check` (v0.52) | ✅ Implemented and tested (files only; opt-in, so a program without declarations is not held to them) |
 | Capabilities beyond files (network, processes, environment), declarations required of every program, OS sandbox | 🗓️ Planned |
-| Packages (v0.59): `sarfar.toml`, read by a strict TOML subset parser (`SFR-E0083`); dependencies on local paths, imported as `"geo:shapes.sfr"` and confined to their own root (`SFR-E0084`); `run`, `check`, and `test` without a file inside a package; `sarfar.lock`, with a SHA-256 of each dependency's files, written when missing and by `sarfar lock`; under `sarfar mcp`, dependencies only inside `root` and the lock never written | ✅ Implemented and tested (local paths only) |
+| Packages (v0.59): `sarfar.toml`, read by a strict TOML subset parser (`SFR-E0083`); dependencies on local paths, imported as `"geo:shapes.sfr"` and confined to their own root (`SFR-E0084`); `run`, `check`, and `test` without a file inside a package; `sarfar.lock`, with a SHA-256 of each dependency's files, written by `sarfar lock`, and by a `check`, `run`, or `test` that succeeds when it is missing (v0.63); under `sarfar mcp`, dependencies only inside `root` and the lock never written | ✅ Implemented and tested (local paths only) |
 | Package registry, versioned dependencies, downloads | 🗓️ Planned |
 | Exact `decimal` type: `19.99d`, exact `+ - * %`, `/` to 18 places, `round_to`, `parse_decimal` (v0.30) | ✅ Implemented and tested (no arbitrary precision yet) |
 | `money`: an exact amount in a currency from a fixed table of 33 ISO 4217 codes, `money(19.99d, "USD")`, `parse_money`, `+ - *` and comparisons within one currency, half-to-even rounding, `split` / `allocate` whose parts add up exactly, `convert` with a given rate, `SFR-E0070` for two currencies and `SFR-E0071` for an invalid amount (v0.46) | ✅ Implemented and tested (no money literals or constants, no exchange rates, no currencies beyond the table) |
 | Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
-| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57); dependency imports (v0.59) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
+| LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57); dependency imports (v0.59); every form of a built-in whose parameters follow its first argument (v0.63) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
 | MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57); a `root` that is a package uses its `sarfar.toml` and reports its lock without writing it (v0.59) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
 | Agent protocol beyond MCP (inspect, dependencies) | 🗓️ Planned |
 | Benchmark suite: eight programs in SARFAR and in Rust with matching checksums, the `sarfar-bench` runner, results in `bench/results/` and [docs/benchmarks.md](docs/benchmarks.md) (v0.49) | ✅ Implemented (one run so far, of the v0.46.0 interpreter on one shared machine; no native SARFAR code to measure yet) |
@@ -3971,7 +3971,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), and [v0.62](docs/v0.62-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), and [v0.63](docs/v0.63-verification.md).
 
 ## Documentation
 

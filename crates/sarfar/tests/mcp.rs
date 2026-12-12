@@ -2627,3 +2627,57 @@ fn the_symbol_tools_reach_a_dependency_inside_root_and_nothing_outside() {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn symbols_report_a_dependency_outside_root_and_still_list_the_file() {
+    // v0.63: `sarfar_symbols` said nothing when the program could not load,
+    // while the position tools said SFR-E0084. It lists the file's own
+    // symbols and gives the same diagnostic.
+    let source = "import \"geo:shapes.sfr\" as shapes\n\nlocal() -> int {\n    return 1\n}\n\nmain {\n    echo(local())\n}\n";
+    let (dir, app) = package_root("symbols-outside", true);
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": source, "path": "main.sfr", "root": lit(&app)}),
+    );
+    let out = structured(&result);
+    assert_eq!(out["ok"], true, "{result}");
+    assert_eq!(result["isError"], false, "{result}");
+    let names: Vec<&str> = out["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["shapes", "local", "main"], "{result}");
+    let diagnostics = out["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{result}");
+    assert_eq!(diagnostics[0]["id"], "SFR-E0084");
+    // The same diagnostic as `sarfar_definition` gives.
+    let definition = server.call(
+        "sarfar_definition",
+        json!({"source": source, "path": "main.sfr", "root": lit(&app), "line": 8, "column": 10}),
+    );
+    let same = &structured(&definition)["diagnostics"][0];
+    assert_eq!(&diagnostics[0], same, "{definition}");
+    assert!(!result.to_string().contains(&lit(&dir)), "{result}");
+    // Inside `root`, nothing to report.
+    let (inside_dir, inside) = package_root("symbols-inside", false);
+    let result = server.call(
+        "sarfar_symbols",
+        json!({"source": source, "path": "main.sfr", "root": lit(&inside)}),
+    );
+    assert_eq!(structured(&result)["diagnostics"], json!([]), "{result}");
+    // v0.63, as for the CLI: a package with no dependency has nothing to
+    // lock, so a missing lock is not reported.
+    let geo = inside.join("vendor").join("geo");
+    let check = server.call(
+        "sarfar_check",
+        json!({"source": "main {\n    echo(1)\n}\n", "root": lit(&geo)}),
+    );
+    assert_eq!(check["isError"], false, "{check}");
+    assert!(structured(&check).get("lock").is_none(), "{check}");
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+    let _ = fs::remove_dir_all(inside_dir);
+}

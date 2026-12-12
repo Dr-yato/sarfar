@@ -48,19 +48,39 @@ pub(super) struct Unsafe {
 pub(super) struct DynTraits {
     /// Declared traits in order, each with why it cannot be `dyn`, if so.
     traits: Vec<(String, Option<Unsafe>)>,
+    /// The traits of modules that are not `pub` (v0.63), each with the
+    /// file that declares it.
+    hidden: Vec<(String, Option<usize>)>,
 }
 
 impl DynTraits {
     pub(super) fn new(program: &Program) -> DynTraits {
         let mut traits: Vec<(String, Option<Unsafe>)> = Vec::new();
+        let mut hidden = Vec::new();
         for item in &program.items {
             if let Item::Trait(decl) = item {
                 if traits.iter().all(|(name, _)| *name != decl.name) {
                     traits.push((decl.name.clone(), object_safety(decl)));
+                    // `prefix.name` only names an item of a module.
+                    if !decl.public && decl.name.contains('.') {
+                        hidden.push((
+                            decl.name.clone(),
+                            crate::sources::file_index(decl.span.start.line),
+                        ));
+                    }
                 }
             }
         }
-        DynTraits { traits }
+        DynTraits { traits, hidden }
+    }
+
+    /// Whether `name` is a trait of a module that is not `pub`, written in
+    /// a file other than its own: through an import alias, which is
+    /// `SFR-E0077` already.
+    fn refused(&self, name: &str, at: Span) -> bool {
+        self.hidden.iter().any(|(hidden, file)| {
+            hidden == name && *file != crate::sources::file_index(at.start.line)
+        })
     }
 
     fn get(&self, name: &str) -> Option<&Option<Unsafe>> {
@@ -140,8 +160,21 @@ impl Checker {
     /// `dyn A + B` as written: each name must be a trait that can be `dyn`
     /// (`SFR-E0039`, `SFR-E0079`). The traits are kept sorted, once each.
     pub(super) fn resolve_dyn(&mut self, traits: &[String], span: Span, report: bool) -> Type {
+        // The `dyn` type itself when its text can be found (v0.63), else
+        // the name or parameter it is the type of.
+        let span = if report {
+            self.dyn_written(self.annotation.unwrap_or(span), traits)
+                .unwrap_or(span)
+        } else {
+            span
+        };
         let mut names: Vec<String> = Vec::new();
         for name in traits {
+            // Not `pub` (v0.63): the type is in error, said once by
+            // `SFR-E0077`, so no conversion to it is checked either.
+            if self.dyn_traits.refused(name, span) {
+                return Type::Error;
+            }
             let Some(why) = self.dyn_traits.get(name).cloned() else {
                 if report {
                     self.not_a_trait(name, span);
@@ -179,6 +212,74 @@ impl Checker {
         }
         names.sort();
         Type::Dyn(names)
+    }
+
+    /// Where `dyn A + B` is written inside `region`, a span on one line of
+    /// the main file (v0.63): the first `dyn` there that names `traits`,
+    /// else the first `dyn`. `None` when there is none, or the region is
+    /// in another file, whose text the checker does not hold.
+    fn dyn_written(&self, region: Span, traits: &[String]) -> Option<Span> {
+        let line = region.start.line;
+        if !crate::sources::in_main_file(line) || region.end.line != line {
+            return None;
+        }
+        let chars: Vec<char> = crate::lines::LineIndex::new(&self.source)
+            .line(line)?
+            .chars()
+            .collect();
+        let from = (region.start.column as usize).checked_sub(1)?;
+        let to = (region.end.column as usize)
+            .saturating_sub(1)
+            .min(chars.len());
+        let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '#');
+        let mut first = None;
+        let mut i = from;
+        while i + 3 <= to {
+            let word = chars[i..i + 3].iter().collect::<String>() == "dyn"
+                && (i == 0 || !name_char(chars[i - 1]))
+                && chars.get(i + 3).is_some_and(|c| c.is_whitespace());
+            if !word {
+                i += 1;
+                continue;
+            }
+            // `dyn A + B`: the names, and where the last one ends.
+            let mut names = Vec::new();
+            let mut j = i + 3;
+            let mut end = j;
+            loop {
+                while j < to && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                let start = j;
+                while j < to && name_char(chars[j]) {
+                    j += 1;
+                }
+                if j == start {
+                    break;
+                }
+                names.push(chars[start..j].iter().collect::<String>());
+                end = j;
+                let mut k = j;
+                while k < to && chars[k].is_whitespace() {
+                    k += 1;
+                }
+                if k < to && chars[k] == '+' {
+                    j = k + 1;
+                } else {
+                    break;
+                }
+            }
+            let found = Span::new(
+                crate::span::Pos::new(line, i as u32 + 1),
+                crate::span::Pos::new(line, end as u32 + 1),
+            );
+            if names == traits {
+                return Some(found);
+            }
+            first.get_or_insert(found);
+            i = end.max(i + 1);
+        }
+        first
     }
 
     fn not_a_trait(&mut self, name: &str, span: Span) {

@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.62.
+//! SARFAR compiler library (`sarfarc`) v0.63.
 //!
 //! Pipeline implemented here:
 //!
@@ -52,7 +52,7 @@ pub use navigation::{
 pub use navigation::{
     definition_at_with, file_symbols, file_symbols_open, file_symbols_with, import_hover_at,
     references_at_with, signature_help_at, signature_help_at_open, workspace_symbols, FileSymbol,
-    ParameterLabel, SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
+    ParameterLabel, Signature, SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
 pub use package::{LockNote, LockStatus};
 pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
