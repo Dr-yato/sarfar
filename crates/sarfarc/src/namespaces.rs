@@ -553,7 +553,16 @@ fn members(items: &[Item], prefix: Option<&str>) -> HashMap<String, Member> {
 fn shared_names(files: &[LoadedFile], shared: &[bool]) -> HashMap<String, &'static str> {
     let mut out = builtin_names();
     for (name, member) in members(&crate::prelude::items(), None) {
-        out.insert(name, member.kind.noun());
+        // Named as the prelude's, so a clash does not blame the program
+        // (added at integration with v0.61, whose prelude gained `hex`).
+        let noun = match member.kind {
+            MemberKind::Function => "a function of the prelude",
+            MemberKind::Struct => "a struct of the prelude",
+            MemberKind::Enum => "an enum of the prelude",
+            MemberKind::Trait => "a trait of the prelude",
+            MemberKind::Constant => "a constant of the prelude",
+        };
+        out.insert(name, noun);
     }
     for (file, is_shared) in files.iter().zip(shared) {
         if *is_shared {
@@ -907,9 +916,13 @@ fn import_lists(
             Some(format!("`{local}` is already the name of {what}"))
         } else if shared[entry.file] && local != member.internal {
             // In the shared namespace, a name another file declares.
-            taken
-                .get(local)
-                .map(|what| format!("`{local}` is already the name of {what} of this program"))
+            taken.get(local).map(|what| {
+                if what.ends_with("of the prelude") {
+                    format!("`{local}` is already the name of {what}")
+                } else {
+                    format!("`{local}` is already the name of {what} of this program")
+                }
+            })
         } else {
             None
         };

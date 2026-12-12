@@ -8,8 +8,9 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
 
-/// Longest string `repeated`, `pad_start`, and `pad_end` build, in scalars.
-const MAX_BUILT: usize = 1_000_000;
+/// Longest string `repeated`, `pad_start`, `pad_end`, `pad_center`, and
+/// `group_digits` build, in scalars.
+pub(super) const MAX_BUILT: usize = 1_000_000;
 
 impl Vm<'_> {
     pub(super) fn text_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
@@ -22,7 +23,7 @@ impl Vm<'_> {
                 let text = self.pop_str(span)?;
                 strings(text.split_whitespace().map(str::to_string).collect())
             }
-            Builtin::PadStart | Builtin::PadEnd => {
+            Builtin::PadStart | Builtin::PadEnd | Builtin::PadCenter => {
                 let fill = self.pop_str(span)?;
                 let width = self.pop_int(span)?;
                 let text = self.pop_str(span)?;
@@ -49,13 +50,15 @@ impl Vm<'_> {
                         "Use a smaller width.",
                     ));
                 }
-                let have = text.chars().count();
-                let padding: String = std::iter::repeat_n(c, want.saturating_sub(have)).collect();
-                Value::Str(if which == Builtin::PadStart {
-                    padding + &text
-                } else {
-                    text + &padding
-                })
+                let missing = want.saturating_sub(text.chars().count());
+                // `pad_center` (v0.61): half in front, the rest after.
+                let before = match which {
+                    Builtin::PadStart => missing,
+                    Builtin::PadCenter => missing / 2,
+                    _ => 0,
+                };
+                let fill = |n: usize| std::iter::repeat_n(c, n).collect::<String>();
+                Value::Str(fill(before) + &text + &fill(missing - before))
             }
             Builtin::Repeated => {
                 let n = self.pop_int(span)?;

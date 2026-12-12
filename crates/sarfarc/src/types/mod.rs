@@ -31,7 +31,9 @@ mod traits;
 mod user_types;
 mod values;
 
-pub(crate) use builtins::ZERO_STEP_FIX;
+pub(crate) use builtins::{
+    a_number_of, MAX_BASE, MAX_DECIMAL_PLACES, MAX_FLOAT_PLACES, MIN_BASE, ZERO_STEP_FIX,
+};
 
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::run_options::Interface;

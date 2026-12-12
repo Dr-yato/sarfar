@@ -160,7 +160,7 @@ impl Vm<'_> {
         Ok(Value::Money(value))
     }
 
-    fn pop_money(&mut self, span: Span) -> Rt<Money> {
+    pub(super) fn pop_money(&mut self, span: Span) -> Rt<Money> {
         match self.pop(span)? {
             Value::Money(m) => Ok(m),
             _ => Err(self.internal(span, "expected a money value")),

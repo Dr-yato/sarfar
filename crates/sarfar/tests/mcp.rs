@@ -2305,6 +2305,35 @@ fn the_symbol_tools_know_dyn_types_and_calls() {
 }
 
 #[test]
+fn check_reports_formatting_arguments_out_of_range() {
+    // v0.61 through `sarfar mcp`: the same JSON as `sarfar check`.
+    let src = "main {\n    echo(to_fixed(2.5d, 2))\n    echo(to_base(255, 40))\n}\n";
+    let dir = temp_dir("bad-base");
+    let file = dir.join("base.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0087");
+    assert_eq!(d["category"], "type");
+    assert_eq!(d["span"]["start"], json!({"line": 3, "column": 23}));
+    assert_eq!(d["expected_type"], "base from 2 to 36");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0087"}));
+    assert_eq!(result["isError"], false);
+    let markdown = structured(&result)["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("### SFR-E0087 — "), "{markdown}");
+    // With a base in range, the program checks and runs.
+    let fixed = src.replace("40", "16");
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "2.50\nff\n");
+    server.finish();
+}
+
+#[test]
 fn check_reports_open_ranges_and_zero_steps() {
     // v0.58 through `sarfar mcp`: the same JSON as `sarfar check`.
     let src = "main {\n    evens := step(0..10, 2)\n    echo(evens)\n    echo(step(0..10, 0))\n}\n";

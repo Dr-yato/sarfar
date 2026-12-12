@@ -2704,6 +2704,58 @@ fn hover_completion_and_diagnostics_know_range_values() {
 }
 
 #[test]
+fn hover_completion_and_diagnostics_know_the_formatting_functions() {
+    // v0.61: `group_digits`, `to_base`, `pad_center`, and the prelude's
+    // `hex` are completed, hovered, and their literal arguments checked.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/formatting.sfr";
+    let text =
+        "main {\n    s := group_digits(1234567, \",\")\n    echo(s)\n    echo(hex(255))\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "s)", 0, 0)}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("string"), "{reply}");
+    let reply = client.request(
+        "textDocument/signatureHelp",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "1234567", 0, 0)}),
+    );
+    assert_eq!(
+        reply["result"]["signatures"][0]["label"], "group_digits(n: int, sep: string) -> string",
+        "{reply}"
+    );
+    let uri = "file:///tmp/sarfar-lsp-demo/formatting-name.sfr";
+    let text = "main {\n    echo(pad_)\n}\n";
+    open(&mut client, uri, text);
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "pad_)", 0, 4)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    // Function = 3.
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "pad_center" && item["kind"] == 3),
+        "{reply}"
+    );
+    // A literal base out of range is published as SFR-E0087.
+    let bad = "file:///tmp/sarfar-lsp-demo/bad-base.sfr";
+    open(&mut client, bad, "main {\n    echo(to_base(5, 1))\n}\n");
+    let diags = client.diagnostics_for(bad);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0087");
+    client.finish();
+}
+
+#[test]
 fn dependency_imports_resolve_for_definition_hover_and_completion() {
     // v0.59: in a package, `import "geo:shapes.sfr"` reads the dependency
     // `geo` that sarfar.toml declares, beside the package. Resolved, so the

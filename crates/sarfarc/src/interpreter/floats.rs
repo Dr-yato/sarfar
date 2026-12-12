@@ -10,8 +10,8 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
 
-/// Largest number of decimals `to_fixed` writes.
-const MAX_FIXED_DIGITS: i64 = 17;
+/// Largest number of decimals `to_fixed` writes for a float.
+const MAX_FIXED_DIGITS: i64 = crate::types::MAX_FLOAT_PLACES;
 
 impl Vm<'_> {
     /// `+ - * / %` on two floats.
@@ -151,8 +151,10 @@ fn to_fixed(x: f64, digits: usize) -> String {
     let scale = 10f64.powi(digits as i32);
     let scaled = (x * scale).round();
     // At this magnitude `x` has no fraction left to round.
+    // Adding `0.0` turns `-0.0` into `0.0`, so a negative value that rounds
+    // to zero is written `0.00`, as a decimal's is (v0.61).
     let rounded = if scaled.is_finite() {
-        scaled / scale
+        scaled / scale + 0.0
     } else {
         x
     };

@@ -1,0 +1,42 @@
+// Formatting numbers and text (v0.61). Interpolation stays `"{x}"`, with
+// no format specs inside the braces: a template calls functions instead.
+// `pad_start`, `pad_end`, and `pad_center` align columns, `to_fixed` writes
+// a fixed number of places, `group_digits` puts a separator between each
+// three digits, and `hex` writes an int in base 16.
+
+struct Line {
+    item: string,
+    qty: int,
+    price: money
+}
+
+impl Line {
+    total(self: &Line) -> money {
+        return self.price * self.qty
+    }
+}
+
+// One row of the table: the item on the left, numbers on the right.
+row(item: string, qty: string, price: string, total: string) -> string {
+    return pad_end(item, 14, " ") + pad_start(qty, 7, " ") + pad_start(price, 12, " ") + pad_start(total, 16, " ")
+}
+
+main {
+    lines := [Line(item: "Laptop", qty: 12, price: money(1299.99d, "USD")), Line(item: "Monitor", qty: 30, price: money(249.5d, "USD")), Line(item: "Cable", qty: 1500, price: money(4.25d, "USD"))]
+    rule := repeated("-", 49)
+    echo(pad_center(" Invoice {hex(48879)} ", 49, "="))
+    echo(row("item", "qty", "price", "total"))
+    echo(rule)
+    mut sum := money(0d, "USD")
+    for line in &lines {
+        sum = sum + line.total()
+        echo(row(clone(line.item), group_digits(line.qty, ","), group_digits(amount(line.price), ","), group_digits(line.total(), ",")))
+    }
+    echo(rule)
+    rate := 0.0825d
+    tax := sum * rate
+    echo(row("subtotal", "", "", group_digits(sum, ",")))
+    echo(row("tax {to_fixed(rate * 100d, 2)}%", "", "", group_digits(tax, ",")))
+    echo(row("total", "", "", group_digits(sum + tax, ",")))
+    echo(trim_end(row("per unit", "", to_fixed(amount(sum) / 1542d, 4), "")))
+}

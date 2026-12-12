@@ -178,6 +178,16 @@ impl Vm<'_> {
                 let value = self.money_numeric(which, span)?;
                 self.stack.push(value);
             }
+            // Formatting (v0.61); `to_fixed` of a float stays with the
+            // floats.
+            Builtin::GroupDigits | Builtin::ToBase | Builtin::ParseIntBase => {
+                let value = self.format_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::ToFixed if self.second_from_top_is_decimal() => {
+                let value = self.format_builtin(which, span)?;
+                self.stack.push(value);
+            }
             Builtin::ToFloat
             | Builtin::ToInt
             | Builtin::Floor
@@ -202,6 +212,7 @@ impl Vm<'_> {
             | Builtin::Words
             | Builtin::PadStart
             | Builtin::PadEnd
+            | Builtin::PadCenter
             | Builtin::Repeated
             | Builtin::LastFind
             | Builtin::StripPrefix
@@ -330,6 +341,8 @@ impl Vm<'_> {
                 Value::Str(parts.join(&sep))
             }
             Builtin::Trim => Value::Str(self.pop_str(span)?.trim().to_string()),
+            Builtin::TrimStart => Value::Str(self.pop_str(span)?.trim_start().to_string()),
+            Builtin::TrimEnd => Value::Str(self.pop_str(span)?.trim_end().to_string()),
             Builtin::Chars => {
                 let text = self.pop_str(span)?;
                 Value::Array(text.chars().map(|c| Value::Str(c.to_string())).collect())

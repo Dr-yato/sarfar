@@ -75,7 +75,9 @@ pub enum Builtin {
     Sqrt,
     /// `parse_float(s) -> Result[float, string]` (v0.26).
     ParseFloat,
-    /// `to_fixed(x: float, digits: int) -> string`: `digits` decimals.
+    /// `to_fixed(x: float, places: int) -> string`: `places` decimals.
+    /// Since v0.61 also of a `decimal`, rounded half away from zero like
+    /// `round_to`.
     ToFixed,
     /// `to_decimal(n: int) -> decimal` (v0.30).
     ToDecimal,
@@ -126,6 +128,21 @@ pub enum Builtin {
     IsDigit,
     IsAlpha,
     IsSpace,
+    /// Formatting (v0.61). `pad_center(s, width, fill)`: like `pad_start`,
+    /// with the fill split around `s`, the extra one after it.
+    PadCenter,
+    /// `trim_start(s)` / `trim_end(s)`: `trim` on one side.
+    TrimStart,
+    TrimEnd,
+    /// `group_digits(x, sep) -> string` of an `int`, `decimal`, or `money`:
+    /// `sep` between each three digits of the whole part.
+    GroupDigits,
+    /// `to_base(n: int, base: int) -> string`: lower-case digits, base 2
+    /// to 36, and a `-` for a negative `n`.
+    ToBase,
+    /// `parse_int_base(s, base) -> Result[int, string]`: what `to_base`
+    /// writes, with either case of letter.
+    ParseIntBase,
     /// `panic(message)`: stop the program with `SFR-E0061` (v0.35). It never
     /// returns, so it has whatever type its place needs.
     Panic,
@@ -222,6 +239,12 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::IsDigit, "is_digit", 1, true),
     (Builtin::IsAlpha, "is_alpha", 1, true),
     (Builtin::IsSpace, "is_space", 1, true),
+    (Builtin::PadCenter, "pad_center", 3, true),
+    (Builtin::TrimStart, "trim_start", 1, true),
+    (Builtin::TrimEnd, "trim_end", 1, true),
+    (Builtin::GroupDigits, "group_digits", 2, true),
+    (Builtin::ToBase, "to_base", 2, true),
+    (Builtin::ParseIntBase, "parse_int_base", 2, true),
     (Builtin::Panic, "panic", 1, true),
     (Builtin::Assert, "assert", 1, true),
     (Builtin::AssertEq, "assert_eq", 2, true),

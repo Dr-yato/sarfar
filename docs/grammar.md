@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.60)
+# SARFAR grammar (v0.61)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -1104,7 +1104,7 @@ A `float` literal has a `.` with digits on both sides (`1.5`, `0.25`), an expone
 
 Arithmetic takes two `int`s or two `float`s, never one of each (`SFR-E0008`): the left operand decides, and `1 + 2.0` is an error whose suggested fix is `to_float(1)`. `to_float(n)` and `to_int(x)` convert explicitly, `to_int` dropping the fraction. `%` on floats keeps the sign of the dividend, like on `int`s.
 
-A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a result too large to represent is `SFR-E0020`, and a result that would not be a number (`sqrt(-1.0)`, `pow(-8.0, 0.5)`) is `SFR-E0047`. So there is no infinity and no NaN: `==` is exact and reflexive, `<` is a total order, and `sort` works on `[float]`. `-0.0 == 0.0`. Floats are binary, so `0.1 + 0.2 == 0.3` is `false`; compare with a tolerance, or use `to_fixed` to show a rounded value.
+A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a result too large to represent is `SFR-E0020`, and a result that would not be a number (`sqrt(-1.0)`, `pow(-8.0, 0.5)`) is `SFR-E0047`. So there is no infinity and no NaN: `==` is exact and reflexive, `<` is a total order, and `sort` works on `[float]`. `-0.0 == 0.0`. Floats are binary, so `0.1 + 0.2 == 0.3` is `false`; compare with a tolerance, or use `to_fixed` to show a rounded value (see "Formatting numbers and text (v0.61)").
 
 `echo`, interpolation, and `to_string` write the shortest text that reads back as the same float, always with a `.` or an exponent: `1.0`, `0.1`, `0.30000000000000004`, `1e20`, `1.5e-7`. The formatter writes literals the same way, so `1.50` becomes `1.5` and `1e3` becomes `1000.0`. Floats are copied like `int`s. A map key cannot be a `float`. `float` is a reserved word since v0.26.
 
@@ -1163,6 +1163,7 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. On `money`, see `split(m, n)`. |
 | `join(parts, sep)` | `string` | The strings of `parts: [string]` with `sep` between them. |
 | `trim(s)` | `string` | `s` without leading and trailing Unicode whitespace. |
+| `trim_start(s)`, `trim_end(s)` | `string` | `s` without leading, or without trailing, Unicode whitespace (v0.61). |
 | `chars(s)` | `[string]` | One one-scalar string per Unicode scalar of `s`. |
 | `upper(s)`, `lower(s)` | `string` | Unicode case mapping. `upper("ß")` is `"SS"`. |
 | `starts_with(s, p)`, `ends_with(s, p)` | `bool` | Whether `s` begins or ends with `p`. |
@@ -1170,6 +1171,9 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`, or (v0.30) `decimal`, or (v0.46) `money` in one currency (`SFR-E0070` otherwise). `abs` of the smallest `int` is `SFR-E0020`. |
 | `pow(base, exp)` | `int` or `float` | On `int`s, checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. On `float`s (v0.26), an infinite result is `SFR-E0020` and a negative base with a fractional exponent `SFR-E0047`. |
 | `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
+| `parse_int_base(s, base)` | `Result[int, string]` | The integer `s` spells in `base` (2 to 36): an optional `-`, then digits and letters of that base in either case, no spaces, `+`, or prefix such as `0x`. Otherwise `Err` with a message, also when it does not fit in an `int`. A literal `base` outside 2 to 36 is `SFR-E0087`, a value found at run time `SFR-E0047` (v0.61). |
+| `to_base(n, base)` | `string` | The `int` `n` in `base` (2 to 36), with lower-case letters and a `-` when negative: `to_base(255, 16)` is `"ff"`, `to_base(-5, 2)` is `"-101"`. No prefix. The base is checked as for `parse_int_base` (v0.61). |
+| `group_digits(x, sep)` | `string` | An `int`, `decimal`, or `money` written as `echo` writes it, with `sep` between each three digits of the whole part, from the right: `group_digits(-1234567, ",")` is `"-1,234,567"`, `group_digits(1234.5d, ",")` is `"1,234.5"`, and `group_digits(money(1234.5d, "USD"), ",")` is `"USD 1,234.50"`. The fraction is kept as it is. A result over 1,000,000 characters is `SFR-E0047` (v0.61). |
 | `find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the first occurrence of `part` (v0.17). |
 | `args()` | `[string]` | The program's arguments: everything after `--` on the `sarfar run` command line (v0.18). |
 | `read_line()` | `Option[string]` | The next line of standard input without its line ending, or `None` at the end (v0.18). |
@@ -1181,10 +1185,11 @@ A function, struct, or enum you declare yourself with one of these names takes p
 | `floor(x)`, `ceil(x)`, `round(x)` | `float` | Round down, up, or to the nearest, halves away from zero: `round(2.5)` is `3.0` (v0.26). |
 | `sqrt(x)` | `float` | Square root. A negative `x` is `SFR-E0047` (v0.26). |
 | `parse_float(s)` | `Result[float, string]` | The float `s` spells like a literal, with an optional `-`: `"2.5"`, `"-3"`, `"1e3"`. No spaces, `+`, `inf`, or `nan` (v0.26). |
-| `to_fixed(x, digits)` | `string` | `x` rounded, halves away from zero, to `digits` decimals (0 to 17, else `SFR-E0047`) and written with exactly that many: `to_fixed(2.5, 0)` is `"3"` (v0.26). |
+| `to_fixed(x, places)` | `string` | The `float` `x` rounded, halves away from zero, to `places` decimals (0 to 17) and written with exactly that many: `to_fixed(2.5, 0)` is `"3"` (v0.26). Since v0.61 also a `decimal`, with 0 to 18 places, rounded half away from zero as `round_to` rounds and never overflowing: `to_fixed(2.345d, 2)` is `"2.35"`, `to_fixed(1.5d, 3)` is `"1.500"`. A value that rounds to zero is written without a `-` (`"0.00"`). A literal number of places out of range is `SFR-E0087`; one found at run time is `SFR-E0047`. |
 | `lines(s)` | `[string]` | `s` split at each `\n`, without a `\r` before it and without an empty line after a final `\n`. `lines("")` is `[]` (v0.34). |
 | `words(s)` | `[string]` | `s` split at runs of Unicode whitespace, with no empty strings (v0.34). |
 | `pad_start(s, width, fill)`, `pad_end(s, width, fill)` | `string` | `s` with the one-character `fill` added in front of or after it until it is `width` characters long. A longer `s` is returned whole; a negative `width` adds nothing. A `fill` that is not exactly one character, or a `width` above 1,000,000, is `SFR-E0047` (v0.34). |
+| `pad_center(s, width, fill)` | `string` | Like `pad_start`, with the fill on both sides; when it does not split evenly, the extra one goes after: `pad_center("ab", 5, "*")` is `"*ab**"` (v0.61). |
 | `repeated(s, n)` | `string` | `n` copies of `s`, one after the other. A negative `n`, or a result over 1,000,000 characters, is `SFR-E0047` (v0.34). |
 | `last_find(s, part)` | `Option[int]` | Index, in Unicode scalars, of the last occurrence of `part` (v0.34). |
 | `strip_prefix(s, p)`, `strip_suffix(s, p)` | `Option[string]` | `s` without `p` at its start or end, or `None` when it does not start or end with `p` (v0.34). |
@@ -1207,6 +1212,26 @@ A function, struct, or enum you declare yourself with one of these names takes p
 `string + string` joins two strings (v0.15). The left operand decides: `+` adds two `int`s or joins two `string`s, and mixing them is `SFR-E0008`. Use `to_string(n)` to put a number in a string, or interpolation: `"total {n}"`.
 
 `push`, `pop`, `sort`, and `reverse` change the array, so they take `&mut xs`, written at the call like any mutable loan, and the borrow rules apply: `push(&mut xs, xs[0])` and `push` inside `for x in &xs` are `SFR-E0035`. Passing `xs` instead of `&mut xs` is `SFR-E0008`, with `&mut xs` as the suggested fix. Wrong argument types are `SFR-E0008`; a wrong argument count is `SFR-E0009`.
+
+## Formatting numbers and text (v0.61)
+
+```sfr
+main {
+    total := money(31890.32d, "USD")
+    echo("{pad_end("total", 10, ".")}{pad_start(group_digits(total, ","), 16, " ")}")
+    echo("rate {to_fixed(0.0825d * 100d, 2)}%, id {hex(48879)}")
+}
+```
+
+prints `total.....   USD 31,890.32` and `rate 8.25%, id beef`.
+
+Interpolation is a core form, `"{expr}"`, and stays one: there is no format spec inside the braces, such as `"{x:.2}"` or `"{n:>8}"`. A template calls functions inside the braces instead, the same functions any other code calls, so there is one way to format a value and nothing new to parse, highlight, or check: `to_fixed` for places, `group_digits` for thousands separators, `pad_start`, `pad_end`, and `pad_center` for columns, and `to_base`, `hex`, `oct`, and `bin` for other bases. Widths count Unicode scalars, as `len` does, so a column of `"日本"` is two wide.
+
+Rounding follows the type. `to_fixed` of a `float` or a `decimal` rounds half away from zero, as `round` and `round_to` do; `money` is only rounded by `*` with a `decimal` and by `convert`, half to even, and `group_digits` writes it with exactly the currency's places, never rounding it again. Round a `decimal` first with `round_to` when `group_digits` should show fewer places.
+
+The prelude adds `hex(n)`, `oct(n)`, and `bin(n)`, written in SARFAR as `to_base(n, 16)`, `to_base(n, 8)`, and `to_base(n, 2)`: lower-case digits, a `-` for a negative `n`, and no prefix, so `"0x" + hex(n)` adds one, and `parse_int_base` reads them back. Like the other prelude functions, a program's own `hex` replaces it.
+
+A literal number of places or base that the function cannot use, `to_fixed(x, 20)` or `to_base(n, 1)`, is `SFR-E0087` before the program runs; the same value known only at run time is `SFR-E0047`.
 
 ## Option and Result combinators, and `panic` (v0.35)
 
@@ -1355,6 +1380,6 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.60 leaves out
+## What v0.61 leaves out
 
 The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
