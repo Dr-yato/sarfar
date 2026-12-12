@@ -114,7 +114,8 @@ fn a_for_pattern_must_fit_every_element() {
     );
     assert_static(
         &main_of("for (a, 0) in [(1, 0)] {\n    echo(a)\n}"),
-        "SFR-E0043",
+        // SFR-E0043 until v0.66, which gave refutable patterns their own id.
+        "SFR-E0092",
     );
     assert_static(
         &main_of("for (a, a) in [(1, 2)] {\n    echo(a)\n}"),
@@ -399,7 +400,8 @@ fn for_pattern_names_have_the_element_types() {
     );
     assert_static(
         &main_of("for (Some(value: a), b) in [(Option.Some(value: 1), 2)] {\n    echo(a)\n}"),
-        "SFR-E0043",
+        // SFR-E0043 until v0.66: `Option` has another variant.
+        "SFR-E0092",
     );
     assert_static(
         &main_of("for i, (i, b) in [(1, 2)] {\n    echo(i)\n}"),
@@ -467,7 +469,8 @@ echo(x)",
 
 #[test]
 fn colon_eq_patterns_match_every_value() {
-    assert_static(&main_of("(a, 0) := (1, 0)\necho(a)"), "SFR-E0043");
+    // SFR-E0043 until v0.66, which gave refutable patterns their own id.
+    assert_static(&main_of("(a, 0) := (1, 0)\necho(a)"), "SFR-E0092");
     assert_static(&main_of("(a, (b, c)) := (1, 2)\necho(a)"), "SFR-E0008");
     assert_static(&main_of("(a, _) := (1, 2)\necho(_)"), "SFR-E0006");
     assert_static(&main_of("(a, (b, a)) := (1, (2, 3))\necho(a)"), "SFR-E0007");

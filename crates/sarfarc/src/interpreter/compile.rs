@@ -557,17 +557,32 @@ impl Compiler<'_> {
     /// Take apart the tuple on top of the stack with a pattern of names,
     /// `_`, and tuples (v0.37). The elements land in order, last on top, so
     /// they are bound from the last one back.
+    ///
+    /// A struct or variant pattern (v0.66) pushes the fields it names, in
+    /// the order written, and takes each apart the same way.
     fn untuple(&mut self, pattern: &Pattern, mutable: bool, span: Span) {
-        let Pattern::Tuple { elems, .. } = pattern else {
-            self.code.push(Op::Pop);
-            return;
+        let parts: Vec<&Pattern> = match pattern {
+            Pattern::Tuple { elems, .. } => {
+                self.code.push(Op::Untuple {
+                    count: elems.len(),
+                    span,
+                });
+                elems.iter().collect()
+            }
+            Pattern::Fields { fields, .. } => {
+                self.code.push(Op::Unfields {
+                    names: fields.iter().map(|b| b.field.clone()).collect(),
+                    span,
+                });
+                fields.iter().map(|b| &b.pattern).collect()
+            }
+            _ => {
+                self.code.push(Op::Pop);
+                return;
+            }
         };
-        self.code.push(Op::Untuple {
-            count: elems.len(),
-            span,
-        });
-        for elem in elems.iter().rev() {
-            match elem {
+        for part in parts.into_iter().rev() {
+            match part {
                 Pattern::Name { name, .. } => self.code.push(Op::Bind {
                     name: name.clone(),
                     mutable,

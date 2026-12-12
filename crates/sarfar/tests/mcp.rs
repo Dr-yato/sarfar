@@ -517,6 +517,33 @@ fn check_reports_closures_that_change_captures() {
 }
 
 #[test]
+fn check_reports_refutable_struct_patterns() {
+    // v0.66: SFR-E0092 comes back from `sarfar_check`, and `sarfar_explain`
+    // knows it; a struct `match` and `:=` run.
+    let mut server = Server::ready();
+    let types = "struct Point {\n    x: int,\n    y: int\n}\n\n";
+    let refutable = format!("{types}main {{\n    o := Option.Some(value: 1)\n    Some(value) := o\n    echo(value)\n}}\n");
+    let result = server.call("sarfar_check", json!({"source": refutable}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0092", "{result}");
+    assert_eq!(d["category"], "type");
+    assert_eq!(d["actual_type"], "Some(value)");
+    let fine = format!("{types}main {{\n    p := Point(x: 0, y: 2)\n    match p {{\n        Point(x: 0, y) {{\n            echo(y)\n        }}\n        Point(x) {{\n            echo(x)\n        }}\n    }}\n    Point(x, y) := p\n    echo(x + y)\n}}\n");
+    let result = server.call("sarfar_check", json!({"source": fine}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fine}));
+    assert_eq!(structured(&result)["stdout"], "2\n2\n", "{result}");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0092"}));
+    assert_eq!(
+        structured(&result)["title"],
+        "a pattern in `for` or `:=` that does not match every value",
+        "{result}"
+    );
+    server.finish();
+}
+
+#[test]
 fn run_returns_the_output_exit_status_and_diagnostics() {
     let mut server = Server::ready();
     let result = server.call(

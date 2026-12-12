@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.65)
+# SARFAR grammar (v0.66)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -117,9 +117,11 @@ range pattern = bound, ( "..", [ bound ] | "..=", bound )     (* v0.42 *)
 bound        = [ "-" ], int ;
 binding      = ident, [ ":", pattern ] ;                       (* nested: v0.31 *)
 tuple pattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;   (* v0.37 *)
-                     (* in `for` and `:=`, each element is an ident, "_", or a tuple pattern *)
+                     (* in `for` and `:=`, each element is an ident, "_", a tuple pattern, or a fields pattern (v0.66) *)
+fields pattern = ident, "(", [ binding, { ",", binding } ], ")" ;   (* in `for` and `:=`: v0.66 *)
 let          = [ "mut" ], ident, [ ":", type ], ":=", expr
-             | [ "mut" ], tuple pattern, ":=", expr ;   (* v0.32; nested and `_`: v0.37 *)
+             | [ "mut" ], tuple pattern, ":=", expr     (* v0.32; nested and `_`: v0.37 *)
+             | [ "mut" ], fields pattern, ":=", expr ;  (* v0.66 *)
 assign       = ident, "=", expr
              | ident, step, { step }, "=", expr ;
 step         = "[", expr, "]" | ".", ident ;
@@ -130,8 +132,8 @@ repeat       = "repeat", expr, block ;
 while        = "while", expr, block ;
 break        = "break" ;
 continue     = "continue" ;
-for          = "for", [ ident, "," ], ( ident | tuple pattern ), "in", expr, block ;
-                                     (* index, range: v0.28; tuple pattern: v0.37; `&mut` map: v0.51 *)
+for          = "for", [ ident, "," ], ( ident | tuple pattern | fields pattern ), "in", expr, block ;
+                                     (* index, range: v0.28; tuple pattern: v0.37; `&mut` map: v0.51; fields pattern: v0.66 *)
 
 expr         = or ;
 or           = and, { "||", and } ;
@@ -262,7 +264,7 @@ size(o: Option[int]) -> string {
 }
 ```
 
-A `match` takes an enum, an `int`, a `string`, or a `bool` (a borrow of one reads as the value), and since v0.37 a tuple (see "Tuple patterns"). Matching a `float`, an array, a map, or a struct is `SFR-E0043`; use `if` / `else if`.
+A `match` takes an enum, an `int`, a `string`, or a `bool` (a borrow of one reads as the value), since v0.37 a tuple (see "Tuple patterns"), and since v0.66 a struct (see "Struct patterns"). Matching a `float`, an array, a map, or a set is `SFR-E0043`; use `if` / `else if`.
 
 On an `int`, `string`, or `bool`, each arm is one of the following, or since v0.42 a range, several patterns separated by `|`, or `name @ pattern` (see "Or-patterns, range patterns, and `@` bindings (v0.42)"):
 
@@ -356,7 +358,7 @@ either(p: (bool, bool)) -> string {
 }
 ```
 
-Alternatives of tuple patterns bind the same names, as anywhere: `(x, 0) | (0, x)` binds `x` to the element that is not 0 (the first alternative that matches wins), and `(x, 0) | (0, y)` is `SFR-E0065`. A tuple pattern and a single value cannot be alternatives of one arm, since a `match` takes either tuples or values (`(1, 2) | 3` is `SFR-E0043`). Parentheses never group alternatives: `t @ ("x" | "y")` is a tuple pattern of one element, `SFR-E0005`; write `t @ "x" | "y"`. The patterns of `for (a, b) in ...` and `(a, b) := ...` stay as in v0.37, names, `_`, and tuple patterns: there each name owns its part rather than a copy, and the pattern must match every value, so a range, an or-pattern (even `_ | _`), or `name @` there is `SFR-E0043`; use `match`.
+Alternatives of tuple patterns bind the same names, as anywhere: `(x, 0) | (0, x)` binds `x` to the element that is not 0 (the first alternative that matches wins), and `(x, 0) | (0, y)` is `SFR-E0065`. A tuple pattern and a single value cannot be alternatives of one arm, since a `match` takes either tuples or values (`(1, 2) | 3` is `SFR-E0043`). Parentheses never group alternatives: `t @ ("x" | "y")` is a tuple pattern of one element, `SFR-E0005`; write `t @ "x" | "y"`. The patterns of `for (a, b) in ...` and `(a, b) := ...` stay as in v0.37, names, `_`, and tuple patterns, and since v0.66 struct patterns: there each name owns its part rather than a copy, and the pattern must match every value, so an or-pattern (even `_ | _`) or `name @` there is `SFR-E0043`, and a range is `SFR-E0092` (`SFR-E0043` before v0.66); use `match`.
 
 The formatter writes `a | b`, `name @ pattern`, and ranges without spaces around `..` / `..=`.
 
@@ -624,7 +626,7 @@ A tuple pattern, `(p, p, ...)`, has one pattern per element of a tuple, and at l
 
 **`(a, (b, _)) := t`** takes a tuple apart, as in v0.32, with nested tuple patterns and `_`. With `mut`, every name it binds is mutable. The tuple moves, and each name owns its part. A borrowed tuple cannot be moved, so `(a, b) := p` with `p: &(int, string)` is `SFR-E0034`, as `x := p` is; take apart `clone(p)`.
 
-In `for` and `:=` the pattern must match every value, so its elements are names, `_`, and tuple patterns only; a literal, variant, or struct pattern there is `SFR-E0043` (use `match`), and so are a range, an or-pattern, and a `name @` binding (v0.42). A bare name there always binds, even one that names a unit variant in a `match`.
+In `for` and `:=` the pattern must match every value, so its elements are names, `_`, tuple patterns, and since v0.66 struct patterns and the patterns of a variant of an enum with that one variant (see "Struct patterns"). A literal, a range, or a variant of an enum with other variants there is `SFR-E0092` (use `match`; before v0.66 these were `SFR-E0043`), and an or-pattern or a `name @` binding (v0.42) is `SFR-E0043`. A bare name there always binds, even one that names a unit variant in a `match`.
 
 **`match` on a tuple**, or a borrow of one, takes tuple arms, `(0, y) { ... }`, and name arms, `t { ... }`, which bind a copy of the whole tuple; `_ { ... }` matches it too but binds nothing. Any arm may have a guard. Elements are tested left to right, each from the outside in, and the arm's names are immutable copies, as in any arm. A literal or variant arm on a tuple, and a tuple arm in a `match` on anything else, are `SFR-E0043`. A `match` on a tuple is exhaustive with an `else`, a name arm without a guard, or unguarded tuple arms that together cover every value: `(true, true)`, `(true, false)`, and `(false, _)` cover a `(bool, bool)`, and `(Some(value: n), s)` and `(None, _)` cover an `(Option[int], string)`. Otherwise it is `SFR-E0044`, which names one value no arm matches, such as `(false, false)`. An arm or `else` after an unguarded arm that matches every tuple is `SFR-E0043`. A `match` reads its subject, and a tuple written as the subject, `match (a, b)`, reads each part, so `a` and `b` stay usable afterwards and may be loop borrows; a call inside it still moves its arguments, and a tuple bound to a name first has already moved its parts.
 
@@ -633,6 +635,49 @@ In `for` and `:=` the pattern must match every value, so its elements are names,
 `_` is only special in patterns: `for _ in 0..3` and `_ := f()` still bind an ordinary name `_`.
 
 A constant tuple, or an array of them (v0.36), is taken apart and matched like any other value; each use is a copy, so the constant stays whole. Patterns compare only against literals: a name in a pattern always binds, even one that names a constant, and shadows it inside the arm or loop.
+
+## Struct patterns (v0.66)
+
+```sfr
+struct Point {
+    x: int,
+    y: int
+}
+
+enum Celsius {
+    C(degrees: int)
+}
+
+where(p: &Point) -> string {
+    return match p {
+        Point(x: 0, y: 0) { "the origin" }
+        Point(x: 0, y) { "on the y axis at {y}" }
+        Point(x, y) { "at ({x}, {y})" }
+    }
+}
+
+main {
+    points := [Point(x: 0, y: 4), Point(x: 1, y: 2)]
+    for Point(x, y: up) in &points {
+        echo(x + up)
+    }
+    Point(x) := Point(x: 5, y: 6)
+    C(degrees) := Celsius.C(degrees: 21)
+    echo(where(&points[0]))
+}
+```
+
+A struct pattern is written as a variant pattern is (v0.13, nested since v0.31): the struct's declared name, then its fields in parentheses. `field` alone binds the field to a local of the same name, `field: name` binds it to another name, and `field: pattern` matches the field against any pattern that may stand after `field:` (see "Nested patterns"). A field left out matches anything, so `Point()` matches every `Point`, and there is no `..` to say "the rest": variant patterns never needed one. A field named twice, or a name bound twice, is `SFR-E0007`; a field the struct does not have is `SFR-E0043`. A struct named through an import alias or as another name in an import list is still written by its declared name, as variants are.
+
+**`match` on a struct**, or a borrow of one (`&` or `&mut`), takes struct arms, `Point(x: 0, y) { ... }`, the struct's name alone, `Point { ... }`, which matches every value as `Point()` does (and as a variant named alone does on an enum; the formatter writes `Point()` at the top of an arm that way), name arms, which bind a copy of the whole value, and `_`. Any arm may have a guard. Fields are tested in the order written, each from the outside in, and the arm's names are immutable copies, as in any arm; the subject stays usable after the `match`. A pattern naming another struct or a variant, a literal or range arm, and a struct arm in a `match` on anything but a struct are `SFR-E0043`; a tuple arm on a struct is `SFR-E0008`. Exhaustiveness is that of tuples: a struct pattern whose fields all match anything covers the type, and arms may cover it together, field by field, so `Flags(a: true, b)`, `Flags(a: false, b: true)`, and `Flags(a: false, b: false)` cover a struct of two `bool`s. Otherwise it is `SFR-E0044`, which names one value no arm matches, such as `Point(x: 1)` (fields that may be anything are left out). An arm or `else` after an unguarded arm that matches every value is `SFR-E0043`.
+
+**`Point(x, y) := p`** takes a struct apart, as `(a, b) := t` takes a tuple apart: each field named is bound, immutable, or mutable with `mut Point(x, y) := p`, and fields left out are not bound. **`for Point(x, y) in xs`**, `for i, Point(x) in &xs`, and `for key, Point(x) in &m` take each element (or map value) apart. Struct and tuple patterns nest inside each other here: `Seg(from: (a, b), to: Point(x)) := s`, `(Point(x), n) := pair`. The pattern of a variant may be used the same way when its enum has no other variant, `C(degrees) := reading` for `enum Celsius { C(degrees: int) }`, since it then matches every value.
+
+The pattern of `for` or `:=` must match every value. A literal (`Point(x: 0, y) := p`), a range, or a variant of an enum with other variants (`Some(value) := o`, also nested, `Labeled(shape: Circle(r)) := l`) is `SFR-E0092`, whose fix is a `match` with an arm for the pattern and one for the rest; an or-pattern or `name @` there is `SFR-E0043`. A pattern for a value of another type is `SFR-E0043`. A bare name after `field:` always binds there, even one spelled like a unit variant.
+
+Ownership is that of tuple patterns (see `memory-safety.md`): `:=` and a loop without `&` move the value, and each name owns its field, so using `p` after `Point(x) := p` is `SFR-E0028`; in a loop over `&xs` the names are owned copies and `xs` stays borrowed; a loop over `&mut xs` cannot take its elements apart (`SFR-E0043`), so name the element, `for p in &mut xs`, and write `p.x = ...`; and a borrowed struct cannot be taken apart with `:=` (`SFR-E0034`): take apart `clone(p)`.
+
+The formatter writes struct patterns as variant patterns, `Point(x, y: b)`, in `match`, `for`, and `:=`. Positional patterns, `Point(0, y)`, are not part of the grammar.
 
 ## Closures and function values (v0.25)
 
@@ -1436,6 +1481,6 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.65 leaves out
+## What v0.66 leaves out
 
-The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

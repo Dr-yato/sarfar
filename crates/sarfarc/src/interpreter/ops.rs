@@ -109,6 +109,12 @@ pub(super) enum Op {
         count: usize,
         span: Span,
     },
+    /// Pop a struct or variant and push the fields `names`, in that order
+    /// (v0.66).
+    Unfields {
+        names: Vec<String>,
+        span: Span,
+    },
     /// Pop `n` key-value pairs, pushed key first, and build a map (v0.19).
     MakeMap(usize),
     Index {
@@ -230,6 +236,7 @@ impl Op {
             | Op::JumpIfFalse { span, .. }
             | Op::JumpIfTrue { span, .. }
             | Op::Untuple { span, .. }
+            | Op::Unfields { span, .. }
             | Op::Index { span }
             | Op::Concat { span }
             | Op::Call { span, .. }

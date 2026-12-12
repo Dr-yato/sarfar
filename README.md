@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.65 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.66 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1668 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1700 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.65.0.
+All of the output shown in this README comes from actually running `sarfar` 0.66.0.
 
 ## Install and build from source
 
@@ -109,7 +109,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.65 |
+| Command | What it does in v0.66 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -119,7 +119,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.65.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.66.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -137,7 +137,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.65. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.66. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -977,7 +977,7 @@ wait for the walkers
 stop
 ```
 
-v0.37 adds tuple patterns. `for (a, b) in xs` and `for i, (a, b) in xs` take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). Over `&stock` each name is a copy of its part and `stock` stays usable; over `stock` the loop takes the array and each name owns its part. `(a, (b, _)) := t` nests, and `_` matches anything and binds nothing. In `for` and `:=` a pattern must match every value, so a literal such as `(0, b)` there is `SFR-E0043`. `match` takes a tuple, or a borrow of one, with tuple arms such as `(0, _)`, name arms, `_`, and guards, and a tuple written as the subject, `match (green, walkers)`, only reads its parts, so they stay usable afterwards. Arms may cover every case between them, as the three arms of `crossing` do, so it needs no `else`. A `match` that misses a case is `SFR-E0044`, which names one value no arm matches. Without the `(false, _)` arm:
+v0.37 adds tuple patterns. `for (a, b) in xs` and `for i, (a, b) in xs` take each element apart, over an array, a borrowed array, or the values of a map (`for key, (lo, hi) in &m`). Over `&stock` each name is a copy of its part and `stock` stays usable; over `stock` the loop takes the array and each name owns its part. `(a, (b, _)) := t` nests, and `_` matches anything and binds nothing. In `for` and `:=` a pattern must match every value, so a literal such as `(0, b)` there is an error (`SFR-E0092` since v0.66, `SFR-E0043` before). `match` takes a tuple, or a borrow of one, with tuple arms such as `(0, _)`, name arms, `_`, and guards, and a tuple written as the subject, `match (green, walkers)`, only reads its parts, so they stay usable afterwards. Arms may cover every case between them, as the three arms of `crossing` do, so it needs no `else`. A `match` that misses a case is `SFR-E0044`, which names one value no arm matches. Without the `(false, _)` arm:
 
 ```console
 $ sarfar check crossing.sfr
@@ -1110,7 +1110,7 @@ false
 retry after Reply.Status(code: 502)
 ```
 
-v0.42 adds three kinds of pattern to `match`. An or-pattern, `200 | 204`, matches when one of its alternatives does, tried left to right. It works at the top of an arm, after `field:`, and as an element of a tuple pattern, such as `(x, 0) | (0, x)`. A range pattern, `400..=499`, `..0`, or `500..`, matches an `int` between its bounds, written as in `for` loops; the bounds are `int` literals. `name @ pattern` binds a copy of the whole value the pattern matched, next to the parts it binds: `whole @ Status(code: 500..)`. A guard applies to the whole or-pattern. Exhaustiveness checks every alternative, and since ranges never cover every `int`, a `match` on an `int` still needs a name, `_`, or `else` arm at the end. `for` and `:=` take only names, `_`, and tuple patterns, so or-patterns, ranges, and `@` there are `SFR-E0043`.
+v0.42 adds three kinds of pattern to `match`. An or-pattern, `200 | 204`, matches when one of its alternatives does, tried left to right. It works at the top of an arm, after `field:`, and as an element of a tuple pattern, such as `(x, 0) | (0, x)`. A range pattern, `400..=499`, `..0`, or `500..`, matches an `int` between its bounds, written as in `for` loops; the bounds are `int` literals. `name @ pattern` binds a copy of the whole value the pattern matched, next to the parts it binds: `whole @ Status(code: 500..)`. A guard applies to the whole or-pattern. Exhaustiveness checks every alternative, and since ranges never cover every `int`, a `match` on an `int` still needs a name, `_`, or `else` arm at the end. `for` and `:=` take only names, `_`, tuple patterns, and since v0.66 struct patterns, so or-patterns and `@` there are `SFR-E0043`, and a range there is `SFR-E0092` (v0.66).
 
 Every alternative must bind the same names, at the same types, so the arm can use them whichever one matched. Otherwise it is `SFR-E0065`:
 
@@ -1133,6 +1133,138 @@ error[SFR-E0065]: `side` is bound here but not in the first alternative of this 
   |
   = suggested fix: Each alternative of an or-pattern must bind the same names, so the arm can use them whichever alternative matched. Bind the name in every alternative, or split the or-pattern into separate arms.
   = docs: docs/diagnostics.md#sfr-e0065
+```
+
+### Struct patterns
+
+Since v0.66 a struct is taken apart with the pattern syntax of a variant, `Point(x: 0, y)`, in `match`, in `for`, and with `:=`. [`examples/struct_patterns.sfr`](examples/struct_patterns.sfr):
+
+```sfr
+// Struct patterns (v0.66): `match` on a struct, and take structs apart in
+// `for` loops and with `:=`.
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Order {
+    item: string,
+    count: int,
+    rush: bool
+}
+
+enum Celsius {
+    C(degrees: int)
+}
+
+// A field set to a value tests it; a field alone binds it. The last arm
+// binds every field, so the arms cover every `Point`.
+where(p: &Point) -> string {
+    return match p {
+        Point(x: 0, y: 0) { "the origin" }
+        Point(x: 0, y) { "on the y axis at {y}" }
+        Point(x, y: 0) { "on the x axis at {x}" }
+        Point(x, y) { "at ({x}, {y})" }
+    }
+}
+
+// Arms cover a struct together, field by field, as they do a tuple.
+label(o: &Order) -> string {
+    return match o {
+        Order(rush: true, count: 1..=9, item) { "rush: {item}" }
+        Order(rush: true, item) { "rush, bulk: {item}" }
+        Order(rush: false, item, count) { "{count} x {item}" }
+    }
+}
+
+main {
+    points := [Point(x: 0, y: 0), Point(x: 0, y: 4), Point(x: 3, y: 0), Point(x: 1, y: 2)]
+    for p in &points {
+        echo(where(&p))
+    }
+
+    // The loop borrows `points`; `x` and `y` are copies of each one's fields.
+    mut far := 0
+    for Point(x, y) in &points {
+        far = max(far, x * x + y * y)
+    }
+    echo("farthest squared: {far}")
+
+    orders := [Order(item: "tea", count: 2, rush: true), Order(item: "cups", count: 40, rush: true), Order(item: "pots", count: 3, rush: false)]
+    for i, o in &orders {
+        echo("{i + 1}. {label(&o)}")
+    }
+
+    // `:=` moves the struct and each name owns its field; `count: n`
+    // renames, and fields left out are not bound.
+    Order(item, count: n) := clone(orders[2])
+    echo("{n} {item}")
+
+    // An enum with one variant is taken apart like a struct.
+    C(degrees) := Celsius.C(degrees: 21)
+    echo("{degrees} C")
+
+    // Without `&`, the loop takes `orders`, and each name owns its field.
+    for Order(item, rush) in orders {
+        if rush {
+            echo("hurry: {item}")
+        }
+    }
+}
+```
+
+```console
+$ sarfar run examples/struct_patterns.sfr
+the origin
+on the y axis at 4
+on the x axis at 3
+at (1, 2)
+farthest squared: 16
+1. rush: tea
+2. rush, bulk: cups
+3. 3 x pots
+3 pots
+21 C
+hurry: tea
+hurry: cups
+```
+
+A field alone binds it, `field: name` renames it, `field: pattern` tests it, and a field left out matches anything, so `Point()` matches every `Point`. There is no `..`, as variant patterns never had one. A `match` on a struct is exhaustive when its arms cover every value field by field, as for a tuple, and `SFR-E0044` names a missing value such as `Point(x: 1)`. A field named twice in one pattern is `SFR-E0007`. An enum with one variant is taken apart like a struct: `C(degrees) := reading`.
+
+Ownership follows tuple patterns:
+
+- `:=` and a `for` loop without `&` move the value, and each name owns its field.
+- A loop over `&xs` binds copies.
+- A loop over `&mut xs` cannot take its elements apart (`SFR-E0043`).
+
+A pattern in `for` or `:=` must match every value, so a literal, a range, or a variant of an enum with other variants there is `SFR-E0092`. That covers tuple patterns too, which were `SFR-E0043` before v0.66:
+
+```sfr
+struct Point {
+    x: int,
+    y: int
+}
+
+main {
+    p := Point(x: 3, y: 4)
+    Point(x: 0, y) := p
+    echo(y)
+}
+```
+
+```console
+$ sarfar check refutable.sfr
+error[SFR-E0092]: a pattern in `for` or `:=` must match every value, and `0` does not
+  --> refutable.sfr:8:14
+  |
+8 |     Point(x: 0, y) := p
+  |              ^
+  |
+  = expected type: a pattern that matches every value
+  = actual type: 0
+  = suggested fix: Bind a name here and compare it with `if`, or use `match`, with an arm for this pattern and one for the other values.
+  = docs: docs/diagnostics.md#sfr-e0092
 ```
 
 ### `if` and `match` as values
@@ -3942,8 +4074,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.65.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.65.0"}}}
+sarfar mcp 0.66.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.66.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -4015,7 +4147,7 @@ What these numbers are, and are not:
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested and tuple patterns), closures.rs (function values), method_values.rs (methods as values), bound_methods.rs (bound methods and variant constructors as values, v0.65), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested, tuple, and since v0.66 struct patterns), closures.rs (function values), method_values.rs (methods as values), bound_methods.rs (bound methods and variant constructors as values, v0.65), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs, escapes.rs (call-only parameters, v0.62)
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61)
@@ -4027,7 +4159,7 @@ What these numbers are, and are not:
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -4051,7 +4183,7 @@ What these numbers are, and are not:
 | Tuples: `(int, string)`, `t.0`, `(a, b) := t` (v0.32) | ✅ Implemented and tested (tuple patterns since v0.37) |
 | Enums with named-field variants, exhaustive `match` statement (v0.13) | ✅ Implemented and tested (guards since v0.27, nested patterns since v0.31) |
 | Nested patterns: literals, variants, and structs after `field:`, with exhaustiveness (v0.31) | ✅ Implemented and tested (no positional fields yet) |
-| Tuple patterns: `for (a, b) in xs`, `(a, (b, _)) := t`, `match` on a tuple with arms like `(0, _)`, and `_`; exhaustiveness across several fields, with `SFR-E0044` naming a missing case (v0.37) | ✅ Implemented and tested (no struct or variant patterns in `for` or `:=` yet) |
+| Tuple patterns: `for (a, b) in xs`, `(a, (b, _)) := t`, `match` on a tuple with arms like `(0, _)`, and `_`; exhaustiveness across several fields, with `SFR-E0044` naming a missing case (v0.37); struct patterns, `Point(x: 0, y)`, in `match`, `for`, and `:=`, and a one-variant enum's variant in `for` and `:=`, with `SFR-E0092` for a part of a `for` or `:=` pattern that does not match every value (v0.66) | ✅ Implemented and tested (no `..` in patterns, no variant of an enum with several variants in `for` or `:=`) |
 | Or-patterns (`200 | 204`, `(x, 0) | (0, x)`), range patterns on `int` (`1..=9`, `..0`, `500..`), and `name @ pattern` bindings in `match`, with exhaustiveness and `SFR-E0065` for alternatives that bind different names (v0.42) | ✅ Implemented and tested (only in `match`; no constants in patterns and no parentheses to group alternatives yet) |
 | `match` on `int` / `string` / `bool` with literal and name arms, and `if` guards on any arm (v0.27) | ✅ Implemented and tested |
 | `if` / `else` and `match` as expressions: branches are blocks that end in a value, all of one type (v0.22) | ✅ Implemented and tested (not inside a string interpolation) |
@@ -4116,7 +4248,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), and [v0.65](docs/v0.65-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), [v0.65](docs/v0.65-verification.md), and [v0.66](docs/v0.66-verification.md).
 
 ## Documentation
 

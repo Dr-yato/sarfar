@@ -906,6 +906,8 @@ impl Checker {
             ty @ (Type::Int | Type::String | Type::Bool) => (Place::TopValue, ty.clone()),
             // Tuples (v0.37): tuple arms, name arms, and guards.
             ty @ Type::Tuple(_) => (Place::TopValue, ty.clone()),
+            // Structs (v0.66): struct arms, name arms, and guards.
+            ty @ Type::Struct(..) => (Place::TopValue, ty.clone()),
             Type::Error => (Place::TopValue, Type::Error),
             // A `dyn` (v0.56): its type is only known when the program runs.
             ty @ Type::Dyn(_) => {
@@ -918,10 +920,10 @@ impl Checker {
                     ErrorId::MatchPattern,
                     subject.span(),
                     format!(
-                        "`match` needs an enum, `int`, `string`, `bool`, or tuple value, found `{other}`"
+                        "`match` needs an enum, struct, `int`, `string`, `bool`, or tuple value, found `{other}`"
                     ),
                     Some("For other values, use `if` / `else if`.".into()),
-                    Some("enum, int, string, bool, or tuple".into()),
+                    Some("enum, struct, int, string, bool, or tuple".into()),
                     Some(other.to_string()),
                 );
                 (Place::TopValue, Type::Error)
@@ -1025,14 +1027,37 @@ impl Checker {
             }
             // Tuples (v0.37): arms may cover them together, element by
             // element; the error names one value that none matches.
-            tuple @ Type::Tuple(_) if catch_all.is_none() => {
+            // Structs (v0.66) the same way, field by field.
+            whole @ (Type::Tuple(_) | Type::Struct(..)) if catch_all.is_none() => {
                 let refs: Vec<&Shape> = rows.iter().collect();
-                if let Some(missing) = self.missing(&refs, tuple) {
+                if let Some(missing) = self.missing(&refs, whole) {
+                    let every = match whole {
+                        Type::Struct(name, _) => {
+                            let fields = self
+                                .structs
+                                .get(name)
+                                .map(|fs| {
+                                    fs.iter()
+                                        .map(|(f, _)| f.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                })
+                                .unwrap_or_default();
+                            format!(
+                                "an arm that binds every field, such as `{}({fields})`",
+                                crate::ast::declared_name(name)
+                            )
+                        }
+                        _ => format!(
+                            "an arm that binds every element, such as `({})`",
+                            tuple_names(whole)
+                        ),
+                    };
                     self.emit(
                         ErrorId::MatchNotExhaustive,
                         subject.span(),
-                        format!("`match` on `{tuple}` does not cover: {missing}"),
-                        Some(format!("Add an arm for `{missing}`, an arm that binds every element, such as `({})`, or an `else {{ ... }}` arm at the end.", tuple_names(tuple))),
+                        format!("`match` on `{whole}` does not cover: {missing}"),
+                        Some(format!("Add an arm for `{missing}`, {every}, or an `else {{ ... }}` arm at the end.")),
                         None,
                         Some(missing.clone()),
                     );
@@ -1046,7 +1071,7 @@ impl Checker {
                     return false;
                 }
             }
-            Type::Tuple(_) => {}
+            Type::Tuple(_) | Type::Struct(..) => {}
             scalar => {
                 let both_bools = *scalar == Type::Bool && seen.has("true") && seen.has("false");
                 if catch_all.is_none() && !both_bools {

@@ -133,6 +133,9 @@ pub enum ErrorId {
     /// `recv.method` without a call whose receiver is not a local or a
     /// field of one (v0.65).
     BoundReceiver,
+    /// A pattern in `for` or `:=` that does not match every value: a
+    /// literal, a range, or a variant of an enum with more variants (v0.66).
+    RefutablePattern,
 }
 
 impl ErrorId {
@@ -220,6 +223,7 @@ impl ErrorId {
         ErrorId::ChangingClosureKept,
         ErrorId::TwoClosuresChange,
         ErrorId::BoundReceiver,
+        ErrorId::RefutablePattern,
     ];
 
     pub fn code(self) -> &'static str {
@@ -307,6 +311,7 @@ impl ErrorId {
             ErrorId::ChangingClosureKept => "SFR-E0088",
             ErrorId::TwoClosuresChange => "SFR-E0089",
             ErrorId::BoundReceiver => "SFR-E0091",
+            ErrorId::RefutablePattern => "SFR-E0092",
         }
     }
 
@@ -395,6 +400,7 @@ impl ErrorId {
             ErrorId::ChangingClosureKept => "sfr-e0088",
             ErrorId::TwoClosuresChange => "sfr-e0089",
             ErrorId::BoundReceiver => "sfr-e0091",
+            ErrorId::RefutablePattern => "sfr-e0092",
         }
     }
 
@@ -422,6 +428,7 @@ impl ErrorId {
             | ErrorId::NoSuchField
             | ErrorId::StructLiteral
             | ErrorId::MatchPattern
+            | ErrorId::RefutablePattern
             | ErrorId::GenericArgs
             | ErrorId::TryMisuse
             | ErrorId::NoArmValue
@@ -743,7 +750,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 83);
+        assert_eq!(seen.len(), 84);
     }
 
     #[test]

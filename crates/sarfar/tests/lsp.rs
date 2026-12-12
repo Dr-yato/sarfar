@@ -982,6 +982,108 @@ fn navigation_understands_tuple_patterns_and_sets() {
 }
 
 #[test]
+fn navigation_understands_struct_patterns() {
+    // v0.66: a struct `match`, `Seg(...) :=`, and `for Point(...) in`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/struct-patterns.sfr";
+    let text = "struct Point {\n    x: int,\n    y: int\n}\n\nstruct Seg {\n    from: Point,\n    to: Point\n}\n\nmain {\n    s := Seg(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))\n    Seg(from, to: Point(x: tx)) := s\n    echo(from.y + tx)\n    for Point(x, y: down) in [from] {\n        match Point(x: x, y: down) {\n            Point(x: 0, y) { echo(y) }\n            Point() { echo(x) }\n        }\n    }\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let definition = |client: &mut Client, needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["range"]["start"].clone()
+    };
+    // Fields in the patterns go to the struct's fields; names to where
+    // the patterns bind them; `Seg` and `Point` to the structs.
+    assert_eq!(
+        definition(&mut client, "to: Point(x: tx)", 0),
+        lsp_pos(text, "to: Point\n", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "x: tx)", 0),
+        lsp_pos(text, "x: int", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "Seg(from, to", 0),
+        lsp_pos(text, "Seg {", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "+ tx)", 2),
+        lsp_pos(text, "tx)) :=", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "from.y", 0),
+        lsp_pos(text, "from, to:", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "down) {", 0),
+        lsp_pos(text, "down) in", 0, 0)
+    );
+    assert_eq!(
+        definition(&mut client, "Point() {", 0),
+        lsp_pos(text, "Point {", 0, 0)
+    );
+    // Hover gives a bound name its type.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "from, to:", 0, 0)}),
+    );
+    let shown = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(shown.contains("Point"), "{reply}");
+    // After `from.`, a name the pattern bound: the struct's fields.
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "from.y", 0, 5)}),
+    );
+    let items = reply["result"].as_array().expect("a list of items");
+    let mut got: Vec<&str> = items
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, ["x", "y"], "{reply}");
+    // Renaming the field `y` writes `y: down` and `y: y` where a pattern
+    // binds a local of the field's name.
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "y: int", 0, 0),
+            "newName": "up"
+        }),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    let mut got: Vec<(Value, String)> = edits
+        .iter()
+        .map(|e| {
+            (
+                e["range"]["start"].clone(),
+                e["newText"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    got.sort_by_key(|(start, _)| start.to_string());
+    let mut want = vec![
+        (lsp_pos(text, "y: int", 0, 0), "up".to_string()),
+        (lsp_pos(text, "y: 0)", 0, 0), "up".to_string()),
+        (lsp_pos(text, "y: 4)", 0, 0), "up".to_string()),
+        (lsp_pos(text, "from.y", 0, 5), "up".to_string()),
+        (lsp_pos(text, "y: down) in", 0, 0), "up".to_string()),
+        (lsp_pos(text, "y: down) {", 0, 0), "up".to_string()),
+        (lsp_pos(text, "y) { echo", 0, 0), "up: y".to_string()),
+    ];
+    want.sort_by_key(|(start, _)| start.to_string());
+    assert_eq!(got, want, "{reply}");
+    client.finish();
+}
+
+#[test]
 fn test_blocks_are_checked_but_never_run_by_the_server() {
     // v0.40 gave tests a step limit; the server never runs a test, so an
     // endless one is no trouble, and navigation inside tests still works.

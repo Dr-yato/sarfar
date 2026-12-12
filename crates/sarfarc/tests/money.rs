@@ -769,7 +769,7 @@ echo(r)",
     );
     assert_eq!(
         d.message,
-        "`match` needs an enum, `int`, `string`, `bool`, or tuple value, found `money`"
+        "`match` needs an enum, struct, `int`, `string`, `bool`, or tuple value, found `money`"
     );
     let d = only_static(
         &main_of(

@@ -1418,7 +1418,8 @@ main {
     (1..3, d) := t
 }
 ",
-        "SFR-E0043",
+        // SFR-E0043 until v0.66, which gave refutable patterns their own id.
+        "SFR-E0092",
     );
     assert!(range.message.contains("must match every value"));
 }

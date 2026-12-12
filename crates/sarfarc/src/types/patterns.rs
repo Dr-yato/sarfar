@@ -125,6 +125,13 @@ impl Checker {
         match pattern {
             Pattern::Name { name, span } => match place {
                 Place::TopEnum => self.top_variant(name, *span, None, ty, seeds),
+                // The struct's own name at the top of an arm on it (v0.66),
+                // as `Point()`: like a variant named alone on an enum.
+                Place::TopValue if self.names_subject_struct(ty, name) => {
+                    self.unit_patterns.insert(*span);
+                    self.types_by_span.insert(*span, ty.referent().clone());
+                    Shape::Struct(Vec::new())
+                }
                 Place::Field if self.unit_variant(ty, name) => {
                     // `value: None`: the variant, not a new name.
                     self.unit_patterns.insert(*span);
@@ -146,6 +153,10 @@ impl Checker {
             } => self.check_range_pattern(pattern, start, end, *span, ty, place),
             Pattern::Fields { name, span, fields } => match place {
                 Place::TopEnum => self.top_variant(name, *span, Some(fields), ty, seeds),
+                // A struct (v0.66): its own pattern, `Point(x: 0, y)`.
+                Place::TopValue if matches!(ty.referent(), Type::Struct(..)) => {
+                    self.top_struct(name, *span, fields, ty, seeds)
+                }
                 Place::TopValue => {
                     let subject = ty.referent().clone();
                     let (fix, expected) = if matches!(subject, Type::Tuple(_)) {
@@ -289,7 +300,11 @@ impl Checker {
     /// apart: the top of an arm on an enum or a tuple, which take no
     /// literals or ranges.
     fn whole_only(&self, place: Place, ty: &Type) -> bool {
-        place != Place::Field && matches!(ty.referent(), Type::Enum(..) | Type::Tuple(_))
+        place != Place::Field
+            && matches!(
+                ty.referent(),
+                Type::Enum(..) | Type::Tuple(_) | Type::Struct(..)
+            )
     }
 
     /// A literal or range at the top of an arm on an enum or a tuple.
@@ -297,12 +312,20 @@ impl Checker {
         let (message, fix, expected) = match ty.referent() {
             Type::Enum(name, _) => (
                 format!("a `match` on `{name}` takes variants, not values"),
-                "Name a variant, such as `Some(value) { ... }`. Compare values in a guard: `Some(value) if value == 1 { ... }`.",
+                "Name a variant, such as `Some(value) { ... }`. Compare values in a guard: `Some(value) if value == 1 { ... }`.".to_string(),
                 "variant",
+            ),
+            Type::Struct(name, _) => (
+                format!("a `match` on `{name}` takes struct patterns, not single values"),
+                format!(
+                    "Write a pattern of the struct with a value for a field, such as `{}(...) {{ ... }}`, or a name that binds the whole value.",
+                    declared_name(name)
+                ),
+                "struct pattern",
             ),
             other => (
                 format!("a `match` on `{other}` takes tuple patterns, not single values"),
-                "Write a tuple pattern with a value in each place, such as `(0, y) { ... }`.",
+                "Write a tuple pattern with a value in each place, such as `(0, y) { ... }`.".to_string(),
                 "tuple pattern",
             ),
         };
@@ -310,7 +333,7 @@ impl Checker {
             ErrorId::MatchPattern,
             span,
             message,
-            Some(fix.into()),
+            Some(fix),
             Some(expected.into()),
             None,
         );
@@ -327,6 +350,7 @@ impl Checker {
         seeds: &mut Vec<Seed>,
     ) -> Vec<(String, Shape)> {
         let mut shapes = Vec::new();
+        self.fields_once(owner, bindings);
         for binding in bindings {
             let ty = match fields.iter().find(|(name, _)| *name == binding.field) {
                 Some((_, ty)) => ty.clone(),
@@ -606,6 +630,52 @@ impl Checker {
         Shape::Bad
     }
 
+    /// `Point(x: 0, y)` at the top of an arm on a struct (v0.66). The
+    /// pattern names the subject's struct, as declared.
+    fn top_struct(
+        &mut self,
+        name: &str,
+        span: Span,
+        fields: &[PatBinding],
+        ty: &Type,
+        seeds: &mut Vec<Seed>,
+    ) -> Shape {
+        if let Some((struct_name, struct_fields)) = self.pattern_struct_fields(ty) {
+            let declared = declared_name(&struct_name);
+            if struct_name == name || declared == name {
+                self.types_by_span.insert(span, ty.referent().clone());
+                let shapes = self.check_field_patterns(name, &struct_fields, fields, seeds);
+                return Shape::Struct(shapes);
+            }
+            let example = struct_fields
+                .first()
+                .map(|(field, _)| field.as_str())
+                .unwrap_or("");
+            self.emit(
+                ErrorId::MatchPattern,
+                span,
+                format!("a `match` on `{struct_name}` takes `{declared}(...)` patterns, not `{name}(...)`"),
+                Some(format!("Write `{declared}({example})` to bind fields, `{declared}({example}: 0)` to test one, or a name that binds the whole value.")),
+                Some(declared.to_string()),
+                Some(name.to_string()),
+            );
+        }
+        for (name, span) in pattern_binds(fields) {
+            self.bind_pattern_name(name, span, Type::Error, seeds);
+        }
+        Shape::Bad
+    }
+
+    /// Whether `name` is the struct `ty` is, as declared (v0.66).
+    fn names_subject_struct(&self, ty: &Type, name: &str) -> bool {
+        match ty.referent() {
+            Type::Struct(struct_name, _) => {
+                struct_name == name || declared_name(struct_name) == name
+            }
+            _ => false,
+        }
+    }
+
     /// `(a, 0)` (v0.37): one pattern per element of a tuple.
     fn check_tuple_pattern(
         &mut self,
@@ -705,11 +775,14 @@ impl Checker {
         }
     }
 
-    /// Check the pattern of `for (a, b) in ...` or `(a, b) := ...` (v0.37)
-    /// against `ty`, the value it takes apart. It must match every value,
-    /// so each element is a name, `_`, or a tuple pattern (`SFR-E0043`
-    /// otherwise, or-patterns and `name @` included), and a bare name
-    /// always binds. Pushes the names it binds onto `seeds`.
+    /// Check the pattern of `for (a, b) in ...` or `(a, b) := ...` (v0.37),
+    /// or of `for Point(x, y) in ...` and `Point(x, y) := ...` (v0.66),
+    /// against `ty`, the value it takes apart. It must match every value, so
+    /// its parts are names, `_`, tuple patterns, and struct patterns, or the
+    /// pattern of a variant of an enum that has no other; a literal, a
+    /// range, or a variant of an enum with others is `SFR-E0092`, and an
+    /// or-pattern or `name @` is `SFR-E0043`. A bare name always binds.
+    /// Pushes the names it binds onto `seeds`.
     pub(super) fn check_destructure(
         &mut self,
         pattern: &Pattern,
@@ -717,62 +790,243 @@ impl Checker {
         mutable: bool,
         seeds: &mut Vec<Seed>,
     ) {
-        let Pattern::Tuple { elems, span } = pattern else {
-            return;
-        };
-        let parts = self.tuple_parts(pattern, elems.len(), *span, ty);
-        for (i, elem) in elems.iter().enumerate() {
-            let ty = parts.as_ref().map_or(Type::Error, |parts| parts[i].clone());
-            match elem {
-                Pattern::Name { name, span } => {
-                    // The move checker reads binding types from here.
-                    self.types_by_span.insert(*span, ty.clone());
-                    seeds.push(Seed {
-                        name: name.clone(),
-                        ty,
-                        mutable,
-                        span: *span,
-                    });
+        match pattern {
+            Pattern::Tuple { elems, span } => {
+                let parts = self.tuple_parts(pattern, elems.len(), *span, ty);
+                for (i, elem) in elems.iter().enumerate() {
+                    let ty = parts.as_ref().map_or(Type::Error, |parts| parts[i].clone());
+                    self.destructure_part(elem, &ty, mutable, seeds);
                 }
-                Pattern::Wildcard(_) => {}
-                Pattern::Tuple { .. } => self.check_destructure(elem, &ty, mutable, seeds),
-                other => {
-                    let text = pattern_text(other);
-                    let (message, fix) = match other {
-                        // `a | b` and `name @ p` (v0.42) stay in `match`,
-                        // where every name is a copy.
-                        Pattern::Or { .. } => (
-                            format!("`for` and `:=` take no or-patterns, such as `{text}`"),
-                            "Each element here is a name, `_`, or a tuple pattern. To try alternatives, use `match`.",
-                        ),
-                        Pattern::At { name, .. } => (
-                            format!("`for` and `:=` take no `@` bindings, such as `{name} @ ...`"),
-                            "Each element here is a name, `_`, or a tuple pattern. Name the parts; to keep a part whole as well, bind it with a name and take it apart with another `:=`.",
-                        ),
-                        _ => (
-                            format!("a pattern in `for` or `:=` must match every value, and `{text}` does not"),
-                            "Each element here is a name, `_`, or a tuple pattern. To test values, use `match`, or bind a name and compare it with `if`.",
-                        ),
-                    };
-                    self.emit(
-                        ErrorId::MatchPattern,
-                        other.span(),
-                        message,
-                        Some(fix.into()),
-                        Some("a name, `_`, or a tuple pattern".into()),
-                        Some(text),
-                    );
-                    for (name, span) in other.binds() {
-                        seeds.push(Seed {
-                            name: name.to_string(),
-                            ty: Type::Error,
-                            mutable,
-                            span,
-                        });
+            }
+            Pattern::Fields { name, span, fields } => {
+                self.destructure_fields(pattern, name, *span, fields, ty, mutable, seeds)
+            }
+            _ => {}
+        }
+    }
+
+    /// One part of a pattern in `for` or `:=`, a value of type `ty`.
+    fn destructure_part(
+        &mut self,
+        part: &Pattern,
+        ty: &Type,
+        mutable: bool,
+        seeds: &mut Vec<Seed>,
+    ) {
+        match part {
+            Pattern::Name { name, span } => {
+                // The move checker reads binding types from here.
+                self.types_by_span.insert(*span, ty.clone());
+                seeds.push(Seed {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    mutable,
+                    span: *span,
+                });
+            }
+            Pattern::Wildcard(_) => {}
+            Pattern::Tuple { .. } | Pattern::Fields { .. } => {
+                self.check_destructure(part, ty, mutable, seeds)
+            }
+            Pattern::Literal(_) | Pattern::Range { .. } => {
+                let text = pattern_text(part);
+                self.emit(
+                    ErrorId::RefutablePattern,
+                    part.span(),
+                    format!("a pattern in `for` or `:=` must match every value, and `{text}` does not"),
+                    Some("Bind a name here and compare it with `if`, or use `match`, with an arm for this pattern and one for the other values.".into()),
+                    Some("a pattern that matches every value".into()),
+                    Some(text),
+                );
+                self.destructure_errors(part, mutable, seeds);
+            }
+            other => {
+                let text = pattern_text(other);
+                let message = match other {
+                    // `a | b` and `name @ p` (v0.42) stay in `match`,
+                    // where every name is a copy.
+                    Pattern::Or { .. } => {
+                        format!("`for` and `:=` take no or-patterns, such as `{text}`")
+                    }
+                    _ => match other {
+                        Pattern::At { name, .. } => {
+                            format!("`for` and `:=` take no `@` bindings, such as `{name} @ ...`")
+                        }
+                        _ => format!("`{text}` cannot be taken apart in `for` or `:=`"),
+                    },
+                };
+                let fix = match other {
+                    Pattern::Or { .. } => "Each part here is a name, `_`, a tuple pattern, or a struct pattern. To try alternatives, use `match`.",
+                    _ => "Each part here is a name, `_`, a tuple pattern, or a struct pattern. Name the parts; to keep a part whole as well, bind it with a name and take it apart with another `:=`.",
+                };
+                self.emit(
+                    ErrorId::MatchPattern,
+                    other.span(),
+                    message,
+                    Some(fix.into()),
+                    Some("a name, `_`, a tuple pattern, or a struct pattern".into()),
+                    Some(text),
+                );
+                self.destructure_errors(other, mutable, seeds);
+            }
+        }
+    }
+
+    /// The names of a part of a `for` or `:=` pattern that did not check.
+    fn destructure_errors(&mut self, part: &Pattern, mutable: bool, seeds: &mut Vec<Seed>) {
+        for (name, span) in part.binds() {
+            seeds.push(Seed {
+                name: name.to_string(),
+                ty: Type::Error,
+                mutable,
+                span,
+            });
+        }
+    }
+
+    /// `Point(x, y)` in `for` or `:=` (v0.66): a struct, or a variant of an
+    /// enum that has no other variant, taken apart field by field.
+    #[allow(clippy::too_many_arguments)]
+    fn destructure_fields(
+        &mut self,
+        pattern: &Pattern,
+        name: &str,
+        span: Span,
+        fields: &[PatBinding],
+        ty: &Type,
+        mutable: bool,
+        seeds: &mut Vec<Seed>,
+    ) {
+        let found = match ty.referent() {
+            Type::Error => None,
+            Type::Dyn(_) => {
+                self.match_on_dyn(span, ty);
+                None
+            }
+            Type::Struct(..) => match self.pattern_struct_fields(ty) {
+                Some((struct_name, struct_fields))
+                    if struct_name == name || declared_name(&struct_name) == name =>
+                {
+                    Some(struct_fields)
+                }
+                _ => {
+                    self.not_this_pattern(pattern, span, ty);
+                    None
+                }
+            },
+            Type::Enum(enum_name, _) => {
+                let enum_name = enum_name.clone();
+                match self.pattern_variant_fields(ty, name) {
+                    None => {
+                        self.not_this_pattern(pattern, span, ty);
+                        None
+                    }
+                    Some(variant_fields) => {
+                        let others: Vec<String> = self
+                            .enums
+                            .get(&enum_name)
+                            .map(|vs| {
+                                vs.iter()
+                                    .filter(|(v, _)| v != name)
+                                    .map(|(v, _)| format!("`{v}`"))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if others.is_empty() {
+                            Some(variant_fields)
+                        } else {
+                            let text = pattern_text(pattern);
+                            self.emit(
+                                ErrorId::RefutablePattern,
+                                span,
+                                format!("`{text}` matches only the variant `{name}` of `{enum_name}`, and a pattern in `for` or `:=` must match every value"),
+                                Some(format!("Use `match`, with an arm for `{name}` and one for {}, or `else`.", others.join(", "))),
+                                Some("a pattern that matches every value".into()),
+                                Some(text),
+                            );
+                            None
+                        }
                     }
                 }
             }
+            _ => {
+                self.not_this_pattern(pattern, span, ty);
+                None
+            }
+        };
+        let Some(owner_fields) = found else {
+            self.destructure_errors(pattern, mutable, seeds);
+            return;
+        };
+        // Later passes tell a struct from a variant by the type at its name.
+        self.types_by_span.insert(span, ty.referent().clone());
+        // Each field is taken out once.
+        self.fields_once(name, fields);
+        for binding in fields {
+            let ty = match owner_fields.iter().find(|(f, _)| *f == binding.field) {
+                Some((_, ty)) => ty.clone(),
+                None => {
+                    let names: Vec<&str> = owner_fields.iter().map(|(f, _)| f.as_str()).collect();
+                    let fix = if names.is_empty() {
+                        format!("`{name}` has no fields. Write the pattern as `{name}()`.")
+                    } else {
+                        format!(
+                            "Its fields are: {}. Rename with `field: name`.",
+                            names.join(", ")
+                        )
+                    };
+                    self.emit(
+                        ErrorId::MatchPattern,
+                        binding.field_span,
+                        format!("`{name}` has no field `{}`", binding.field),
+                        Some(fix),
+                        None,
+                        Some(binding.field.clone()),
+                    );
+                    Type::Error
+                }
+            };
+            self.destructure_part(&binding.pattern, &ty, mutable, seeds);
         }
+    }
+
+    /// A field named twice in one struct or variant pattern is
+    /// `SFR-E0007` (v0.66).
+    fn fields_once(&mut self, owner: &str, bindings: &[PatBinding]) {
+        for (i, binding) in bindings.iter().enumerate() {
+            if bindings[..i].iter().any(|b| b.field == binding.field) {
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    binding.field_span,
+                    format!("field `{}` is named twice in this `{owner}` pattern", binding.field),
+                    Some("Name each field once; to test a field and bind it too, write `field: name @ pattern`.".into()),
+                    None,
+                    Some(binding.field.clone()),
+                );
+            }
+        }
+    }
+
+    /// `Name(...)` in `for` or `:=` for a value it cannot be (v0.66).
+    fn not_this_pattern(&mut self, pattern: &Pattern, span: Span, ty: &Type) {
+        let text = pattern_text(pattern);
+        let ty = ty.referent().clone();
+        let fix = match &ty {
+            Type::Struct(struct_name, _) => format!(
+                "Name the value's struct: `{}(...)`.",
+                declared_name(struct_name)
+            ),
+            Type::Enum(..) => "Name a variant of the value's enum.".to_string(),
+            _ => "Struct and variant patterns take structs and enum values apart; bind this value with a name.".to_string(),
+        };
+        self.emit(
+            ErrorId::MatchPattern,
+            span,
+            format!("a value of type `{ty}` does not match the pattern `{text}`"),
+            Some(fix),
+            Some(ty.to_string()),
+            Some(text),
+        );
     }
 
     /// A value of `ty` that none of `pats` matches, written as a pattern
@@ -897,6 +1151,8 @@ impl Checker {
                     _ => None,
                 });
                 self.missing_split(&split, &fields, rest, |values| match &name {
+                    // A struct without fields (v0.66).
+                    Some(name) if values.is_empty() => format!("{name}()"),
                     Some(name) => format!("{name}({})", named(&fields, values)),
                     None => format!("({})", values.join(", ")),
                 })
