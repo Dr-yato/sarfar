@@ -2681,3 +2681,65 @@ fn symbols_report_a_dependency_outside_root_and_still_list_the_file() {
     let _ = fs::remove_dir_all(dir);
     let _ = fs::remove_dir_all(inside_dir);
 }
+
+#[test]
+fn the_v0_64_gap_fixes_reach_the_tools() {
+    let dir = temp_dir("gaps64");
+    fs::write(
+        dir.join("inner.sfr"),
+        "pub struct Point {\n    x: int\n}\n\npub count(n: int) -> int {\n    return n\n}\n",
+    )
+    .unwrap();
+    let mut server = Server::ready();
+    // A listed type is named as the source names it.
+    let named = "import \"inner.sfr\" (Point as P)\n\nmain {\n    p: P := 1\n    q := P(x: 2)\n    echo(q.x)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": named, "root": lit(&dir)}));
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["message"], "type mismatch: expected `P`, found `int`");
+    assert_eq!(diag["expected_type"], "P");
+    let result = server.call(
+        "sarfar_type_at",
+        json!({"source": named, "root": lit(&dir), "line": 6, "column": 10}),
+    );
+    assert_eq!(structured(&result)["type"], "P", "{result}");
+    // A listed name that is a built-in: SFR-E0085 alone.
+    let clash = "import \"inner.sfr\" (count as len)\n\nmain {\n    echo(len(3))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": clash, "root": lit(&dir)}));
+    let diagnostics = structured(&result)["diagnostics"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(diagnostics.len(), 1, "{result}");
+    assert_eq!(diagnostics[0]["id"], "SFR-E0085");
+    // A missing tuple case has its own field; `actual_type` is kept.
+    let tuple = "main {\n    t := (true, false)\n    match t {\n        (true, _) {\n            echo(1)\n        }\n    }\n}\n";
+    let result = server.call("sarfar_check", json!({"source": tuple}));
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0044");
+    assert_eq!(diag["missing_case"], "(false, _)");
+    assert_eq!(diag["actual_type"], "(false, _)");
+    // A library checks; running it still needs `main`.
+    let lib = "pub add(a: int, b: int) -> int {\n    return a + b\n}\n";
+    let result = server.call("sarfar_check", json!({"source": lib}));
+    assert_eq!(structured(&result)["ok"], true, "{result}");
+    let result = server.call("sarfar_run", json!({"source": lib}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0013", "{result}");
+    // Symbols of a source with an open range as a value.
+    let range =
+        "pub add(a: int) -> int {\n    return a\n}\n\nmain {\n    r := 1..\n    echo(r)\n}\n";
+    let result = server.call("sarfar_symbols", json!({"source": range}));
+    let out = structured(&result);
+    assert_eq!(out["ok"], true, "{result}");
+    let names: Vec<&str> = out["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["add", "main"], "{result}");
+    // With the reason the program does not load, as for an import (v0.63).
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(out["diagnostics"][0]["id"], "SFR-E0082", "{result}");
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+}

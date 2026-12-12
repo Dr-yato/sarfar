@@ -189,8 +189,21 @@ pub fn completions_at_open(
     crate::on_compiler_stack(|| completions_here(path, source, line, column, open))
 }
 
+/// Whether a parse with these diagnostics still gave the whole tree of the
+/// file (v0.64): the parser also reports some mistakes in code it read in
+/// full, such as an open range used as a value (`SFR-E0082`), and the
+/// declarations are then all there. A syntax error (`SFR-E0005`) or code
+/// nested too deeply (`SFR-E0046`) leaves parts out.
+pub(crate) fn parsed_whole(diagnostics: &[crate::Diagnostic]) -> bool {
+    diagnostics.iter().all(|d| {
+        d.id != crate::diagnostics::ErrorId::Parse.code()
+            && d.id != crate::diagnostics::ErrorId::TooDeep.code()
+    })
+}
+
 /// The top-level declarations of one file, with their fields, variants,
-/// and methods. `None` when the file does not parse.
+/// and methods. `None` when the file does not parse; a file that parses
+/// but has other errors still has its declarations (v0.64).
 pub fn document_symbols(path: &str, source: &str) -> Option<Vec<Symbol>> {
     crate::on_compiler_stack(|| {
         let lexed = lex(path, source);
@@ -198,7 +211,7 @@ pub fn document_symbols(path: &str, source: &str) -> Option<Vec<Symbol>> {
             return None;
         }
         let parsed = parse(path, source, lexed.tokens);
-        if !parsed.diagnostics.is_empty() {
+        if !parsed_whole(&parsed.diagnostics) {
             return None;
         }
         Some(

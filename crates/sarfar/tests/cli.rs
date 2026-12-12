@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.63.0"
+        "sarfar 0.64.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.63"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.64"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -2656,4 +2656,102 @@ fn assigning_a_loop_variable_example_suggests_a_mut_loop() {
     );
     assert!(stderr.contains("`mut price2 := price`"), "{stderr}");
     assert!(!stderr.contains("Declare it with `mut`"), "{stderr}");
+}
+
+#[test]
+fn run_listed_names_example_and_the_v0_64_gap_fixes() {
+    let dir = workspace().join("examples").join("listed_names");
+    let output = sarfar()
+        .arg("run")
+        .arg(dir.join("main.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "(0, 0)\n(3, -4)\non the y axis, 2 steps away\n"
+    );
+    for file in ["main.sfr", "points.sfr"] {
+        let fmt = sarfar()
+            .args(["fmt", "--check"])
+            .arg(dir.join(file))
+            .output()
+            .unwrap();
+        assert!(fmt.status.success(), "{file}: {fmt:?}");
+    }
+    // The library checks alone; running it still needs `main`.
+    let check = sarfar()
+        .arg("check")
+        .arg(dir.join("points.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(0), "{check:?}");
+    assert!(check.stderr.is_empty(), "{check:?}");
+    let run = sarfar()
+        .arg("run")
+        .arg(dir.join("points.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("error[SFR-E0013]"));
+    // A copy with mistakes: the listed type is named `P`, a missing tuple
+    // case is a `missing case`, and a list name that is a built-in is
+    // SFR-E0085 alone.
+    let copy = temp_dir("listed-names");
+    fs::copy(dir.join("points.sfr"), copy.join("points.sfr")).unwrap();
+    let main = fs::read_to_string(dir.join("main.sfr")).unwrap();
+    let human = |text: &str| {
+        fs::write(copy.join("main.sfr"), text).unwrap();
+        let output = sarfar()
+            .arg("check")
+            .arg(copy.join("main.sfr"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8_lossy(&output.stderr).to_string()
+    };
+    let out = human(&main.replace("q := P(x: 0, y: 2)", "q: P := 2"));
+    assert!(
+        out.contains("error[SFR-E0008]: type mismatch: expected `P`, found `int`"),
+        "{out}"
+    );
+    assert!(!out.contains("points."), "{out}");
+    let out = human(&main.replace(
+        "        (false, false) {\n            return \"elsewhere\"\n        }\n",
+        "",
+    ));
+    assert!(out.contains("does not cover: (false, false)"), "{out}");
+    assert!(out.contains(" = missing case: (false, false)\n"), "{out}");
+    assert!(!out.contains("actual type"), "{out}");
+    let out = human(
+        &main
+            .replace("dist)", "dist as len)")
+            .replace("dist(&q)", "len(&q)"),
+    );
+    assert_eq!(out.matches("error[").count(), 1, "{out}");
+    assert!(out.contains("error[SFR-E0085]"), "{out}");
+    // JSON keeps `actual_type` and adds `missing_case`.
+    fs::write(
+        copy.join("main.sfr"),
+        main.replace(
+            "        (false, false) {\n            return \"elsewhere\"\n        }\n",
+            "",
+        ),
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(copy.join("main.sfr"))
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let d = &value["diagnostics"][0];
+    assert_eq!(d["id"], "SFR-E0044");
+    assert_eq!(d["missing_case"], "(false, false)");
+    assert_eq!(d["actual_type"], "(false, false)");
+    let _ = fs::remove_dir_all(copy);
 }

@@ -906,9 +906,8 @@ fn signature_help_and_symbols_know_the_range_built_ins_and_type() {
     );
     assert_eq!(symbols[1].children[0].signature, "r: range");
     // Workspace symbols read a file with ranges. An open range as a value
-    // is reported by the parser (SFR-E0082), so a file with one adds no
-    // symbols, like any file that does not parse (v0.57), and the others
-    // are still listed.
+    // is reported by the parser (SFR-E0082), but the file parsed whole, so
+    // since v0.64 its symbols are listed too (`open_end`).
     let dir = std::env::temp_dir().join(format!(
         "sarfar-range-symbols-{}-{}",
         std::process::id(),
@@ -929,6 +928,6 @@ fn signature_help_and_symbols_know_the_range_built_ins_and_type() {
         .map(|s| s.name)
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["Band", "WEEK", "evens", "main", "r"]);
+    assert_eq!(names, ["Band", "WEEK", "evens", "main", "open_end", "r"]);
     let _ = std::fs::remove_dir_all(dir);
 }

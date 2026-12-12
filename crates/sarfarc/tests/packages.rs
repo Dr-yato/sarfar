@@ -630,8 +630,14 @@ fn a_package_file_without_main_is_a_library_when_the_package_is_checked() {
         let source = fs::read_to_string(&path).unwrap();
         let report = check_package_source(path.to_str().unwrap(), &source);
         assert!(report.ok, "{name}: {}", render_human(&report.diagnostics));
-        // Checked as one file, as before, it is SFR-E0013.
-        only(&check_file(&path), "SFR-E0013");
+        // Checked as one file, `lib.sfr` is a library too, since it has a
+        // `pub` item (v0.64); `empty.sfr` is SFR-E0013, as before.
+        if name == "lib.sfr" {
+            let report = check_file(&path);
+            assert!(report.ok, "{}", render_human(&report.diagnostics));
+        } else {
+            only(&check_file(&path), "SFR-E0013");
+        }
     }
     let path = dir.join("broken.sfr");
     fs::write(&path, "pub f() -> int {\n    return \"x\"\n}\n").unwrap();

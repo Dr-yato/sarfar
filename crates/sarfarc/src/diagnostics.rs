@@ -522,6 +522,12 @@ pub struct Diagnostic {
     pub expected_type: Option<String>,
     /// Actual type, or a short description of the value that was found. Null when not applicable.
     pub actual_type: Option<String>,
+    /// For `SFR-E0044` on a tuple (v0.64): one value no arm matches,
+    /// written as a pattern, such as `(false, _)`. Human output shows it as
+    /// `missing case:` in place of `actual type:`; `actual_type` still holds
+    /// it, as in v0.37 to v0.63. Left out of the JSON otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_case: Option<String>,
     pub suggested_fix: Option<String>,
     /// Repository-relative documentation reference.
     pub docs: String,
@@ -546,6 +552,7 @@ impl Diagnostic {
             snippet: snippet_line(source, span),
             expected_type: None,
             actual_type: None,
+            missing_case: None,
             suggested_fix,
             docs: id.docs_ref(),
         }
@@ -682,7 +689,11 @@ fn render_one(d: &Diagnostic) -> String {
     if let Some(expected) = &d.expected_type {
         out.push_str(&format!("{blank} = expected type: {expected}\n"));
     }
-    if let Some(actual) = &d.actual_type {
+    // A missing case (v0.64) is not a type: it takes the place of
+    // `actual type`, which holds the same text.
+    if let Some(case) = &d.missing_case {
+        out.push_str(&format!("{blank} = missing case: {case}\n"));
+    } else if let Some(actual) = &d.actual_type {
         out.push_str(&format!("{blank} = actual type: {actual}\n"));
     }
     if let Some(fix) = &d.suggested_fix {

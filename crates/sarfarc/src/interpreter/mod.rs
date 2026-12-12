@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.63.
+//! Interpreter for SARFAR v0.64.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many

@@ -390,13 +390,17 @@ main {
 }
 
 #[test]
-fn diagnostics_name_an_imported_item_by_its_file() {
+fn diagnostics_name_an_imported_item_as_the_file_names_it() {
     let dir = with_shapes(
         "messages",
         "import \"geo/shapes.sfr\" (Circle)\n\nmain {\n    x: int := Circle(r: 1.0)\n    echo(x)\n}\n",
     );
+    // Since v0.64 by the name the file uses, not by its file's (`shapes.`).
     let diag = only(&check_main(&dir), "SFR-E0008");
-    assert!(diag.message.contains("shapes.Circle"), "{}", diag.message);
+    assert_eq!(
+        diag.message,
+        "type mismatch: expected `int`, found `Circle`"
+    );
     // A fix is an edit to this file, so it writes the name the file uses.
     fs::write(
         dir.join("main.sfr"),
@@ -404,7 +408,8 @@ fn diagnostics_name_an_imported_item_by_its_file() {
     )
     .unwrap();
     let diag = only(&check_main(&dir), "SFR-E0040");
-    assert!(diag.message.contains("shapes.Circle"), "{}", diag.message);
+    assert!(diag.message.contains("`Disc`"), "{}", diag.message);
+    assert!(!diag.message.contains("shapes."), "{}", diag.message);
     let fix = diag.suggested_fix.unwrap();
     assert!(fix.contains("impl Disc {"), "{fix}");
     let _ = fs::remove_dir_all(dir);

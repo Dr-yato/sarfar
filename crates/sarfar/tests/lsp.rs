@@ -3001,7 +3001,7 @@ fn import_lists_hover_complete_navigate_and_rename_through_the_server() {
         json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area,", 0, 1)}),
     );
     assert_eq!(
-        reply["result"]["contents"]["value"], "```sarfar\npub area(d: &shapes.Disk) -> int\n```",
+        reply["result"]["contents"]["value"], "```sarfar\npub area(d: &Disk) -> int\n```",
         "{reply}"
     );
     // Definition from a use, in UTF-16 columns after the emoji.
@@ -3068,6 +3068,70 @@ fn import_lists_hover_complete_navigate_and_rename_through_the_server() {
         "{reply}"
     );
     assert_eq!(changes[&shapes_uri].as_array().unwrap().len(), 1, "{reply}");
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_v0_64_gap_fixes_reach_the_server() {
+    let dir = temp_dir("gaps64");
+    let inner =
+        "pub struct Point {\n    x: int\n}\n\npub count(n: int) -> int {\n    return n\n}\n";
+    write_file(&dir, "inner.sfr", inner);
+    // A listed type is named as the file names it, in diagnostics and
+    // hover.
+    let text = "import \"inner.sfr\" (Point as P)\n\nmain {\n    p: P := 1\n    q := P(x: 2)\n    echo(q.x)\n}\n";
+    let main = write_file(&dir, "main.sfr", text);
+    let uri = file_uri(&main);
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let diags = client.diagnostics_for(&uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(
+        diags[0]["message"],
+        "type mismatch: expected `P`, found `int`\nfix: Change the value so it has type `P`.",
+        "{diags:?}"
+    );
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "q.x", 0, 0)}),
+    );
+    assert_eq!(
+        reply["result"]["contents"]["value"], "```sarfar\nP\n```",
+        "{reply}"
+    );
+    // A listed name that is a built-in: SFR-E0085 alone.
+    let clash = "import \"inner.sfr\" (count as len)\n\nmain {\n    echo(len(3))\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": clash}]}),
+    );
+    let diags = client.diagnostics_for(&uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0085"], "{diags:?}");
+    // A file with an open range as a value still has an outline and
+    // workspace symbols.
+    let range_text =
+        "pub add(a: int) -> int {\n    return a\n}\n\nmain {\n    r := 1..\n    echo(r)\n}\n";
+    let range = write_file(&dir, "range.sfr", range_text);
+    let range_uri = file_uri(&range);
+    open(&mut client, &range_uri, range_text);
+    let diags = client.diagnostics_for(&range_uri);
+    assert_eq!(diags[0]["code"], "SFR-E0082", "{diags:?}");
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": range_uri}}),
+    );
+    let names: Vec<&str> = reply["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an outline: {reply}"))
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["add", "main"], "{reply}");
+    let found = workspace(&mut client, "add");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].2, range_uri);
     client.finish();
     let _ = std::fs::remove_dir_all(dir);
 }

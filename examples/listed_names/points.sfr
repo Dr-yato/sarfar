@@ -1,0 +1,22 @@
+// A library (v0.64): it has `pub` items and no `main`, so
+// `sarfar check examples/listed_names/points.sfr` passes. Running it is
+// still SFR-E0013.
+
+pub trait Named {
+    name(self: &Self) -> string
+}
+
+pub struct Point {
+    x: int,
+    y: int
+}
+
+impl Named for Point {
+    name(self: &Point) -> string {
+        return "({self.x}, {self.y})"
+    }
+}
+
+pub dist(p: &Point) -> int {
+    return abs(p.x) + abs(p.y)
+}

@@ -544,7 +544,9 @@ fn tool_explain(arguments: &Map<String, Value>) -> Result<Outcome, String> {
 }
 
 /// `sarfar_symbols` (v0.57): the source's symbols, as the language
-/// server's outline has them. Only parsing has to succeed. When an import
+/// server's outline has them. Only parsing has to succeed; since v0.64 a
+/// mistake the parser reports in code it read whole, such as an open range
+/// as a value (`SFR-E0082`), still lists them, with that diagnostic. When an import
 /// cannot be loaded, such as a dependency outside `root` (`SFR-E0084`),
 /// the file's own symbols are still listed, with that diagnostic (v0.63),
 /// as the position tools give it.
@@ -1045,6 +1047,7 @@ fn tools() -> Value {
                 "snippet": {"type": "string"},
                 "expected_type": {"type": ["string", "null"]},
                 "actual_type": {"type": ["string", "null"]},
+                "missing_case": {"type": "string", "description": "SFR-E0044 on a tuple only (v0.64): one value no arm matches, as a pattern; also in actual_type."},
                 "suggested_fix": {"type": ["string", "null"]},
                 "docs": {"type": "string"}
             },
