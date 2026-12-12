@@ -237,7 +237,8 @@ fn workspace_files(roots: &[PathBuf], open: &[(String, String)]) -> Vec<(String,
             continue;
         };
         let mut found = Vec::new();
-        crate::collect_sfr_files(root, &mut found);
+        // Every package under the root, dependencies included (v0.59).
+        crate::collect_sfr_files(root, &mut found, false);
         found.sort();
         for (path, problem) in found {
             if problem.is_some() {

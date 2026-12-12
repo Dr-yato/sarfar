@@ -11,13 +11,15 @@ $ sarfar run --allow-read --allow-write=out t.sfr  # read anywhere; write under 
 ```
 
 - **Denied by default.** Without a grant, `read_file` and `write_file` return `Result.Err("permission denied: ... needs --allow-read ...")`. Nothing is opened. The library default (`RunOptions::default()`, and `run_source`) grants nothing. Under `sarfar mcp` (v0.47) the message names the tool call's `allow_read` or `allow_write` argument instead of the CLI flag (`RunOptions::interface`); only the wording differs.
-- **Grants are directories, resolved.** `--allow-read=DIR` allows paths inside `DIR` after `..` and symbolic links are resolved on both sides, so `DIR/../secret` and a link inside `DIR` that points outside are denied. `--allow-read` with no directory allows any path the process can reach. Both flags may be repeated.
+- **Grants are directories, resolved.** `--allow-read=DIR` allows paths inside `DIR` after `..` and symbolic links are resolved on both sides, so `DIR/../secret` and a link inside `DIR` that points outside are denied. `--allow-read` with no directory allows any path the process can reach. Both flags may be repeated. Since v0.59 a path outside every granted directory is refused with the directories that were granted, ``reading `x` is outside the directories granted with `--allow-read` (`data`)``, under `sarfar mcp` ``outside the directories the `allow_read` argument of the tool call grants (`data`)``, not with the words for a run that has no grant at all.
 - **No writing through links, no special files.** `write_file` refuses a path that is a symbolic link, including a dangling one, which would otherwise create a file wherever it points. `read_file` reads only regular files of at most 64 MiB, so a FIFO, a device, or a huge file inside an allowed directory is an error, not a hang.
 - **Known limit: a check-then-open race.** The path is resolved and checked, then opened. Another process that can change the allowed directory at that moment could swap in a link. The program cannot do this itself, since SARFAR has no way to create links. Closing the race needs OS-level `openat`-style resolution, which is planned with the sandbox.
 - **Failures are values.** A missing file, a denied path, or an OS error is a `Result.Err` with a message. It does not crash the program.
 - **The person running it decides.** Permissions are flags on `sarfar run`, so a program cannot grant itself access. Since v0.52 a program may also declare in its source the access it expects, with `@allow(...)` (below). A declaration grants nothing: it lets the checker compare the code with what it asks for, and the run compare it with what the person granted.
 
 Imports (v0.20) are read by the compiler, not by the program, so they need no grant. An aliased import, `import "path" as name` (v0.53), is read and confined exactly like a plain one; `pub` decides which names other files may use, which is a matter of program structure, not a security boundary. They are confined to the directory of the file being run, after resolving `..` and symbolic links. An untrusted program therefore cannot use `import "/etc/hosts"` to make the checker read, and echo in its error output, a file outside the project. (Before v0.44, a file named without a directory, as in `sarfar run main.sfr`, was not confined; that is fixed and tested.)
+
+Inside a package (v0.59) imports are confined to the package's root, and the files of each dependency to that dependency's root, by the same rule (see "Packages" below).
 
 There is still no network, process, or environment access, so a program cannot reach those even with a grant.
 
@@ -63,12 +65,22 @@ examples/data/notes.txt: 13 words
 
 The declarations cover files only, because files are all a program can reach: there is no network, process, or environment access to declare.
 
+## Packages (v0.59)
+
+A package depends on other packages by local path (`packages.md`). What that means for safety:
+
+- **No network, no registry.** A dependency is a directory on the same disk, named in `sarfar.toml` by a path relative to it. Nothing is downloaded, so nothing can be swapped in transit, and no name is looked up anywhere.
+- **Each package stays in its directory.** A file of a dependency imports only files under that dependency's root, after `..` and symbolic links are resolved, and a file of the package only files under its root, or a dependency's by `name:`. A dependency cannot reach into the program that uses it, or into a sibling it does not declare.
+- **A dependency cannot widen access.** Its `@allow(...)` declarations must be covered by the file you run, as any imported file's are (v0.52), and only the declarations of the file you run count at run time. Imported code, from a dependency or not, gets no grant of its own.
+- **The lock notices changes, not attacks.** `sarfar.lock` records a SHA-256 over each dependency's `sarfar.toml` and `.sfr` files. When they change, `sarfar check`, `run`, and `test` say so and leave the lock as it was until `sarfar lock` writes it again. Nothing is signed, and whoever can change a dependency's files can usually change the lock too, so a current lock says the files are the ones last locked, not that anyone trustworthy wrote them. The command still runs with a stale lock: a note, not a refusal.
+- **`sarfar mcp` reads only under `root` and writes no lock.** With a `root` that holds a `sarfar.toml`, the tools use the manifest, but a dependency whose path leads outside `root` is refused (`SFR-E0084`) without being read, and the lock is reported missing or stale in the result, never written: writing a file needs a grant, and the lock is not the program's.
+
 ## `sarfar mcp` (v0.44)
 
 `sarfar mcp` lets an AI agent check, run, and test code it wrote (see `mcp.md`). The agent is not the person who started the server, so the server gives a program less than `sarfar run` does, and every widening is an argument of the call, visible where the client asks for approval:
 
 - **Source as text, no files read.** The tools take the program as a string. `path` is only a name for diagnostics and is never opened. The `files` of the navigation tools (v0.57) are texts too, and their paths must be inside `root` after resolving `..` and symbolic links, like imports; the programs of those files read their own imports only under the file's directory.
-- **Imports only under `root`.** Without the call's `root` argument every `import`, aliased (v0.53) or not, is refused (`SFR-E0051`) and nothing is read. With it, imports are resolved against that directory and confined to it, after resolving `..` and symbolic links, as for `sarfar run`.
+- **Imports only under `root`.** Without the call's `root` argument every `import`, aliased (v0.53) or not, is refused (`SFR-E0051`) and nothing is read. With it, imports are resolved against that directory and confined to it, after resolving `..` and symbolic links, as for `sarfar run`. A `root` with a `sarfar.toml` is a package (v0.59): its dependencies must be inside `root` too, or they are refused, and its lock is reported, not written.
 - **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above. A program that declares `@allow(...)` (v0.52) is compared with the grant before it starts and narrowed to its declarations, as under `sarfar run`; its declared directories are found under `root`. Since v0.54 the paths the tools show for them are relative to `root`, so a client is not told where `root` is on the server's disk (a link out of `root` is refused without its target), and a relative directory in `allow_read` or `allow_write`, like a relative path in the program's `read_file` and `write_file`, is relative to `root` when the call names one. That changes only where a relative path starts: the grant is checked on the resolved path, after `..` and links, as before.
 - **No input, no arguments, no streaming.** `read_line()` returns `None` at once, so a program cannot read the protocol stream, and `args()` is empty. Output is collected, never written to the server's stdout, and returned cut at 64 KiB.
 - **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds, and memory is not limited.
@@ -90,7 +102,7 @@ The interpreter refuses more nested calls than its heap-frame cap (default 10000
 - Only files can be declared, because there is nothing else to declare: no network, process, or environment access exists.
 - No OS sandbox around the interpreter.
 - No secret isolation. The process environment is the host's.
-- No dependency verification, because there is no package manager.
+- No dependency verification beyond noticing changes: since v0.59 `sarfar.lock` records a hash of each local dependency, which is not a signature, and a stale lock is a note, not an error.
 - No audit log.
 - No human-approval gate, because the language cannot yet transfer money, deploy, delete a database, or read credentials.
 

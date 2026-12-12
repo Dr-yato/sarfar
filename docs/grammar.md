@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.58)
+# SARFAR grammar (v0.59)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -69,7 +69,7 @@ item         = [ "pub" ], ( function | struct | enum | trait | const )   (* "pub
 allow        = "@", "allow", "(", capability, [ ":", string ], ")" ;   (* a plain string, v0.52 *)
 capability   = "read" | "write" ;                       (* plain names, not keywords *)
 const        = "const", ident, [ ":", type ], ":=", expr ;   (* a constant expression, v0.36 *)
-import       = "import", string, [ "as", ident ] ;      (* a plain string, v0.20; alias: v0.53 *)
+import       = "import", string, [ "as", ident ] ;      (* a plain string, v0.20; alias: v0.53; "dep:path", v0.59 *)
 path         = ident, [ ".", ident ] ;                  (* `alias.Name`, v0.53 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
@@ -846,7 +846,7 @@ import "lib/catalog.sfr"
 
 `import "path"` makes the structs, enums, `impl` blocks, and functions of another file part of the program. The path is a plain string, relative to the directory of the file that contains the `import`. Imports may appear in any file, and each file is loaded once however many files import it, so chains, diamonds, and cycles are fine. Every item shares one namespace: the same name in two files is `SFR-E0007`. Only the file you run may have `main`. A missing file, or a `main` in an imported file, is `SFR-E0051`. Errors in an imported file name that file and its own line numbers.
 
-An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise). So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20.
+An import must resolve, after `..` and symbolic links, to a file inside the directory of the file you run or one of its subdirectories (`SFR-E0051` otherwise); inside a package (v0.59), the package's root. So checking a program cannot read arbitrary files. Imports are source files read by the compiler, like the file you run, so they do not need `--allow-read`. `import` is a reserved word since v0.20.
 
 ## Namespaced imports and `pub` (v0.53)
 
@@ -880,6 +880,17 @@ main {
 **Methods and traits.** An `impl` block is not named, so methods and trait implementations are global, as in v0.20: an `impl` in any loaded file applies wherever its type is used, and a file may write an `impl` for a type or trait of another file through an alias. Coherence is the v0.20 rule: one `impl` of a trait per type, and one method of a name per type, across the whole program (`SFR-E0007` otherwise). Patterns name variants and structs by their declared names (`Square(side)`, `Circle(r)`), because the type of the matched value already says which enum or struct they belong to.
 
 **Names in messages and output.** Diagnostics name an item of an aliased file through its alias (`expected shapes.Circle`), and errors inside such a file point at that file's own lines. A suggested fix for code inside such a file is an edit to that file, where the alias is not a name, so it writes the file's own items by their bare names (`Circle.area(&c)`). When two different files are imported under one alias by different files, the second is shown as `util#2.value`. Printed values use the declared name (`Circle(r: 2.0)`, `Shape.Empty`), so a library's output does not depend on how it was imported. Ownership, borrowing, generics, and static dispatch are unchanged: an aliased item is an ordinary item with a longer name.
+
+## Dependencies (v0.59)
+
+```sfr
+import "geo:shapes.sfr" as shapes    // shapes.sfr in the dependency `geo`
+import "rooms.sfr"                   // a file of this package, as before
+```
+
+Inside a package, a directory with a `sarfar.toml` at or above the file (see `packages.md`), an import path that starts with the name of a dependency the manifest declares and a colon names a file of that dependency, relative to its root: `geo:shapes.sfr`, `geo:lib/shapes.sfr`. The path is still a plain string, so the grammar does not change; what changes is how it is resolved. The name is a dependency name of at least two characters (a letter, then letters, digits, `_`, and `-`), so a Windows drive (`C:\x.sfr`, `C:x.sfr`) and a path with a directory before the colon (`./notes:v2.sfr`) are never read as one. An alias and `pub` work across packages as within one, and every other rule of an import holds.
+
+Inside a package, imports stay inside the package's root rather than the directory of the file you run, and a dependency's files stay inside the dependency's root (`SFR-E0051` otherwise). A `name:` that is not a dependency of the importing file's package, or `name:` in a file outside any package, is `SFR-E0084`; outside a package, an existing file whose name holds a colon (Linux and macOS allow one) is imported by its path as before. A file named on the command line is checked or run as before; only what its imports can reach changes. The formatter keeps the path as written.
 
 ## Capabilities (v0.52)
 
@@ -1319,6 +1330,6 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.58 leaves out
+## What v0.59 leaves out
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

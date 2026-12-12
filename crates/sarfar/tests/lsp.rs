@@ -2702,3 +2702,129 @@ fn hover_completion_and_diagnostics_know_range_values() {
     assert_eq!(diags[0]["code"], "SFR-E0082");
     client.finish();
 }
+
+#[test]
+fn dependency_imports_resolve_for_definition_hover_and_completion() {
+    // v0.59: in a package, `import "geo:shapes.sfr"` reads the dependency
+    // `geo` that sarfar.toml declares, beside the package. Resolved, so the
+    // URIs of the dependency's files, outside the package, are exact.
+    let dir = sarfarc::paths::canonicalize(&temp_dir("package")).unwrap();
+    let geo = dir.join("geo");
+    let app = dir.join("app");
+    std::fs::create_dir_all(&geo).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        geo.join("sarfar.toml"),
+        "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let shapes_text = "pub struct Disk {\n    r: int\n}\n\npub area(d: &Disk) -> int {\n    return 3 * d.r * d.r\n}\n\nhelper() -> int {\n    return 1\n}\n";
+    std::fs::write(geo.join("shapes.sfr"), shapes_text).unwrap();
+    std::fs::write(
+        app.join("sarfar.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+    )
+    .unwrap();
+    let main = app.join("main.sfr");
+    let text = "import \"geo:shapes.sfr\" as shapes\n\nmain {\n    d := shapes.Disk(r: 2)\n    total := shapes.area(&d)\n    echo(total)\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let shapes_uri = file_uri(&geo.join("shapes.sfr"));
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    assert_eq!(client.diagnostics_for(&uri), Vec::<Value>::new());
+    // Definition: into the dependency's file.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "area(&d)", 0, 1)}),
+    );
+    assert_eq!(reply["result"]["uri"], shapes_uri, "{reply}");
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        lsp_pos(shapes_text, "area(d", 0, 0)
+    );
+    // Hover: types from the dependency, named through the alias.
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "echo(total)", 0, 6)}),
+    );
+    let hover = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(hover, "```sarfar\nint\n```", "{reply}");
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "(&d)", 0, 2)}),
+    );
+    let hover = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(hover.contains("shapes.Disk"), "{reply}");
+    // Completion after `shapes.`: the `pub` items of the dependency.
+    let typing = text.replace("    d := ", "    x := shapes.\n    d := ");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": typing}]}),
+    );
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&typing, "x := shapes.", 0, 12)}),
+    );
+    let mut got: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, ["Disk", "area"], "{reply}");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": text}]}),
+    );
+    // References and rename reach the dependency's file.
+    let reply = client.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "area(&d)", 0, 0),
+            "context": {"includeDeclaration": true}
+        }),
+    );
+    let mut files: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("locations")
+        .iter()
+        .map(|l| l["uri"].as_str().unwrap())
+        .collect();
+    files.sort_unstable();
+    let mut expected = [shapes_uri.as_str(), uri.as_str()];
+    expected.sort_unstable();
+    assert_eq!(files, expected, "{reply}");
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "area(&d)", 0, 0),
+            "newName": "surface"
+        }),
+    );
+    let changes = &reply["result"]["changes"];
+    assert_eq!(changes[&uri].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(changes[&shapes_uri].as_array().unwrap().len(), 1, "{reply}");
+    // An unknown dependency is published as SFR-E0084 at its import.
+    let broken = text.replace("geo:", "geom:");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": broken}]}),
+    );
+    let diags = client.diagnostics_for(&uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0084");
+    assert_eq!(
+        diags[0]["range"]["start"],
+        json!({"line": 0, "character": 0})
+    );
+    client.finish();
+    let _ = std::fs::remove_dir_all(dir);
+}

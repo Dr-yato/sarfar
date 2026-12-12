@@ -207,7 +207,12 @@ impl Server {
         };
         let path = uri_to_path(uri);
         let (report, files) = check_source_open(&path, text, &self.others(uri));
-        let failed = report.diagnostics.iter().any(|d| d.id == "SFR-E0051");
+        // An import that failed, or a package that could not be read
+        // (v0.59), may work once another file is open or changed.
+        let failed = report
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.id.as_str(), "SFR-E0051" | "SFR-E0083" | "SFR-E0084"));
         let files = files.iter().map(|f| resolve(Path::new(f))).collect();
         let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
         by_file.insert(uri.to_string(), Vec::new());

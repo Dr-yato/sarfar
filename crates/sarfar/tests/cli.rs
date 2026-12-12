@@ -133,12 +133,12 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.58.0"
+        "sarfar 0.59.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
     let text = String::from_utf8_lossy(&help.stdout);
-    assert!(text.contains("run <file>"));
+    assert!(text.contains("run [<file>]"));
     assert!(text.contains("not implemented"));
     let missing = sarfar().output().unwrap();
     assert_eq!(missing.status.code(), Some(2));
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.58"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.59"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1454,6 +1454,19 @@ fn new_scaffolds_a_program_that_runs() {
     );
     let source = fs::read_to_string(dir.join("demo/main.sfr")).unwrap();
     assert!(source.contains("main {"));
+    // v0.59: a package, with `main.sfr` still at its root.
+    assert_eq!(
+        String::from_utf8_lossy(&created.stdout),
+        format!(
+            "created {}\ncreated {}\n",
+            Path::new("demo").join("main.sfr").display(),
+            Path::new("demo").join("sarfar.toml").display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("demo/sarfar.toml")).unwrap(),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"
+    );
     let ran = sarfar()
         .arg("run")
         .arg(dir.join("demo/main.sfr"))

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capabilities::Capability;
 use crate::lines::LineIndex;
+use crate::package::LockNote;
 use crate::span::Span;
 
 /// Cap per compiler phase so a broken file cannot emit an unbounded report.
@@ -111,6 +112,10 @@ pub enum ErrorId {
     MatchOnDyn,
     /// An open range used as a value, or a step of a literal `0` (v0.58).
     InvalidRange,
+    /// `sarfar.toml` is not valid (v0.59).
+    Manifest,
+    /// A dependency cannot be found or used (v0.59).
+    Dependency,
 }
 
 impl ErrorId {
@@ -190,6 +195,8 @@ impl ErrorId {
         ErrorId::NotObjectSafe,
         ErrorId::MatchOnDyn,
         ErrorId::InvalidRange,
+        ErrorId::Manifest,
+        ErrorId::Dependency,
     ];
 
     pub fn code(self) -> &'static str {
@@ -269,6 +276,8 @@ impl ErrorId {
             ErrorId::NotObjectSafe => "SFR-E0079",
             ErrorId::MatchOnDyn => "SFR-E0080",
             ErrorId::InvalidRange => "SFR-E0082",
+            ErrorId::Manifest => "SFR-E0083",
+            ErrorId::Dependency => "SFR-E0084",
         }
     }
 
@@ -349,6 +358,8 @@ impl ErrorId {
             ErrorId::NotObjectSafe => "sfr-e0079",
             ErrorId::MatchOnDyn => "sfr-e0080",
             ErrorId::InvalidRange => "sfr-e0082",
+            ErrorId::Manifest => "sfr-e0083",
+            ErrorId::Dependency => "sfr-e0084",
         }
     }
 
@@ -426,6 +437,7 @@ impl ErrorId {
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
             ErrorId::CapabilityDeclaration | ErrorId::CapabilityNotGranted => Category::Capability,
+            ErrorId::Manifest | ErrorId::Dependency => Category::Package,
         }
     }
 
@@ -457,6 +469,8 @@ pub enum Category {
     Ownership,
     /// `@allow` declarations and the run's grant (v0.52).
     Capability,
+    /// `sarfar.toml` and dependencies (v0.59).
+    Package,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -522,6 +536,10 @@ pub struct Report {
     /// before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<Capability>,
+    /// What the command found about `sarfar.lock` (v0.59), when it ran in
+    /// a package and the lock was not current. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Box<LockNote>>,
 }
 
 impl Report {
@@ -531,6 +549,7 @@ impl Report {
             stdout: stdout.into(),
             diagnostics: Vec::new(),
             capabilities: Vec::new(),
+            lock: None,
         }
     }
 
@@ -540,6 +559,7 @@ impl Report {
             stdout: stdout.into(),
             diagnostics,
             capabilities: Vec::new(),
+            lock: None,
         }
     }
 
@@ -669,7 +689,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 75);
+        assert_eq!(seen.len(), 77);
     }
 
     #[test]

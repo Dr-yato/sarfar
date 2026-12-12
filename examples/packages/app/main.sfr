@@ -1,0 +1,17 @@
+// A package that depends on `geo`, the package beside it (v0.59).
+//
+//     cd examples/packages/app
+//     sarfar run
+//
+// `geo:` in an import names the dependency, declared in sarfar.toml.
+
+import "geo:shapes.sfr" as shapes
+import "rooms.sfr"
+
+main {
+    plan := house()
+    for room in &plan {
+        echo("{room.name}: {shapes.describe(&room.shape)}")
+    }
+    echo("total: {total(&plan)} m2")
+}

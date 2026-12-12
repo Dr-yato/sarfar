@@ -1,0 +1,23 @@
+// A file of the app with no `main`: `sarfar check` in the package checks
+// it as a library.
+
+import "geo:shapes.sfr" as shapes
+
+struct Room {
+    name: string,
+    shape: shapes.Shape
+}
+
+house() -> [Room] {
+    kitchen := shapes.Shape.Box(r: shapes.Rect(width: 4, depth: 3))
+    hall := shapes.Shape.Square(side: 2)
+    return [Room(name: "kitchen", shape: kitchen), Room(name: "hall", shape: hall)]
+}
+
+total(rooms: &[Room]) -> int {
+    mut sum := 0
+    for room in &rooms {
+        sum = sum + shapes.area(&room.shape)
+    }
+    return sum
+}

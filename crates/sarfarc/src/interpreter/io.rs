@@ -83,6 +83,47 @@ impl Need {
         }
     }
 
+    /// Why a file call outside every directory of a list grant was
+    /// refused (v0.59): a grant was given, so the message names the
+    /// directories it covers, not a missing flag or argument. Under
+    /// `sarfar mcp` the directories are shown relative to `root`, as they
+    /// were passed.
+    fn outside(self, path: &str, roots: &[PathBuf], options: &RunOptions) -> String {
+        let dirs: Vec<String> = roots
+            .iter()
+            .map(|root| {
+                let shown = options
+                    .files_dir
+                    .as_ref()
+                    .and_then(|dir| root.strip_prefix(dir).ok())
+                    .filter(|_| options.interface == Interface::Mcp)
+                    .map(|rest| {
+                        if rest.as_os_str().is_empty() {
+                            ".".to_string()
+                        } else {
+                            rest.display().to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| root.display().to_string());
+                format!("`{shown}`")
+            })
+            .collect();
+        let dirs = dirs.join(", ");
+        match options.interface {
+            Interface::Cli => format!(
+                "permission denied: {} `{path}` is outside the directories granted with `{}` ({dirs}); grant its directory too, for example `{}=DIR`",
+                self.verb(),
+                self.flag(),
+                self.flag()
+            ),
+            Interface::Mcp => format!(
+                "permission denied: {} `{path}` is outside the directories the `{}` argument of the tool call grants ({dirs}); add its directory to that list",
+                self.verb(),
+                self.argument()
+            ),
+        }
+    }
+
     fn verb(self) -> &'static str {
         match self {
             Need::Read => "reading",
@@ -209,6 +250,9 @@ impl Vm<'_> {
         });
         if inside {
             Ok(real)
+        } else if declared.is_empty() {
+            // A grant was given, and does not reach the path (v0.59).
+            Err(need.outside(path, roots, self.io.options))
         } else {
             Err(denied())
         }

@@ -1254,10 +1254,13 @@ test \"ranges\" {
     let reply = server.request("tools/list", json!({}));
     let tools = reply["result"]["tools"].as_array().unwrap();
     let tool = tools.iter().find(|t| t["name"] == "sarfar_test").unwrap();
+    // `lock` (v0.59) is listed, but given only when `root` is a package
+    // whose lock is missing or stale.
     let mut listed: Vec<&String> = tool["outputSchema"]["properties"]
         .as_object()
         .unwrap()
         .keys()
+        .filter(|key| *key != "lock")
         .collect();
     let mut given: Vec<&String> = structured(&result).as_object().unwrap().keys().collect();
     listed.sort();
@@ -2293,4 +2296,235 @@ fn check_reports_open_ranges_and_zero_steps() {
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(structured(&result)["stdout"], "step(0..10, 2)\n");
     server.finish();
+}
+
+/// A package in `root`: `app`, with `geo` in `app/vendor/geo`, or, with
+/// `outside`, beside it in `../geo`.
+fn package_root(label: &str, outside: bool) -> (PathBuf, PathBuf) {
+    let dir = temp_dir(label);
+    let geo = if outside {
+        dir.join("geo")
+    } else {
+        dir.join("app").join("vendor").join("geo")
+    };
+    fs::create_dir_all(&geo).unwrap();
+    fs::write(
+        geo.join("sarfar.toml"),
+        "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        geo.join("shapes.sfr"),
+        "pub struct Disk {\n    r: int\n}\n\npub area(d: &Disk) -> int {\n    return 3 * d.r * d.r\n}\n",
+    )
+    .unwrap();
+    let app = dir.join("app");
+    fs::create_dir_all(&app).unwrap();
+    let path = if outside { "../geo" } else { "vendor/geo" };
+    fs::write(
+        app.join("sarfar.toml"),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngeo = {{ path = \"{path}\" }}\n"),
+    )
+    .unwrap();
+    (dir, app)
+}
+
+const USES_GEO: &str = "import \"geo:shapes.sfr\" as shapes\n\nmain {\n    d := shapes.Disk(r: 2)\n    echo(shapes.area(&d))\n}\n";
+
+#[test]
+fn a_package_root_uses_its_manifest_and_reports_the_lock_without_writing_it() {
+    // v0.59.
+    let (dir, app) = package_root("package", false);
+    let mut server = Server::ready();
+    let run = server.call("sarfar_run", json!({"source": USES_GEO, "root": lit(&app)}));
+    assert_eq!(run["isError"], false, "{run}");
+    let out = structured(&run);
+    assert_eq!(out["stdout"], "12\n", "{run}");
+    assert_eq!(out["lock"]["status"], "missing", "{run}");
+    assert_eq!(out["lock"]["file"], "sarfar.lock");
+    let message = out["lock"]["message"].as_str().unwrap();
+    assert!(message.contains("`sarfar lock`"), "{message}");
+    assert!(
+        !app.join("sarfar.lock").exists(),
+        "the server wrote the lock"
+    );
+    // Written by the CLI, it is current: no `lock` in any result.
+    let locked = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .arg("lock")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(locked.status.success());
+    let check = server.call(
+        "sarfar_check",
+        json!({"source": USES_GEO, "root": lit(&app)}),
+    );
+    assert_eq!(check["isError"], false, "{check}");
+    assert!(structured(&check).get("lock").is_none(), "{check}");
+    // A dependency changes: stale, and still not written.
+    let shapes = app.join("vendor").join("geo").join("shapes.sfr");
+    let changed = fs::read_to_string(&shapes).unwrap().replace("3 *", "4 *");
+    fs::write(&shapes, changed).unwrap();
+    let before = fs::read_to_string(app.join("sarfar.lock")).unwrap();
+    let tests = "import \"geo:shapes.sfr\" as shapes\n\ntest \"area\" {\n    d := shapes.Disk(r: 1)\n    assert_eq(shapes.area(&d), 4)\n}\n";
+    let test = server.call("sarfar_test", json!({"source": tests, "root": lit(&app)}));
+    let out = structured(&test);
+    assert_eq!(out["passed"], 1, "{test}");
+    assert_eq!(out["lock"]["status"], "stale", "{test}");
+    assert!(
+        out["lock"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`geo`: its files changed"),
+        "{test}"
+    );
+    assert_eq!(fs::read_to_string(app.join("sarfar.lock")).unwrap(), before);
+    // An unknown dependency is SFR-E0084, as from the CLI.
+    let unknown = USES_GEO.replace("geo:", "geom:");
+    let check = server.call(
+        "sarfar_check",
+        json!({"source": unknown, "root": lit(&app)}),
+    );
+    assert_eq!(first_diagnostic(&check)["id"], "SFR-E0084", "{check}");
+    // Without `root`, no manifest is read, and the import is refused.
+    let check = server.call("sarfar_check", json!({"source": USES_GEO}));
+    assert_eq!(first_diagnostic(&check)["id"], "SFR-E0051", "{check}");
+    for (id, title) in [
+        ("SFR-E0083", "invalid `sarfar.toml`"),
+        ("SFR-E0084", "dependency problem"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        let out = structured(&result);
+        assert_eq!(out["title"], title, "{result}");
+        assert!(out["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Category `package`"));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_dependency_outside_root_is_refused_and_nothing_outside_is_read() {
+    let (dir, app) = package_root("outside", true);
+    let mut server = Server::ready();
+    for tool in ["sarfar_check", "sarfar_run", "sarfar_test"] {
+        let result = server.call(tool, json!({"source": USES_GEO, "root": lit(&app)}));
+        assert_eq!(result["isError"], true, "{result}");
+        let d = first_diagnostic(&result);
+        assert_eq!(d["id"], "SFR-E0084", "{result}");
+        assert_eq!(d["file"], "sarfar.toml", "{result}");
+        let message = d["message"].as_str().unwrap();
+        assert!(message.contains("`../geo`, is outside `root`"), "{message}");
+        assert!(!message.contains(&lit(&dir)), "{message}");
+        assert!(d["suggested_fix"].as_str().unwrap().contains("vendor/geo"));
+        assert!(structured(&result).get("lock").is_none(), "{result}");
+    }
+    // A manifest with errors is SFR-E0083, shown relative to root.
+    fs::write(app.join("sarfar.toml"), "[package]\nname = \"app\"\n").unwrap();
+    let result = server.call(
+        "sarfar_check",
+        json!({"source": USES_GEO, "root": lit(&app)}),
+    );
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0083", "{result}");
+    assert_eq!(d["file"], "sarfar.toml");
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_read_outside_a_list_grant_names_the_argument_that_was_given() {
+    // v0.59 fix: the refusal said the `allow_read` argument was needed when
+    // one had been passed.
+    let dir = temp_dir("list-grant");
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::create_dir_all(dir.join("other")).unwrap();
+    fs::write(dir.join("other").join("x.txt"), "x").unwrap();
+    let source = "main {\n    echo(read_file(\"other/x.txt\"))\n}\n";
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": source, "root": lit(&dir), "allow_read": ["data"]}),
+    );
+    let stdout = structured(&result)["stdout"].as_str().unwrap().to_string();
+    assert!(
+        stdout.contains(
+            "is outside the directories the `allow_read` argument of the tool call grants (`data`)"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("needs the `allow_read` argument"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(&lit(&dir)), "{stdout}");
+    // Without a grant, the wording is the one of v0.47.
+    let result = server.call("sarfar_run", json!({"source": source, "root": lit(&dir)}));
+    let stdout = structured(&result)["stdout"].as_str().unwrap().to_string();
+    assert!(
+        stdout.contains("needs the `allow_read` argument"),
+        "{stdout}"
+    );
+    server.finish();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_symbol_tools_reach_a_dependency_inside_root_and_nothing_outside() {
+    // Added at integration with v0.57: the outline shows a dependency
+    // import as written, and its items and the declarations it leads to
+    // are files under `root`, named from it. A dependency outside `root`
+    // is never read: the outline lists the import with nothing under it,
+    // and the position tools say why, with SFR-E0084.
+    let source = "import \"geo:shapes.sfr\" as shapes\n\nmain {\n    d := shapes.Disk(r: 2)\n    echo(shapes.area(&d))\n}\n";
+    let column = source.lines().nth(4).unwrap().find("area").unwrap() as u32 + 1;
+    for outside in [false, true] {
+        let (dir, app) = package_root("symbols", outside);
+        let mut server = Server::ready();
+        let result = server.call(
+            "sarfar_symbols",
+            json!({"source": source, "path": "main.sfr", "root": lit(&app)}),
+        );
+        let module = structured(&result)["symbols"][0].clone();
+        assert_eq!(module["signature"], "import \"geo:shapes.sfr\" as shapes");
+        let children: Vec<(Value, Value)> = module["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), c["file"].clone()))
+            .collect();
+        let result = server.call(
+            "sarfar_definition",
+            json!({"source": source, "path": "main.sfr", "root": lit(&app), "line": 5, "column": column}),
+        );
+        let found = structured(&result);
+        if outside {
+            assert!(children.is_empty(), "{module}");
+            assert_eq!(found["found"], false, "{result}");
+            assert_eq!(first_diagnostic(&result)["id"], "SFR-E0084", "{result}");
+            assert!(!result.to_string().contains(&lit(&dir)), "{result}");
+        } else {
+            // Shown relative to `root`, with the platform's separator (v0.55).
+            let shapes = std::path::Path::new("vendor")
+                .join("geo")
+                .join("shapes.sfr")
+                .display()
+                .to_string();
+            assert_eq!(
+                children,
+                [
+                    (json!("shapes.Disk"), json!(shapes)),
+                    (json!("shapes.area"), json!(shapes)),
+                ]
+            );
+            assert_eq!(found["found"], true, "{result}");
+            assert_eq!(found["definition"]["file"], json!(shapes));
+            assert_eq!(found["definition"]["span"]["start"]["line"], 5);
+        }
+        server.finish();
+        let _ = fs::remove_dir_all(dir);
+    }
 }

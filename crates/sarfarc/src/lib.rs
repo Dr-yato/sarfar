@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.58.
+//! SARFAR compiler library (`sarfarc`) v0.59.
 //!
 //! Pipeline implemented here:
 //!
@@ -26,6 +26,7 @@ pub mod money;
 pub mod namespaces;
 pub mod navigation;
 pub mod ownership;
+pub mod package;
 pub mod parser;
 pub mod paths;
 pub mod prelude;
@@ -53,6 +54,7 @@ pub use navigation::{
     signature_help_at, signature_help_at_open, workspace_symbols, FileSymbol, ParameterLabel,
     SignatureHelp, WorkspaceSymbol, MAX_WORKSPACE_SYMBOLS,
 };
+pub use package::{LockNote, LockStatus};
 pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
 pub use span::{Pos, Span};
 pub use testing::{
@@ -114,6 +116,22 @@ fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
     };
     // What the program declares it needs (v0.52), even when it does not check.
     report.with_capabilities(compiled.declared.listed(path, imports))
+}
+
+/// [`check_source`] for one file of a package that `sarfar check` checks
+/// as a whole (v0.59): a file with no `main` is a library there, so it
+/// gets no `SFR-E0013`. Otherwise as [`check_source`], imports and
+/// dependencies included.
+pub fn check_package_source(path: &str, source: &str) -> Report {
+    on_compiler_stack(|| {
+        let compiled = compile_as(path, source, Mode::Library, &Imports::FileDir, &|_| None);
+        let report = match compiled.result {
+            Ok(_) => Report::success(""),
+            Err(diagnostics) => Report::failure("", diagnostics),
+        };
+        let listed = compiled.declared.listed(path, &Imports::FileDir);
+        report.with_capabilities(listed)
+    })
 }
 
 /// [`check_source`] for an editor (v0.47). `open` holds the files the
@@ -311,7 +329,11 @@ pub fn declares_tests(path: &str, source: &str) -> bool {
 /// that cannot be read is reported with `SFR-E0024`, and the other files
 /// still run.
 pub fn test_directory(dir: &std::path::Path, options: &TestOptions) -> SuiteReport {
-    let files = test_files(dir)
+    run_test_files(test_files(dir), options)
+}
+
+fn run_test_files(found: Vec<TestFile>, options: &TestOptions) -> SuiteReport {
+    let files = found
         .into_iter()
         .map(|found| {
             let report = match &found.source {
@@ -336,8 +358,40 @@ pub fn test_directory(dir: &std::path::Path, options: &TestOptions) -> SuiteRepo
 /// found by name.
 pub fn test_files(dir: &std::path::Path) -> Vec<TestFile> {
     let mut found = Vec::new();
-    collect_sfr_files(dir, &mut found);
+    collect_sfr_files(dir, &mut found, false);
     found.sort_by(|a, b| a.0.cmp(&b.0));
+    read_test_files(found)
+}
+
+/// [`test_files`] for the package whose root is `dir` (v0.59): the files
+/// of [`package::package_files`], so not those of a package inside it.
+/// When `dir` is `.`, the paths are given without `./`, as the files of
+/// the package you are in.
+pub fn package_test_files(dir: &std::path::Path) -> Vec<TestFile> {
+    let found = package::package_files(dir)
+        .into_iter()
+        .map(|(path, problem)| (strip_dot(dir, path), problem))
+        .collect();
+    read_test_files(found)
+}
+
+/// `path` without the leading `./` that walking `.` gives it.
+pub(crate) fn strip_dot(dir: &std::path::Path, path: std::path::PathBuf) -> std::path::PathBuf {
+    if dir == std::path::Path::new(".") {
+        if let Ok(rest) = path.strip_prefix(".") {
+            return rest.to_path_buf();
+        }
+    }
+    path
+}
+
+/// `sarfar test` in a package (v0.59): [`test_directory`] over
+/// [`package_test_files`].
+pub fn test_package(dir: &std::path::Path, options: &TestOptions) -> SuiteReport {
+    run_test_files(package_test_files(dir), options)
+}
+
+fn read_test_files(found: Vec<(std::path::PathBuf, Option<String>)>) -> Vec<TestFile> {
     found
         .into_iter()
         .filter_map(|(path, problem)| {
@@ -359,11 +413,14 @@ pub fn test_files(dir: &std::path::Path) -> Vec<TestFile> {
 }
 
 /// Every regular `.sfr` file under `dir` (or link to one), and every
-/// directory or entry that could not be read, with the reason. Also how
-/// the language server's workspace symbols (v0.57) find files.
+/// directory or entry that could not be read, with the reason. With
+/// `skip_packages` (v0.59), a directory under `dir` that holds a
+/// `sarfar.toml` is another package, and is passed over. Also how the
+/// language server's workspace symbols (v0.57) find files.
 pub(crate) fn collect_sfr_files(
     dir: &std::path::Path,
     out: &mut Vec<(std::path::PathBuf, Option<String>)>,
+    skip_packages: bool,
 ) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -395,7 +452,9 @@ pub(crate) fn collect_sfr_files(
             }
         };
         if kind.is_dir() {
-            collect_sfr_files(&path, out);
+            if !(skip_packages && path.join(package::MANIFEST).is_file()) {
+                collect_sfr_files(&path, out, skip_packages);
+            }
         } else if sfr
             // Only regular files: reading a named pipe or a device could
             // wait forever. A link counts when it leads to a regular file;
@@ -529,6 +588,9 @@ enum Mode {
     Run(Interface),
     /// `sarfar test` (v0.24): `main` is optional and never runs.
     Tests,
+    /// A file of a package that `sarfar check` checks whole (v0.59): `main`
+    /// is optional, since a file without one is a library.
+    Library,
 }
 
 /// What [`compile_as`] produces.
@@ -568,7 +630,7 @@ fn compile_as(
         Mode::Check => types::typecheck(path, source, &program),
         Mode::Editor => types::typecheck_editor(path, source, &program),
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
-        Mode::Tests => types::typecheck_tests(path, source, &program),
+        Mode::Tests | Mode::Library => types::typecheck_tests(path, source, &program),
     };
     // Problems with import aliases and `pub` (v0.53) are reported with the
     // type checker's, before them.

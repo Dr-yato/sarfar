@@ -17,10 +17,10 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Project inspection | Workspace layout, entry file, package identity |
 | Symbol discovery | Functions, bindings, their spans. A file's declarations with their kinds, signatures, and spans, and the definition and references of a name, as the MCP tools `sarfar_symbols`, `sarfar_definition`, and `sarfar_references` (v0.57); the language server also searches the symbols of a workspace |
 | Type info | Type of an expression or binding, as the MCP tool `sarfar_type_at` (v0.57) |
-| Dependencies | Lockfile, checksums, direct and transitive packages |
+| Dependencies | Lockfile, checksums, direct and transitive packages. Local packages and `sarfar.lock` exist since v0.59 (`packages.md`); the MCP tools report a missing or stale lock in a `lock` field, and there is no tool that lists dependencies |
 | Format | The canonical printer, already available as `sarfar fmt` and the MCP tool `sarfar_fmt` |
 | Static analysis | Name, type, and capability diagnostics, as CLI JSON and the MCP tool `sarfar_check`. Capability diagnostics (v0.52) compare a program's `@allow(...)` declarations with its file calls (`SFR-E0075`) and with a run's grant (`SFR-E0076`) |
-| Tests | Run the package tests, not `cargo test` of this compiler. One file's tests (with its imports) run with `sarfar test` and the MCP tool `sarfar_test`; packages do not exist yet |
+| Tests | Run the package tests, not `cargo test` of this compiler. One file's tests (with its imports) run with `sarfar test` and the MCP tool `sarfar_test`, and since v0.59 a whole package's with `sarfar test` inside it; the MCP tool still takes one file |
 | Compile | Native build, which v0.1 does not do |
 | Profiling | Measurements from a real run |
 | Security analysis | Capability use and sandbox results. `sarfar_check` lists the file access a program declares (v0.52); there is no sandbox |
