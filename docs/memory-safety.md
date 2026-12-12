@@ -12,6 +12,7 @@ The pass is `crates/sarfarc/src/ownership/` (`mod.rs`, with loan conflicts in `l
 | `string` | Move. The source binding is empty after the move. |
 | `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
 | An enum value (v0.13) | Move, like a struct, even for a variant without fields. |
+| A trait object, `dyn Trait` (v0.56) | Move, whatever the value behind it: a `dyn Label` holding an `int` moves too. |
 | A struct (v0.12) | Move, even when every field is `int`. A field read with `p.f` follows the same rules as an element read: a read copies, and moving a `string`, array, or struct field out of a stored value is `SFR-E0029`. |
 
 There is no garbage collector. A value is dropped when its binding ends, when it is moved into a new owner and the previous owner is overwritten, or when an expression statement discards it. The interpreter stores a moved slot as empty. A later use of that slot is a bug in the checker (`SFR-E0025`), not a second user-facing error: the checker is supposed to reject it first.
@@ -109,6 +110,10 @@ An `if` or `match` used as a value is checked exactly like the statement form, w
 ### Traits (v0.23)
 
 Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.bump(x.value())` is `SFR-E0035`. The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
+
+### Trait objects (v0.56)
+
+A `dyn Trait` owns the value behind it and moves like any value that is not copied, so `t := s` empties `s` (`SFR-E0028` on a later use), an element cannot be moved out of a `[dyn Shape]` (`SFR-E0029`), and a method that takes `self: Self` consumes it. A value converted to a `dyn` follows its own type where it is written: `s: dyn Shape := c` moves the `Circle` `c`, and `s: dyn Label := n` copies the `int` `n`, leaving `n` usable; the `dyn` local is then moved, never copied. `&dyn Shape` and `&mut dyn Shape` are borrows with the existing rules: a loop over `&mut shapes` lends each element as `&mut dyn Shape`, and a `self: &mut Self` method changes the value behind it in place. `&c` for a `Circle` `c` lends `c` as a `&dyn Shape` where one is expected; the loan is the same as any `&c`, so `c` cannot be changed while a borrow local holds it. `&mut c` does not convert to `&mut dyn Shape`, since the callee could store a value of another type into `c`'s slot. References stay second-class: a `dyn` holds its value, never a borrow (`dyn` of a `&T` cannot be written), and `[&dyn Shape]` is `SFR-E0031` like any stored reference. At run time a `dyn` is the value itself, with no box or wrapper, so dropping it drops the value, and the interpreter's move checks are unchanged.
 
 ### Namespaced imports (v0.53)
 

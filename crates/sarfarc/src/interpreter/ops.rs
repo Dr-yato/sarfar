@@ -124,6 +124,14 @@ pub(super) enum Op {
         argc: usize,
         span: Span,
     },
+    /// A method called on a `dyn` value (v0.56): calls `Type.method`, where
+    /// `Type` is the type of the receiver, the first of the `argc`
+    /// arguments, or of what it lends.
+    CallDyn {
+        method: String,
+        argc: usize,
+        span: Span,
+    },
     Return {
         span: Span,
     },
@@ -220,6 +228,7 @@ impl Op {
             | Op::Index { span }
             | Op::Concat { span }
             | Op::Call { span, .. }
+            | Op::CallDyn { span, .. }
             | Op::Return { span }
             | Op::Try { span, .. }
             | Op::Repeat { span, .. }

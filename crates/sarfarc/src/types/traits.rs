@@ -207,8 +207,9 @@ impl Checker {
     }
 
     /// True when a value of `ty` is known to implement `trait_name`: a struct
-    /// or enum with an `impl`, or a type parameter bounded by it.
-    fn satisfies(&self, ty: &Type, trait_name: &str) -> bool {
+    /// or enum with an `impl`, a type parameter bounded by it, or a `dyn`
+    /// that names it (v0.56).
+    pub(super) fn satisfies(&self, ty: &Type, trait_name: &str) -> bool {
         if let Some(name) = builtin_impl_name(ty) {
             return self
                 .trait_impls
@@ -222,6 +223,7 @@ impl Checker {
             Type::Param(param) => self
                 .bounds_scope
                 .contains(&(param.clone(), trait_name.to_string())),
+            Type::Dyn(traits) => traits.iter().any(|t| t == trait_name),
             _ => false,
         }
     }
@@ -258,9 +260,15 @@ impl Checker {
                 format!(
                     "type `{ty}` does not implement trait `{trait_name}`, which `{callee}` requires of `{param}`"
                 ),
-                Some(format!(
-                    "Write `impl {trait_name} for {ty} {{ ... }}`, or call `{callee}` with a type that implements `{trait_name}`. Structs, enums, `int`, `float`, `string`, and `bool` can implement a trait."
-                )),
+                Some(match ty {
+                    Type::Dyn(_) => format!(
+                        "A `{ty}` implements only the traits it names. Call `{callee}` with a value of a type that implements `{trait_name}`, or add `{trait_name}` after `dyn`: `dyn {} + {trait_name}`.",
+                        ty.to_string().trim_start_matches("dyn ")
+                    ),
+                    _ => format!(
+                        "Write `impl {trait_name} for {ty} {{ ... }}`, or call `{callee}` with a type that implements `{trait_name}`. Structs, enums, `int`, `float`, `string`, and `bool` can implement a trait."
+                    ),
+                }),
                 Some(trait_name.clone()),
                 Some(ty.to_string()),
             );

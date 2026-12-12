@@ -236,6 +236,22 @@ impl Checker {
                 };
             }
             Type::Struct(name, args) => (name, args),
+            // A `dyn` (v0.56) has the methods of its traits, and no fields.
+            Type::Dyn(traits) => {
+                let methods = self.dyn_methods(traits);
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("`{recv}` has no fields, so `.{field}` does not exist"),
+                    Some(format!(
+                        "A `{recv}` has only the methods of its traits: {}. Add a method that returns `{field}` to the trait, and call it.",
+                        methods.join(", ")
+                    )),
+                    Some("struct".into()),
+                    Some(recv.to_string()),
+                );
+                return Type::Error;
+            }
             Type::Enum(name, _) => {
                 self.emit(
                     ErrorId::NoSuchField,
@@ -859,6 +875,12 @@ impl Checker {
             // Tuples (v0.37): tuple arms, name arms, and guards.
             ty @ Type::Tuple(_) => (Place::TopValue, ty.clone()),
             Type::Error => (Place::TopValue, Type::Error),
+            // A `dyn` (v0.56): its type is only known when the program runs.
+            ty @ Type::Dyn(_) => {
+                let ty = ty.clone();
+                self.match_on_dyn(subject.span(), &ty);
+                (Place::TopValue, Type::Error)
+            }
             other => {
                 self.emit(
                     ErrorId::MatchPattern,

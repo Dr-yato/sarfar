@@ -154,7 +154,7 @@ COMMANDS:
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain (docs/mcp.md)
-    build                                Not implemented in v0.55
+    build                                Not implemented in v0.56
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -163,7 +163,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.55
+    2    usage error, or a command that is not implemented in v0.56
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -172,9 +172,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.55");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.56");
     eprintln!(
-        "note: v0.55 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.56 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }

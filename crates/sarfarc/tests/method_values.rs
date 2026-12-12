@@ -558,10 +558,12 @@ main {
 ",
         "[\"f1.5\", \"f2.0\"]\n[\"btrue\", \"bfalse\"]\nbtrue\n",
     );
-    // A trait is not a type: it has no method values.
+    // A trait is not a type: it has no method values. Since v0.56 that is
+    // SFR-E0073, with a type that implements it and a closure as the fix,
+    // where it was an undefined name.
     only(
         &format!("{LABEL}\nmain {{\n    f := Label.label\n    echo(1)\n}}\n"),
-        "SFR-E0006",
+        "SFR-E0073",
     );
 }
 

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.55)
+# SARFAR grammar (v0.56)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -94,7 +94,8 @@ type         = "int" | "float" | "decimal" | "string" | "bool" | "[", type, "]"
              | "&", [ "mut" ], type           (* parameter types only; see below *)
              | "fn", "(", [ type, { ",", type } ], ")", "->", type   (* v0.25 *)
              | "(", type, ",", type, { ",", type }, ")"             (* tuple, v0.32 *)
-             | path, [ "[", type, { ",", type }, "]" ] ;  (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
+             | path, [ "[", type, { ",", type }, "]" ]   (* a struct, enum, or type parameter; `Map` and `money` (v0.46) *)
+             | "dyn", path, { "+", path } ;              (* a trait object, v0.56; `dyn` is an ident *)
 
 block        = "{", { newline }, [ stmt list ], "}" ;
 stmt list    = stmt, { newline, { newline }, stmt }, { newline } ;
@@ -490,9 +491,9 @@ A `trait` is a list of method signatures, one per line, with no bodies. Every me
 
 The methods of a trait impl are registered like those of a plain `impl Type` block, so `s.describe()` and `Square.describe(&s)` work as in v0.14, and the methods of all `impl` blocks of a type share one namespace: two traits that both declare `go` cannot both be implemented for one type, and a trait method cannot have the name of an inherent method (`SFR-E0007`). Implementing one trait twice for a type is also `SFR-E0007`. Trait names share the namespace of types and functions.
 
-A function may bound its type parameters: `[T: Describe]`, or `[T: Name + Score]` for several. Inside the function, a value of type `T` (or `&T`) has the methods of its bounds, called as usual (`x.describe()`); any other method is `SFR-E0040`, and so is a method two bounds both declare. A call to a function with bounds must use types that implement them (`SFR-E0057`). A type parameter of the caller counts only when the caller declared the same bound on it. Type arguments are still inferred, never written. Bounds are only allowed on functions and methods; `struct Bag[T: Describe]` is a syntax error. A trait is not a type: `x: &Describe` is `SFR-E0039`, so there are no trait objects.
+A function may bound its type parameters: `[T: Describe]`, or `[T: Name + Score]` for several. Inside the function, a value of type `T` (or `&T`) has the methods of its bounds, called as usual (`x.describe()`); any other method is `SFR-E0040`, and so is a method two bounds both declare. A call to a function with bounds must use types that implement them (`SFR-E0057`). A type parameter of the caller counts only when the caller declared the same bound on it. Type arguments are still inferred, never written. Bounds are only allowed on functions and methods; `struct Bag[T: Describe]` is a syntax error. A trait alone is not a type: `x: &Describe` is `SFR-E0039`, whose fix suggests `&dyn Describe` (v0.56, see "Trait objects" below).
 
-Dispatch is static. A call on a value whose type is known is the plain call to `Type.method`. A call through a bound is checked once, in the generic function, as a call to the trait's method with the receiver's type as `Self`. Before the program runs, each bounded function is copied once for every list of types it is called with, and in each copy the call names the implementing type's function. Nothing is looked up at run time, and the interpreter has no dynamic dispatch. At most 256 copies, each for type arguments of at most 64 parts, are made (`SFR-E0058`); this limit applies to all bounded functions of a program together. Ownership and borrowing are checked on the generic function as written, so an error in it is reported once; the borrow rules apply to a receiver unchanged. A type argument is never a borrow (`SFR-E0031`), and a trait signature may use `&Self` or `&mut Self` only as a whole parameter type or result, like any function.
+Dispatch through a bound is static. A call on a value whose type is known is the plain call to `Type.method`. A call through a bound is checked once, in the generic function, as a call to the trait's method with the receiver's type as `Self`. Before the program runs, each bounded function is copied once for every list of types it is called with, and in each copy the call names the implementing type's function. Nothing is looked up at run time; only a call on a `dyn` value (v0.56) is. At most 256 copies, each for type arguments of at most 64 parts, are made (`SFR-E0058`); this limit applies to all bounded functions of a program together. Ownership and borrowing are checked on the generic function as written, so an error in it is reported once; the borrow rules apply to a receiver unchanged. A type argument is never a borrow (`SFR-E0031`), and a trait signature may use `&Self` or `&mut Self` only as a whole parameter type or result, like any function.
 
 `trait` is a reserved word since v0.23.
 
@@ -521,6 +522,57 @@ main {
 A trait method with a body is a **default**. An `impl` of the trait may leave it out and get the default, or define it with the same signature to replace it (`SFR-E0056` otherwise). A method without a body must still be defined (`SFR-E0054`). Inside a default, `Self` is the implementing type, unknown to the default itself: `self` has the trait's methods, called as through a bound, and nothing else (`SFR-E0040`). A default body is type- and move-checked once, where it is written, whether or not any impl uses it. Dispatch stays static: each type that uses a default gets its own copy before the program runs, as a bounded generic function does.
 
 `int`, `float`, `string`, and `bool` can implement traits: `impl Label for int { ... }`, with `self: &int` and so on. Their methods are called like any other, `42.framed()`, `n.label()`, and they satisfy bounds: `show[T: Label](x: &T)` accepts `&n` for an `int` `n`. A built-in type has no `impl` block of its own (`impl int { ... }` is `SFR-E0039`), and arrays and maps still cannot implement a trait.
+
+### Trait objects (v0.56)
+
+```sfr
+trait Shape {
+    area(self: &Self) -> int
+}
+
+struct Circle {
+    r: int
+}
+
+struct Square {
+    side: int
+}
+
+impl Shape for Circle {
+    area(self: &Circle) -> int {
+        return 3 * self.r * self.r
+    }
+}
+
+impl Shape for Square {
+    area(self: &Square) -> int {
+        return self.side * self.side
+    }
+}
+
+total(shapes: &[dyn Shape]) -> int {
+    mut sum := 0
+    for s in &shapes {
+        sum = sum + s.area()
+    }
+    return sum
+}
+
+main {
+    shapes: [dyn Shape] := [Circle(r: 1), Square(side: 2)]
+    echo(total(&shapes))      (* 7 *)
+}
+```
+
+`dyn Trait` is a type: a value of any type that implements `Trait`, whose concrete type is known only when the program runs. It may stand wherever a type does: a local, a parameter, a result, a field, an array element, a map value, a type argument (`Option[dyn Shape]`), a tuple element, or a constant. `dyn A + B` names several traits; the value implements all of them, and the order does not matter (`dyn B + A` is the same type). A trait reached through an import alias is written `dyn geo.Shape`. `dyn` is not a reserved word: it is a keyword only at the start of a type and before a name, so a local, function, or struct may still be called `dyn`.
+
+A value **converts** to `dyn Trait` where that type is expected, and only there: in an annotated `:=`, an argument, a `return`, a field of a struct literal, an element of an array literal whose type is known, and an assignment. Its type must implement every trait after `dyn` (`SFR-E0008` otherwise, with a fix that suggests the `impl`). `&Circle` converts to `&dyn Shape` the same way, but `&mut Circle` does not convert to `&mut dyn Shape`, since the callee could store a `Square` through it. A `dyn A + B` converts to `dyn A`. An array, map, or `Option` of `Circle` does not convert to one of `dyn Shape`: the elements convert one by one where they are written, so `xs: [dyn Shape] := [c1, c2]` works but `ys: [dyn Shape] := circles` does not. An array literal without a type whose elements have different types stays `SFR-E0008`; when the types share a trait, its fix suggests `xs: [dyn Shape] := [...]`.
+
+A `dyn` value has the methods of its traits and nothing else: a call of any other method, the concrete type's own methods included, and a field read are `SFR-E0040`, as is a method that two of its traits both declare. A call runs the method of the value's concrete type, found when the program runs; a default method runs as that type's copy, so an override wins. A method that takes `self` by value consumes the `dyn`. A `dyn` value satisfies a bound on any of its traits, `show[T: Shape](x: &T)` accepts `&s` for `s: dyn Shape`; it does not satisfy a bound on another trait (`SFR-E0057`), even when the concrete type would.
+
+Only some traits can follow `dyn` (`SFR-E0079`): every method, defaults included, must take `self` first and must not mention `Self` anywhere else, in another parameter or in the result. `same(self: &Self, other: &Self) -> bool` and `copy(self: &Self) -> Self` need the concrete type, which a bound gives: use `[T: Trait]` there. A name after `dyn` that is not a trait (a struct, an enum, a type parameter, a built-in type, or nothing) is `SFR-E0053`.
+
+There is no downcasting. `match` on a `dyn` value, or a pattern that would look inside one (a variant, struct, literal, range, or tuple pattern where the value is a `dyn`), is `SFR-E0080`; a name or `_` may still bind it. When the set of types is closed, an enum with a variant per type is the tool. `echo` and interpolation print the concrete value, `Circle(r: 1)`. `==`, `!=`, `contains`, and `assert_eq` on anything that holds a `dyn` are `SFR-E0008`, as are ordering and map keys or set values of such a type. Generic code compares a type parameter's values as before, so for a `dyn` it compares the concrete values, and values of two different types are unequal.
 
 ## Tuples (v0.32)
 
@@ -694,7 +746,7 @@ main {
 }
 ```
 
-`Type.name` without a call, where `name` is a method or associated function of `Type`, is a function value. An associated function has its own type: `Point.origin` is a `fn() -> Point`. A method takes its receiver as its first parameter, typed as `self` is, so `Point.norm` is a `fn(&Point) -> int` and a `shift(self: &mut Point, dx: int)` is a `fn(&mut Point, int) -> int`. Calling the value is calling the method with the receiver written first: `norm(&p)` is `p.norm()`. The receivers that work are the types an `impl` can name: a struct or an enum of the program (an enum's variant of the same name cannot exist, `SFR-E0007`, so `Shape.Empty` stays the variant), including the prelude's `Option` and `Result`; and, for the methods of their trait impls, `int`, `float`, `string`, `bool` (written as the keyword, `int.label`, which also allows the call `int.label(&n)`), and `money`. A trait's method is named through a type that implements it, `Square.describe`, and that includes a default method the impl does not replace. A trait itself (`Describe.describe`), a type parameter, `decimal`, arrays, maps, and sets have no method values. A local of the same name as the type hides it, as for `Type.name(...)`. An unknown name is `SFR-E0040`.
+`Type.name` without a call, where `name` is a method or associated function of `Type`, is a function value. An associated function has its own type: `Point.origin` is a `fn() -> Point`. A method takes its receiver as its first parameter, typed as `self` is, so `Point.norm` is a `fn(&Point) -> int` and a `shift(self: &mut Point, dx: int)` is a `fn(&mut Point, int) -> int`. Calling the value is calling the method with the receiver written first: `norm(&p)` is `p.norm()`. The receivers that work are the types an `impl` can name: a struct or an enum of the program (an enum's variant of the same name cannot exist, `SFR-E0007`, so `Shape.Empty` stays the variant), including the prelude's `Option` and `Result`; and, for the methods of their trait impls, `int`, `float`, `string`, `bool` (written as the keyword, `int.label`, which also allows the call `int.label(&n)`), and `money`. A trait's method is named through a type that implements it, `Square.describe`, and that includes a default method the impl does not replace. A trait itself (`Describe.describe`), a type parameter, `decimal`, arrays, maps, and sets have no method values; for a trait that is `SFR-E0073`, whose fix writes the closure that calls the method on any `dyn Describe` (v0.56), and calling `Describe.describe(&x)` is `SFR-E0040`. A local of the same name as the type hides it, as for `Type.name(...)`. An unknown name is `SFR-E0040`.
 
 A method value is a function value like any other: it can be passed, returned, stored, and captured, and the rules of function values hold (no comparison, and a closure still cannot capture a borrow, `SFR-E0060`). It is not a constant (`SFR-E0062`).
 
@@ -1222,6 +1274,6 @@ A struct literal may end with `..base`: every field not written comes from `base
 
 A constant's value (v0.36) may use a struct literal that leaves out fields with defaults, which are written into it, or that ends with `..base` whose base is a constant expression (`SFR-E0062` otherwise). A constant that reaches itself through such a base or through a default it leaves out, as in `const X := C()` with `n: int := X.n` in `C`, is a cycle (`SFR-E0062`).
 
-## What v0.55 leaves out
+## What v0.56 leaves out
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no trait objects (a trait is not a type), no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no ranges as values or with a step, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no re-exports, imports of single names, or private fields and methods (aliases and `pub` are v0.53), no packages, no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

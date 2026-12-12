@@ -223,6 +223,11 @@ pub struct ImplBlock {
 }
 
 /// How a method or associated function is named once it is a plain function.
+/// The prefix of the callee of a method called on a `dyn` value (v0.56)
+/// in the program the interpreter runs: `<dyn>.area` calls `area` of the
+/// receiver's own type, found when the call runs. No name can start so.
+pub const DYN_CALL: &str = "<dyn>.";
+
 pub fn method_key(type_name: &str, method: &str) -> String {
     format!("{type_name}.{method}")
 }
@@ -349,6 +354,12 @@ pub enum Type {
     /// `(int, string)` (v0.32): two or more values of any types. Moved,
     /// like a struct.
     Tuple(Vec<Type>),
+    /// `dyn Shape` or `dyn Shape + Named` (v0.56): a value of any type that
+    /// implements every trait named, which a method call dispatches on
+    /// while the program runs. Written as the traits are written; the type
+    /// checker resolves them and keeps them sorted, so `dyn B + A` and
+    /// `dyn A + B` are one type. Moved, never copied, whatever is inside.
+    Dyn(Vec<String>),
     Error,
 }
 
@@ -357,10 +368,15 @@ impl Type {
     /// function values (v0.25) are copied. `string`, `[T]`, maps, structs, and
     /// enums are moved.
     pub fn is_copy(&self) -> bool {
-        matches!(
-            self,
-            Type::Int | Type::Float | Type::Decimal | Type::Money | Type::Bool | Type::Fn(..)
-        )
+        match self {
+            Type::Int | Type::Float | Type::Decimal | Type::Money | Type::Bool | Type::Fn(..) => {
+                true
+            }
+            // `money` as written, before the type checker resolves it: no
+            // declared type can have that name (v0.46).
+            Type::Named(name, args) => name == "money" && args.is_empty(),
+            _ => false,
+        }
     }
 
     /// The type a value of this type reads as. A borrow reads as its referent.
@@ -415,7 +431,8 @@ impl Type {
             | Type::Money
             | Type::String
             | Type::Bool
-            | Type::Param(_) => false,
+            | Type::Param(_)
+            | Type::Dyn(_) => false,
         }
     }
 }
@@ -451,6 +468,7 @@ impl std::fmt::Display for Type {
                 let shown: Vec<String> = elems.iter().map(Type::to_string).collect();
                 write!(f, "({})", shown.join(", "))
             }
+            Type::Dyn(traits) => write!(f, "dyn {}", traits.join(" + ")),
             Type::Error => write!(f, "<error>"),
         }
     }

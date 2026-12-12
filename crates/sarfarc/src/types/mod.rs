@@ -26,6 +26,7 @@ mod patterns;
 mod results;
 mod sets;
 mod stmts;
+mod trait_objects;
 mod traits;
 mod user_types;
 mod values;
@@ -164,10 +165,15 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         param_names: HashMap::new(),
         fn_value_types: HashMap::new(),
         loop_vars: HashMap::new(),
+        dyn_traits: trait_objects::DynTraits::default(),
+        mixed_hint: None,
+        let_name: None,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
     let program = &expanded;
+    // Which traits may follow `dyn` (v0.56), before any type is resolved.
+    cx.dyn_traits = trait_objects::DynTraits::new(program);
     cx.register(program);
     cx.check_items(program);
     // Hover shows a named function value's own type, even where it lends
@@ -304,6 +310,17 @@ struct Checker {
     /// The names `for` loops bind, by the span that declares them, for the
     /// fixes of writing one (v0.54).
     loop_vars: HashMap<Span, loop_vars::LoopVar>,
+    /// Every trait and whether it may follow `dyn` (v0.56).
+    dyn_traits: trait_objects::DynTraits,
+    /// Set right before checking an element of an array literal against the
+    /// type of its first element: that type, and the name the array is
+    /// bound to, if any. `check_expr` consumes it, and a mismatch suggests
+    /// `[dyn Trait]` when both types implement one (v0.56).
+    mixed_hint: Option<(Type, Option<String>)>,
+    /// Set right before checking the initializer of `name := ...` without a
+    /// type. `synth` consumes it; an array literal passes it to its
+    /// elements' `mixed_hint`.
+    let_name: Option<String>,
 }
 
 impl Checker {
@@ -549,6 +566,7 @@ impl Checker {
     }
 
     fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        let mixed = self.mixed_hint.take();
         // A method receiver is checked once, before its call is rewritten;
         // checking the rewritten call reuses that type (see `methods.rs`).
         let actual = match self.pretyped.remove(&expr.span()) {
@@ -560,9 +578,33 @@ impl Checker {
         };
         let ty = if let Some(exp) = expected {
             if actual != Type::Error && *exp != Type::Error && actual != *exp {
-                if exp.is_ref() && actual == *exp.referent() {
+                // A value converts to a `dyn` where one is expected (v0.56).
+                // The expression keeps its own type, so it is moved or
+                // copied as that type; the place it goes has the `dyn`.
+                if self.converts(&actual, exp) {
+                    self.record_type(expr, &actual);
+                    return exp.clone();
+                }
+                let mixed_fix =
+                    mixed
+                        .filter(|(first, _)| first == exp)
+                        .and_then(|(first, name)| {
+                            self.mixed_array_fix(&first, &actual, name.as_deref())
+                        });
+                if let Some(fix) = mixed_fix {
+                    self.emit(
+                        ErrorId::TypeMismatch,
+                        expr.span(),
+                        format!("type mismatch: expected `{exp}`, found `{actual}`"),
+                        Some(fix),
+                        Some(exp.to_string()),
+                        Some(actual.to_string()),
+                    );
+                } else if exp.is_ref()
+                    && (actual == *exp.referent() || self.converts(&actual, exp.referent()))
+                {
                     self.borrow_hint(expr, exp, &actual);
-                } else {
+                } else if !self.dyn_mismatch(expr.span(), exp, &actual) {
                     self.type_mismatch(expr.span(), exp, &actual);
                 }
                 Type::Error
@@ -589,6 +631,7 @@ impl Checker {
         let allow_borrow = std::mem::take(&mut self.allow_borrow);
         let tail_ok = std::mem::take(&mut self.tail_ok);
         let hint = std::mem::take(&mut self.result_hint);
+        let let_name = self.let_name.take();
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
@@ -765,6 +808,14 @@ impl Checker {
                     }
                 }
             }
+            // `Trait.name` without a call (v0.56): not a value.
+            Expr::Field {
+                recv, field, span, ..
+            } if self.trait_path(recv).is_some() => {
+                let trait_name = self.trait_path(recv).unwrap_or_default();
+                self.trait_method_value(&trait_name, field, *span, expected);
+                Type::Error
+            }
             // `Type.name` without a call (v0.50): a method or associated
             // function as a value. The receiver is a type, as below.
             Expr::Field {
@@ -829,7 +880,7 @@ impl Checker {
                 *span,
                 expected.or(hint.as_ref()),
             ),
-            Expr::Array { elems, span } => self.synth_array(elems, *span, expected),
+            Expr::Array { elems, span } => self.synth_array(elems, *span, expected, let_name),
             // `(a, b)` (v0.32): each element against the expected one, if any.
             Expr::Tuple { elems, .. } => {
                 let wanted: Option<Vec<Type>> = match expected {
@@ -883,7 +934,13 @@ impl Checker {
         }
     }
 
-    fn synth_array(&mut self, elems: &[Expr], span: Span, expected: Option<&Type>) -> Type {
+    fn synth_array(
+        &mut self,
+        elems: &[Expr],
+        span: Span,
+        expected: Option<&Type>,
+        binding: Option<String>,
+    ) -> Type {
         if elems.is_empty() {
             return match expected {
                 Some(Type::Array(inner)) => Type::Array(inner.clone()),
@@ -911,8 +968,14 @@ impl Checker {
             Some(Type::Array(inner)) => Some(inner.as_ref().clone()),
             _ => None,
         };
+        let from_first = expected_elem.is_none();
         let mut elem_ty = expected_elem;
         for elem in elems {
+            // Elements after the first are checked against its type; when
+            // they differ, the fix may suggest a `dyn` (v0.56).
+            if from_first {
+                self.mixed_hint = elem_ty.clone().map(|ty| (ty, binding.clone()));
+            }
             let ty = self.check_expr(elem, elem_ty.as_ref());
             if elem_ty.is_none() && ty != Type::Error {
                 elem_ty = Some(ty);

@@ -1351,6 +1351,39 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
 }
 
 #[test]
+fn check_and_explain_know_the_trait_object_ids_of_v0_56() {
+    let shapes = "trait Same {\n    same(self: &Self, other: &Self) -> bool\n}\n\ntrait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Square {\n    side: int\n}\n\nimpl Shape for Square {\n    area(self: &Square) -> int {\n        return self.side * self.side\n    }\n}\n\n";
+    let mut server = Server::ready();
+    for (main, id, line) in [
+        ("main {\n    s: dyn Same := 1\n    echo(1)\n}\n", "SFR-E0079", 20),
+        (
+            "main {\n    s: dyn Shape := Square(side: 2)\n    match s {\n        _ { echo(1) }\n    }\n}\n",
+            "SFR-E0080",
+            21,
+        ),
+    ] {
+        let src = format!("{shapes}{main}");
+        let dir = temp_dir("dyn");
+        let file = dir.join("dyn.sfr");
+        fs::write(&file, &src).unwrap();
+        let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+        let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+        assert_eq!(result["isError"], true, "{id}");
+        assert_eq!(structured(&result), &cli, "{id}");
+        let d = first_diagnostic(&result);
+        assert_eq!(d["id"], id);
+        assert_eq!(d["span"]["start"]["line"], line, "{id}: {d}");
+        assert!(d["suggested_fix"].is_string(), "{id}: {d}");
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let markdown = structured(&result)["markdown"].as_str().unwrap();
+        assert!(markdown.contains("dyn"), "{markdown}");
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    server.finish();
+}
+
+#[test]
 fn a_refused_file_call_names_the_tool_argument_not_the_cli_flag() {
     // v0.47: `--allow-read` means nothing to an MCP client; the call's
     // `allow_read` and `allow_write` arguments are what grant files here.

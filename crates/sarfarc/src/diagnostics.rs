@@ -103,6 +103,12 @@ pub enum ErrorId {
     /// An import alias that clashes with another name, or is used alone
     /// (v0.53).
     AliasConflict,
+    /// A trait used as `dyn` whose methods a `dyn` value could not
+    /// dispatch (v0.56).
+    NotObjectSafe,
+    /// A `match` on a `dyn` value, or a pattern that looks inside one
+    /// (v0.56).
+    MatchOnDyn,
 }
 
 impl ErrorId {
@@ -179,6 +185,8 @@ impl ErrorId {
         ErrorId::CapabilityNotGranted,
         ErrorId::NotPublic,
         ErrorId::AliasConflict,
+        ErrorId::NotObjectSafe,
+        ErrorId::MatchOnDyn,
     ];
 
     pub fn code(self) -> &'static str {
@@ -255,6 +263,8 @@ impl ErrorId {
             ErrorId::CapabilityNotGranted => "SFR-E0076",
             ErrorId::NotPublic => "SFR-E0077",
             ErrorId::AliasConflict => "SFR-E0078",
+            ErrorId::NotObjectSafe => "SFR-E0079",
+            ErrorId::MatchOnDyn => "SFR-E0080",
         }
     }
 
@@ -332,6 +342,8 @@ impl ErrorId {
             ErrorId::CapabilityNotGranted => "sfr-e0076",
             ErrorId::NotPublic => "sfr-e0077",
             ErrorId::AliasConflict => "sfr-e0078",
+            ErrorId::NotObjectSafe => "sfr-e0079",
+            ErrorId::MatchOnDyn => "sfr-e0080",
         }
     }
 
@@ -362,7 +374,9 @@ impl ErrorId {
             | ErrorId::NoArmValue
             | ErrorId::UnsatisfiedBound
             | ErrorId::ClosureInference
-            | ErrorId::BoundMethodValue => Category::Type,
+            | ErrorId::BoundMethodValue
+            | ErrorId::NotObjectSafe
+            | ErrorId::MatchOnDyn => Category::Type,
             ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
             ErrorId::RecursiveStruct
             | ErrorId::MatchNotExhaustive
@@ -649,7 +663,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 72);
+        assert_eq!(seen.len(), 74);
     }
 
     #[test]

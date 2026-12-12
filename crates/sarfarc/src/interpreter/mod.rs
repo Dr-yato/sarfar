@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.55.
+//! Interpreter for SARFAR v0.56.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -193,14 +193,17 @@ impl Prepared {
             funcs.len() - 1
         });
         let displays = shape_displays(program);
+        let owners = shape_owners(program);
         let shapes = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
+                let owner = owners.get(&name).cloned().unwrap_or_default();
                 let shape = Rc::new(Shape {
                     name: name.clone(),
                     fields,
                     display,
+                    owner,
                 });
                 (name, shape)
             })
@@ -619,6 +622,7 @@ impl Vm<'_> {
                     name: String::new(),
                     fields: (0..count).map(|i| i.to_string()).collect(),
                     display: String::new(),
+                    owner: String::new(),
                 });
                 self.stack.push(Value::Struct {
                     shape,
@@ -684,6 +688,7 @@ impl Vm<'_> {
                 self.stack.push(Value::Str(display_value(&value)));
             }
             Op::Call { name, argc, span } => self.call(&name, argc, span)?,
+            Op::CallDyn { method, argc, span } => self.call_dyn(&method, argc, span)?,
             Op::Return { span } => self.ret(span)?,
             Op::Try { in_main, span } => self.try_op(in_main, span)?,
             Op::Enter => self.scopes.push(HashMap::new()),
@@ -1016,6 +1021,29 @@ impl Vm<'_> {
         }
         args.reverse();
         self.enter_function(func_index, args, &format!("`{name}`"), span)
+    }
+
+    /// A method of a `dyn` value (v0.56): `Type.method` for the type of the
+    /// receiver, or of the value it lends. A struct or variant value knows
+    /// its type, and every other value that can implement a trait is one
+    /// by its kind.
+    fn call_dyn(&mut self, method: &str, argc: usize, span: Span) -> Rt<()> {
+        let at = self.stack.len().checked_sub(argc);
+        let receiver = match at.and_then(|i| self.stack.get(i)) {
+            Some(Value::Ref { scope, name, path }) => self.value_at(*scope, name, path),
+            other => other,
+        };
+        let owner = match receiver {
+            Some(Value::Struct { shape, .. }) if !shape.owner.is_empty() => shape.owner.as_str(),
+            Some(Value::Int(_)) => "int",
+            Some(Value::Float(_)) => "float",
+            Some(Value::Str(_)) => "string",
+            Some(Value::Bool(_)) => "bool",
+            Some(Value::Money(_)) => "money",
+            _ => return Err(self.internal(span, "a `dyn` method called on a value of no type")),
+        };
+        let name = method_key(owner, method);
+        self.call(&name, argc, span)
     }
 
     /// Push a frame for `funcs[func_index]` with its parameters bound to
@@ -1354,6 +1382,26 @@ fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {
             "This is a bug in sarfarc, not in your program. The checker should have rejected this before execution.".into(),
         ),
     )
+}
+
+/// The type each struct and variant shape belongs to (v0.56), whose
+/// methods a `dyn` value of it dispatches to.
+fn shape_owners(program: &Program) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::Struct(s) => {
+                out.insert(s.name.clone(), s.name.clone());
+            }
+            Item::Enum(e) => {
+                for v in &e.variants {
+                    out.insert(variant_key(&e.name, &v.name), e.name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// How each struct and variant shape prints (v0.53): `Circle` and

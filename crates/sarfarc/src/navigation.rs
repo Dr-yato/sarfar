@@ -102,8 +102,9 @@ const KEYWORDS: &[&str] = &[
     "false", "int", "float", "decimal", "string", "bool",
 ];
 
-/// Offered by completion in addition to [`KEYWORDS`].
-const CONTEXTUAL: &[&str] = &["test", "pub"];
+/// Offered by completion in addition to [`KEYWORDS`]. `dyn` (v0.56) is a
+/// keyword only in a type, before a trait.
+const CONTEXTUAL: &[&str] = &["test", "pub", "dyn"];
 
 /// A name used as a placeholder at the cursor, so that `p.` parses.
 const PLACEHOLDER: &str = "__sarfar_complete__";
@@ -606,6 +607,14 @@ impl Analysis {
                 .or_else(|| self.method(name, field)),
             Type::Enum(name, _) => self.method(name, field),
             Type::Param(param) => self.bound_method(param, field, recv.span().start),
+            // A method of a `dyn` (v0.56): where its trait declares it.
+            Type::Dyn(traits) => traits.iter().find_map(|t| {
+                self.trait_decl(t)?
+                    .methods
+                    .iter()
+                    .find(|m| m.name == field)
+                    .map(|m| m.name_span)
+            }),
             other => self.method(builtin_name(other)?, field),
         }
     }
@@ -1584,6 +1593,16 @@ impl Analysis {
             Type::Param(param) => {
                 let mut out = Vec::new();
                 for name in self.bounds_at(param, pos) {
+                    if let Some(decl) = self.trait_decl(name) {
+                        out.extend(decl.methods.iter().map(trait_method_completion));
+                    }
+                }
+                out
+            }
+            // The methods of a `dyn`'s traits (v0.56).
+            Type::Dyn(traits) => {
+                let mut out = Vec::new();
+                for name in traits {
                     if let Some(decl) = self.trait_decl(name) {
                         out.extend(decl.methods.iter().map(trait_method_completion));
                     }

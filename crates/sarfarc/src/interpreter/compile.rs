@@ -991,11 +991,19 @@ impl Compiler<'_> {
                 for arg in args {
                     self.expr(arg, Use::Move);
                 }
-                self.code.push(Op::Call {
-                    name: name.clone(),
-                    argc: args.len(),
-                    span: *span,
-                });
+                match name.strip_prefix(DYN_CALL) {
+                    // A method of a `dyn` value (v0.56).
+                    Some(method) => self.code.push(Op::CallDyn {
+                        method: method.to_string(),
+                        argc: args.len(),
+                        span: *span,
+                    }),
+                    None => self.code.push(Op::Call {
+                        name: name.clone(),
+                        argc: args.len(),
+                        span: *span,
+                    }),
+                }
                 // A call whose result is read (not passed on as a borrow) gets a
                 // copy of what a returned loan points at. For any other result
                 // `Deref` does nothing.
