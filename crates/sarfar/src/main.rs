@@ -18,7 +18,7 @@ use sarfarc::{
     check_source, format_source, io_diagnostic, list_tests, render_human, report_exit_code,
     run_source_with, test_directory, test_files, test_source_opts, Access, Capability, Imports,
     Input, Interface, Report, RunOptions, SuiteReport, TestOptions, TestOutcome, TestReport,
-    VERSION,
+    TestStatus, VERSION,
 };
 
 fn main() -> ExitCode {
@@ -153,7 +153,7 @@ COMMANDS:
     lsp                                  Language server over stdin/stdout for editors
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain (docs/mcp.md)
-    build                                Not implemented in v0.53
+    build                                Not implemented in v0.54
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -162,7 +162,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.53
+    2    usage error, or a command that is not implemented in v0.54
     3    input/output error (missing file, unreadable path, scaffold conflict)
 
 Human output is the default. `--output json` prints the same diagnostics as
@@ -171,9 +171,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.53");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.54");
     eprintln!(
-        "note: v0.53 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.54 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -218,6 +218,8 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         imports: Imports::FileDir,
         interface: Interface::Cli,
         declared: Vec::new(),
+        // Paths start from where the command runs.
+        files_dir: None,
     };
     Ok(emit(&run_source_with(&file, &source, &options), output))
 }
@@ -479,7 +481,8 @@ fn print_test_report(report: &TestReport) {
 }
 
 /// The human view of a [`SuiteReport`] (v0.40): each file and its tests,
-/// then every failure, then the files that did not check, then the totals.
+/// then every failure, then the files that did not check, then those that
+/// did not start (v0.54), then the totals.
 fn print_suite_report(suite: &SuiteReport) {
     let tests: usize = suite.files.iter().map(|f| f.report.tests.len()).sum();
     println!(
@@ -490,10 +493,8 @@ fn print_suite_report(suite: &SuiteReport) {
     for file in &suite.files {
         println!();
         println!("{}", file.file);
-        if file.report.exit_code() == 3 {
-            println!("cannot be read");
-        } else if !file.report.diagnostics.is_empty() {
-            println!("does not check");
+        if file.report.status != TestStatus::Ran {
+            println!("{}", file.report.status.label());
         }
         for test in &file.report.tests {
             let verdict = if test.ok { "ok" } else { "FAILED" };
@@ -509,17 +510,26 @@ fn print_suite_report(suite: &SuiteReport) {
             }
         }
     }
-    if suite.files_failed > 0 {
-        println!();
-        println!("files that did not check:");
-        for file in suite
-            .files
-            .iter()
-            .filter(|f| !f.report.diagnostics.is_empty())
-        {
+    // A file that checked but did not start (v0.54) is listed apart.
+    let not_checked = suite.files_failed - suite.files_not_started;
+    let stopped = |started: bool| {
+        suite.files.iter().filter(move |f| {
+            !f.report.diagnostics.is_empty()
+                && (f.report.status == TestStatus::DoesNotStart) == started
+        })
+    };
+    for (count, started, what) in [
+        (not_checked, false, "did not check"),
+        (suite.files_not_started, true, "did not start"),
+    ] {
+        if count > 0 {
             println!();
-            println!("---- {} ----", file.file);
-            print!("{}", render_human(&file.report.diagnostics));
+            println!("files that {what}:");
+            for file in stopped(started) {
+                println!();
+                println!("---- {} ----", file.file);
+                print!("{}", render_human(&file.report.diagnostics));
+            }
         }
     }
     println!();
@@ -530,10 +540,13 @@ fn print_suite_report(suite: &SuiteReport) {
         suite.filtered_out,
         suite.skipped,
     );
-    if suite.files_failed > 0 {
+    if not_checked > 0 {
+        line.push_str(&format!("; {} did not check", plural(not_checked, "file")));
+    }
+    if suite.files_not_started > 0 {
         line.push_str(&format!(
-            "; {} did not check",
-            plural(suite.files_failed, "file")
+            "; {} did not start",
+            plural(suite.files_not_started, "file")
         ));
     }
     println!("{line}");

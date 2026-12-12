@@ -480,7 +480,8 @@ fn check_lists_the_declarations_of_the_file_you_run() {
         ..RunOptions::default()
     };
     let report = check_source_with("<source>", bare, &under);
-    assert_eq!(report.capabilities[1].path, Some(lit(&dir.join("out"))));
+    // Relative to `root` (v0.54), as `sarfar mcp`'s grants are.
+    assert_eq!(report.capabilities[1].path.as_deref(), Some("out"));
     // A file named without a directory: paths relative to where it runs.
     let report = check_source("tool.sfr", bare);
     assert_eq!(report.capabilities[1].path.as_deref(), Some("out"));

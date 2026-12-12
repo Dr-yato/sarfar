@@ -43,6 +43,13 @@ pub struct RunOptions {
     /// because of the declaration, not for want of a flag. Callers leave it
     /// empty; [`crate::run_source_with`] and the test runner fill it in.
     pub declared: Vec<crate::ast::AllowDecl>,
+    /// The directory a relative path in `read_file` or `write_file` starts
+    /// from (v0.54). `None` is the process's working directory, as for
+    /// `sarfar run`. `sarfar mcp` sets it to the call's `root`, which its
+    /// relative grants and the program's declared directories start from
+    /// too. Only where a path starts changes: the grant is still checked on
+    /// the path after `..` and links are resolved.
+    pub files_dir: Option<PathBuf>,
 }
 
 /// Who runs a program (v0.47), for the advice in messages: a refused

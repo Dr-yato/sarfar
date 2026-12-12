@@ -16,6 +16,7 @@ mod closures;
 mod constants;
 mod desugar;
 mod generics;
+mod loop_vars;
 mod lower;
 mod maps;
 mod method_values;
@@ -78,10 +79,33 @@ pub fn typecheck_run(
     typecheck_with(file, source, program, MainRule::Always(interface))
 }
 
+/// [`typecheck`] for an editor (v0.54): a file with no `main` that declares
+/// items is a library, and needs no `main` either.
+pub fn typecheck_editor(file: &str, source: &str, program: &Program) -> TypeCheck {
+    typecheck_with(file, source, program, MainRule::UnlessTestFileOrLibrary)
+}
+
 /// [`typecheck`] for `sarfar test` (v0.24), where a program made only of
 /// declarations and `test` blocks needs no `main`.
 pub fn typecheck_tests(file: &str, source: &str, program: &Program) -> TypeCheck {
     typecheck_with(file, source, program, MainRule::Never)
+}
+
+/// Whether the file itself (not one it imports) declares a function,
+/// struct, enum, trait, `impl` block, or constant (v0.54).
+fn declares_items(program: &Program) -> bool {
+    program.items.iter().any(|item| {
+        let span = match item {
+            Item::Function(func) => func.span,
+            Item::Struct(decl) => decl.span,
+            Item::Enum(decl) => decl.span,
+            Item::Trait(decl) => decl.span,
+            Item::Impl(block) => block.span,
+            Item::Const(decl) => decl.span,
+            _ => return false,
+        };
+        crate::sources::in_main_file(span.start.line)
+    })
 }
 
 /// When a program needs a `main` block (`SFR-E0013`).
@@ -89,8 +113,12 @@ pub fn typecheck_tests(file: &str, source: &str, program: &Program) -> TypeCheck
 enum MainRule {
     /// Running the program, through this interface.
     Always(Interface),
-    /// `sarfar check` and editors (v0.47): unless the file declares tests.
+    /// `sarfar check` (v0.47): unless the file declares tests.
     UnlessTestFile,
+    /// Editors (v0.54): unless the file declares tests, or declares a
+    /// function, struct, enum, trait, `impl` block, or constant, which
+    /// makes it a library another file imports.
+    UnlessTestFileOrLibrary,
     /// `sarfar test` (v0.24).
     Never,
 }
@@ -135,6 +163,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         in_default: false,
         param_names: HashMap::new(),
         fn_value_types: HashMap::new(),
+        loop_vars: HashMap::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -272,6 +301,9 @@ struct Checker {
     /// The own type of each function or method named as a value, by span,
     /// which hover shows (v0.50).
     fn_value_types: HashMap<Span, Type>,
+    /// The names `for` loops bind, by the span that declares them, for the
+    /// fixes of writing one (v0.54).
+    loop_vars: HashMap<Span, loop_vars::LoopVar>,
 }
 
 impl Checker {
@@ -402,6 +434,9 @@ impl Checker {
             MainRule::Always(Interface::Cli) => (true, format!("`sarfar test {}`", self.file)),
             MainRule::Always(Interface::Mcp) => (true, "the `sarfar_test` tool".to_string()),
             MainRule::UnlessTestFile => (!test_file, String::new()),
+            MainRule::UnlessTestFileOrLibrary => {
+                (!test_file && !declares_items(program), String::new())
+            }
             MainRule::Never => (false, String::new()),
         };
         if mains == 0 && required {
@@ -613,8 +648,8 @@ impl Checker {
                     );
                     return Type::Error;
                 }
-                if Builtin::from_name(name).is_some() {
-                    self.builtin_as_value(name, *span);
+                if let Some(which) = Builtin::from_name(name) {
+                    self.builtin_as_value(which, *span, expected);
                     return Type::Error;
                 }
                 self.undefined(name, *span);

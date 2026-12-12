@@ -32,8 +32,14 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
+        Server::start_in(&std::env::current_dir().unwrap())
+    }
+
+    /// A server started in the directory `cwd`.
+    fn start_in(cwd: &Path) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_sarfar"))
             .arg("mcp")
+            .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -49,7 +55,12 @@ impl Server {
 
     /// A server after the `initialize` handshake.
     fn ready() -> Server {
-        let mut server = Server::start();
+        Server::ready_in(&std::env::current_dir().unwrap())
+    }
+
+    /// [`Server::ready`], started in the directory `cwd`.
+    fn ready_in(cwd: &Path) -> Server {
+        let mut server = Server::start_in(cwd);
         let reply = server.request(
             "initialize",
             json!({
@@ -713,7 +724,7 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     );
     assert_eq!(result["isError"], false, "{result}");
     let listed = &structured(&result)["capabilities"];
-    assert_eq!(listed[0]["path"], lit(&root.join("data")), "{listed}");
+    assert_eq!(listed[0]["path"], "data", "{listed}");
     // Not granted: the fix names the argument, and nothing runs.
     let result = server.call("sarfar_run", json!({"source": source, "root": lit(&root)}));
     let diag = first_diagnostic(&result);
@@ -737,6 +748,98 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
         "{diag}"
     );
     server.finish();
+}
+
+#[test]
+fn file_calls_start_from_root_wherever_the_server_runs() {
+    // v0.54 made relative grants relative to `root`, as declared directories
+    // are. The program's own relative paths must start there too, or a
+    // pasted fix would grant `root/data` while the program reads
+    // `<server's directory>/data`. Here the server runs in another
+    // directory with files of the same names.
+    let cwd = temp_dir("files-cwd");
+    let root = temp_dir("files-root");
+    for (dir, text) in [(&cwd, "from cwd\n"), (&root, "from root\n")] {
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::create_dir_all(dir.join("out")).unwrap();
+        fs::write(dir.join("data/in.txt"), text).unwrap();
+    }
+    let mut server = Server::ready_in(&cwd);
+    let run = |server: &mut Server, source: &str, extra: Value| {
+        let mut arguments = json!({"source": source, "root": lit(&root)});
+        for (key, value) in extra.as_object().unwrap() {
+            arguments[key] = value.clone();
+        }
+        let result = server.call("sarfar_run", arguments);
+        assert_eq!(result["isError"], false, "{result}");
+        structured(&result)["stdout"].as_str().unwrap().to_string()
+    };
+    let declared = "@allow(read: \"data/\")\n\nmain {\n    echo(read_file(\"data/in.txt\"))\n}\n";
+    // The fix SFR-E0076 gives, pasted: it grants `root/data`, and the
+    // program reads there.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": declared, "root": lit(&root)}),
+    );
+    let fix = first_diagnostic(&result)["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(fix.contains("\"allow_read\": [\"data\"]"), "{fix}");
+    for grant in [json!(["data"]), json!(true)] {
+        assert_eq!(
+            run(&mut server, declared, json!({"allow_read": grant})),
+            "Result.Ok(value: \"from root\\n\")\n"
+        );
+    }
+    // Without declarations: the grant is checked on the resolved path, so
+    // starting from `root` never reaches past what was granted.
+    let cwd_file = lit(&cwd.join("data/in.txt"));
+    let plain = format!(
+        "main {{\n    echo(read_file(\"data/in.txt\"))\n    echo(read_file(\"../{}/data/in.txt\").is_ok())\n    echo(read_file(\"{cwd_file}\").is_ok())\n}}\n",
+        cwd.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        run(&mut server, &plain, json!({"allow_read": ["data"]})),
+        "Result.Ok(value: \"from root\\n\")\nfalse\nfalse\n"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(cwd.join("data"), root.join("data/link")).unwrap();
+        let linked = "main {\n    echo(read_file(\"data/link/in.txt\").is_ok())\n}\n";
+        assert_eq!(
+            run(&mut server, linked, json!({"allow_read": ["data"]})),
+            "false\n"
+        );
+    }
+    // Writes start from `root` too.
+    let writes = "main {\n    echo(write_file(\"out/x.txt\", \"hi\"))\n}\n";
+    assert_eq!(
+        run(&mut server, writes, json!({"allow_write": ["out"]})),
+        "Result.Ok(value: 2)\n"
+    );
+    assert_eq!(fs::read_to_string(root.join("out/x.txt")).unwrap(), "hi");
+    assert!(!cwd.join("out/x.txt").exists());
+    // Tests too.
+    let tests = "@allow(read: \"data/\")\n\ntest \"reads\" {\n    assert_eq(read_file(\"data/in.txt\").unwrap_or(\"\"), \"from root\\n\")\n}\n";
+    let result = server.call(
+        "sarfar_test",
+        json!({"source": tests, "root": lit(&root), "allow_read": ["data"]}),
+    );
+    assert_eq!(structured(&result)["passed"], 1, "{result}");
+    // Without `root`, paths start from the server's directory, as before.
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": "main {\n    echo(read_file(\"data/in.txt\"))\n}\n", "allow_read": ["data"]}),
+    );
+    assert_eq!(
+        structured(&result)["stdout"],
+        "Result.Ok(value: \"from cwd\\n\")\n",
+        "{result}"
+    );
+    server.finish();
+    let _ = fs::remove_dir_all(cwd);
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1411,11 +1514,15 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
         json!({"source": source, "path": lit(&file), "root": lit(&dir)}),
     );
     assert_eq!(result["isError"], false);
-    assert_eq!(structured(&result), &cli);
+    // The same, but the path is relative to `root` (v0.54).
+    let mut expected = cli.clone();
+    assert_eq!(expected["capabilities"][0]["path"], lit(&dir.join("data")));
+    expected["capabilities"][0]["path"] = json!("data");
+    assert_eq!(structured(&result), &expected);
     let caps = &structured(&result)["capabilities"];
     assert_eq!(caps[0]["kind"], "read");
     assert_eq!(caps[0]["dir"], "data/");
-    assert_eq!(caps[0]["path"], lit(&dir.join("data")));
+    assert_eq!(caps[0]["path"], "data");
     // Without `root` the program has no directory, so no path.
     let result = server.call("sarfar_check", json!({"source": source}));
     assert_eq!(structured(&result)["capabilities"][0]["path"], Value::Null);
@@ -1434,10 +1541,7 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     let diagnostic = first_diagnostic(&result);
     assert_eq!(diagnostic["id"], "SFR-E0076");
     let fix = diagnostic["suggested_fix"].as_str().unwrap();
-    assert!(
-        fix.contains(&format!("\"allow_read\": [\"{}\"]", lit(&dir.join("data")))),
-        "{fix}"
-    );
+    assert!(fix.contains("\"allow_read\": [\"data\"]"), "{fix}");
     // Only the argument: the CLI's flag means nothing to an MCP client.
     assert!(!fix.contains("--allow"), "{fix}");
     // A directory needs `root` to be found.
@@ -1498,4 +1602,87 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
         .contains(&json!("capabilities")));
     assert!(check["description"].as_str().unwrap().contains("@allow"));
     server.finish();
+}
+
+#[test]
+fn paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so() {
+    // v0.54: the client is not shown where `root` is on the server's disk,
+    // and the grant a fix names works when it is pasted, wherever the
+    // server runs (here, not in `root`).
+    let root = temp_dir("relative");
+    fs::create_dir_all(root.join("data/in")).unwrap();
+    fs::write(root.join("data/in/notes.txt"), "inside").unwrap();
+    let shown = lit(&root);
+    let notes = lit(&root.join("data/in/notes.txt"));
+    let source =
+        format!("@allow(read: \"data/in/\")\n\nmain {{\n    echo(read_file(\"{notes}\"))\n}}\n");
+    let mut server = Server::ready();
+    let result = server.call("sarfar_check", json!({"source": source, "root": shown}));
+    assert_eq!(structured(&result)["capabilities"][0]["path"], "data/in");
+    let refused = server.call("sarfar_run", json!({"source": source, "root": shown}));
+    let diagnostic = first_diagnostic(&refused);
+    assert_eq!(diagnostic["id"], "SFR-E0076");
+    let fix = diagnostic["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("`\"allow_read\": [\"data/in\"]`"), "{fix}");
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains(&shown), "{text}");
+    // Pasting the fix: a relative directory is relative to `root`.
+    let granted = server.call(
+        "sarfar_run",
+        json!({"source": source, "root": shown, "allow_read": ["data/in"]}),
+    );
+    assert_eq!(granted["isError"], false, "{granted}");
+    assert_eq!(
+        structured(&granted)["stdout"],
+        "Result.Ok(value: \"inside\")\n"
+    );
+    // A directory that is not there, under `root` too.
+    let missing = source.replace("data/in/", "nope/");
+    let result = server.call("sarfar_run", json!({"source": missing, "root": shown}));
+    let message = first_diagnostic(&result)["message"].as_str().unwrap();
+    assert!(message.contains("`nope`"), "{message}");
+    assert!(!message.contains(&shown), "{message}");
+    // A link out of `root` is refused without saying where it leads.
+    #[cfg(unix)]
+    {
+        let outside = temp_dir("outside");
+        std::os::unix::fs::symlink(&outside, root.join("away")).unwrap();
+        let away = source.replace("data/in/", "away/");
+        let result = server.call("sarfar_run", json!({"source": away, "root": shown}));
+        let message = first_diagnostic(&result)["message"].as_str().unwrap();
+        assert!(message.contains("outside `root`"), "{message}");
+        assert!(!message.contains(&lit(&outside)), "{message}");
+        let _ = fs::remove_dir_all(outside);
+    }
+
+    // sarfar_test: the report says the tests did not start, not that the
+    // program did not check.
+    let tests = format!(
+        "@allow(read: \"data/in\")\n\ntest \"reads\" {{\n    assert(read_file(\"{notes}\").is_ok())\n}}\n"
+    );
+    let denied = server.call("sarfar_test", json!({"source": tests, "root": shown}));
+    assert_eq!(denied["isError"], true);
+    assert_eq!(structured(&denied)["status"], "does_not_start", "{denied}");
+    assert_eq!(structured(&denied)["diagnostics"][0]["id"], "SFR-E0076");
+    let text = denied["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains(&shown), "{text}");
+    let granted = server.call(
+        "sarfar_test",
+        json!({"source": tests, "root": shown, "allow_read": ["data/in"]}),
+    );
+    assert_eq!(structured(&granted)["status"], "ran", "{granted}");
+    assert_eq!(structured(&granted)["passed"], 1, "{granted}");
+    let broken = tests.replace("is_ok()", "nope()");
+    let result = server.call("sarfar_test", json!({"source": broken, "root": shown}));
+    assert_eq!(structured(&result)["status"], "does_not_check", "{result}");
+    // The schema lists the field.
+    let reply = server.request("tools/list", json!({}));
+    let test_tool = &reply["result"]["tools"][2];
+    assert_eq!(test_tool["name"], "sarfar_test");
+    assert_eq!(
+        test_tool["outputSchema"]["properties"]["status"]["enum"],
+        json!(["ran", "cannot_be_read", "does_not_check", "does_not_start"])
+    );
+    server.finish();
+    let _ = fs::remove_dir_all(root);
 }

@@ -9,6 +9,7 @@ cargo build
 cargo test
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 `cargo test` tests this compiler. `sarfar test <file>` runs the `test` blocks of a SARFAR program (v0.24).
@@ -27,6 +28,7 @@ scripts/ci.sh fmt clippy   # several
 | --- | --- | --- |
 | rustfmt | `fmt` | `cargo fmt --all -- --check` |
 | clippy | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| rustdoc | `doc` | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`, so a broken intra-doc link, or one to a private item, fails (v0.54) |
 | test (ubuntu-latest), test (macos-latest) | `test` | `cargo test --workspace` |
 | tests compile (windows-latest) | `build-tests` | `cargo test --workspace --no-run` |
 | minimum Rust version | `msrv` | `cargo check --workspace --all-targets --locked` with the toolchain named by `rust-version` in `Cargo.toml` |

@@ -128,7 +128,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.53.0"
+        "sarfar 0.54.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -144,7 +144,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.53"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.54"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -2164,4 +2164,104 @@ fn testing_a_directory_narrows_each_declaring_file_on_its_own() {
         "{stdout}"
     );
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_directory_says_a_file_refused_its_capabilities_did_not_start() {
+    // v0.54: the file checked, and did not start (SFR-E0076). Human output
+    // and JSON say so, from the same report.
+    let dir = temp_dir("test-dir-start");
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(
+        dir.join("a.sfr"),
+        "@allow(read: \"data/\")\n\ntest \"reads\" {\n    assert(read_file(\"data/none\").is_err())\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("b.sfr"), "test \"b\" {\n    x: int := \"no\"\n}\n").unwrap();
+    fs::write(dir.join("c.sfr"), "test \"c\" {\n    assert(true)\n}\n").unwrap();
+    let a = dir.join("a.sfr").display().to_string();
+    let b = dir.join("b.sfr").display().to_string();
+    let output = sarfar().arg("test").arg(&dir).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("\n{a}\ndoes not start\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("\n{b}\ndoes not check\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "files that did not check:\n\n---- {b} ----\nerror[SFR-E0008]"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "files that did not start:\n\n---- {a} ----\nerror[SFR-E0076]"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "test result: FAILED. 1 passed; 0 failed; 0 filtered out; 1 file did not check; 1 file did not start\n"
+        ),
+        "{stdout}"
+    );
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let status: Vec<&str> = json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["report"]["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        status,
+        ["does_not_start", "does_not_check", "ran"],
+        "{json}"
+    );
+    assert_eq!(json["files_failed"], 2);
+    assert_eq!(json["files_not_started"], 1);
+    // Granted, it runs.
+    let output = sarfar()
+        .arg("test")
+        .arg(&dir)
+        .arg(format!("--allow-read={}", dir.join("data").display()))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("\n{a}\ntest reads ... ok\n")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("did not start"), "{stdout}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn assigning_a_loop_variable_example_suggests_a_mut_loop() {
+    // v0.54: examples/errors/loop-assign.sfr. A loop variable cannot be
+    // declared `mut`, so the fix does not say to.
+    let output = sarfar()
+        .arg("check")
+        .arg(workspace().join("examples/errors/loop-assign.sfr"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[SFR-E0012]"), "{stderr}");
+    assert!(
+        stderr.contains("loop with `for price in &mut prices`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("`mut price2 := price`"), "{stderr}");
+    assert!(!stderr.contains("Declare it with `mut`"), "{stderr}");
 }

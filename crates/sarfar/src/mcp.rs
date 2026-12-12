@@ -564,6 +564,15 @@ impl Args {
                     "`max_steps` must be an integer from 1 to {MAX_MAX_STEPS} (default {DEFAULT_MAX_STEPS})"
                 ))?,
         };
+        // A relative directory in a grant is relative to `root`, as the
+        // directories a program declares are (v0.54), and so is a relative
+        // path in the program's `read_file` and `write_file`.
+        let read = under_root(access(arguments, "allow_read")?, &imports);
+        let write = under_root(access(arguments, "allow_write")?, &imports);
+        let files_dir = match &imports {
+            Imports::Under(root) => Some(root.clone()),
+            _ => None,
+        };
         Ok(Args {
             source,
             path,
@@ -572,14 +581,15 @@ impl Args {
                 args: Vec::new(),
                 stdin: Input::Text(String::new()),
                 stream: false,
-                read: access(arguments, "allow_read")?,
-                write: access(arguments, "allow_write")?,
+                read,
+                write,
                 max_steps: Some(max_steps),
                 imports,
                 // Advice names `allow_read` and `sarfar_test`, not the
                 // CLI's `--allow-read` and `sarfar test` (v0.47).
                 interface: Interface::Mcp,
                 declared: Vec::new(),
+                files_dir,
             },
         })
     }
@@ -643,6 +653,26 @@ fn access(arguments: &Map<String, Value>, key: &str) -> Result<Access, String> {
     }
 }
 
+/// `access` with each relative directory joined to `root`, when the call
+/// names one (v0.54). Without `root`, relative directories stay relative to
+/// the server's directory.
+fn under_root(access: Access, imports: &Imports) -> Access {
+    match (access, imports) {
+        (Access::Under(dirs), Imports::Under(root)) => Access::Under(
+            dirs.into_iter()
+                .map(|dir| {
+                    if dir.is_relative() {
+                        root.join(dir)
+                    } else {
+                        dir
+                    }
+                })
+                .collect(),
+        ),
+        (access, _) => access,
+    }
+}
+
 /// `tools/list`: every tool, in a fixed order.
 fn tools() -> Value {
     let source_props = || {
@@ -669,7 +699,7 @@ fn tools() -> Value {
                     {"type": "boolean"},
                     {"type": "array", "items": {"type": "string", "minLength": 1}}
                 ],
-                "description": format!("Let `{function}` {verb} files: `true` for any path (like `{flag}`), or a list of directories for paths under them after resolving `..` and links (like `{flag}=DIR`). Default: no file access, and `{function}` returns an error value.")
+                "description": format!("Let `{function}` {verb} files: `true` for any path (like `{flag}`), or a list of directories for paths under them after resolving `..` and links (like `{flag}=DIR`); a relative directory, like a relative path given to `{function}`, is relative to `root` when the call names one. Default: no file access, and `{function}` returns an error value.")
             })
         };
         props["max_steps"] = json!({
@@ -731,7 +761,7 @@ fn tools() -> Value {
             "properties": {
                 "kind": {"type": "string", "enum": ["read", "write"]},
                 "dir": {"type": ["string", "null"], "description": "The directory as written; null for a bare declaration, which takes whatever directories the run grants."},
-                "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`. Null for a bare declaration or without `root`."},
+                "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`, written relative to `root`, as `allow_read` and `allow_write` directories are. Null for a bare declaration or without `root`."},
                 "file": {"type": "string"},
                 "span": {"type": "object"}
             },
@@ -770,10 +800,15 @@ fn tools() -> Value {
         {
             "name": "sarfar_test",
             "title": "Run SARFAR tests",
-            "description": "Check a SARFAR program (`main` is optional) and run each of its `test \"name\" { ... }` blocks on its own, returning the report of `sarfar test --output json`: each test's verdict, output, and the diagnostic that stopped it. Each test gets `max_steps` steps; file access as for sarfar_run. isError is true when the program did not check or a test failed.",
+            "description": "Check a SARFAR program (`main` is optional) and run each of its `test \"name\" { ... }` blocks on its own, returning the report of `sarfar test --output json`: whether the tests ran (`status`), each test's verdict, output, and the diagnostic that stopped it. Each test gets `max_steps` steps; file access as for sarfar_run. isError is true when the program did not check, did not start (SFR-E0076), or a test failed.",
             "inputSchema": object(test_props, &["source"]),
             "outputSchema": output(json!({
                 "ok": {"type": "boolean"},
+                "status": {
+                    "type": "string",
+                    "enum": ["ran", "cannot_be_read", "does_not_check", "does_not_start"],
+                    "description": "`ran` when the program checked and started; `does_not_check` after a static diagnostic, and `does_not_start` when it checked but a capability it declares was not granted (SFR-E0076). No test ran in either."
+                },
                 "diagnostics": diagnostics,
                 "tests": {
                     "type": "array",

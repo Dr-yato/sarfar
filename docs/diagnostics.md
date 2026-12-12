@@ -78,7 +78,7 @@ Since v0.52 the report also has `capabilities` when the file that was checked or
 | --- | --- |
 | `kind` | `read` (`read_file`) or `write` (`write_file`). |
 | `dir` | The directory as written, or `null` for a bare declaration such as `@allow(read)`, which takes whatever directories the run grants. |
-| `path` | The directory a grant must cover: `dir` inside the program's directory, written from where the command runs, so `--allow-read=` followed by `path` grants it. `null` for a bare declaration, and for a program given to `sarfar mcp` without `root`. |
+| `path` | The directory a grant must cover: `dir` inside the program's directory, written from where the command runs, so `--allow-read=` followed by `path` grants it. For `sarfar mcp` it is written relative to `root` (v0.54), as `allow_read` directories are, never as the absolute path `root` resolves to. `null` for a bare declaration, and for a program given to `sarfar mcp` without `root`. |
 | `file`, `span` | Where the declaration is. |
 
 `sarfar check` without `--output json` prints the same list on stdout, one line per declaration with the flag that grants it, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`.
@@ -137,7 +137,7 @@ Category `type`. The call does not pass one argument per parameter. Type fields 
 <a id="sfr-e0010"></a>
 ### SFR-E0010 — not a function
 
-Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a built-in is not: `f := len` is this error. Since v0.50 a generic function, or a method or associated function of a generic type (`Pair.swap`, `Option.is_some`), is a value only where the expected function type fixes every type parameter, as in `map(&pairs, Pair.swap)` or `f: fn(int) -> int := same`; where nothing fixes them, as in `f := same` for `same[T]`, or the expected type leaves one open, it is this error, and the message names them (`actual_type` is `generic function`, `generic method`, or `generic associated function`). A function or method with trait bounds is never a value (`actual_type` is `function with bounds`): it is copied per type before the program runs. Wrap such a function in a closure instead. Calling a constant (v0.36), `X(2)` for `const X := 1`, is this error too, and so is calling a built-in whose name a constant took, `max(1, 2)` beside `const max := 10`. `actual_type` describes what was found.
+Category `type`. The callee is not a function: a value of a type other than a function type, such as `x(1)` for `x := 1`. Since v0.25 a declared function is a value of its `fn(...) -> ...` type, but a built-in is not: `f := len` is this error. Its fix is a closure that calls the built-in, with the built-in's own parameter and result types, so that pasted in place of the name it type-checks (v0.54): `f := read_file` suggests `fn(path: string) -> Result[string, string] { read_file(path) }`, and `sort` suggests `fn(xs: &mut [int]) -> int { sort(&mut xs) }`. Where the expected function type is known, from an annotation or from what a generic call knows of its parameter, it picks the built-in's form: `map(&rows, len)` over `[[int]]` suggests `fn(xs: [int]) -> int { len(xs) }`, and `f: fn(float) -> float := abs` suggests `fn(x: float) -> float { abs(x) }`. An expected type the built-in cannot have is ignored, and the closure shows the built-in's first form. Since v0.50 a generic function, or a method or associated function of a generic type (`Pair.swap`, `Option.is_some`), is a value only where the expected function type fixes every type parameter, as in `map(&pairs, Pair.swap)` or `f: fn(int) -> int := same`; where nothing fixes them, as in `f := same` for `same[T]`, or the expected type leaves one open, it is this error, and the message names them (`actual_type` is `generic function`, `generic method`, or `generic associated function`). A function or method with trait bounds is never a value (`actual_type` is `function with bounds`): it is copied per type before the program runs. Wrap such a function in a closure instead. Calling a constant (v0.36), `X(2)` for `const X := 1`, is this error too, and so is calling a built-in whose name a constant took, `max(1, 2)` beside `const max := 10`. `actual_type` describes what was found.
 
 <a id="sfr-e0011"></a>
 ### SFR-E0011 — value is not an array
@@ -147,14 +147,16 @@ Category `type`. Indexing or `for` was applied to a non-array. `expected_type` i
 <a id="sfr-e0012"></a>
 ### SFR-E0012 — assignment to an immutable binding
 
-Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`. The names a `for` loop binds are immutable, including the key of `for key, value in &mut m` (v0.51), which is a copy: only the value is a `&mut` loan. Inside a closure (v0.25), a captured binding cannot be assigned even if it was declared `mut`: the closure has its own copy, and the change would be lost. A constant (v0.36), or an element or field of one, can never be assigned: copy it into a local with `mut copy := NAME` and change that.
+Category `assignment`. `=` updates a binding that was not declared with `mut`. Bindings use `:=`. Assignment uses `=`. The names a `for` loop binds are immutable, including the key of `for key, value in &mut m` (v0.51), which is a copy: only the value is a `&mut` loan. A loop variable cannot be declared `mut`, so since v0.54 the fix for one does not say to: when the loop goes over an array, or a map's values, in a place that `&mut` can lend (a name, a field, or an element), it says to loop with `&mut` (`for x in &mut xs`, `for k, v in &mut m`; for a part of a tuple pattern, `for p in &mut ps` and `p.1 = ...`), and to declare the owner `mut` first when it is not; otherwise, and always for a range's counter, a position, a key, or a set's value, it says to copy the value into a `mut` local with a name that is free, `mut x2 := x`, and change that. After `SFR-E0043` for a tuple pattern in a loop over `&mut`, writing one of its names is not reported again. Inside a closure (v0.25), a captured binding cannot be assigned even if it was declared `mut`: the closure has its own copy, and the change would be lost. A constant (v0.36), or an element or field of one, can never be assigned: copy it into a local with `mut copy := NAME` and change that.
 
 <a id="sfr-e0013"></a>
 ### SFR-E0013 — missing main
 
 Category `structure`. The file parsed, and it has no `main { ... }` block.
 
-Since v0.47 a file that declares `test` blocks itself and has no `main` is a test file: `sarfar check`, the language server, and the `sarfar_check` tool of `sarfar mcp` accept it, and `sarfar test` runs it. Tests in a file it imports do not make it one. `sarfar run` (and the `sarfar_run` tool) still reports this error for a test file, with a fix that says to run it with `sarfar test FILE` (in `sarfar mcp`, the `sarfar_test` tool). A file with neither `test` blocks nor `main` is this error everywhere.
+Since v0.47 a file that declares `test` blocks itself and has no `main` is a test file: `sarfar check`, the language server, and the `sarfar_check` tool of `sarfar mcp` accept it, and `sarfar test` runs it. Tests in a file it imports do not make it one. `sarfar run` (and the `sarfar_run` tool) still reports this error for a test file, with a fix that says to run it with `sarfar test FILE` (in `sarfar mcp`, the `sarfar_test` tool).
+
+Since v0.54 the language server alone also treats a file with no `main` that declares a function, struct, enum, trait, `impl` block, or constant as a library, which another file imports, and does not report this error for it; the file is checked as before. Items of a file it imports do not count, and neither do `import` lines, `@allow` declarations, or comments, so an empty file still gets the error in the editor. `sarfar check`, `sarfar run`, and the `sarfar_check` and `sarfar_run` tools keep it: a file with neither `test` blocks nor `main` is this error there.
 
 <a id="sfr-e0014"></a>
 ### SFR-E0014 — duplicate main
@@ -256,7 +258,7 @@ Category `ownership`. `&expr` or `&mut expr` appeared somewhere other than direc
 <a id="sfr-e0033"></a>
 ### SFR-E0033 — borrow does not allow mutation
 
-Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a parameter that is only `&T`), or code assigned through a shared borrow (`s = ...` or `s[i] = ...` where `s: &T`). `expected_type` is the borrow that would allow it (`&mut` or `mut binding`) and `actual_type` is what was found. Declare the owner with `mut`, or take the parameter as `&mut T` and pass `&mut x`. A constant (v0.36) is lent only as `&`: `&mut NAME`, or calling a `self: &mut` method on it, is this error.
+Category `ownership`. Either `&mut x` borrowed a binding that is not `mut` (or a parameter that is only `&T`), or code assigned through a shared borrow (`s = ...` or `s[i] = ...` where `s: &T`). `expected_type` is the borrow that would allow it (`&mut` or `mut binding`) and `actual_type` is what was found. Declare the owner with `mut`, or take the parameter as `&mut T` and pass `&mut x`. For the element of a loop over `&xs` or `&m` (v0.54), the fix says to loop with `&mut` instead, `for x in &mut xs`. A constant (v0.36) is lent only as `&`: `&mut NAME`, or calling a `self: &mut` method on it, is this error.
 
 <a id="sfr-e0034"></a>
 ### SFR-E0034 — move out of a borrow
@@ -318,7 +320,7 @@ Category `structure`. A struct holds itself through its fields, directly (`struc
 <a id="sfr-e0043"></a>
 ### SFR-E0043 — invalid `match` arm
 
-Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, `bool`, or tuple (v0.27 added `int`, `string`, and `bool`, v0.37 tuples), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.31 it also covers a nested pattern that does not fit its field (an unknown variant, a variant of another enum, a struct pattern with another name, or a literal for a field that is not an `int`, `string`, or `bool`), and an arm for a variant after an arm that matches all of that variant. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Since v0.37 it also covers a tuple arm in a `match` that is not on a tuple, a literal or variant arm in a `match` on a tuple, an arm or `else` after an unguarded tuple arm that matches every tuple, a literal, variant, or struct pattern inside the pattern of `for (a, b) in ...` or `(a, b) := ...` (which must match every value), and a tuple pattern in a `for` loop over `&mut`, including the value of `for key, (a, b) in &mut m` (v0.51). Since v0.42 it also covers range patterns that do not fit: a range on anything but an `int` (a `string` or `bool` subject, a field of another type, or a variant position on an enum), a bound that is not an `int` literal (`1..="z"`, `1.5..=2.5`), and a range that matches no value (`5..=1`, `5..5`, `..-9223372036854775808`). In a `match` on an `int`, `string`, or `bool`, it covers a literal or range alternative whose every value earlier unguarded patterns of the `match`, or earlier alternatives of the same arm, already match (`1 | 1`, `5` after `1..=9`, `2..=8` after `1..=5 | 6..=9`); on an enum, a variant alternative after a pattern that matches all of that variant (`Circle | Circle(r: 1)`); and on a tuple, an arm after one with an alternative that matches every tuple (`_ | (1, 2)`). Ranges that only overlap are fine. The pattern of `for (a, b) in ...` or `(a, b) := ...` takes no range, or-pattern, or `name @` binding either: those stay in `match`. A tuple arm and a single value cannot be alternatives of one arm (`(1, 2) | 3`). Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
+Category `type`. This covers a `match` on a value that is not an enum, `int`, `string`, `bool`, or tuple (v0.27 added `int`, `string`, and `bool`, v0.37 tuples), an arm naming a variant the enum does not have, two arms for one variant (or for one literal value) when the first has no guard, an arm binding a field the variant does not have, and an `else` arm that is not last or appears twice. Since v0.31 it also covers a nested pattern that does not fit its field (an unknown variant, a variant of another enum, a struct pattern with another name, or a literal for a field that is not an `int`, `string`, or `bool`), and an arm for a variant after an arm that matches all of that variant. Since v0.27 it also covers a literal arm on an enum, fields on an arm of an `int` / `string` / `bool` match, a pattern that is not a single literal (`1 + 1`, an interpolated string), and an arm that can never run because an earlier name arm without a guard matches every value. Since v0.37 it also covers a tuple arm in a `match` that is not on a tuple, a literal or variant arm in a `match` on a tuple, an arm or `else` after an unguarded tuple arm that matches every tuple, a literal, variant, or struct pattern inside the pattern of `for (a, b) in ...` or `(a, b) := ...` (which must match every value), and a tuple pattern in a `for` loop over `&mut`, including the value of `for key, (a, b) in &mut m` (v0.51); since v0.54 a body that writes one of that pattern's names gets no `SFR-E0012` besides. Since v0.42 it also covers range patterns that do not fit: a range on anything but an `int` (a `string` or `bool` subject, a field of another type, or a variant position on an enum), a bound that is not an `int` literal (`1..="z"`, `1.5..=2.5`), and a range that matches no value (`5..=1`, `5..5`, `..-9223372036854775808`). In a `match` on an `int`, `string`, or `bool`, it covers a literal or range alternative whose every value earlier unguarded patterns of the `match`, or earlier alternatives of the same arm, already match (`1 | 1`, `5` after `1..=9`, `2..=8` after `1..=5 | 6..=9`); on an enum, a variant alternative after a pattern that matches all of that variant (`Circle | Circle(r: 1)`); and on a tuple, an arm after one with an alternative that matches every tuple (`_ | (1, 2)`). Ranges that only overlap are fine. The pattern of `for (a, b) in ...` or `(a, b) := ...` takes no range, or-pattern, or `name @` binding either: those stay in `match`. A tuple arm and a single value cannot be alternatives of one arm (`(1, 2) | 3`). Bind a field as `Variant(field)`, or rename it as `Variant(field: name)`.
 
 <a id="sfr-e0044"></a>
 ### SFR-E0044 — `match` does not cover every variant
@@ -466,6 +468,8 @@ Category `capability`. Reported by `run`, `test`, and the `sarfar_run` and `sarf
 - `@allow(read)` needs some `--allow-read` grant; any will do.
 - The directory must exist, be a directory, and stay inside the program's directory after symbolic links are resolved; otherwise the message says which.
 - A program given to `sarfar mcp` as text has a directory only through `root`, so a declared directory without `root` is this error. A bare declaration does not need one.
+- Under `sarfar mcp` (v0.54), directories in the message and the fix are written relative to `root`, `"allow_read": ["data"]`, never as the path `root` resolves to on the server's disk, and a relative directory in `allow_read` or `allow_write` is relative to `root`, as are the program's own relative paths in `read_file` and `write_file`, so the fix works when it is pasted. A declared directory that leads out of `root` through a link is refused without saying where it leads. The CLI keeps the paths it shows, relative to where the command runs.
+- `sarfar test <dir>` (v0.54) labels such a file `does not start`, not `does not check`: it checked, and no test ran. Its report's `status` is `does_not_start` (see "`sarfar test` report").
 
 Failing before the start is deliberate: a program stopped halfway may already have written some of its files, and the declarations are known before anything runs. A grant wider than the declarations is not an error; it is narrowed to them (see `security.md`).
 
@@ -486,6 +490,7 @@ Category `name`. An import alias (v0.53), `import "path" as name`, is only a pre
 ```json
 {
   "ok": false,
+  "status": "ran",
   "diagnostics": [],
   "tests": [
     { "name": "adds", "ok": true, "stdout": "", "diagnostics": [] },
@@ -499,22 +504,25 @@ Category `name`. An import alias (v0.53), `import "path" as name`, is only a pre
 
 Since v0.40 the report also counts `skipped`, the tests left out with `--skip`; a report without the field reads as `0`.
 
+Since v0.54 the report has `status`: `ran` when the program checked and started (its tests may still fail), `does_not_check` after a static diagnostic, `does_not_start` when the program checked but a capability it declares was not granted (`SFR-E0076`), and `cannot_be_read` for a file of a directory that could not be read. No test ran unless it is `ran`. A report without the field reads as `ran`.
+
 The exit code is 0 when every test that ran passed, 1 when a test failed or the program did not check, 2 for a usage error, and 3 when the file could not be read.
 
-`sarfar test <dir> --output json` (v0.40) prints one object for the whole directory: one entry per file, each with the file's path and its report in the shape above, and the totals over all files. A file that did not check, or a file or directory that could not be read (`SFR-E0024`, also for a test file whose path is not valid UTF-8), has its diagnostics in its report and counts in `files_failed`.
+`sarfar test <dir> --output json` (v0.40) prints one object for the whole directory: one entry per file, each with the file's path and its report in the shape above, and the totals over all files. A file that did not check, did not start (`SFR-E0076`, v0.54), or a file or directory that could not be read (`SFR-E0024`, also for a test file whose path is not valid UTF-8), has its diagnostics in its report and counts in `files_failed`; `files_not_started` (v0.54) counts the files that did not start. Human output prints each file's `status` under its name when it is not `ran` (`does not check`, `does not start`, `cannot be read`), lists the files that did not check, then those that did not start, with their diagnostics, and ends the totals line with `; 1 file did not check` and `; 1 file did not start` as they apply.
 
 ```json
 {
   "ok": false,
   "files": [
-    { "file": "tests/a.sfr", "report": { "ok": true, "diagnostics": [], "tests": ["..."], "passed": 1, "failed": 0, "filtered_out": 0, "skipped": 0 } },
+    { "file": "tests/a.sfr", "report": { "ok": true, "status": "ran", "diagnostics": [], "tests": ["..."], "passed": 1, "failed": 0, "filtered_out": 0, "skipped": 0 } },
     { "file": "tests/sub/b.sfr", "report": { "ok": false, "...": "..." } }
   ],
   "passed": 2,
   "failed": 1,
   "filtered_out": 0,
   "skipped": 0,
-  "files_failed": 0
+  "files_failed": 0,
+  "files_not_started": 0
 }
 ```
 

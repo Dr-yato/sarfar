@@ -9,6 +9,8 @@
 # Steps:
 #   fmt          cargo fmt --all -- --check
 #   clippy       cargo clippy --workspace --all-targets -- -D warnings
+#   doc          cargo doc --workspace --no-deps, with RUSTDOCFLAGS="-D warnings"
+#                (broken or private intra-doc links fail it)
 #   test         cargo test --workspace (CI: Linux and macOS)
 #   build-tests  cargo test --workspace --no-run (CI: Windows, where the tests
 #                are compiled but not run; see CONTRIBUTING.md)
@@ -21,7 +23,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(fmt clippy test build-tests msrv readme examples)
+STEPS=(fmt clippy doc test build-tests msrv readme examples)
 SARFAR="${CARGO_TARGET_DIR:-target}/release/sarfar"
 
 run() {
@@ -32,6 +34,8 @@ run() {
 step_fmt() { run cargo fmt --all -- --check; }
 
 step_clippy() { run cargo clippy --workspace --all-targets -- -D warnings; }
+
+step_doc() { run env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps; }
 
 step_build-tests() { run cargo test --workspace --no-run; }
 

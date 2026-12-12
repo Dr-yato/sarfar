@@ -362,3 +362,228 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         _ => (Vec::new(), Type::Error),
     }
 }
+
+/// A closure that calls the built-in `which`, as `SFR-E0010`'s fix shows
+/// it (v0.54): its parameters and result have the built-in's own types, so
+/// the closure type-checks where it is pasted. `expected` is the function
+/// type the place wants, when one is known (an annotation, or a generic
+/// call's parameter with what is known of it): it picks among a built-in's
+/// forms, such as `len` of a string or of an array, and a parameter it
+/// gives that fits is kept as written, borrow and all. What does not fit,
+/// or is not known, is left out, and the built-in's first form is shown.
+pub(super) fn closure_for(which: Builtin, expected: Option<&Type>) -> String {
+    let arity = which.arity();
+    let known = |ty: &Type| (!ty.contains_error()).then(|| ty.clone());
+    let (hints, ret_hint) = match expected {
+        Some(Type::Fn(params, ret)) if params.len() == arity => {
+            (params.iter().map(known).collect(), known(ret))
+        }
+        _ => (vec![None; arity], None),
+    };
+    let (params, ret) = value_signature(which, &hints, ret_hint);
+    let written: Vec<String> = params
+        .iter()
+        .map(|(name, ty)| format!("{name}: {ty}"))
+        .collect();
+    let args: Vec<String> = params
+        .iter()
+        .map(|(name, ty)| match ty {
+            Type::RefMut(_) => format!("&mut {name}"),
+            _ => (*name).to_string(),
+        })
+        .collect();
+    format!(
+        "fn({}) -> {ret} {{ {}({}) }}",
+        written.join(", "),
+        which.name(),
+        args.join(", ")
+    )
+}
+
+/// A parameter's name in [`closure_for`], from its type.
+fn name_for(ty: &Type) -> &'static str {
+    match ty.referent() {
+        Type::Int => "n",
+        Type::Float => "x",
+        Type::Decimal => "d",
+        Type::Money => "m",
+        Type::String => "s",
+        Type::Bool => "b",
+        Type::Array(_) => "xs",
+        _ => "value",
+    }
+}
+
+/// The parameters (named) and result of the form of `which` that the
+/// parameter types `hints` call for, for [`closure_for`].
+fn value_signature(
+    which: Builtin,
+    hints: &[Option<Type>],
+    ret_hint: Option<Type>,
+) -> (Vec<(&'static str, Type)>, Type) {
+    let hint = |i: usize| hints.get(i).cloned().flatten();
+    let first = hint(0);
+    // The hint as written when it is `ty` or a borrow of it, else `ty`.
+    let fit = |i: usize, ty: &Type| {
+        hint(i)
+            .filter(|h| h.referent() == ty && !matches!(h, Type::RefMut(_)))
+            .unwrap_or_else(|| ty.clone())
+    };
+    let first_ref = first.as_ref().map(|h| h.referent().clone());
+    let int = Type::Int;
+    let string = Type::String;
+    match which {
+        Builtin::Len => match (&first, &first_ref) {
+            (Some(h), Some(Type::String | Type::Array(_))) if !matches!(h, Type::RefMut(_)) => {
+                (vec![(name_for(h), h.clone())], int)
+            }
+            _ => (vec![("s", string)], int),
+        },
+        Builtin::Contains => match first_ref {
+            Some(Type::Array(elem)) if !elem.contains_ref() && !matches!(*elem, Type::Fn(..)) => {
+                let xs = fit(0, &Type::Array(elem.clone()));
+                (vec![("xs", xs), ("value", fit(1, &elem))], Type::Bool)
+            }
+            _ => (
+                vec![("s", fit(0, &string)), ("part", fit(1, &string))],
+                Type::Bool,
+            ),
+        },
+        Builtin::Slice => {
+            let seq = match first_ref {
+                Some(ty @ (Type::String | Type::Array(_))) => ty,
+                _ => string,
+            };
+            let name = name_for(&seq);
+            (
+                vec![
+                    (name, fit(0, &seq)),
+                    ("start", fit(1, &int)),
+                    ("end", fit(2, &int)),
+                ],
+                seq,
+            )
+        }
+        Builtin::ToString | Builtin::Print => {
+            let (value, ret) = if which == Builtin::Print {
+                (string, int)
+            } else {
+                (int, string)
+            };
+            match first.filter(|h| !matches!(h, Type::RefMut(_))) {
+                Some(h) => (vec![(name_for(&h), h)], ret),
+                None => (vec![(name_for(&value), value)], ret),
+            }
+        }
+        Builtin::Abs | Builtin::Min | Builtin::Max | Builtin::Pow => {
+            let numeric = match first_ref {
+                Some(ty @ (Type::Int | Type::Float)) => ty,
+                Some(ty @ (Type::Decimal | Type::Money)) if which != Builtin::Pow => ty,
+                _ => int,
+            };
+            let names: &[&'static str] = match which {
+                Builtin::Abs => &[name_for(&numeric)],
+                Builtin::Pow => &["base", "exp"],
+                _ => &["a", "b"],
+            };
+            let params = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (*name, fit(i, &numeric)))
+                .collect();
+            (params, numeric)
+        }
+        Builtin::ToFloat | Builtin::ToInt => {
+            let (usual, ret) = if which == Builtin::ToFloat {
+                (Type::Int, Type::Float)
+            } else {
+                (Type::Float, Type::Int)
+            };
+            let from = match first_ref {
+                Some(ty) if ty == usual || ty == Type::Decimal => ty,
+                _ => usual,
+            };
+            (vec![(name_for(&from), fit(0, &from))], ret)
+        }
+        Builtin::Split => match first_ref {
+            Some(Type::Money) => (
+                vec![("m", fit(0, &Type::Money)), ("parts", fit(1, &int))],
+                Type::Array(Box::new(Type::Money)),
+            ),
+            _ => (
+                vec![("s", fit(0, &string)), ("sep", fit(1, &string))],
+                Type::Array(Box::new(Type::String)),
+            ),
+        },
+        // `panic` never returns, so the result is whatever is wanted.
+        Builtin::Panic => (
+            vec![("message", fit(0, &string))],
+            ret_hint.filter(|ty| !ty.contains_ref()).unwrap_or(int),
+        ),
+        Builtin::Assert => (vec![("cond", fit(0, &Type::Bool))], Type::Bool),
+        Builtin::AssertEq => {
+            let ty = match first_ref {
+                Some(ty) if !matches!(ty, Type::Fn(..)) && !ty.contains_ref() => ty,
+                _ => int,
+            };
+            (vec![("a", fit(0, &ty)), ("b", fit(1, &ty))], Type::Bool)
+        }
+        Builtin::Push | Builtin::Pop | Builtin::Sort | Builtin::Reverse => {
+            let elem = match first {
+                Some(Type::RefMut(inner)) => match *inner {
+                    Type::Array(elem) => Some(*elem),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let sortable = |e: &Type| {
+                matches!(
+                    e,
+                    Type::Int | Type::Float | Type::Decimal | Type::Money | Type::String
+                )
+            };
+            let elem = elem
+                .filter(|e| which != Builtin::Sort || sortable(e))
+                .unwrap_or(Type::Int);
+            let xs = (
+                "xs",
+                Type::RefMut(Box::new(Type::Array(Box::new(elem.clone())))),
+            );
+            match which {
+                Builtin::Push => (vec![xs, ("value", fit(1, &elem))], int),
+                Builtin::Pop => (vec![xs], elem),
+                _ => (vec![xs], int),
+            }
+        }
+        simple => {
+            let (types, ret) = simple_signature(simple);
+            let names: &[&'static str] = match simple {
+                Builtin::Join => &["parts", "sep"],
+                Builtin::StartsWith | Builtin::StripPrefix => &["s", "prefix"],
+                Builtin::EndsWith | Builtin::StripSuffix => &["s", "suffix"],
+                Builtin::Replace => &["s", "old", "new"],
+                Builtin::RoundTo => &["d", "places"],
+                Builtin::Money => &["value", "code"],
+                Builtin::Allocate => &["m", "ratios"],
+                Builtin::Convert => &["m", "code", "rate"],
+                Builtin::ToFixed => &["x", "digits"],
+                Builtin::Find | Builtin::LastFind => &["s", "part"],
+                Builtin::PadStart | Builtin::PadEnd => &["s", "width", "fill"],
+                Builtin::Repeated => &["s", "n"],
+                Builtin::CharCode => &["c"],
+                Builtin::ReadFile => &["path"],
+                Builtin::WriteFile => &["path", "text"],
+                _ => &[],
+            };
+            let params = types
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| {
+                    let name = names.get(i).copied().unwrap_or_else(|| name_for(ty));
+                    (name, fit(i, ty))
+                })
+                .collect();
+            (params, ret)
+        }
+    }
+}

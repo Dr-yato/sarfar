@@ -201,3 +201,40 @@ fn a_dangling_link_cannot_write_outside_the_allowed_directory() {
     assert_eq!(out, "true\ntrue\n");
     assert!(!outside.join("pwned.txt").exists());
 }
+
+#[test]
+fn relative_paths_start_from_files_dir_when_it_is_set() {
+    // v0.54: `sarfar mcp` sets `files_dir` to the call's `root`. Only where a
+    // relative path starts changes; the grant is checked on the resolved
+    // path, so `..` still cannot leave a granted directory.
+    let dir = temp_dir("files-dir");
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(dir.join("data/in.txt"), "inside").unwrap();
+    fs::write(dir.join("secret.txt"), "secret").unwrap();
+    let src = "main {\n    echo(read_file(\"data/in.txt\"))\n    echo(read_file(\"data/../secret.txt\").is_ok())\n    echo(write_file(\"data/out.txt\", \"hi\"))\n}\n";
+    let options = RunOptions {
+        read: Access::Under(vec![dir.join("data")]),
+        write: Access::Under(vec![dir.join("data")]),
+        files_dir: Some(dir.clone()),
+        ..RunOptions::default()
+    };
+    assert_eq!(
+        run_with(src, &options),
+        "Result.Ok(value: \"inside\")\nfalse\nResult.Ok(value: 2)\n"
+    );
+    assert_eq!(fs::read_to_string(dir.join("data/out.txt")).unwrap(), "hi");
+    // An absolute path is used as it is.
+    let absolute = format!(
+        "main {{\n    echo(read_file(\"{}\"))\n}}\n",
+        lit(&dir.join("data/in.txt"))
+    );
+    let elsewhere = RunOptions {
+        files_dir: Some(dir.join("data")),
+        ..options
+    };
+    assert_eq!(
+        run_with(&absolute, &elsewhere),
+        "Result.Ok(value: \"inside\")\n"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
