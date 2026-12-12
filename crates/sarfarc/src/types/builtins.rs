@@ -97,6 +97,42 @@ impl Checker {
                 }
                 Type::Range
             }
+            // Formatting (v0.61). `to_fixed` of a `float` (v0.26) or a
+            // `decimal`; a literal number of places it cannot write is
+            // reported before the program runs.
+            Builtin::ToFixed => {
+                let first = self.check_expr(&args[0], None);
+                let _ = self.check_expr(&args[1], Some(&Type::Int));
+                let most = match first {
+                    Type::Float => Some(MAX_FLOAT_PLACES),
+                    Type::Decimal => Some(MAX_DECIMAL_PLACES),
+                    Type::Error => None,
+                    other => {
+                        self.builtin_mismatch(&args[0], name, "`float` or `decimal`", &other);
+                        None
+                    }
+                };
+                if let Some(most) = most {
+                    self.literal_in(&args[1], name, "places", 0, most);
+                }
+                Type::String
+            }
+            Builtin::GroupDigits => {
+                let first = self.check_expr(&args[0], None);
+                if !matches!(first, Type::Int | Type::Decimal | Type::Money | Type::Error) {
+                    self.builtin_mismatch(&args[0], name, "`int`, `decimal`, or `money`", &first);
+                }
+                let _ = self.check_expr(&args[1], Some(&Type::String));
+                Type::String
+            }
+            Builtin::ToBase | Builtin::ParseIntBase => {
+                let (params, ret) = simple_signature(which);
+                for (arg, param) in args.iter().zip(&params) {
+                    let _ = self.check_expr(arg, Some(param));
+                }
+                self.literal_in(&args[1], name, "base", MIN_BASE, MAX_BASE);
+                ret
+            }
             Builtin::Slice => {
                 let ty = self.check_expr(&args[0], None);
                 let _ = self.check_expr(&args[1], Some(&Type::Int));
@@ -295,6 +331,27 @@ impl Checker {
         }
     }
 
+    /// `SFR-E0087` (v0.61) for a literal `arg` outside `low..=high`, the
+    /// `what` (places, base) of the formatting built-in `name`. A value
+    /// known only at run time is checked then (`SFR-E0047`).
+    fn literal_in(&mut self, arg: &Expr, name: &str, what: &str, low: i64, high: i64) {
+        let Some(value) = int_pattern_value(arg) else {
+            return;
+        };
+        if (low..=high).contains(&value) {
+            return;
+        }
+        let range = format!("{what} from {low} to {high}");
+        self.emit(
+            ErrorId::FormatArgument,
+            arg.span(),
+            format!("`{name}` takes {range}, found {value}"),
+            Some(format!("Pass {}.", a_number_of(what, low, high))),
+            Some(range),
+            Some(value.to_string()),
+        );
+    }
+
     pub(super) fn builtin_mismatch(
         &mut self,
         arg: &Expr,
@@ -317,6 +374,26 @@ impl Checker {
 /// during it (`SFR-E0047`).
 pub(crate) const ZERO_STEP_FIX: &str = "Use a step other than 0: a positive step counts up, as in `step(0..10, 2)`, and a negative one counts down, as in `step(10..=0, -1)`.";
 
+/// Most places `to_fixed` writes for a `float` (v0.26) and, as
+/// `round_to` keeps, for a `decimal` (v0.61).
+pub(crate) const MAX_FLOAT_PLACES: i64 = 17;
+pub(crate) const MAX_DECIMAL_PLACES: i64 = crate::decimal::MAX_SCALE as i64;
+/// The bases `to_base` and `parse_int_base` take (v0.61): `0-9`, then
+/// `a-z`.
+pub(crate) const MIN_BASE: i64 = 2;
+pub(crate) const MAX_BASE: i64 = 36;
+
+/// The fix's wording for a number of places or a base, before the program
+/// runs (`SFR-E0087`) and during it (`SFR-E0047`).
+pub(crate) fn a_number_of(what: &str, low: i64, high: i64) -> String {
+    match what {
+        "base" => {
+            format!("a base from {low} to {high}, such as 16 for hexadecimal or 2 for binary")
+        }
+        _ => format!("a number of {what} from {low} to {high}"),
+    }
+}
+
 /// `0` or `-0`, as written.
 fn is_literal_zero(expr: &Expr) -> bool {
     match expr {
@@ -336,7 +413,9 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
     let strings = || Type::Array(Box::new(Type::String));
     match which {
         Builtin::Join => (vec![strings(), string()], string()),
-        Builtin::Trim | Builtin::Upper | Builtin::Lower => (vec![string()], string()),
+        Builtin::Trim | Builtin::TrimStart | Builtin::TrimEnd | Builtin::Upper | Builtin::Lower => {
+            (vec![string()], string())
+        }
         Builtin::Chars => (vec![string()], strings()),
         Builtin::StartsWith | Builtin::EndsWith => (vec![string(), string()], Type::Bool),
         Builtin::Replace => (vec![string(), string(), string()], string()),
@@ -368,7 +447,15 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string()],
             Type::Enum("Result".into(), vec![Type::Float, Type::String]),
         ),
+        // `to_fixed` and `group_digits` are typed apart (v0.61); this is
+        // their first form.
         Builtin::ToFixed => (vec![Type::Float, Type::Int], string()),
+        Builtin::GroupDigits => (vec![Type::Int, string()], string()),
+        Builtin::ToBase => (vec![Type::Int, Type::Int], string()),
+        Builtin::ParseIntBase => (
+            vec![string(), Type::Int],
+            Type::Enum("Result".into(), vec![Type::Int, Type::String]),
+        ),
         // The prelude's types (v0.17).
         Builtin::ParseInt => (
             vec![string()],
@@ -380,7 +467,9 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         ),
         // More strings (v0.34).
         Builtin::Lines | Builtin::Words => (vec![string()], strings()),
-        Builtin::PadStart | Builtin::PadEnd => (vec![string(), Type::Int, string()], string()),
+        Builtin::PadStart | Builtin::PadEnd | Builtin::PadCenter => {
+            (vec![string(), Type::Int, string()], string())
+        }
         Builtin::Repeated => (vec![string(), Type::Int], string()),
         Builtin::LastFind => (
             vec![string(), string()],
@@ -571,6 +660,27 @@ fn value_signature(
             };
             (vec![(name_for(&from), fit(0, &from))], ret)
         }
+        // v0.61: of a `decimal` too, and of `decimal` or `money`.
+        Builtin::ToFixed => {
+            let x = match first_ref {
+                Some(Type::Decimal) => Type::Decimal,
+                _ => Type::Float,
+            };
+            (
+                vec![(name_for(&x), fit(0, &x)), ("places", fit(1, &int))],
+                string,
+            )
+        }
+        Builtin::GroupDigits => {
+            let x = match first_ref {
+                Some(ty @ (Type::Decimal | Type::Money)) => ty,
+                _ => Type::Int,
+            };
+            (
+                vec![(name_for(&x), fit(0, &x)), ("sep", fit(1, &string))],
+                string,
+            )
+        }
         Builtin::Split => match first_ref {
             Some(Type::Money) => (
                 vec![("m", fit(0, &Type::Money)), ("parts", fit(1, &int))],
@@ -632,9 +742,10 @@ fn value_signature(
                 Builtin::Money => &["value", "code"],
                 Builtin::Allocate => &["m", "ratios"],
                 Builtin::Convert => &["m", "code", "rate"],
-                Builtin::ToFixed => &["x", "digits"],
+                Builtin::ToBase => &["n", "base"],
+                Builtin::ParseIntBase => &["s", "base"],
                 Builtin::Find | Builtin::LastFind => &["s", "part"],
-                Builtin::PadStart | Builtin::PadEnd => &["s", "width", "fill"],
+                Builtin::PadStart | Builtin::PadEnd | Builtin::PadCenter => &["s", "width", "fill"],
                 Builtin::Repeated => &["s", "n"],
                 Builtin::Step => &["r", "by"],
                 Builtin::CharCode => &["c"],

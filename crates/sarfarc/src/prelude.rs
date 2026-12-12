@@ -1,8 +1,8 @@
 //! The prelude (v0.17): `Option` and `Result` with their methods, since
 //! v0.25 `map`, `filter`, `fold`, `any`, and `all`, since v0.33 `count`,
-//! `position`, and `sort_by`, and since v0.35 combinator methods on
-//! `Option` and `Result`, written in SARFAR (`prelude.sfr`) and declared
-//! before every program.
+//! `position`, and `sort_by`, since v0.35 combinator methods on
+//! `Option` and `Result`, and since v0.61 `hex`, `oct`, and `bin`, written
+//! in SARFAR (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
 //! spans can equal a span of the program. Passes key types and rewrites by

@@ -264,8 +264,11 @@ fn a_result_too_large_for_a_float_is_sfr_e0020() {
 #[test]
 fn invalid_arguments_to_float_built_ins_are_sfr_e0047() {
     assert_runtime(&main_of("echo(sqrt(-1.0))"), "", "SFR-E0047");
-    assert_runtime(&main_of("echo(to_fixed(1.0, -1))"), "", "SFR-E0047");
-    assert_runtime(&main_of("echo(to_fixed(1.0, 40))"), "", "SFR-E0047");
+    // Since v0.61 a literal number of places is SFR-E0087 before the run.
+    assert_runtime(&main_of("n := -1\necho(to_fixed(1.0, n))"), "", "SFR-E0047");
+    assert_runtime(&main_of("n := 40\necho(to_fixed(1.0, n))"), "", "SFR-E0047");
+    assert_static(&main_of("echo(to_fixed(1.0, -1))"), "SFR-E0087");
+    assert_static(&main_of("echo(to_fixed(1.0, 40))"), "SFR-E0087");
     assert_runtime(&main_of("echo(pow(-8.0, 0.5))"), "", "SFR-E0047");
 }
 

@@ -122,6 +122,9 @@ pub enum ErrorId {
     /// A re-export that cannot be made: a cycle, or `pub` before an import
     /// without a list (v0.60).
     Reexport,
+    /// A literal number of places or base that a formatting built-in
+    /// cannot use (v0.61).
+    FormatArgument,
 }
 
 impl ErrorId {
@@ -205,6 +208,7 @@ impl ErrorId {
         ErrorId::Dependency,
         ErrorId::ImportedNameClash,
         ErrorId::Reexport,
+        ErrorId::FormatArgument,
     ];
 
     pub fn code(self) -> &'static str {
@@ -288,6 +292,7 @@ impl ErrorId {
             ErrorId::Dependency => "SFR-E0084",
             ErrorId::ImportedNameClash => "SFR-E0085",
             ErrorId::Reexport => "SFR-E0086",
+            ErrorId::FormatArgument => "SFR-E0087",
         }
     }
 
@@ -372,6 +377,7 @@ impl ErrorId {
             ErrorId::Dependency => "sfr-e0084",
             ErrorId::ImportedNameClash => "sfr-e0085",
             ErrorId::Reexport => "sfr-e0086",
+            ErrorId::FormatArgument => "sfr-e0087",
         }
     }
 
@@ -407,7 +413,8 @@ impl ErrorId {
             | ErrorId::BoundMethodValue
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
-            | ErrorId::InvalidRange => Category::Type,
+            | ErrorId::InvalidRange
+            | ErrorId::FormatArgument => Category::Type,
             ErrorId::UnknownType | ErrorId::UnknownTrait => Category::Name,
             ErrorId::RecursiveStruct
             | ErrorId::MatchNotExhaustive
@@ -703,7 +710,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 79);
+        assert_eq!(seen.len(), 80);
     }
 
     #[test]

@@ -1,0 +1,6 @@
+// A float is written with 0 to 17 places: SFR-E0087 (v0.61). A number of
+// places, or a base, known only when the program runs is SFR-E0047.
+
+main {
+    echo(to_fixed(3.14159, 20))
+}

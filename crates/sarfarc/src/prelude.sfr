@@ -277,3 +277,18 @@ sort_by[T](xs: &mut [T], before: fn(T, T) -> bool) -> int {
     xs = items
     return n
 }
+
+// Numbers in other bases (v0.61), through the built-in `to_base`:
+// lower-case digits, and a `-` in front of a negative number.
+
+hex(n: int) -> string {
+    return to_base(n, 16)
+}
+
+oct(n: int) -> string {
+    return to_base(n, 8)
+}
+
+bin(n: int) -> string {
+    return to_base(n, 2)
+}
