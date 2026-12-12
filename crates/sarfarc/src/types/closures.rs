@@ -709,15 +709,17 @@ impl Checker {
         ret
     }
 
-    /// A built-in named where a value is expected.
-    pub(super) fn builtin_as_value(&mut self, name: &str, span: Span) {
+    /// A built-in named where a value is expected. The fix is a closure
+    /// with the built-in's own types (v0.54), of the form `expected` asks
+    /// for when that is known, so it type-checks where it is pasted.
+    pub(super) fn builtin_as_value(&mut self, which: Builtin, span: Span, expected: Option<&Type>) {
+        let name = which.name();
+        let closure = super::builtins::closure_for(which, expected);
         self.emit(
             ErrorId::NotAFunction,
             span,
             format!("the built-in `{name}` cannot be used as a value"),
-            Some(format!(
-                "Wrap it in a closure, for example `fn(s: string) -> int {{ {name}(s) }}`."
-            )),
+            Some(format!("Wrap it in a closure, for example `{closure}`.")),
             None,
             Some("built-in function".into()),
         );

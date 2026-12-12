@@ -51,11 +51,46 @@ pub struct TestOutcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Whether a file's tests ran, and if not, why (v0.54). Human output
+/// prints [`TestStatus::label`]; JSON has the snake-case name, such as
+/// `does_not_start`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestStatus {
+    /// The program checked and started, and its selected tests ran, passed
+    /// or not.
+    #[default]
+    Ran,
+    /// The file could not be read (`SFR-E0024`).
+    CannotBeRead,
+    /// A static diagnostic: no test ran.
+    DoesNotCheck,
+    /// The program checked, but a capability it declares was not granted
+    /// (`SFR-E0076`), so no test ran.
+    DoesNotStart,
+}
+
+impl TestStatus {
+    /// The words human output uses.
+    pub fn label(self) -> &'static str {
+        match self {
+            TestStatus::Ran => "ran",
+            TestStatus::CannotBeRead => "cannot be read",
+            TestStatus::DoesNotCheck => "does not check",
+            TestStatus::DoesNotStart => "does not start",
+        }
+    }
+}
+
 /// Every test that ran, in program order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestReport {
     /// No static diagnostic and no failed test.
     pub ok: bool,
+    /// Whether the tests ran (v0.54). A report without the field reads as
+    /// `ran`.
+    #[serde(default)]
+    pub status: TestStatus,
     /// Static diagnostics. When there are any, no test ran.
     pub diagnostics: Vec<Diagnostic>,
     pub tests: Vec<TestOutcome>,
@@ -71,8 +106,24 @@ pub struct TestReport {
 impl TestReport {
     /// A program that failed to check: nothing ran.
     pub fn not_run(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::stopped(TestStatus::DoesNotCheck, diagnostics)
+    }
+
+    /// A program that checked but did not start, because a capability it
+    /// declares was not granted (v0.54): nothing ran.
+    pub fn not_started(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::stopped(TestStatus::DoesNotStart, diagnostics)
+    }
+
+    /// A file that could not be read (v0.54): nothing ran.
+    pub fn unreadable(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::stopped(TestStatus::CannotBeRead, diagnostics)
+    }
+
+    fn stopped(status: TestStatus, diagnostics: Vec<Diagnostic>) -> Self {
         Self {
             ok: false,
+            status,
             diagnostics,
             tests: Vec::new(),
             passed: 0,
@@ -87,6 +138,7 @@ impl TestReport {
         let failed = tests.len() - passed;
         Self {
             ok: failed == 0,
+            status: TestStatus::Ran,
             diagnostics: Vec::new(),
             tests,
             passed,
@@ -133,9 +185,13 @@ pub struct SuiteReport {
     pub failed: usize,
     pub filtered_out: usize,
     pub skipped: usize,
-    /// Files that could not be read or did not check, so none of their
-    /// tests ran.
+    /// Files that could not be read, did not check, or did not start, so
+    /// none of their tests ran.
     pub files_failed: usize,
+    /// Of those, the files that did not start (v0.54): they checked, but a
+    /// capability they declare was not granted.
+    #[serde(default)]
+    pub files_not_started: usize,
 }
 
 impl SuiteReport {
@@ -149,6 +205,10 @@ impl SuiteReport {
             .iter()
             .filter(|f| !f.report.diagnostics.is_empty())
             .count();
+        let files_not_started = files
+            .iter()
+            .filter(|f| f.report.status == TestStatus::DoesNotStart)
+            .count();
         Self {
             ok: failed == 0 && files_failed == 0,
             files,
@@ -157,6 +217,7 @@ impl SuiteReport {
             filtered_out,
             skipped,
             files_failed,
+            files_not_started,
         }
     }
 

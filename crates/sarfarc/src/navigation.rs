@@ -10,7 +10,7 @@
 //! Definitions inside the prelude (`Option`, `Result`, `map`, ...) have no
 //! file to go to, so they are not found.
 //!
-//! Find references and rename (v0.43) are in [`references`].
+//! Find references and rename (v0.43) are in `navigation/references.rs`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -1288,6 +1288,20 @@ fn completions_here(
         let patched = insert_at(source, line, cursor, PLACEHOLDER);
         cx = Analysis::open(path, &patched, open);
     }
+    // A call, index, or array not closed yet on the cursor's line, as in
+    // `map(&points, Point.` (v0.54): complete in a copy whose line ends at
+    // the cursor with what closes them.
+    if cx.is_none() {
+        if let Some(close) = closers(&chars[..cursor]) {
+            let name = if after_dot && prefix.is_empty() {
+                PLACEHOLDER
+            } else {
+                ""
+            };
+            let repaired = end_line_at(source, line, cursor, &format!("{name}{close}"));
+            cx = Analysis::open(path, &repaired, open);
+        }
+    }
     let Some(cx) = cx else {
         return Vec::new();
     };
@@ -1367,6 +1381,51 @@ fn insert_at(source: &str, line: u32, index: usize, text: &str) -> String {
     out.push_str(text);
     out.push_str(&source[at..]);
     out
+}
+
+/// What closes the brackets that `before`, a line up to the cursor, opens
+/// and leaves open, innermost first; `None` when it leaves none open
+/// (v0.54). Strings and a `//` comment are passed over, and a closing
+/// bracket of an earlier line is ignored.
+fn closers(before: &[char]) -> Option<String> {
+    let mut open = Vec::new();
+    let mut chars = before.iter().copied().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                let mut escaped = false;
+                for d in chars.by_ref() {
+                    match d {
+                        _ if escaped => escaped = false,
+                        '\\' => escaped = true,
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => break,
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' if open.last() == Some(&c) => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    (!open.is_empty()).then(|| open.iter().rev().collect())
+}
+
+/// `source` with line `line` cut at scalar `index` and ended with `text`.
+fn end_line_at(source: &str, line: u32, index: usize, text: &str) -> String {
+    let column = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+    let Some(at) = LineIndex::new(source).offset(Pos::new(line, column)) else {
+        return source.to_string();
+    };
+    let end = source[at..]
+        .find(['\n', '\r'])
+        .map_or(source.len(), |n| at + n);
+    format!("{}{text}{}", &source[..at], &source[end..])
 }
 
 fn completion(label: &str, kind: CompletionKind, detail: String) -> Completion {

@@ -312,7 +312,12 @@ impl Checker {
         if self.names_fn_value(value) {
             return self.check_fn_value_against(value, pattern, subst);
         }
-        let actual = self.check_expr(value, None);
+        // A built-in named as a value is `SFR-E0010`, whose fix is a
+        // closure: what is known of the pattern picks its types (v0.54).
+        let hint = self
+            .names_builtin(value)
+            .then(|| with_holes(pattern, subst));
+        let actual = self.check_expr(value, hint.as_ref());
         let before: HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {
             return self.no_borrow_arguments(value, subst, &before);
@@ -361,6 +366,15 @@ impl Checker {
         }
         learned.is_empty()
     }
+}
+
+/// `ty` with what `subst` knows, and every other type parameter as `Error`.
+fn with_holes(ty: &Type, subst: &Subst) -> Type {
+    let mut holes = subst.clone();
+    for var in vars_of(ty) {
+        holes.entry(var).or_insert(Type::Error);
+    }
+    substitute(ty, &holes)
 }
 
 /// Replace every parameter that `subst` knows. Others stay `Param`.

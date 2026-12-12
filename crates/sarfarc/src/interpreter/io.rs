@@ -189,12 +189,19 @@ impl Vm<'_> {
                 )
             }
         };
+        // A relative path starts from the run's directory for files, the
+        // call's `root` under `sarfar mcp` (v0.54). Messages show the path
+        // as the program wrote it.
+        let target = match &self.io.options.files_dir {
+            Some(dir) if Path::new(path).is_relative() => dir.join(path),
+            _ => PathBuf::from(path),
+        };
         let roots = match access {
             Access::Denied => return Err(denied()),
-            Access::Everywhere => return Ok(PathBuf::from(path)),
+            Access::Everywhere => return Ok(target),
             Access::Under(roots) => roots,
         };
-        let real = resolve(Path::new(path), need).map_err(|e| io_error(path, need, &e))?;
+        let real = resolve(&target, need).map_err(|e| io_error(path, need, &e))?;
         let inside = roots.iter().any(|root| {
             root.canonicalize()
                 .map(|root| real.starts_with(root))

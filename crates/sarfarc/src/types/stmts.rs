@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::loop_vars::LoopHead;
 use super::{Checker, Seed};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -311,6 +312,15 @@ impl Checker {
                 if let Some(pattern) = pattern {
                     self.check_destructure(pattern, &Type::Int, false, &mut seeds);
                 }
+                self.note_loop(LoopHead {
+                    name,
+                    name_span: *name_span,
+                    index: None,
+                    pattern: None,
+                    iter: start,
+                    over: None,
+                    pattern_reported: false,
+                });
                 self.loops += 1;
                 let _ = self.check_block(body, ret, seeds);
                 self.loops -= 1;
@@ -446,9 +456,13 @@ impl Checker {
                 // `for (a, b) in xs` (v0.37): the names are copies of the
                 // element's parts, also when the loop borrows `xs`, so they
                 // cannot write through a `&mut` loop.
+                // An error about the whole pattern: writing its names is
+                // not reported again (v0.54).
+                let mut pattern_reported = reported;
                 if let Some(pattern) = pattern {
                     let is_map = matches!(iter_ty.referent(), Type::Map(..));
                     if borrowed == Some(true) && !reported {
+                        pattern_reported = true;
                         let fix = match index {
                             Some((key, _)) if is_map => format!("Name the value, `for {key}, value in &mut {place}`, and write its parts with `value.0 = ...`; or loop over `&{place}` to read copies of them."),
                             _ => format!("Name the element, `for p in &mut {place}`, and write its parts with `p.0 = ...`; or loop over `&{place}` to read copies of them."),
@@ -467,6 +481,7 @@ impl Checker {
                     let map_keys = is_map && index.is_none();
                     if reported || (map_keys && !matches!(elem, Type::Tuple(_) | Type::Error)) {
                         if !reported {
+                            pattern_reported = true;
                             self.emit(
                                 ErrorId::TypeMismatch,
                                 pattern.span(),
@@ -486,6 +501,15 @@ impl Checker {
                         self.check_destructure(pattern, elem.referent(), false, &mut seeds);
                     }
                 }
+                self.note_loop(LoopHead {
+                    name,
+                    name_span: *name_span,
+                    index: index.as_ref(),
+                    pattern: pattern.as_ref(),
+                    iter,
+                    over: Some(iter_ty.referent()),
+                    pattern_reported,
+                });
                 self.loops += 1;
                 let _ = self.check_block(body, ret, seeds);
                 self.loops -= 1;
@@ -552,7 +576,7 @@ impl Checker {
             let target = binding.ty.referent().clone();
             match binding.ty {
                 Type::Ref(_) => {
-                    self.shared_write(name, name_span);
+                    self.shared_write(name, name_span, binding.span);
                     let _ = self.check_expr(value, Some(&target));
                     return;
                 }
@@ -563,7 +587,7 @@ impl Checker {
                 _ => {}
             }
             if !binding.mutable {
-                self.immutable(name, name_span);
+                self.immutable(name, name_span, binding.span);
                 let _ = self.check_expr(value, Some(&binding.ty));
                 return;
             }
@@ -607,9 +631,9 @@ impl Checker {
             return;
         };
         match binding.ty {
-            Type::Ref(_) => self.shared_write(name, name_span),
+            Type::Ref(_) => self.shared_write(name, name_span, binding.span),
             Type::RefMut(_) => {}
-            _ if !binding.mutable => self.immutable(name, name_span),
+            _ if !binding.mutable => self.immutable(name, name_span, binding.span),
             _ => {}
         }
         // Walk one level per step; the value must have the innermost type.
@@ -649,7 +673,8 @@ impl Checker {
         let _ = self.check_expr(value, expected.as_ref());
     }
 
-    pub(super) fn immutable(&mut self, name: &str, span: Span) {
+    /// `SFR-E0012` for writing `name`, declared at `declared`.
+    pub(super) fn immutable(&mut self, name: &str, span: Span, declared: Span) {
         if self.is_capture(name) {
             self.emit(
                 ErrorId::ImmutableAssign,
@@ -661,26 +686,34 @@ impl Checker {
             );
             return;
         }
+        // A loop variable cannot be declared `mut` (v0.54).
+        let fix = match self.loop_var_fix(name, declared) {
+            Some(fix) if fix.is_empty() => return,
+            Some(fix) => fix,
+            None => format!(
+                "Declare it with `mut`, for example `mut {name} := ...`, then assign with `=`."
+            ),
+        };
         self.emit(
             ErrorId::ImmutableAssign,
             span,
             format!("cannot assign to `{name}` because it is not mutable"),
-            Some(format!(
-                "Declare it with `mut`, for example `mut {name} := ...`, then assign with `=`."
-            )),
+            Some(fix),
             None,
             None,
         );
     }
 
-    pub(super) fn shared_write(&mut self, name: &str, span: Span) {
+    /// `SFR-E0033` for writing through `name`, declared at `declared`.
+    pub(super) fn shared_write(&mut self, name: &str, span: Span, declared: Span) {
+        let fix = self.loop_borrow_fix(name, declared).unwrap_or_else(|| format!(
+            "Take the parameter as `&mut ...` and pass `&mut ...` at the call, or work on `clone({name})`."
+        ));
         self.emit(
             ErrorId::BorrowMutability,
             span,
             format!("cannot assign through `{name}` because it is a shared borrow"),
-            Some(format!(
-                "Take the parameter as `&mut ...` and pass `&mut ...` at the call, or work on `clone({name})`."
-            )),
+            Some(fix),
             Some("&mut".into()),
             Some("&".into()),
         );

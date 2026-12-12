@@ -274,6 +274,20 @@ impl Checker {
         Type::Fn(lent, ret.clone())
     }
 
+    /// True when `value` is a built-in's name alone, which is not a value
+    /// (`SFR-E0010`): no local, constant, function, or type has the name.
+    pub(super) fn names_builtin(&self, value: &Expr) -> bool {
+        let Expr::Name { name, .. } = value else {
+            return false;
+        };
+        crate::builtins::Builtin::from_name(name).is_some()
+            && self.lookup(name).is_none()
+            && !self.consts.contains_key(name)
+            && !self.functions.contains_key(name)
+            && !self.structs.contains_key(name)
+            && !self.enums.contains_key(name)
+    }
+
     /// True when `value` names a function or method as a value, or a
     /// variant with fields where one may be meant: what
     /// [`Self::check_fn_value_against`] checks.

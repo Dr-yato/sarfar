@@ -14,7 +14,7 @@ pub struct Token {
 pub enum TokenKind {
     Ident(String),
     /// Digit sequence parsed as `i128`. The parser rejects values that do not fit in `i64`,
-    /// except the unary-minus fold of [`I64_MIN_MAGNITUDE`].
+    /// except the unary-minus fold of [`I64_MIN_MAGNITUDE`](super::I64_MIN_MAGNITUDE).
     Int(i128),
     /// `1.5`, `2e10`, `2.5e-3` (v0.26). Always finite.
     Float(f64),

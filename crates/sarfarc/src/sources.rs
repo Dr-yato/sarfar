@@ -4,7 +4,7 @@
 //! Every file is loaded once, however many files import it, so chains,
 //! diamonds, and cycles are all fine. All items share one namespace, except
 //! those of a file only ever imported with an alias, `import "path" as name`
-//! (v0.53), which [`namespaces`](crate::namespaces) keeps apart.
+//! (v0.53), which [`namespaces`] keeps apart.
 //!
 //! File `i` is lexed from line `i * LINES_PER_FILE + 1`, so no two files
 //! share a span (types and rewrites are keyed by span). [`SourceMap::fix`]

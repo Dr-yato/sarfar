@@ -1,0 +1,11 @@
+// SFR-E0012 (v0.54): a loop variable is not mutable, and cannot be declared
+// `mut`. The fix says to loop over `&mut prices` to change the array in
+// place, or to copy the element into a `mut` local.
+
+main {
+    mut prices := [10, 25, 40]
+    for price in prices {
+        price = price * 2
+    }
+    echo(prices)
+}

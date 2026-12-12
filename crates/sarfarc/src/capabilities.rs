@@ -4,8 +4,8 @@
 //! The person who runs a program grants file access (`--allow-read[=DIR]`,
 //! `--allow-write[=DIR]`, or `allow_read` / `allow_write` for `sarfar mcp`).
 //! A declaration never grants anything: it states what the code expects, so
-//! that the checker can compare it with the calls ([`check`], `SFR-E0075`)
-//! and a run can compare it with the grant before anything runs ([`grant`],
+//! that the checker can compare it with the calls (`check`, `SFR-E0075`)
+//! and a run can compare it with the grant before anything runs (`grant`,
 //! `SFR-E0076`). A grant wider than the declarations is narrowed to them.
 //!
 //! Declarations are opt-in in v0.52: a program none of whose files declares
@@ -36,8 +36,9 @@ pub struct Capability {
     pub dir: Option<String>,
     /// The directory a grant must cover: `dir` inside the program's
     /// directory, written as a path from where the command runs (for
-    /// `sarfar run`, the directory of the file as it was named). `null` for a
-    /// bare declaration, and for a program given as text without a
+    /// `sarfar run`, the directory of the file as it was named), or for
+    /// `sarfar mcp`, relative to `root` (v0.54), as its grants are. `null`
+    /// for a bare declaration, and for a program given as text without a
     /// directory (`sarfar mcp` without `root`).
     pub path: Option<String>,
     pub file: String,
@@ -82,7 +83,7 @@ impl Declared {
     /// The program's declarations as `sarfar check --output json` lists
     /// them, for the file at `path` read as `imports` says.
     pub(crate) fn listed(&self, path: &str, imports: &Imports) -> Vec<Capability> {
-        let base = program_dir(path, imports);
+        let base = shown_base(path, imports);
         self.main()
             .map(|decl| Capability {
                 kind: decl.kind.name().to_string(),
@@ -191,6 +192,18 @@ fn program_dir(path: &str, imports: &Imports) -> Option<PathBuf> {
         ),
         Imports::Under(root) => Some(root.clone()),
         Imports::Denied => None,
+    }
+}
+
+/// Where the paths a person is shown start: the program's directory as
+/// the caller named it, or nothing under a `root` (`sarfar mcp`), so that
+/// they are relative to it (v0.54). An MCP client is not shown the
+/// server's directories, and a relative `allow_read` directory is
+/// relative to `root` too.
+fn shown_base(path: &str, imports: &Imports) -> Option<PathBuf> {
+    match imports {
+        Imports::Under(_) => Some(PathBuf::new()),
+        _ => program_dir(path, imports),
     }
 }
 
@@ -687,6 +700,7 @@ pub(crate) fn grant(
         return Ok(options.clone());
     }
     let base = program_dir(path, &options.imports);
+    let display_base = shown_base(path, &options.imports);
     let real_base = base.as_ref().map(|dir| {
         if dir.as_os_str().is_empty() {
             Path::new(".").canonicalize()
@@ -721,7 +735,7 @@ pub(crate) fn grant(
                     .as_ref()
                     .and_then(|(dir, _)| components(dir).ok())
                     .unwrap_or_default();
-                let display = shown(base, &parts);
+                let display = shown(display_base.as_ref().unwrap_or(base), &parts);
                 let real = match real_base {
                     Ok(real_base) => {
                         let mut joined = real_base.clone();
@@ -902,11 +916,19 @@ fn describe_unmet<'a>(
         ),
         Unmet::Escapes(decl, real) => (
             decl,
-            format!(
-                "`{}` leads outside the program's directory through a symbolic link, to `{}`, so the program did not start",
-                decl.text(),
-                real.display()
-            ),
+            match interface {
+                Interface::Cli => format!(
+                    "`{}` leads outside the program's directory through a symbolic link, to `{}`, so the program did not start",
+                    decl.text(),
+                    real.display()
+                ),
+                // Not where to: the client is not shown the server's
+                // directories (v0.54).
+                Interface::Mcp => format!(
+                    "`{}` leads outside `root` through a symbolic link, so the program did not start",
+                    decl.text()
+                ),
+            },
             "Declare a directory that is inside the program's directory without following links.".to_string(),
         ),
     }

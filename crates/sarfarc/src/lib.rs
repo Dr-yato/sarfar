@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.53.
+//! SARFAR compiler library (`sarfarc`) v0.54.
 //!
 //! Pipeline implemented here:
 //!
@@ -48,7 +48,8 @@ pub use navigation::{
 pub use run_options::{Access, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS};
 pub use span::{Pos, Span};
 pub use testing::{
-    FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, DEFAULT_TEST_STEPS,
+    FileTests, SuiteReport, TestFile, TestOptions, TestOutcome, TestReport, TestStatus,
+    DEFAULT_TEST_STEPS,
 };
 
 use ast::Program;
@@ -114,7 +115,9 @@ fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
 /// file's directory. Also returns every file of the program, in load
 /// order: `path` first, then each imported file by its resolved path
 /// ([`sources::resolve`]), so an editor knows whose checks a change to an
-/// open file affects.
+/// open file affects. A file with no `main` that declares a function,
+/// struct, enum, trait, `impl` block, or constant is a library here, and
+/// gets no `SFR-E0013` (v0.54); `check` and `run` still report it.
 pub fn check_source_open(
     path: &str,
     source: &str,
@@ -122,7 +125,7 @@ pub fn check_source_open(
 ) -> (Report, Vec<String>) {
     on_compiler_stack(|| {
         let buffers = sources::Buffers::new(open);
-        let compiled = compile_as(path, source, Mode::Check, &Imports::FileDir, &|p| {
+        let compiled = compile_as(path, source, Mode::Editor, &Imports::FileDir, &|p| {
             buffers.text(p)
         });
         let files = compiled
@@ -223,7 +226,8 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
     // test runs (v0.52), as for `run`.
     let granted = match capabilities::grant(path, source, &compiled.declared, &options.run) {
         Ok(narrowed) => narrowed,
-        Err(diagnostics) => return TestReport::not_run(diagnostics),
+        // It checked, and did not start (v0.54).
+        Err(diagnostics) => return TestReport::not_started(diagnostics),
     };
     let run = RunOptions {
         stream: false,
@@ -304,7 +308,7 @@ pub fn test_directory(dir: &std::path::Path, options: &TestOptions) -> SuiteRepo
         .map(|found| {
             let report = match &found.source {
                 Ok(source) => test_source_opts(&found.file, source, options),
-                Err(err) => TestReport::not_run(vec![io_diagnostic(&found.file, err)]),
+                Err(err) => TestReport::unreadable(vec![io_diagnostic(&found.file, err)]),
             };
             FileTests {
                 file: found.file,
@@ -492,6 +496,9 @@ type Compiled = Result<(Program, std::collections::HashMap<Span, Type>), Vec<Dia
 enum Mode {
     /// `check`: `main` is required, unless the file declares tests (v0.47).
     Check,
+    /// An editor's check (v0.54): as `Check`, and a file that declares
+    /// items is a library, which needs no `main`.
+    Editor,
     /// `run`: `main` is required. The fix for a test file names how to
     /// test it through this interface.
     Run(Interface),
@@ -534,6 +541,7 @@ fn compile_as(
     let program = prelude::with_prelude(program);
     let typed = match mode {
         Mode::Check => types::typecheck(path, source, &program),
+        Mode::Editor => types::typecheck_editor(path, source, &program),
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
         Mode::Tests => types::typecheck_tests(path, source, &program),
     };

@@ -1508,15 +1508,79 @@ fn a_test_file_has_no_missing_main_diagnostic() {
     open(&mut client, uri, text);
     let diags = client.diagnostics_for(uri);
     assert!(diags.is_empty(), "{diags:?}");
-    // Without the test, the file needs `main` again.
-    let lib = "add(a: int, b: int) -> int {\n    return a + b\n}\n";
+    // With neither tests nor items, the file needs `main` again. (Without
+    // the test it would be a library, v0.54.)
+    let notes = "// to do\n";
     client.notify(
         "textDocument/didChange",
-        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": lib}]}),
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": notes}]}),
     );
     let diags = client.diagnostics_for(uri);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0]["code"], "SFR-E0013");
+    client.finish();
+}
+
+#[test]
+fn a_library_file_open_alone_has_no_missing_main_diagnostic() {
+    // v0.54: in the editor, a file with no `main` that declares items is a
+    // library. It is still checked; `sarfar check` still wants `main`.
+    let dir = temp_dir("library");
+    let lib = dir.join("shapes.sfr");
+    let text = "struct Circle {\n    r: float\n}\n\narea(c: &Circle) -> float {\n    return 3.14 * c.r * c.r\n}\n";
+    std::fs::write(&lib, text).unwrap();
+    let uri = file_uri(&lib);
+    let mut client = initialized();
+    open(&mut client, &uri, text);
+    let diags = client.diagnostics_for(&uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    let broken = text.replace("return 3.14 * c.r * c.r", "return \"pi\"");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": broken}]}),
+    );
+    let diags = client.diagnostics_for(&uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0008"], "{diags:?}");
+    client.finish();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .arg("check")
+        .arg(&lib)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[SFR-E0013]"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn completion_works_in_a_call_that_is_not_closed() {
+    // v0.54: the line does not parse yet, so completion closes it in a copy.
+    let mut client = initialized();
+    let program = "struct Point {\n    x: int,\n    y: int\n}\n\nimpl Point {\n    norm(self: &Point) -> int {\n        return self.x + self.y\n    }\n}\n\nmain {\n    points := [Point(x: 1, y: 2)]\n    p := Point(x: 3, y: 4)\n    LINE\n}\n";
+    for (n, (line, expected)) in [
+        ("echo(map(&points, Point.", vec!["norm"]),
+        ("echo(to_string(p.", vec!["norm", "x", "y"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = format!("file:///tmp/sarfar-lsp-demo/unclosed{n}.sfr");
+        let text = program.replace("LINE", line);
+        open(&mut client, &uri, &text);
+        let _ = client.diagnostics_for(&uri);
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, line, 0, line.len())}),
+        );
+        let mut got: Vec<&str> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        got.sort_unstable();
+        assert_eq!(got, expected, "{line}: {reply}");
+    }
     client.finish();
 }
 
