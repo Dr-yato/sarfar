@@ -800,7 +800,11 @@ impl Compiler<'_> {
             }),
             // Captures are copied or moved in, in order, when the closure is
             // made. The body is its own function, whose parameters are the
-            // captures and then the declared parameters.
+            // captures and then the declared parameters. A capture the body
+            // changes (v0.62) is lent instead, as `&mut capture` would be:
+            // the closure holds the loan, so every call reads and writes the
+            // local itself. The move checker keeps the closure inside the one
+            // call it is passed to, so the loan cannot outlive the local.
             Expr::Lambda {
                 params,
                 body,
@@ -809,6 +813,14 @@ impl Compiler<'_> {
                 ..
             } => {
                 for capture in captures {
+                    if capture.changed {
+                        self.code.push(Op::Borrow {
+                            name: capture.name.clone(),
+                            path: Vec::new(),
+                            span: *span,
+                        });
+                        continue;
+                    }
                     self.code.push(Op::Load {
                         name: capture.name.clone(),
                         span: *span,

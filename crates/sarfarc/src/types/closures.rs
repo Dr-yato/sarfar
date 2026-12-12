@@ -9,6 +9,13 @@
 //! capture is an immutable local that may be read or moved. A borrow cannot
 //! be captured (`SFR-E0060`): the closure could outlive the loan.
 //!
+//! Since v0.62 the body may also change a capture whose outer binding is
+//! `mut`: assign it, assign a part of it, or lend it as `&mut`
+//! ([`Checker::change_capture`]). The capture is then marked `changed` in
+//! the rewrite, and the move checker requires the closure to be passed
+//! straight to a call that only calls it (`SFR-E0088`), since the closure
+//! holds a `&mut` loan of the local for that call.
+//!
 //! The checker records each closure with its captures, each call of a
 //! function value as [`Expr::Apply`], and each function used as a value as
 //! [`Expr::FuncRef`] (see `method_values.rs`), in `rewrites`, so later
@@ -121,12 +128,50 @@ impl Checker {
                     Capture {
                         name: name.to_string(),
                         ty: ty.clone(),
+                        changed: false,
                     },
                     ty.is_ref(),
                 ));
             }
         }
         captured
+    }
+
+    /// A write to `name` inside a closure that captured it (v0.62): an
+    /// assignment, of the whole or a part, or a `&mut` loan. When the outer
+    /// binding is `mut` (and owned: a borrow cannot be captured at all,
+    /// `SFR-E0060`), the capture is marked changed in every closure that
+    /// captured it, and the write is allowed: the closure will hold a `&mut`
+    /// loan of the local, which the move checker confines to one call.
+    /// Returns false when `name` is not a capture or the binding is not `mut`.
+    pub(super) fn change_capture(&self, name: &str) -> bool {
+        let Some(floor) = self.lambdas.borrow().last().map(|cx| cx.floor) else {
+            return false;
+        };
+        let Some(depth) = (0..self.scopes.len())
+            .rev()
+            .find(|&i| self.scopes[i].contains_key(name))
+        else {
+            return false;
+        };
+        if depth >= floor {
+            return false;
+        }
+        let binding = &self.scopes[depth][name];
+        if !binding.mutable || binding.ty.is_ref() {
+            return false;
+        }
+        for cx in self.lambdas.borrow_mut().iter_mut().rev() {
+            if depth >= cx.floor {
+                break;
+            }
+            for (capture, _) in &mut cx.captures {
+                if capture.name == name {
+                    capture.changed = true;
+                }
+            }
+        }
+        true
     }
 
     /// True when `name` is a capture of the closure being checked.

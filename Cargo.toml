@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/sarfarc", "crates/sarfar", "crates/sarfar-bench"]
 
 [workspace.package]
-version = "0.61.0"
+version = "0.62.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT OR Apache-2.0"

@@ -25,6 +25,7 @@ impl Checker<'_> {
                 arg: cx.arg,
                 touch,
                 span,
+                by_closure: self.closure_loan,
             });
         }
     }
@@ -49,7 +50,24 @@ impl Checker<'_> {
                 }
                 reported.push((a.scope, a.name.as_str()));
                 let name = &a.name;
-                let (message, fix) = if exclusive {
+                // Two closures that both change `name` (v0.62).
+                if a.by_closure && b.by_closure {
+                    self.emit(
+                        ErrorId::TwoClosuresChange,
+                        b.span,
+                        format!("two closures in this call both change `{name}`"),
+                        Some(format!("Only one argument of a call may change `{name}`. Let one closure do both changes, or make two calls.")),
+                        None,
+                        Some("changed by two closures".into()),
+                    );
+                    continue;
+                }
+                let (message, fix) = if a.by_closure || b.by_closure {
+                    (
+                        format!("`{name}` is changed by a closure in this call and used again by another argument"),
+                        format!("A closure that changes `{name}` must be the only use of `{name}` in the call. Copy what you need into a local first, for example `before := clone({name})`."),
+                    )
+                } else if exclusive {
                     (
                         format!("`{name}` is lent as `&mut {name}` and used again in the same call"),
                         format!("A `&mut` borrow must be the only use of `{name}` in a call. Copy what you need into a local first, for example `first := {name}[0]`."),

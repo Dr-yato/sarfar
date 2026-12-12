@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.61)
+# SARFAR grammar (v0.62)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -662,7 +662,7 @@ main {
 
 A **closure** is written `fn(params) -> type { body }`, with its parameter and result types written out as for a declared function, or, since v0.45, with some or all of them left out (see "Closures with inferred signatures (v0.45)" below). The body is a block like a branch of an `if` used as a value: its last expression is the result, statements may come before it, and a trailing `if` or `match` is an expression. The body may instead `return` on every path. A body with neither is `SFR-E0015`. Inside the body, `return` and `?` leave the closure, not the function around it, and `break` and `continue` cannot reach a loop outside it (`SFR-E0038`).
 
-A closure may use the locals and parameters around it: its **captures**. Each capture is copied into the closure (for `int`, `bool`, and function values) or moved into it (anything else) when the closure is made, so a captured `string` is gone from the outer code afterwards (`SFR-E0028`; capture a `clone` to keep it), and capturing an outer value inside a loop is `SFR-E0030`. Every call starts from a fresh copy of the captures, so the body may read or move them, but it cannot assign them (`SFR-E0012`) or lend them as `&mut` (`SFR-E0033`): the change would be lost. A closure cannot capture a borrow, such as a `&T` parameter, `self` in a method, a borrow local, or the variable of `for v in &xs` (`SFR-E0060`); copy what it needs into a local first.
+A closure may use the locals and parameters around it: its **captures**. Each capture is copied into the closure (for `int`, `bool`, and function values) or moved into it (anything else) when the closure is made, so a captured `string` is gone from the outer code afterwards (`SFR-E0028`; capture a `clone` to keep it), and capturing an outer value inside a loop is `SFR-E0030`. Every call starts from a fresh copy of the captures, so the body may read or move them. Assigning a capture, or lending it as `&mut`, is a change of the local itself, allowed only for a `mut` local and a closure passed straight to a call (v0.62, see "Closures that change their captures" below); otherwise it is `SFR-E0012` or `SFR-E0033` when the local is not `mut`, and `SFR-E0088` when the closure is kept. A closure cannot capture a borrow, such as a `&T` parameter, `self` in a method, a borrow local, or the variable of `for v in &xs` (`SFR-E0060`); copy what it needs into a local first.
 
 A **declared function** is a value of its function type when named without a call: `apply(inc, 1)`. A built-in is not a value (`SFR-E0010`); wrap it in a closure, which the diagnostic's fix writes with the built-in's own types (v0.54). A function that returns a borrow is not one either (`SFR-E0031`). Since v0.50 a generic function is a value where the expected function type fixes its type parameters, and a method or associated function is one too, named through its type: see "Methods as values (v0.50)" below.
 
@@ -713,6 +713,36 @@ A closure may leave out the type of any parameter, `fn(x) { ... }`, and its resu
 A left-out parameter type comes from the function type the closure is expected to have where it is written: the parameter type of the function or method it is passed to (`map(&xs, fn(x) { ... })`, `opt.map(fn(n) { ... })`), a `:=` with a declared function type, the variable it is assigned to, the return type of the function it is returned from, a struct field of function type, or an element of a typed array or map. When the function called is generic, its type parameters come from the other arguments, as described in `types.md`. A written parameter type must be the one the expected type gives (`SFR-E0008`), and a closure with a type left out must have one parameter per parameter of the expected type (`SFR-E0009`). Where no function type is expected, as for `f := fn(x) { x }` or a closure called where it is written, or where the expected type leaves a parameter's type undetermined, the closure is `SFR-E0069`; write the type.
 
 A left-out result type is the expected one when that is known, and the body must have it. Otherwise it is inferred from the body, as for the branches of an `if` or `match` used as a value: the first `return` value or the body's value sets it, and every other one must agree (`SFR-E0008`). So `fn(x: int) { x * 3 }` needs no expected type at all. The formatter prints a closure as it is written, without the inferred types.
+
+### Closures that change their captures (v0.62)
+
+```sfr
+main {
+    words := ["pear", "fig", "plum"]
+    mut letters := 0
+    mut seen: [string] := []
+    long := count(&words, fn(w) {
+        letters = letters + len(w)       (* assigns a mut local outside *)
+        push(&mut seen, clone(w))        (* lends one as &mut *)
+        len(w) > 3
+    })
+    echo("{long} long, {letters} letters, {seen}")
+
+    mut xs := [3, 1, 2]
+    mut compared := 0
+    sort_by(&mut xs, fn(a, b) {
+        compared = compared + 1
+        a < b
+    })
+}
+```
+
+A closure **changes** a capture when its body assigns it (`total = ...`), assigns a part of it (`counts[i] = ...`, `p.x = ...`), or lends it as `&mut`, which includes a `&mut self` method (`tally.add(&w)`, `freq.insert(k, v)`) and `for v in &mut xs`. That is allowed when both hold:
+
+- **The local is `mut`** and owned. A local that is not `mut` is `SFR-E0012` (`SFR-E0033` for `&mut`), with a fix that declares it `mut`. A borrow is never captured (`SFR-E0060`), so a `&mut` parameter cannot be changed from a closure; pass it on as an argument instead.
+- **The closure is written straight as an argument** of a call of a declared function, a method of a type included, whose parameter there **only calls** the function it is given. A parameter only calls it when its type is written as a function type and every use of it in the body calls it, `f(x)`, or passes it, alone, to a parameter of a declared function that only calls it too, itself included. The prelude's `map`, `filter`, `fold`, `any`, `all`, `count`, `position`, and `sort_by`, and the `Option` and `Result` combinators, all qualify. Anywhere else is `SFR-E0088`: bound with `:=`, returned, stored in a struct, array, map, or tuple, called where it is written, or passed to a function value, a method called through a bound or on a `dyn`, a type parameter (`x: T`), or a function that may keep it (binds it, returns it, stores it, captures it, passes it to a function value or to itself as an argument).
+
+Such a closure holds a `&mut` loan of each local it changes for the call it is passed to, so the call follows the rules of `&mut local` in that argument: no other argument may mention the local (`SFR-E0035`), two closures changing the same local in one call are `SFR-E0089`, and a loop or a borrow local that lends the local blocks it. Inside the body the local is that loan: reading it copies, and moving it out is `SFR-E0034`. The closure's other captures are copied or moved in as before, and a closure that changes only its own locals, or those of a closure it is inside, may be kept as always. There is no new syntax: the closure is written as any other, and the formatter prints it as written. Every closure still has a result, since every function type does; `each(&xs, fn(x) { ... })` without one would need a change to function syntax, which this does not make.
 
 ### Methods as values (v0.50)
 
@@ -1380,6 +1410,6 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.61 leaves out
+## What v0.62 leaves out
 
-The grammar has no closures that change what they capture, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods (`p.dist2` without a call; `Point.dist2` is a value since v0.50), no variant constructors as values, no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` but names, `_`, and tuple patterns (no struct, variant, literal, or range patterns, or-patterns, or `@` bindings there), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

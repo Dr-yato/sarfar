@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.61 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.62 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1577 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1613 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.61.0.
+All of the output shown in this README comes from actually running `sarfar` 0.62.0.
 
 ## Install and build from source
 
@@ -109,7 +109,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.61 |
+| Command | What it does in v0.62 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -119,7 +119,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write it when it is missing (v0.59). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.61.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.62.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -137,7 +137,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.61. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.62. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -2140,7 +2140,124 @@ true
 
 `fn(int) -> bool` is a function type, and `fn(n: int) -> bool { n >= min }` a closure: here its parameter and return types are written out (since v0.45 they may be left out, below), and the body's last expression is its value (or it can `return`). A declared function such as `is_even` is a value too. Function values are copied, like `int`, and can live in arrays, maps, structs, and enums; `r.check(age)` calls the function stored in a field.
 
-A closure captures the outer values it uses **when it is made**: `int`, `bool`, and function values are copied, anything else is moved in (`clone` it first to keep using it outside). Each call gets a fresh copy of the captures, so a closure cannot change them (`SFR-E0012`), and it can never capture a borrow, such as a `&T` parameter or a `for v in &xs` variable (`SFR-E0060`): a closure may outlive any loan, so references stay second-class. `map`, `filter`, `fold`, `any`, and `all` come from the prelude; a program that declares its own function with one of those names uses its own.
+A closure captures the outer values it uses **when it is made**: `int`, `bool`, and function values are copied, anything else is moved in (`clone` it first to keep using it outside). Each call gets a fresh copy of the captures, so a closure cannot change them (`SFR-E0012`), except, since v0.62, a closure passed straight to a call (see the next section); and it can never capture a borrow, such as a `&T` parameter or a `for v in &xs` variable (`SFR-E0060`): a closure may outlive any loan, so references stay second-class. `map`, `filter`, `fold`, `any`, and `all` come from the prelude; a program that declares its own function with one of those names uses its own.
+
+### Closures that change their captures
+
+Since v0.62 a closure written straight as an argument of a call may change a `mut` local around it: assign it, assign a part of it, or lend it as `&mut`. The function called must only call that parameter, or pass it on to another that does. The closure then holds a `&mut` loan of the local for that one call, as `&mut total` would, and the interpreter writes the local itself. [`examples/counting.sfr`](examples/counting.sfr):
+
+```sfr
+// Closures that change what they capture (v0.62). A closure written
+// straight as an argument of a call may assign a `mut` local around it, or
+// lend it as `&mut`, when the function only calls the closure. The closure
+// holds a `&mut` loan of the local for that one call, so nothing else
+// touches the local until the call returns. Keeping such a closure in a
+// local, a field, or a result is SFR-E0088.
+
+struct Tally {
+    words: int,
+    letters: int
+}
+
+impl Tally {
+    add(self: &mut Tally, word: &string) -> int {
+        self.words = self.words + 1
+        self.letters = self.letters + len(word)
+        return self.words
+    }
+}
+
+// Calls `visit` on every number from `n` down to 1. It only calls `visit`,
+// or passes it on to itself, so it may be given a closure that changes a
+// local.
+countdown(n: int, visit: fn(int) -> bool) -> int {
+    if n == 0 {
+        return 0
+    }
+    kept := if visit(n) { 1 } else { 0 }
+    return kept + countdown(n - 1, visit)
+}
+
+main {
+    words := ["pear", "fig", "pear", "plum", "fig", "pear"]
+
+    // Count each word into a map, and the letters into a struct, while
+    // `count` answers its own question.
+    mut freq: Map[string, int] := {}
+    mut tally := Tally(words: 0, letters: 0)
+    long := count(&words, fn(w) {
+        seen := freq.get(clone(w)).unwrap_or(0)
+        freq.insert(clone(w), seen + 1)
+        tally.add(&w)
+        len(w) > 3
+    })
+    echo(freq)
+    echo("{tally.words} words, {tally.letters} letters, {long} long")
+
+    // How many comparisons does `sort_by` make?
+    mut sorted := clone(words)
+    mut compared := 0
+    sort_by(&mut sorted, fn(a, b) {
+        compared = compared + 1
+        a < b
+    })
+    echo(sorted)
+    echo("{compared} comparisons")
+
+    // A function of the program takes one too.
+    mut total := 0
+    mut log: [int] := []
+    even := countdown(5, fn(n) {
+        total = total + n
+        push(&mut log, n)
+        n % 2 == 0
+    })
+    echo("{even} even, total {total}, visited {log}")
+}
+```
+
+```console
+$ sarfar run examples/counting.sfr
+{"fig": 2, "pear": 3, "plum": 1}
+6 words, 22 letters, 4 long
+["fig", "fig", "pear", "pear", "pear", "plum"]
+10 comparisons
+2 even, total 15, visited [5, 4, 3, 2, 1]
+```
+
+Keeping such a closure, in a local, a field, an element, or a result, or passing it where it could be kept, such as to a function value, a trait's method, or a function that stores its parameter, is `SFR-E0088`:
+
+```sfr
+// A closure that changes a local around it holds a `&mut` loan of the
+// local, so it may only be passed straight to a call: SFR-E0088 (v0.62).
+// Kept in `add`, it could be called after the loan should have ended.
+// Change `total` in a `for` loop instead, or pass `&mut total`.
+
+main {
+    mut total := 0
+    add := fn(n: int) -> int {
+        total = total + n
+        total
+    }
+    echo(add(2))
+}
+```
+
+```console
+$ sarfar check examples/errors/kept-changing-closure.sfr
+error[SFR-E0088]: this closure changes `total`, so it cannot be kept: it may only be passed straight to a function that only calls it
+  --> examples/errors/kept-changing-closure.sfr:8:12
+  |
+8 |     add := fn(n: int) -> int {
+  |            ^^^^^^^^^^^^^^^^^^^
+   |
+   = expected type: closure passed straight to a call
+   = actual type: kept closure
+   = suggested fix: A closure that changes `total` holds a `&mut` loan of it for one call. Change `total` in a `for` loop instead, or give the function a `&mut` parameter and pass `&mut total`.
+   = docs: docs/diagnostics.md#sfr-e0088
+```
+
+No other argument of the call may use the local (`SFR-E0035`), and two closures in one call that change it are `SFR-E0089`. The rules and why they are sound are in [docs/memory-safety.md](docs/memory-safety.md#closures-that-change-their-captures-v062).
 
 ### Closures with inferred types
 
@@ -3556,6 +3673,8 @@ main {
 }
 ```
 
+A closure passed straight to a call that changes a `mut` local around it (v0.62) is the one way a closure changes a local: it holds a `&mut` loan of the local for that call, under the same rules as `&mut total` in that argument, and may not be kept (`SFR-E0088`).
+
 Full rules: [docs/memory-safety.md](docs/memory-safety.md#borrows).
 
 ## Structured diagnostics for AI agents
@@ -3678,8 +3797,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.61.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.61.0"}}}
+sarfar mcp 0.62.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.62.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -3753,7 +3872,7 @@ What these numbers are, and are not:
 │       │   ├── ast.rs
 │       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested and tuple patterns), closures.rs (function values), method_values.rs (methods as values), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money)
 │       │   ├── check.rs       re-exports the type pass
-│       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs
+│       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs, escapes.rs (call-only parameters, v0.62)
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61)
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30)
@@ -3763,7 +3882,7 @@ What these numbers are, and are not:
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -3796,6 +3915,7 @@ What these numbers are, and are not:
 | Traits: `trait`, `impl Trait for Type`, and bounds on type parameters `[T: Trait]`, with static dispatch (v0.23); default methods and impls for `int` / `float` / `string` / `bool` (v0.29) | ✅ Implemented and tested (no traits for arrays or maps yet; trait objects: see the next row) |
 | Trait objects: `dyn Trait` (and `dyn A + B`) wherever a type goes, a value converted to it only where one is expected (`&C` to `&dyn T` too), method calls dispatched on the value's own type when the program runs, with `SFR-E0079` for a trait that cannot follow `dyn` and `SFR-E0080` for a `match` on one (v0.56) | ✅ Implemented and tested (no `&mut C` to `&mut dyn T`, no conversion of containers, no `==` on `dyn` values) |
 | `float`: always-finite 64-bit floats, explicit `to_float` / `to_int`, `floor` / `ceil` / `round` / `sqrt` / `parse_float` / `to_fixed` (v0.26) | ✅ Implemented and tested (no exact decimal type yet) |
+| Closures that change a `mut` local around them, passed straight to a function that only calls them, with a `&mut` loan for that call; `SFR-E0088` for one that could be kept and `SFR-E0089` for two that change one local in a call (v0.62) | ✅ Implemented and tested (no capture lists, no closures without a result) |
 | Function values: `fn(int) -> int` types, closures that capture by copy or move, functions passed by name, prelude `map` / `filter` / `fold` / `any` / `all` (v0.25); methods and associated functions as values, `Point.norm` and `Point.origin`, lent to `map` and `sort_by` where they borrow, with `SFR-E0073` for `p.norm` without a call (v0.50) | ✅ Implemented and tested (no bound methods `p.norm`, and no variant constructors as values) |
 | Closures that leave out parameter and result types where a function type is expected, also at generic calls, with `SFR-E0069` when nothing gives a type (v0.45) | ✅ Implemented and tested (no generic closures; a closure with no expected type needs its parameter types written) |
 | Prelude `Option` / `Result`, the `?` operator, `parse_int`, `find` (v0.17) | ✅ Implemented and tested |
@@ -3851,7 +3971,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), and [v0.61](docs/v0.61-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), and [v0.62](docs/v0.62-verification.md).
 
 ## Documentation
 

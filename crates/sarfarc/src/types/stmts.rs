@@ -613,7 +613,7 @@ impl Checker {
                 }
                 _ => {}
             }
-            if !binding.mutable {
+            if !binding.mutable && !self.change_capture(name) {
                 self.immutable(name, name_span, binding.span);
                 let _ = self.check_expr(value, Some(&binding.ty));
                 return;
@@ -660,7 +660,9 @@ impl Checker {
         match binding.ty {
             Type::Ref(_) => self.shared_write(name, name_span, binding.span),
             Type::RefMut(_) => {}
-            _ if !binding.mutable => self.immutable(name, name_span, binding.span),
+            _ if !binding.mutable && !self.change_capture(name) => {
+                self.immutable(name, name_span, binding.span)
+            }
             _ => {}
         }
         // Walk one level per step; the value must have the innermost type.
@@ -747,12 +749,14 @@ impl Checker {
 
     /// `SFR-E0012` for writing `name`, declared at `declared`.
     pub(super) fn immutable(&mut self, name: &str, span: Span, declared: Span) {
+        // A closure may change a `mut` local around it (v0.62), so here the
+        // local itself is not `mut`.
         if self.is_capture(name) {
             self.emit(
                 ErrorId::ImmutableAssign,
                 span,
-                format!("cannot assign to `{name}` inside a closure that captured it"),
-                Some(format!("A closure gets its own copy of `{name}` on every call, so a change would be lost. Return the new value instead, or use a parameter.")),
+                format!("cannot assign to `{name}` inside this closure because `{name}` is not mutable"),
+                Some(format!("Declare it with `mut {name} := ...` where it is declared. A closure passed straight to a call may then change it; one that is kept cannot (`SFR-E0088`).")),
                 None,
                 None,
             );
