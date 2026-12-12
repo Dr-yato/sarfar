@@ -26,7 +26,8 @@ fn temp_dir(label: &str) -> PathBuf {
     ));
     fs::create_dir_all(&dir).unwrap();
     // macOS keeps temporary directories behind a link.
-    dir.canonicalize().unwrap()
+    // Resolved as SARFAR resolves paths: on Windows without `\\?\` (v0.55).
+    sarfarc::paths::canonicalize(&dir).unwrap()
 }
 
 fn write(dir: &Path, name: &str, text: &str) {
@@ -374,6 +375,31 @@ fn completion_works_inside_a_call_that_is_not_closed() {
     );
 }
 
+#[test]
+fn completion_in_an_unclosed_call_with_crlf_and_lone_cr_line_ends() {
+    // v0.54's repair closes the cursor's line in a copy. An editor on
+    // Windows sends `\r\n` (v0.55 checks files out with `\n`, but a buffer
+    // is the editor's), and a lone `\r` ends a line too (v0.47): the repair
+    // must cut the line before its break and keep the break.
+    for ending in ["\r\n", "\r"] {
+        for (line, expected) in [
+            ("echo(map(&points, Point.", vec!["norm", "origin"]),
+            ("echo(to_string(p.", vec!["norm", "x", "y"]),
+            ("echo(p.n", vec!["norm"]),
+        ] {
+            let lf = POINTS.replace("LINE", line);
+            let row = lf.lines().position(|l| l.ends_with(line)).unwrap() as u32 + 1;
+            let column = 4 + line.chars().count() as u32 + 1;
+            let src = lf.replace('\n', ending);
+            let got = completions_at("main.sfr", &src, row, column);
+            let names = labels(&got);
+            for name in &expected {
+                assert!(names.contains(name), "{ending:?} {line}: {names:?}");
+            }
+        }
+    }
+}
+
 // ------------------------------------------------- `sarfar test <dir>`: did not start
 
 #[test]
@@ -432,7 +458,9 @@ fn under_a_root_capability_paths_are_relative_to_it() {
         .iter()
         .map(|c| c.path.as_deref())
         .collect();
-    assert_eq!(paths, [Some("data/in"), Some(".")]);
+    // Written with the platform's separator (v0.55): `data\in` on Windows.
+    let data_in = Path::new("data").join("in").display().to_string();
+    assert_eq!(paths, [Some(data_in.as_str()), Some(".")]);
     // Refused: the fix names the directory under `root`, and pasting it works.
     let report = run_source_with("<source>", src, &mcp_options(&root));
     assert_eq!(ids(&report), ["SFR-E0076", "SFR-E0076"]);
@@ -441,7 +469,9 @@ fn under_a_root_capability_paths_are_relative_to_it() {
         assert!(!text.contains(&shown), "{text}");
     }
     let fix = report.diagnostics[0].suggested_fix.as_deref().unwrap();
-    assert!(fix.contains("\"allow_read\": [\"data/in\"]"), "{fix}");
+    // A JSON string to paste, its `\` escaped on Windows (v0.55).
+    let argument = format!("\"allow_read\": [{}]", serde_json::json!(data_in));
+    assert!(fix.contains(&argument), "{fix}");
     // A directory that is not there is named under `root` too.
     let missing = "@allow(read: \"nope/\")\n\nmain {\n    echo(read_file(\"in.txt\"))\n}\n";
     let report = run_source_with("<source>", missing, &mcp_options(&root));
@@ -453,7 +483,7 @@ fn under_a_root_capability_paths_are_relative_to_it() {
     let report = check_source(&file.display().to_string(), src);
     assert_eq!(
         report.capabilities[0].path.as_deref(),
-        Some(root.join("data/in").display().to_string().as_str())
+        Some(root.join("data").join("in").display().to_string().as_str())
     );
     let _ = fs::remove_dir_all(root);
 }

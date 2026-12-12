@@ -206,7 +206,7 @@ fn temp_dir(label: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&path).unwrap()
 }
 
 fn cli_json(args: &[&str]) -> Value {
@@ -236,6 +236,11 @@ fn argument_error(result: &Value) -> String {
 
 fn lit(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// `path` inside a SARFAR string literal: a Windows path's `\` escaped.
+fn quoted(path: &Path) -> String {
+    lit(path).replace('\\', "\\\\")
 }
 
 #[test]
@@ -537,8 +542,8 @@ fn file_access_is_denied_unless_the_call_grants_it() {
     fs::write(dir.join("data.txt"), "hello").unwrap();
     let source = format!(
         "main {{\n    echo(read_file(\"{}\"))\n    echo(write_file(\"{}\", \"x\"))\n}}\n",
-        lit(&dir.join("data.txt")),
-        lit(&dir.join("out.txt"))
+        quoted(&dir.join("data.txt")),
+        quoted(&dir.join("out.txt"))
     );
     let mut server = Server::ready();
 
@@ -577,7 +582,7 @@ fn file_access_is_denied_unless_the_call_grants_it() {
     // Tests get the same rules.
     let tests = format!(
         "test \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
-        lit(&dir.join("data.txt"))
+        quoted(&dir.join("data.txt"))
     );
     let denied = server.call("sarfar_test", json!({"source": tests}));
     assert_eq!(structured(&denied)["failed"], 1, "{denied}");
@@ -695,12 +700,16 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     )
     .unwrap();
     let mut server = Server::ready();
-    let mut escapes = vec!["../out.sfr"];
+    // The link only on Unix: making a symbolic link on Windows needs
+    // administrator rights or Developer Mode, and a link there is a file
+    // link or a directory link, so `std` has no one call for it.
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.join("out.sfr"), root.join("link.sfr")).unwrap();
-        escapes.push("link.sfr");
-    }
+    std::os::unix::fs::symlink(dir.join("out.sfr"), root.join("link.sfr")).unwrap();
+    let escapes: &[&str] = if cfg!(unix) {
+        &["../out.sfr", "link.sfr"]
+    } else {
+        &["../out.sfr"]
+    };
     for path in escapes {
         let source = format!("import \"{path}\" as out\n\nmain {{\n    echo(out.one())\n}}\n");
         let result = server.call(
@@ -716,7 +725,7 @@ fn aliased_imports_stay_under_root_and_keep_their_declarations() {
     }
     let source = format!(
         "import \"reader.sfr\" as reader\n\n@allow(read: \"data/\")\n\nmain {{\n    echo(reader.first(\"{}\"))\n}}\n",
-        lit(&root.join("data/in.txt"))
+        quoted(&root.join("data/in.txt"))
     );
     let result = server.call(
         "sarfar_check",
@@ -794,7 +803,7 @@ fn file_calls_start_from_root_wherever_the_server_runs() {
     }
     // Without declarations: the grant is checked on the resolved path, so
     // starting from `root` never reaches past what was granted.
-    let cwd_file = lit(&cwd.join("data/in.txt"));
+    let cwd_file = quoted(&cwd.join("data/in.txt"));
     let plain = format!(
         "main {{\n    echo(read_file(\"data/in.txt\"))\n    echo(read_file(\"../{}/data/in.txt\").is_ok())\n    echo(read_file(\"{cwd_file}\").is_ok())\n}}\n",
         cwd.file_name().unwrap().to_str().unwrap()
@@ -803,6 +812,8 @@ fn file_calls_start_from_root_wherever_the_server_runs() {
         run(&mut server, &plain, json!({"allow_read": ["data"]})),
         "Result.Ok(value: \"from root\\n\")\nfalse\nfalse\n"
     );
+    // The link only on Unix: making a symbolic link on Windows needs
+    // administrator rights or Developer Mode.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(cwd.join("data"), root.join("data/link")).unwrap();
@@ -1345,8 +1356,8 @@ fn a_refused_file_call_names_the_tool_argument_not_the_cli_flag() {
     // `allow_read` and `allow_write` arguments are what grant files here.
     let dir = temp_dir("refusal");
     fs::write(dir.join("data.txt"), "hello").unwrap();
-    let data = lit(&dir.join("data.txt"));
-    let out = lit(&dir.join("out.txt"));
+    let data = quoted(&dir.join("data.txt"));
+    let out = quoted(&dir.join("out.txt"));
     let mut server = Server::ready();
 
     // As a value: the error text the program sees.
@@ -1501,8 +1512,8 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     let file = dir.join("tool.sfr");
     let source = format!(
         "@allow(read: \"data/\")\n\nmain {{\n    echo(\"started\")\n    echo(read_file(\"{}\"))\n    echo(read_file(\"{}\"))\n}}\n",
-        lit(&dir.join("data/in.txt")),
-        lit(&dir.join("secret.txt"))
+        quoted(&dir.join("data/in.txt")),
+        quoted(&dir.join("secret.txt"))
     );
     fs::write(&file, &source).unwrap();
     let mut server = Server::ready();
@@ -1571,7 +1582,7 @@ fn check_lists_declared_capabilities_and_runs_compare_them_with_the_grant() {
     // Tests follow the same rule.
     let tests = format!(
         "@allow(read: \"data\")\n\ntest \"reads\" {{\n    assert(read_file(\"{}\").is_ok())\n}}\n",
-        lit(&dir.join("data/in.txt"))
+        quoted(&dir.join("data/in.txt"))
     );
     let denied = server.call("sarfar_test", json!({"source": tests, "root": lit(&dir)}));
     assert_eq!(denied["isError"], true);
@@ -1613,17 +1624,33 @@ fn paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so() {
     fs::create_dir_all(root.join("data/in")).unwrap();
     fs::write(root.join("data/in/notes.txt"), "inside").unwrap();
     let shown = lit(&root);
-    let notes = lit(&root.join("data/in/notes.txt"));
+    let notes = quoted(&root.join("data/in/notes.txt"));
     let source =
         format!("@allow(read: \"data/in/\")\n\nmain {{\n    echo(read_file(\"{notes}\"))\n}}\n");
     let mut server = Server::ready();
     let result = server.call("sarfar_check", json!({"source": source, "root": shown}));
-    assert_eq!(structured(&result)["capabilities"][0]["path"], "data/in");
+    // With the platform's separator, `data\in` on Windows (v0.55).
+    let data_in = lit(&Path::new("data").join("in"));
+    assert_eq!(structured(&result)["capabilities"][0]["path"], data_in);
     let refused = server.call("sarfar_run", json!({"source": source, "root": shown}));
     let diagnostic = first_diagnostic(&refused);
     assert_eq!(diagnostic["id"], "SFR-E0076");
     let fix = diagnostic["suggested_fix"].as_str().unwrap();
-    assert!(fix.contains("`\"allow_read\": [\"data/in\"]`"), "{fix}");
+    let argument = format!("`\"allow_read\": [{}]`", json!(data_in));
+    assert!(fix.contains(&argument), "{fix}");
+    // The fix is JSON a client can paste as it is, on every platform: its
+    // argument parses, and granting it starts the program.
+    let pasted = fix
+        .split('`')
+        .nth(1)
+        .map(|argument| format!("{{{argument}}}"))
+        .unwrap();
+    let pasted: Value = serde_json::from_str(&pasted).unwrap_or_else(|e| panic!("{pasted}: {e}"));
+    let granted = server.call(
+        "sarfar_run",
+        json!({"source": source, "root": shown, "allow_read": pasted["allow_read"]}),
+    );
+    assert_eq!(granted["isError"], false, "{granted}");
     let text = refused["content"][0]["text"].as_str().unwrap();
     assert!(!text.contains(&shown), "{text}");
     // Pasting the fix: a relative directory is relative to `root`.
@@ -1642,7 +1669,9 @@ fn paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so() {
     let message = first_diagnostic(&result)["message"].as_str().unwrap();
     assert!(message.contains("`nope`"), "{message}");
     assert!(!message.contains(&shown), "{message}");
-    // A link out of `root` is refused without saying where it leads.
+    // A link out of `root` is refused without saying where it leads. Only
+    // on Unix: making a symbolic link on Windows needs administrator rights
+    // or Developer Mode.
     #[cfg(unix)]
     {
         let outside = temp_dir("outside");

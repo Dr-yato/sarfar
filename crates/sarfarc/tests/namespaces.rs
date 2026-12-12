@@ -800,9 +800,14 @@ main {
     let dir = project("ns-unsaved", &[("main.sfr", main)]);
     // The library paths are compared below, so the directory is resolved
     // first (on macOS the temporary directory is behind a link).
-    let dir = dir.canonicalize().unwrap();
+    let dir = sarfarc::paths::canonicalize(&dir).unwrap();
     let main_path = dir.join("main.sfr").to_str().unwrap().to_string();
-    let lib = dir.join("geo/shapes.sfr").to_str().unwrap().to_string();
+    let lib = dir
+        .join("geo")
+        .join("shapes.sfr")
+        .to_str()
+        .unwrap()
+        .to_string();
     let open = vec![(lib.clone(), SHAPES.to_string())];
     let (report, files) = sarfarc::check_source_open(&main_path, main, &open);
     assert!(report.ok, "{}", render_human(&report.diagnostics));

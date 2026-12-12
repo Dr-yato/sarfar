@@ -23,11 +23,17 @@ fn temp_dir(label: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&path).unwrap()
 }
 
+/// `path` inside a SARFAR string literal: a Windows path's `\` escaped.
 fn lit(path: &Path) -> String {
-    path.display().to_string().replace('\\', "\\\\")
+    shown(path).replace('\\', "\\\\")
+}
+
+/// `path` as SARFAR shows it (v0.55): with the platform's separator.
+fn shown(path: &Path) -> String {
+    path.display().to_string()
 }
 
 fn ids(report: &Report) -> Vec<&str> {
@@ -448,12 +454,12 @@ fn check_lists_the_declarations_of_the_file_you_run() {
     assert_eq!(caps.len(), 2, "{caps:?}");
     assert_eq!(caps[0].kind, "read");
     assert_eq!(caps[0].dir.as_deref(), Some("data/"));
-    assert_eq!(caps[0].path, Some(lit(&dir.join("data"))));
+    assert_eq!(caps[0].path, Some(shown(&dir.join("data"))));
     assert_eq!(caps[0].file, path);
     assert_eq!((caps[0].span.start.line, caps[0].span.start.column), (2, 1));
     assert_eq!(caps[0].span.end.column, 22);
     assert_eq!(caps[1].kind, "write");
-    assert_eq!(caps[1].path, Some(lit(&dir.join("out"))));
+    assert_eq!(caps[1].path, Some(shown(&dir.join("out"))));
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["capabilities"][0]["kind"], "read");
     assert_eq!(json["capabilities"][0]["dir"], "data/");
@@ -532,7 +538,9 @@ fn a_declared_directory_must_be_granted_before_the_program_starts() {
         let report = run_at(&dir, READS, &options);
         assert_eq!(ids(&report), ["SFR-E0076"]);
         let fix = report.diagnostics[0].suggested_fix.as_deref().unwrap();
-        let argument = format!("\"allow_read\": [\"{}\"]", lit(&dir.join("data")));
+        // A JSON string to copy: a Windows path's `\` escaped (v0.55).
+        let data = serde_json::json!(shown(&dir.join("data")));
+        let argument = format!("\"allow_read\": [{data}]");
         assert!(fix.contains(&argument), "{fix}");
         assert!(!fix.contains("--allow"), "{fix}");
     }
@@ -645,6 +653,9 @@ fn a_declared_directory_must_exist_and_stay_inside_after_links() {
         "{}",
         report.diagnostics[0].message
     );
+    // Unix only: making a symbolic link on Windows needs administrator
+    // rights or Developer Mode, and a link there is a file link or a
+    // directory link, so `std` has no one call for it.
     #[cfg(unix)]
     {
         let outside = temp_dir("outside");
@@ -936,7 +947,7 @@ main {
     echo(write_file(\"b\", \"c\"))
 }
 ";
-    let (data, logs) = (lit(&dir.join("data")), lit(&dir.join("logs")));
+    let (data, logs) = (shown(&dir.join("data")), shown(&dir.join("logs")));
     let mut options = RunOptions::default();
     let report = run_at(&dir, source, &options);
     assert_eq!(ids(&report), ["SFR-E0076"; 3]);
@@ -950,8 +961,10 @@ main {
     }
     options.interface = Interface::Mcp;
     let report = run_at(&dir, source, &options);
+    // JSON strings to copy: a Windows path's `\` escaped (v0.55).
+    let (data, logs) = (serde_json::json!(data), serde_json::json!(logs));
     let mcp = format!(
-        "Everything this run lacks: `\"allow_read\": [\"{data}\", \"{logs}\"], \"allow_write\": true`."
+        "Everything this run lacks: `\"allow_read\": [{data}, {logs}], \"allow_write\": true`."
     );
     for d in &report.diagnostics {
         let fix = d.suggested_fix.as_deref().unwrap();

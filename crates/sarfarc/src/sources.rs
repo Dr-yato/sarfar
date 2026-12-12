@@ -19,6 +19,7 @@ use crate::lexer::lex_at;
 use crate::lines::lines;
 use crate::namespaces::{self, LoadedFile, Namespaces};
 use crate::parser::parse;
+use crate::paths::canonicalize;
 use crate::prelude::in_prelude;
 use crate::run_options::Imports;
 use crate::span::{Pos, Span};
@@ -293,7 +294,7 @@ fn queue(
         ));
     };
     let joined = importer.dir.join(&import.path);
-    let on_disk = joined.canonicalize();
+    let on_disk = canonicalize(&joined);
     let target = on_disk
         .as_ref()
         .map_or_else(|_| resolve(&joined), Clone::clone);
@@ -359,9 +360,10 @@ fn key(path: &Path) -> PathBuf {
 /// so an editor's unsaved buffer and the import that names it agree.
 /// Relative paths are taken from the working directory. This is the key
 /// to compare files by: a file reached through a symbolic link (on macOS,
-/// `/var` is a link to `/private/var`) is the same file.
+/// `/var` is a link to `/private/var`) is the same file. On Windows it has
+/// no `\\?\` prefix (v0.55, [`crate::paths`]), so it can be shown.
 pub fn resolve(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
+    if let Ok(real) = canonicalize(path) {
         return real;
     }
     let absolute = std::env::current_dir()
@@ -370,7 +372,7 @@ pub fn resolve(path: &Path) -> PathBuf {
     let parts: Vec<Component<'_>> = absolute.components().collect();
     for split in (1..parts.len()).rev() {
         let prefix: PathBuf = parts[..split].iter().collect();
-        let Ok(mut out) = prefix.canonicalize() else {
+        let Ok(mut out) = canonicalize(&prefix) else {
             continue;
         };
         // What is left does not exist, so it holds no link: `..` there

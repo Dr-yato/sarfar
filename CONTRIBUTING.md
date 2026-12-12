@@ -29,8 +29,7 @@ scripts/ci.sh fmt clippy   # several
 | rustfmt | `fmt` | `cargo fmt --all -- --check` |
 | clippy | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | rustdoc | `doc` | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`, so a broken intra-doc link, or one to a private item, fails (v0.54) |
-| test (ubuntu-latest), test (macos-latest) | `test` | `cargo test --workspace` |
-| tests compile (windows-latest) | `build-tests` | `cargo test --workspace --no-run` |
+| test (ubuntu-latest), test (macos-latest), test (windows-latest) | `test` | `cargo test --workspace --no-fail-fast` |
 | minimum Rust version | `msrv` | `cargo check --workspace --all-targets --locked` with the toolchain named by `rust-version` in `Cargo.toml` |
 | README transcripts | `readme` | `cargo build --release`, then `python3 scripts/check_readme.py target/release/sarfar` |
 | examples formatted | `examples` | `cargo build --release`, then `sarfar fmt --check` on every `.sfr` file under `examples/`, except `examples/errors/` |
@@ -53,13 +52,23 @@ Every `console` block in `README.md` (and every plain block whose first line sta
 
 ### Platforms
 
-The tests run on Linux and macOS. On Windows they are compiled but not run, because the code assumes Unix paths in places that tests check:
+The tests run on Linux, macOS, and, since v0.55, Windows. Code that names files follows these rules there, and the tests check them on every platform:
 
-- `sarfar lsp` maps `file://` URIs to paths by dropping the scheme (`uri_to_path` and `path_to_uri` in `crates/sarfar/src/lsp.rs`), so an editor's `file:///C:/...` is not `C:\...`, and the LSP tests compare URIs that end in `/geo.sfr`.
-- Paths are printed as the OS builds them: `sarfar test <dir>` would print `sub\b.sfr` where the CLI tests expect `sub/b.sfr`, and an imported file's resolved path is `\\?\C:\...`.
-- With `core.autocrlf=true`, the Git for Windows default, files are checked out with CRLF line ends, which `sarfar fmt --check` and the tests that read `examples/` would see.
+- **Printed paths.** A path is shown as the platform spells it: the part you typed is kept as typed, and what SARFAR adds to it is joined with the platform's separator. So `sarfar test examples` prints `examples/sub/b.sfr` on Linux and macOS and `examples\sub\b.sfr` on Windows, and `@allow(read: "data/")` in `examples/allow.sfr` asks for `--allow-read=examples\data` there. Tests build the paths they expect with `Path::join`, one component at a time, never as a string with `/`.
+- **Resolved paths.** On Windows, `std::fs::canonicalize` returns verbatim paths (`\\?\C:\...`). Every resolved path that is shown or compared with another (an imported file, the directory imports must stay in, a directory an `@allow` names, the MCP tools' `root`) goes through `sarfarc::paths::canonicalize`, which drops that prefix when the plain path names the same file, as the `dunce` crate does. A test that compares paths with a temporary directory resolves it the same way: on macOS it sits behind a link, and on Windows it may hold an 8.3 short name (`RUNNER~1`). `read_file` and `write_file` keep the verbatim form: they compare and open those paths, never show them.
+- **URIs.** `sarfar lsp` converts between `file://` URIs and paths in the platform's spelling (`crates/sarfar/src/uri.rs`): `file:///C:/x/y.sfr` and VS Code's `file:///c%3A/x/y.sfr` are `C:\x\y.sfr`, and a share is `file://server/share/...`. The conversion is string logic with the platform as an argument, so its unit tests cover both on every host. The LSP tests build their URIs with `file_uri`, which spells a Windows path the way an editor does.
+- **Paths in SARFAR source.** A test that writes a path into a SARFAR string literal escapes it (`lit` in the test files): `\U` in `"C:\Users"` is an invalid escape.
+- **Line ends.** `.gitattributes` checks every text file out with LF, also under `core.autocrlf=true`, the Git for Windows default, so the examples, the README fixtures, and the prelude are the same bytes everywhere and `sarfar fmt --check` passes on them. The formatter always writes LF. Tests that need `\r\n` or a lone `\r` build that text in code (v0.47); no file in the repository holds a CR, so none is marked `-text`.
 
-Tests that need Unix (symbolic links, `chmod`, named pipes) are `#[cfg(unix)]`. The test for a path that is not UTF-8 also skips macOS, whose file systems refuse such names. On macOS the temporary directories of the tests sit behind a link (`/var` is `/private/var`), as an editor names them there; the LSP tests keep that path, and the server answers with the URIs the editor uses (v0.47). On Linux, `a_workspace_behind_a_symbolic_link_keeps_the_editors_uris` makes such a link itself.
+Some tests cannot run everywhere, and each `cfg` says why in a comment:
+
+- Unix only (`#[cfg(unix)]`), because making a symbolic link on Windows needs administrator rights or Developer Mode: `symbolic_links_to_directories_are_not_followed`, `a_dangling_link_cannot_write_outside_the_allowed_directory`, `a_workspace_behind_a_symbolic_link_keeps_the_editors_uris`, `an_unsaved_library_imported_with_an_alias_behind_a_link`, and the link cases inside `a_declared_directory_must_exist_and_stay_inside_after_links`, `paths_cannot_escape_the_allowed_directory`, `aliased_imports_stay_under_root_and_keep_their_declarations`, `paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so`, and `file_calls_start_from_root_wherever_the_server_runs`, whose other cases run everywhere.
+- Unix only, for other reasons: `a_subdirectory_that_cannot_be_read_is_reported_not_skipped` (`chmod 000`; Windows has no such mode bits), `only_regular_files_are_read_so_a_pipe_cannot_hang_the_run` (`mkfifo`; Windows has no named pipes in directories), and `sarfar-bench`'s `process_runs_are_timed_and_their_output_and_status_kept` (`#!/bin/sh` stubs).
+- Not on macOS: `a_path_that_is_not_utf8_is_reported_and_the_rest_still_run`, because its file systems refuse a name that is not UTF-8. On Windows it uses an unpaired surrogate, which NTFS accepts, and `a_non_utf8_argument_is_a_clean_error_not_a_panic` does the same for arguments.
+
+On Linux, `a_workspace_behind_a_symbolic_link_keeps_the_editors_uris` makes the link that macOS has for its temporary directory (`/var` is `/private/var`), so the LSP's v0.47 rule, answering with the URIs the editor uses, is tested on both.
+
+Clippy runs on Linux only. To catch code that only Windows compiles, such as a variable that is only changed under `#[cfg(unix)]`, also run `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` (after `rustup target add x86_64-pc-windows-gnu`; checking needs no linker).
 
 ## Scope
 

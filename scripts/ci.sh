@@ -11,9 +11,8 @@
 #   clippy       cargo clippy --workspace --all-targets -- -D warnings
 #   doc          cargo doc --workspace --no-deps, with RUSTDOCFLAGS="-D warnings"
 #                (broken or private intra-doc links fail it)
-#   test         cargo test --workspace (CI: Linux and macOS)
-#   build-tests  cargo test --workspace --no-run (CI: Windows, where the tests
-#                are compiled but not run; see CONTRIBUTING.md)
+#   test         cargo test --workspace --no-fail-fast (CI: Linux, macOS, and
+#                Windows since v0.55), every test binary even after one fails
 #   msrv         cargo +<rust-version> check --workspace --all-targets --locked
 #                (the rust-version in Cargo.toml, installed with rustup if missing)
 #   readme       cargo build --release, then scripts/check_readme.py on that binary
@@ -23,7 +22,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(fmt clippy doc test build-tests msrv readme examples)
+STEPS=(fmt clippy doc test msrv readme examples)
 SARFAR="${CARGO_TARGET_DIR:-target}/release/sarfar"
 
 run() {
@@ -37,9 +36,7 @@ step_clippy() { run cargo clippy --workspace --all-targets -- -D warnings; }
 
 step_doc() { run env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps; }
 
-step_build-tests() { run cargo test --workspace --no-run; }
-
-step_test() { run cargo test --workspace; }
+step_test() { run cargo test --workspace --no-fail-fast; }
 
 step_msrv() {
     local version

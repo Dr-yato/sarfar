@@ -282,7 +282,9 @@ fn a_directory_runs_every_file_that_has_tests() {
                 .to_string()
         })
         .collect();
-    assert_eq!(files, ["a.sfr", "d.sfr", "sub/b.sfr"]);
+    // Joined with the platform's separator (v0.55): `sub\b.sfr` on Windows.
+    let b = Path::new("sub").join("b.sfr").display().to_string();
+    assert_eq!(files, ["a.sfr", "d.sfr", b.as_str()]);
     assert!(!suite.ok);
     assert_eq!(suite.passed, 2);
     assert_eq!(suite.failed, 1);
@@ -628,6 +630,9 @@ fn hidden_files_are_left_out_but_a_hidden_directory_given_by_name_runs() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// Unix only: making a symbolic link on Windows needs administrator
+// rights or Developer Mode, and a link there is a file link or a
+// directory link, so `std` has no one call for it.
 #[cfg(unix)]
 #[test]
 fn symbolic_links_to_directories_are_not_followed() {
@@ -922,6 +927,10 @@ fn a_directory_that_cannot_be_read_is_reported_and_exits_3() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// Unix only: it takes away a directory's read permission with
+// `chmod 000`. Windows has no such mode bits (its read-only attribute
+// does not stop a directory being listed), and its access lists are not
+// in `std`.
 #[cfg(unix)]
 #[test]
 fn a_subdirectory_that_cannot_be_read_is_reported_not_skipped() {
@@ -946,6 +955,9 @@ fn a_subdirectory_that_cannot_be_read_is_reported_not_skipped() {
     assert_eq!(suite.exit_code(), 3);
 }
 
+// Unix only: it makes a named pipe in a directory with `mkfifo`. On
+// Windows named pipes live under `\\.\pipe\`, never in a directory a
+// walk could reach.
 #[cfg(unix)]
 #[test]
 fn only_regular_files_are_read_so_a_pipe_cannot_hang_the_run() {
@@ -972,16 +984,29 @@ fn only_regular_files_are_read_so_a_pipe_cannot_hang_the_run() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// `d` and a character that is not Unicode, as a file name: the byte
+/// `\xff` on Unix, an unpaired surrogate on Windows, whose NTFS takes any
+/// UTF-16 (v0.55).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn not_unicode_name() -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(b"d\xff").to_os_string()
+}
+
+#[cfg(windows)]
+fn not_unicode_name() -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(&[u16::from(b'd'), 0xd800])
+}
+
 // Not on macOS: its file systems (APFS, HFS+) refuse a name that is not
 // UTF-8, so such a path cannot be made there (v0.48).
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 #[test]
 fn a_path_that_is_not_utf8_is_reported_and_the_rest_still_run() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     let dir = temp_dir("dir-bytes");
     write(&dir, "a.sfr", "test \"a\" {\n    assert(true)\n}\n");
-    let odd = dir.join(OsStr::from_bytes(b"d\xff"));
+    let odd = dir.join(not_unicode_name());
     fs::create_dir_all(&odd).unwrap();
     fs::write(odd.join("lib.sfr"), "one() -> int {\n    return 1\n}\n").unwrap();
     fs::write(
