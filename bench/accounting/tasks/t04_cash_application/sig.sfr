@@ -1,0 +1,24 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    // your code
+}

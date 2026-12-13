@@ -82,14 +82,18 @@ def same(stdout, expected):
     exp = ["ERROR"] if expected == "ERROR" else [str(x) for x in expected]
     if len(got) != len(exp):
         return False
-    for g, e in zip(got, exp):
-        if g == e:
-            continue
-        try:
-            if Decimal(g) != Decimal(e):
-                return False
-        except InvalidOperation:
+    for gl, el in zip(got, exp):
+        gt, et = gl.split(), el.split()
+        if len(gt) != len(et):
             return False
+        for g, e in zip(gt, et):
+            if g == e:
+                continue
+            try:
+                if Decimal(g) != Decimal(e):
+                    return False
+            except InvalidOperation:
+                return False
     return True
 
 

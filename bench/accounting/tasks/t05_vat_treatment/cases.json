@@ -1,0 +1,564 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "100.00",
+      "standard"
+     ],
+     [
+      "50.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "100.00",
+    "50.00",
+    "0.00",
+    "19.00",
+    "3.50",
+    "150.00",
+    "22.50",
+    "172.50"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "country": "AT",
+    "vat_id": "ATU12345678",
+    "lines": [
+     [
+      "200.00",
+      "standard"
+     ]
+    ],
+    "shipping": "10.00"
+   },
+   "expected": [
+    "REVERSE_CHARGE",
+    "0.00",
+    "0.00",
+    "210.00",
+    "0.00",
+    "0.00",
+    "210.00",
+    "0.00",
+    "210.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "German customer with a VAT ID still pays German VAT",
+   "rules": [
+    "R1",
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "DE123456789",
+    "lines": [
+     [
+      "100.00",
+      "standard"
+     ]
+    ],
+    "shipping": "5.95"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "105.95",
+    "0.00",
+    "0.00",
+    "20.13",
+    "0.00",
+    "105.95",
+    "20.13",
+    "126.08"
+   ]
+  },
+  {
+   "why": "French private customer: German VAT; shipping follows reduced-rate goods",
+   "rules": [
+    "R3",
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "country": "FR",
+    "vat_id": "",
+    "lines": [
+     [
+      "30.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "4.90"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "0.00",
+    "34.90",
+    "0.00",
+    "0.00",
+    "2.44",
+    "34.90",
+    "2.44",
+    "37.34"
+   ]
+  },
+  {
+   "why": "French business customer with VAT ID: reverse charge",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "country": "FR",
+    "vat_id": "FR12345678901",
+    "lines": [
+     [
+      "120.00",
+      "standard"
+     ],
+     [
+      "80.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "6.00"
+   },
+   "expected": [
+    "REVERSE_CHARGE",
+    "0.00",
+    "0.00",
+    "206.00",
+    "0.00",
+    "0.00",
+    "206.00",
+    "0.00",
+    "206.00"
+   ]
+  },
+  {
+   "why": "Greece is in the EU (VAT ID prefix EL)",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "country": "GR",
+    "vat_id": "EL123456789",
+    "lines": [
+     [
+      "500.00",
+      "standard"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "REVERSE_CHARGE",
+    "0.00",
+    "0.00",
+    "500.00",
+    "0.00",
+    "0.00",
+    "500.00",
+    "0.00",
+    "500.00"
+   ]
+  },
+  {
+   "why": "Switzerland: export, even with a VAT number",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "country": "CH",
+    "vat_id": "CHE-123.456.789",
+    "lines": [
+     [
+      "250.00",
+      "standard"
+     ]
+    ],
+    "shipping": "15.00"
+   },
+   "expected": [
+    "EXPORT",
+    "0.00",
+    "0.00",
+    "265.00",
+    "0.00",
+    "0.00",
+    "265.00",
+    "0.00",
+    "265.00"
+   ]
+  },
+  {
+   "why": "Norway is in the EEA but not the EU: export",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "country": "NO",
+    "vat_id": "",
+    "lines": [
+     [
+      "99.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "EXPORT",
+    "0.00",
+    "0.00",
+    "99.00",
+    "0.00",
+    "0.00",
+    "99.00",
+    "0.00",
+    "99.00"
+   ]
+  },
+  {
+   "why": "United Kingdom after Brexit: export",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "country": "GB",
+    "vat_id": "GB123456789",
+    "lines": [
+     [
+      "75.00",
+      "standard"
+     ]
+    ],
+    "shipping": "7.50"
+   },
+   "expected": [
+    "EXPORT",
+    "0.00",
+    "0.00",
+    "82.50",
+    "0.00",
+    "0.00",
+    "82.50",
+    "0.00",
+    "82.50"
+   ]
+  },
+  {
+   "why": "United States, no VAT ID: export",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "country": "US",
+    "vat_id": "",
+    "lines": [
+     [
+      "42.00",
+      "standard"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "EXPORT",
+    "0.00",
+    "0.00",
+    "42.00",
+    "0.00",
+    "0.00",
+    "42.00",
+    "0.00",
+    "42.00"
+   ]
+  },
+  {
+   "why": "mixed goods, shipping splits evenly into 6.00 / 2.00",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "300.00",
+      "standard"
+     ],
+     [
+      "100.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "8.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "306.00",
+    "102.00",
+    "0.00",
+    "58.14",
+    "7.14",
+    "408.00",
+    "65.28",
+    "473.28"
+   ]
+  },
+  {
+   "why": "mixed goods, the left-over cent goes to the standard part (6.67 / 3.33)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "200.00",
+      "standard"
+     ],
+     [
+      "100.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "10.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "206.67",
+    "103.33",
+    "0.00",
+    "39.27",
+    "7.23",
+    "310.00",
+    "46.50",
+    "356.50"
+   ]
+  },
+  {
+   "why": "left-over cent goes to the larger goods value even when the other part's remainder is bigger (0.05 / 0.02)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "600.00",
+      "standard"
+     ],
+     [
+      "400.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "0.07"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "600.05",
+    "400.02",
+    "0.00",
+    "114.01",
+    "28.00",
+    "1000.07",
+    "142.01",
+    "1142.08"
+   ]
+  },
+  {
+   "why": "VAT halves round up: 1.50 x 19% = 0.285 -> 0.29 and 1.50 x 7% = 0.105 -> 0.11",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "1.50",
+      "standard"
+     ],
+     [
+      "1.50",
+      "reduced"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "1.50",
+    "1.50",
+    "0.00",
+    "0.29",
+    "0.11",
+    "3.00",
+    "0.40",
+    "3.40"
+   ]
+  },
+  {
+   "why": "VAT per rate on the total, not per line (3 x 0.33 at 19%)",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "0.33",
+      "standard"
+     ],
+     [
+      "0.33",
+      "standard"
+     ],
+     [
+      "0.33",
+      "standard"
+     ]
+    ],
+    "shipping": "0.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "0.99",
+    "0.00",
+    "0.00",
+    "0.19",
+    "0.00",
+    "0.99",
+    "0.19",
+    "1.18"
+   ]
+  },
+  {
+   "why": "German customer, reduced goods only: shipping at 7%",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "19.90",
+      "reduced"
+     ],
+     [
+      "5.10",
+      "reduced"
+     ]
+    ],
+    "shipping": "3.00"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "0.00",
+    "28.00",
+    "0.00",
+    "0.00",
+    "1.96",
+    "28.00",
+    "1.96",
+    "29.96"
+   ]
+  },
+  {
+   "why": "Irish business customer, mixed goods and shipping: all at 0%",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "country": "IE",
+    "vat_id": "IE1234567T",
+    "lines": [
+     [
+      "310.00",
+      "standard"
+     ],
+     [
+      "90.00",
+      "reduced"
+     ]
+    ],
+    "shipping": "12.00"
+   },
+   "expected": [
+    "REVERSE_CHARGE",
+    "0.00",
+    "0.00",
+    "412.00",
+    "0.00",
+    "0.00",
+    "412.00",
+    "0.00",
+    "412.00"
+   ]
+  },
+  {
+   "why": "larger mixed invoice where the reduced goods are the larger part",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "country": "DE",
+    "vat_id": "",
+    "lines": [
+     [
+      "1234.56",
+      "standard"
+     ],
+     [
+      "2345.67",
+      "reduced"
+     ],
+     [
+      "99.99",
+      "standard"
+     ]
+    ],
+    "shipping": "19.99"
+   },
+   "expected": [
+    "GERMAN_VAT",
+    "1341.79",
+    "2358.42",
+    "0.00",
+    "254.94",
+    "165.09",
+    "3700.21",
+    "420.03",
+    "4120.24"
+   ]
+  }
+ ]
+}

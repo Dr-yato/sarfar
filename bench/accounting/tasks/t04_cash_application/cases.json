@@ -1,0 +1,495 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "payment": "1000.00",
+    "date": "2025-03-15",
+    "items": [
+     [
+      101,
+      "invoice",
+      "2025-03-01",
+      "600.00",
+      "0",
+      0
+     ],
+     [
+      102,
+      "invoice",
+      "2025-03-10",
+      "400.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "101 600.00 0",
+    "102 392.00 8.00",
+    "8.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "payment": "300.00",
+    "date": "2025-03-15",
+    "items": [
+     [
+      101,
+      "invoice",
+      "2025-03-01",
+      "600.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "101 300.00 0",
+    "0"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "invoices given out of order are paid oldest first",
+   "rules": [
+    "R2",
+    "R9"
+   ],
+   "input": {
+    "payment": "500.00",
+    "date": "2025-05-20",
+    "items": [
+     [
+      7,
+      "invoice",
+      "2025-05-02",
+      "300.00",
+      "0",
+      0
+     ],
+     [
+      5,
+      "invoice",
+      "2025-04-15",
+      "150.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "5 150.00 0",
+    "7 300.00 0",
+    "50.00"
+   ]
+  },
+  {
+   "why": "same date: lower number first; the second is part-paid",
+   "rules": [
+    "R2",
+    "R7"
+   ],
+   "input": {
+    "payment": "100.00",
+    "date": "2025-01-20",
+    "items": [
+     [
+      12,
+      "invoice",
+      "2025-01-10",
+      "80.00",
+      "0",
+      0
+     ],
+     [
+      11,
+      "invoice",
+      "2025-01-10",
+      "80.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "11 80.00 0",
+    "12 20.00 0",
+    "0"
+   ]
+  },
+  {
+   "why": "paid on day 5 of 2%/10: discount taken",
+   "rules": [
+    "R3",
+    "R4",
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "payment": "1000.00",
+    "date": "2025-06-06",
+    "items": [
+     [
+      1,
+      "invoice",
+      "2025-06-01",
+      "1000.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "1 980.00 20.00",
+    "20.00"
+   ]
+  },
+  {
+   "why": "paid on day 10 exactly: still in time",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "payment": "980.00",
+    "date": "2025-06-11",
+    "items": [
+     [
+      1,
+      "invoice",
+      "2025-06-01",
+      "1000.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "1 980.00 20.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "paid on day 11: no discount, so 980.00 is only a part payment",
+   "rules": [
+    "R3",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "payment": "980.00",
+    "date": "2025-06-12",
+    "items": [
+     [
+      1,
+      "invoice",
+      "2025-06-01",
+      "1000.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "1 980.00 0",
+    "0"
+   ]
+  },
+  {
+   "why": "in time but not enough for the discounted amount: part payment, no discount",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "payment": "900.00",
+    "date": "2025-06-04",
+    "items": [
+     [
+      1,
+      "invoice",
+      "2025-06-01",
+      "1000.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "1 900.00 0",
+    "0"
+   ]
+  },
+  {
+   "why": "a credit note is pooled with the payment",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "payment": "200.00",
+    "date": "2025-02-01",
+    "items": [
+     [
+      9,
+      "credit_note",
+      "2025-01-15",
+      "50.00",
+      "0",
+      0
+     ],
+     [
+      8,
+      "invoice",
+      "2025-01-20",
+      "250.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "8 250.00 0",
+    "0.00"
+   ]
+  },
+  {
+   "why": "credit notes larger than the invoices: the rest stays on account",
+   "rules": [
+    "R1",
+    "R9"
+   ],
+   "input": {
+    "payment": "100.00",
+    "date": "2025-02-01",
+    "items": [
+     [
+      3,
+      "credit_note",
+      "2025-01-05",
+      "300.00",
+      "0",
+      0
+     ],
+     [
+      4,
+      "invoice",
+      "2025-01-10",
+      "150.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "4 150.00 0",
+    "250.00"
+   ]
+  },
+  {
+   "why": "discount 2% of 100.25 = 2.005 rounds to 2.01 (half-even gives 2.00 and a part payment)",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "payment": "98.24",
+    "date": "2025-07-03",
+    "items": [
+     [
+      20,
+      "invoice",
+      "2025-07-01",
+      "100.25",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "20 98.24 2.01",
+    "0.00"
+   ]
+  },
+  {
+   "why": "leap year: 2024-02-20 to 2024-03-02 is 11 days, so no discount",
+   "rules": [
+    "R11",
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "payment": "1000.00",
+    "date": "2024-03-02",
+    "items": [
+     [
+      30,
+      "invoice",
+      "2024-02-20",
+      "1000.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "30 1000.00 0",
+    "0.00"
+   ]
+  },
+  {
+   "why": "across a year end: 2024-12-28 to 2025-01-07 is 10 days",
+   "rules": [
+    "R11",
+    "R3"
+   ],
+   "input": {
+    "payment": "490.00",
+    "date": "2025-01-07",
+    "items": [
+     [
+      40,
+      "invoice",
+      "2024-12-28",
+      "500.00",
+      "2",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "40 490.00 10.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "no invoices: everything stays on account",
+   "rules": [
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "payment": "75.00",
+    "date": "2025-04-01",
+    "items": []
+   },
+   "expected": [
+    "75.00"
+   ]
+  },
+  {
+   "why": "money runs out exactly: the next invoice is not listed",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "payment": "400.00",
+    "date": "2025-04-01",
+    "items": [
+     [
+      50,
+      "invoice",
+      "2025-03-01",
+      "400.00",
+      "0",
+      0
+     ],
+     [
+      51,
+      "invoice",
+      "2025-03-05",
+      "100.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "50 400.00 0",
+    "0.00"
+   ]
+  },
+  {
+   "why": "late, in-time 3%/14, and no-discount invoices in one payment",
+   "rules": [
+    "R2",
+    "R3",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "payment": "2000.00",
+    "date": "2025-09-30",
+    "items": [
+     [
+      33,
+      "invoice",
+      "2025-09-25",
+      "700.00",
+      "0",
+      0
+     ],
+     [
+      31,
+      "invoice",
+      "2025-09-01",
+      "500.00",
+      "2",
+      10
+     ],
+     [
+      32,
+      "invoice",
+      "2025-09-20",
+      "1000.00",
+      "3",
+      14
+     ]
+    ]
+   },
+   "expected": [
+    "31 500.00 0",
+    "32 970.00 30.00",
+    "33 530.00 0",
+    "0"
+   ]
+  },
+  {
+   "why": "a credit note makes the discounted amount reachable",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "payment": "450.00",
+    "date": "2025-08-05",
+    "items": [
+     [
+      60,
+      "invoice",
+      "2025-08-01",
+      "500.00",
+      "2",
+      10
+     ],
+     [
+      61,
+      "credit_note",
+      "2025-07-30",
+      "40.00",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "60 490.00 10.00",
+    "0.00"
+   ]
+  }
+ ]
+}
