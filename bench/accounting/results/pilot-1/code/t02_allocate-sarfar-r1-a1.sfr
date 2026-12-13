@@ -1,0 +1,57 @@
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    n := len(weights)
+    if n == 0 {
+        return Result.Err(error: "no weights")
+    }
+    mut sum := 0
+    for i in 0..n {
+        w := weights[i]
+        if w < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + w
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+    cents := to_int(amount(total) * 100d)
+    neg := cents < 0
+    c := if neg { 0 - cents } else { cents }
+
+    mut floors: [int] := []
+    mut rems: [int] := []
+    mut used := 0
+    for i in 0..n {
+        w := weights[i]
+        p := c * w
+        f := p / sum
+        r := p % sum
+        push(&mut floors, f)
+        push(&mut rems, r)
+        used = used + f
+    }
+    mut left := c - used
+    while left > 0 {
+        mut best := 0 - 1
+        mut bestr := 0 - 1
+        for i in 0..n {
+            if rems[i] > bestr {
+                bestr = rems[i]
+                best = i
+            }
+        }
+        if best < 0 {
+            break
+        }
+        floors[best] = floors[best] + 1
+        rems[best] = 0 - 1
+        left = left - 1
+    }
+
+    mut out: [money] := []
+    for i in 0..n {
+        v := if neg { 0 - floors[i] } else { floors[i] }
+        push(&mut out, money(to_decimal(v) * 0.01d, "EUR"))
+    }
+    return Result.Ok(value: out)
+}

@@ -1,0 +1,260 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "total": "100.00",
+    "weights": [
+     1,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "33.34",
+    "33.33",
+    "33.33"
+   ]
+  },
+  {
+   "why": "public example 2: no weights",
+   "input": {
+    "total": "50.00",
+    "weights": []
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "one cent three ways",
+   "input": {
+    "total": "0.01",
+    "weights": [
+     1,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "0.01",
+    "0",
+    "0"
+   ]
+  },
+  {
+   "why": "two cents three ways: tie goes to earlier parts",
+   "input": {
+    "total": "0.02",
+    "weights": [
+     1,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "0.01",
+    "0.01",
+    "0"
+   ]
+  },
+  {
+   "why": "1.00 by 1:2",
+   "input": {
+    "total": "1.00",
+    "weights": [
+     1,
+     2
+    ]
+   },
+   "expected": [
+    "0.33",
+    "0.67"
+   ]
+  },
+  {
+   "why": "zero weight gets nothing",
+   "input": {
+    "total": "0.01",
+    "weights": [
+     0,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "0",
+    "0.01",
+    "0"
+   ]
+  },
+  {
+   "why": "all zero weights",
+   "input": {
+    "total": "10.00",
+    "weights": [
+     0,
+     0
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "negative weight",
+   "input": {
+    "total": "10.00",
+    "weights": [
+     -1,
+     2
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "refund three ways",
+   "input": {
+    "total": "-100.00",
+    "weights": [
+     1,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "-33.34",
+    "-33.33",
+    "-33.33"
+   ]
+  },
+  {
+   "why": "refund 3:2",
+   "input": {
+    "total": "-0.05",
+    "weights": [
+     3,
+     2
+    ]
+   },
+   "expected": [
+    "-0.03",
+    "-0.02"
+   ]
+  },
+  {
+   "why": "zero total",
+   "input": {
+    "total": "0.00",
+    "weights": [
+     1,
+     2
+    ]
+   },
+   "expected": [
+    "0",
+    "0"
+   ]
+  },
+  {
+   "why": "single weight",
+   "input": {
+    "total": "123.45",
+    "weights": [
+     5
+    ]
+   },
+   "expected": [
+    "123.45"
+   ]
+  },
+  {
+   "why": "remainders 6/7, 6/7, 2/7: the two small parts get the cents",
+   "input": {
+    "total": "10.00",
+    "weights": [
+     1,
+     1,
+     5
+    ]
+   },
+   "expected": [
+    "1.43",
+    "1.43",
+    "7.14"
+   ]
+  },
+  {
+   "why": "10.01 by 5:3:2",
+   "input": {
+    "total": "10.01",
+    "weights": [
+     5,
+     3,
+     2
+    ]
+   },
+   "expected": [
+    "5.01",
+    "3",
+    "2"
+   ]
+  },
+  {
+   "why": "tie between later parts",
+   "input": {
+    "total": "0.04",
+    "weights": [
+     3,
+     1,
+     1,
+     1
+    ]
+   },
+   "expected": [
+    "0.02",
+    "0.01",
+    "0.01",
+    "0"
+   ]
+  },
+  {
+   "why": "seven parts of a prime",
+   "input": {
+    "total": "1000.03",
+    "weights": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   },
+   "expected": [
+    "35.71",
+    "71.43",
+    "107.15",
+    "142.86",
+    "178.58",
+    "214.29",
+    "250.01"
+   ]
+  },
+  {
+   "why": "large total",
+   "input": {
+    "total": "98765432.10",
+    "weights": [
+     17,
+     29,
+     54
+    ]
+   },
+   "expected": [
+    "16790123.46",
+    "28641975.31",
+    "53333333.33"
+   ]
+  }
+ ]
+}

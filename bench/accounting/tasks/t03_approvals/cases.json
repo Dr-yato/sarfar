@@ -1,0 +1,216 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "amount": "120.00",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": [
+    "manager"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "amount": "1000.00",
+    "currency": "USD",
+    "rates": {
+     "USD": "0.92"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "exactly 500.00 EUR",
+   "input": {
+    "amount": "500.00",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "finance"
+   ]
+  },
+  {
+   "why": "499.99 EUR",
+   "input": {
+    "amount": "499.99",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": [
+    "manager"
+   ]
+  },
+  {
+   "why": "exactly 5000.00 EUR",
+   "input": {
+    "amount": "5000.00",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "finance"
+   ]
+  },
+  {
+   "why": "5000.01 EUR",
+   "input": {
+    "amount": "5000.01",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "finance",
+    "cfo"
+   ]
+  },
+  {
+   "why": "unrounded 499.995 rounds up to 500.00",
+   "input": {
+    "amount": "80000",
+    "currency": "JPY",
+    "rates": {
+     "JPY": "0.0062499375"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance"
+   ]
+  },
+  {
+   "why": "unrounded 5000.005 rounds to 5000.01 (half-even would give 5000.00)",
+   "input": {
+    "amount": "800000",
+    "currency": "JPY",
+    "rates": {
+     "JPY": "0.00625000625"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance",
+    "cfo"
+   ]
+  },
+  {
+   "why": "missing rate",
+   "input": {
+    "amount": "10.00",
+    "currency": "GBP",
+    "rates": {
+     "USD": "0.92"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "zero amount",
+   "input": {
+    "amount": "0.00",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "negative amount",
+   "input": {
+    "amount": "-50.00",
+    "currency": "EUR",
+    "rates": {}
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "zero rate",
+   "input": {
+    "amount": "10.00",
+    "currency": "USD",
+    "rates": {
+     "USD": "0"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "EUR entry in rates is ignored",
+   "input": {
+    "amount": "600.00",
+    "currency": "EUR",
+    "rates": {
+     "EUR": "2"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance"
+   ]
+  },
+  {
+   "why": "KWD, 3 places",
+   "input": {
+    "amount": "1700.000",
+    "currency": "KWD",
+    "rates": {
+     "KWD": "2.98"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance",
+    "cfo"
+   ]
+  },
+  {
+   "why": "tiny amount",
+   "input": {
+    "amount": "1",
+    "currency": "JPY",
+    "rates": {
+     "JPY": "0.0061"
+    }
+   },
+   "expected": [
+    "manager"
+   ]
+  },
+  {
+   "why": "large amount",
+   "input": {
+    "amount": "999999999.99",
+    "currency": "USD",
+    "rates": {
+     "USD": "0.92"
+    }
+   },
+   "expected": [
+    "manager",
+    "finance",
+    "cfo"
+   ]
+  },
+  {
+   "why": "negative rate",
+   "input": {
+    "amount": "10.00",
+    "currency": "USD",
+    "rates": {
+     "USD": "-0.92"
+    }
+   },
+   "expected": "ERROR"
+  }
+ ]
+}
