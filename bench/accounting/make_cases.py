@@ -1,5 +1,13 @@
-"""Builds tasks/*/cases.json from the inputs below and the Python reference solutions.
-The SARFAR reference solutions must then agree (harness.py --check-refs)."""
+"""Builds tasks/*/cases.json from input rows and the Python reference solutions.
+The SARFAR reference solutions must then agree (harness.py check-refs).
+
+  python3 -I make_cases.py                 # every task
+  python3 -I make_cases.py t07_x t08_y     # only these tasks
+
+The rows of t01-t06 are below. Later tasks keep theirs in tasks/<id>/gen.py, which defines
+ROWS = [(why, [rule ids], input), ...] (the first two rows are the public examples) and
+call(m, inp), which calls the reference module `m` and returns the expected output lines
+or "ERROR"."""
 import importlib.util, json, sys
 from decimal import Decimal
 from pathlib import Path
@@ -75,7 +83,12 @@ def run(fn, *a):
     try: return fn(*a)
     except ValueError: return "ERROR"
 
+ONLY = set(sys.argv[1:])
+
+
 def write(task, cases):
+    if ONLY and task not in ONLY:
+        return
     out = {"public": cases[:2], "hidden": cases[2:]}
     (HERE / "tasks" / task / "cases.json").write_text(json.dumps(out, indent=1) + "\n")
 
@@ -204,3 +217,10 @@ T6 = [
  ("interleaved people, vendors and currencies", ["R3", "R7", "R10"], batch([["max", 1, "2025-08-01", "EUR", "400.00"], ["nia", 1, "2025-08-02", "GBP", "500.00"], ["max", 2, "2025-08-03", "EUR", "900.00"], ["max", 1, "2025-08-04", "USD", "700.00"], ["nia", 1, "2025-08-10", "GBP", "400.00"]], {"USD": "0.92", "GBP": "1.17"})),
 ]
 main_cases("t06_split_purchases", T6, t06_call)
+
+
+for d in sorted((HERE / "tasks").iterdir()):
+    if (d / "gen.py").exists() and (not ONLY or d.name in ONLY):
+        spec = importlib.util.spec_from_file_location(f"gen_{d.name}", d / "gen.py")
+        g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+        main_cases(d.name, g.ROWS, g.call)

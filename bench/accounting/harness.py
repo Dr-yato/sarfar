@@ -12,7 +12,7 @@ hidden cases are never shown to the model; they are run on every attempt for the
 The model runs through `claude -p` in a fresh empty directory, with no tools, no MCP
 servers, no setting sources, auto-memory off, and its own short system prompt.
 """
-import argparse, importlib.util, concurrent.futures as cf, datetime, json, os, re, shutil, subprocess, sys, tempfile, threading
+import argparse, importlib.util, concurrent.futures as cf, datetime, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -77,6 +77,25 @@ def run_case(lang, task, code, case, workdir):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def compiles(lang, task, code, case, workdir):
+    """True when the file passes the compiler's checks (SARFAR) or parses (Python), before any case is run."""
+    d = Path(tempfile.mkdtemp(dir=workdir))
+    try:
+        if lang == "sarfar":
+            (d / "solution.sfr").write_text(code)
+            (d / "main.sfr").write_text(sfr_driver(task, case["input"]))
+            cmd = [SARFAR, "check", "main.sfr"]
+        else:
+            (d / "solution.py").write_text(code)
+            cmd = [sys.executable, "-I", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", "solution.py"]
+        try:
+            return subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=CASE_TIMEOUT).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def same(stdout, expected):
     got = [l.strip() for l in stdout.strip().splitlines()] if stdout.strip() else []
     exp = ["ERROR"] if expected == "ERROR" else [str(x) for x in expected]
@@ -134,8 +153,17 @@ def call_model(text, workdir):
            "--no-session-persistence", "--exclude-dynamic-system-prompt-sections",
            "--system-prompt", SYSTEM, "--output-format", "json"]
     try:
-        p = subprocess.run(cmd, input=text, cwd=empty, env=env, capture_output=True, text=True, timeout=900)
-        m = json.loads(p.stdout)
+        for wait in (0, 60, 300, 900):   # a failed call (rate limit, network) is retried, not counted as an attempt
+            time.sleep(wait)
+            try:
+                p = subprocess.run(cmd, input=text, cwd=empty, env=env, capture_output=True, text=True, timeout=900)
+                m = json.loads(p.stdout)
+            except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
+                m = {"is_error": True, "result": repr(e)}
+            if not m.get("is_error"):
+                break
+        else:
+            raise RuntimeError(f"model call failed: {str(m.get('result'))[:300]}")
     finally:
         leftovers = list(empty.iterdir())
         shutil.rmtree(empty, ignore_errors=True)
@@ -179,7 +207,8 @@ def one_run(lang, task, rep, outdir):
         (outdir / "code" / f"{task}-{lang}-r{rep}-a{n}.{LANGS[lang]['ext']}").write_text(code)
         a = {"n": n, "in": m["in"], "out": m["out"], "cost": m["cost"], "models": m["models"],
              "files_written": m["files_written"], "model_error": m["is_error"],
-             "public": [r["status"] for r in pub],
+             "compiles": compiles(lang, task, code, t["cases"]["public"][0], work),
+             "public": [r["status"] for r in pub], "public_output": [r["output"][-1500:] for r in pub],
              "hidden": [{"why": r["why"], "status": r["status"], "output": r["output"][-600:]} for r in hid]}
         attempts.append(a)
         if all(r["status"] == "pass" for r in pub):
@@ -228,6 +257,13 @@ def main():
                                                     "tasks": tasks, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
                                                     "python": sys.version.split()[0]}, indent=1))
     jobs = [(lang, task, rep) for rep in range(1, a.reps + 1) for task in tasks for lang in LANGS]
+    if (outdir / "runs.jsonl").exists():   # resume: keep finished runs, redo the ones that hit a harness error
+        old = [json.loads(l) for l in (outdir / "runs.jsonl").read_text().splitlines() if l.strip()]
+        good = [r for r in old if "harness_error" not in r]
+        (outdir / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in good))
+        done = {(r["lang"], r["task"], r["rep"]) for r in good}
+        jobs = [j for j in jobs if j not in done]
+        print(f"resuming: {len(done)} runs kept, {len(jobs)} to do", flush=True)
     lock = threading.Lock()
     with cf.ThreadPoolExecutor(a.workers) as ex, open(outdir / "runs.jsonl", "a") as f:
         futs = {ex.submit(one_run, lang, task, rep, outdir): (lang, task, rep) for lang, task, rep in jobs}
