@@ -1,0 +1,110 @@
+struct InvoiceLine {
+    net: money,       // EUR
+    category: string  // "standard" or "reduced"
+}
+
+struct VatResult {
+    treatment: string,
+    net_19: money,
+    net_7: money,
+    net_0: money,
+    vat_19: money,
+    vat_7: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+eur_from_cents(c: int) -> money {
+    return money(to_decimal(c) / 100d, "EUR")
+}
+
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+vat_of(m: money, rate: decimal) -> money {
+    return money(round_to(amount(m) * rate, 2), "EUR")
+}
+
+is_eu_other(country: string) -> bool {
+    eu := ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "GR", "EL", "ES", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "SE"]
+    return contains(eu, country)
+}
+
+vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: money) -> VatResult {
+    cc := upper(trim(country))
+    zero := money(0d, "EUR")
+    mut std := zero
+    mut red := zero
+    for l in &lines {
+        if l.category == "reduced" {
+            red = red + l.net
+        } else {
+            std = std + l.net
+        }
+    }
+
+    std_c := cents_of(std)
+    red_c := cents_of(red)
+    ship_c := cents_of(shipping)
+
+    mut ship_std := ship_c
+    mut ship_red := 0
+    if red_c != 0 && std_c != 0 {
+        ship_std = ship_c * std_c / (std_c + red_c)
+        ship_red = ship_c * red_c / (std_c + red_c)
+        left := ship_c - ship_std - ship_red
+        if red_c > std_c {
+            ship_red = ship_red + left
+        } else {
+            ship_std = ship_std + left
+        }
+    } else if red_c != 0 {
+        ship_std = 0
+        ship_red = ship_c
+    }
+
+    n19 := std + eur_from_cents(ship_std)
+    n7 := red + eur_from_cents(ship_red)
+    total := n19 + n7
+
+    mut treatment := "GERMAN_VAT"
+    if cc == "DE" {
+        treatment = "GERMAN_VAT"
+    } else if is_eu_other(cc) {
+        if len(vat_id) > 0 {
+            treatment = "REVERSE_CHARGE"
+        }
+    } else {
+        treatment = "EXPORT"
+    }
+
+    if treatment == "GERMAN_VAT" {
+        v19 := vat_of(n19, 0.19d)
+        v7 := vat_of(n7, 0.07d)
+        tv := v19 + v7
+        return VatResult(
+            treatment: treatment,
+            net_19: n19,
+            net_7: n7,
+            net_0: zero,
+            vat_19: v19,
+            vat_7: v7,
+            net: total,
+            vat: tv,
+            gross: total + tv
+        )
+    }
+    return VatResult(
+        treatment: treatment,
+        net_19: zero,
+        net_7: zero,
+        net_0: total,
+        vat_19: zero,
+        vat_7: zero,
+        net: total,
+        vat: zero,
+        gross: total
+    )
+}

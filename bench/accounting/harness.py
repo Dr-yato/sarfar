@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SARFAR = os.environ.get("SARFAR_BIN", str(HERE.parent.parent / "target" / "release" / "sarfar"))
-MODEL = "claude-sonnet-5-5"
+MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")   # the main runs use Sonnet 5.5
 MAX_ATTEMPTS = 5
 CASE_TIMEOUT = 10
 SCRATCH = Path(os.environ.get("BENCH_SCRATCH", tempfile.gettempdir())) / "sarfar-acct-bench"

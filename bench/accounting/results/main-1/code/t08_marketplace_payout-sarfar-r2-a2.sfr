@@ -1,0 +1,124 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+mk(c: int) -> money {
+    return money(to_decimal(c) / 100d, "EUR")
+}
+
+cents(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// Split `total` cents in proportion to weights: floor shares, then hand out the
+// missing cents to the largest rounding loss, lower index first on ties.
+alloc(total: int, weights: &[int]) -> [int] {
+    mut w: [int] := []
+    mut sum := 0
+    for i in 0..len(weights) {
+        x := weights[i]
+        push(&mut w, x)
+        sum = sum + x
+    }
+    if sum == 0 {
+        w = []
+        sum = 0
+        for i in 0..len(weights) {
+            push(&mut w, 1)
+            sum = sum + 1
+        }
+    }
+    n := len(w)
+    mut res: [int] := []
+    mut rems: [int] := []
+    mut given := 0
+    for i in 0..n {
+        p := total * w[i]
+        q := p / sum
+        push(&mut res, q)
+        push(&mut rems, p % sum)
+        given = given + q
+    }
+    missing := total - given
+    for k in 0..missing {
+        mut bi := 0
+        mut br := -1
+        for j in 0..n {
+            if rems[j] > br {
+                br = rems[j]
+                bi = j
+            }
+        }
+        res[bi] = res[bi] + 1
+        rems[bi] = -1
+    }
+    return res
+}
+
+settle_order(items: [Item], voucher: money) -> Settlement {
+    mut ids: [int] := []
+    for it in &items {
+        if !contains(ids, it.seller_id) {
+            push(&mut ids, it.seller_id)
+        }
+    }
+    sort(&mut ids)
+    mut values: [int] := []
+    mut total := 0
+    for id in &ids {
+        mut v := 0
+        for it in &items {
+            if it.seller_id == id {
+                v = v + it.quantity * cents(it.unit_price)
+            }
+        }
+        push(&mut values, v)
+        total = total + v
+    }
+    vc := cents(voucher)
+    vshares := alloc(vc, &values)
+    mut paid: [int] := []
+    for i in 0..len(values) {
+        push(&mut paid, values[i] - vshares[i])
+    }
+    p := total - vc
+    fee := (p * 12 + 500) / 1000 + 25
+    fshares := alloc(fee, &paid)
+    mut lines: [SellerLine] := []
+    mut comm_total := 0
+    for i in 0..len(ids) {
+        mut c := (values[i] * 15 + 50) / 100
+        if c < 200 {
+            c = 200
+        }
+        comm_total = comm_total + c
+        push(&mut lines, SellerLine(
+            seller_id: ids[i],
+            voucher_share: mk(vshares[i]),
+            commission: mk(c),
+            fee_share: mk(fshares[i]),
+            payout: mk(values[i] - c - fshares[i])
+        ))
+    }
+    return Settlement(
+        sellers: lines,
+        payment_fee: mk(fee),
+        platform_net: mk(comm_total - vc)
+    )
+}

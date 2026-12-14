@@ -1,0 +1,73 @@
+struct Tier {
+    up_to: int,
+    unit_price: decimal
+}
+
+struct Plan {
+    kind: string,
+    included_units: int,
+    tiers: [Tier],
+    minimum_charge: money
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    mut billable := units_used - plan.included_units
+    if billable < 0 {
+        billable = 0
+    }
+
+    mut charge := 0d
+    if plan.kind == "graduated" {
+        mut prev := 0
+        for i in 0..len(plan.tiers) {
+            upper := plan.tiers[i].up_to
+            mut top := billable
+            if upper != 0 && upper < billable {
+                top = upper
+            }
+            if top > prev {
+                charge = charge + to_decimal(top - prev) * plan.tiers[i].unit_price
+                prev = top
+            }
+        }
+    } else {
+        mut found := false
+        mut price := 0d
+        for i in 0..len(plan.tiers) {
+            upper := plan.tiers[i].up_to
+            if !found && (upper == 0 || billable <= upper) {
+                price = plan.tiers[i].unit_price
+                found = true
+            }
+        }
+        charge = price * to_decimal(billable)
+    }
+
+    usage := money(round_to(charge, 2), "EUR")
+    minimum := plan.minimum_charge
+    mut top_up := money(0d, "EUR")
+    if usage < minimum {
+        top_up = minimum - usage
+    }
+    net := usage + top_up
+    vat := money(round_to(amount(net) * 0.19d, 2), "EUR")
+    gross := net + vat
+
+    return UsageInvoice(
+        billable_units: billable,
+        usage_charge: usage,
+        top_up: top_up,
+        net: net,
+        vat: vat,
+        gross: gross
+    )
+}

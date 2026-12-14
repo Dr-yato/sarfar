@@ -1,0 +1,66 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+add_net(net: &mut Map[int, decimal], acct: int, v: decimal) {
+    cur := net.get(acct).unwrap_or(0d)
+    net.insert(acct, cur + v)
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    mut net: Map[int, decimal] := {}
+    for e in &entries {
+        mut dn := 0d
+        mut cn := 0d
+        mut de := 0d
+        mut ce := 0d
+        for line in &e.lines {
+            a := amount(line.amount)
+            eur := round_to(a * e.rate, 2)
+            if line.side == "D" {
+                dn = dn + a
+                de = de + eur
+                add_net(&mut net, line.account, eur)
+            } else {
+                cn = cn + a
+                ce = ce + eur
+                add_net(&mut net, line.account, -eur)
+            }
+        }
+        if dn != cn {
+            return Result.Err(error: "entry out of balance")
+        }
+        diff := de - ce
+        if diff != 0d {
+            add_net(&mut net, rounding_account, -diff)
+        }
+    }
+    mut keys := net.keys()
+    sort(&mut keys)
+    mut out: [Balance] := []
+    for i in 0..len(keys) {
+        k := keys[i]
+        v := net.get(k).unwrap_or(0d)
+        if v > 0d {
+            push(&mut out, Balance(account: k, side: "D", amount: money(round_to(v, 2), "EUR")))
+        } else if v < 0d {
+            push(&mut out, Balance(account: k, side: "C", amount: money(round_to(-v, 2), "EUR")))
+        }
+    }
+    return Result.Ok(value: out)
+}

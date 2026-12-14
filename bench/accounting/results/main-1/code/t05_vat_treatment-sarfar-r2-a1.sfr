@@ -1,0 +1,105 @@
+struct InvoiceLine {
+    net: money,       // EUR
+    category: string  // "standard" or "reduced"
+}
+
+struct VatResult {
+    treatment: string,
+    net_19: money,
+    net_7: money,
+    net_0: money,
+    vat_19: money,
+    vat_7: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+eur(c: int) -> money {
+    return money(round_to(to_decimal(c) / 100d, 2), "EUR")
+}
+
+is_eu_other(country: string) -> bool {
+    eu := ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]
+    return contains(eu, country)
+}
+
+vat_of(m: money, rate: decimal) -> money {
+    return money(round_to(amount(m) * rate, 2), "EUR")
+}
+
+vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: money) -> VatResult {
+    mut s := 0
+    mut r := 0
+    for l in &lines {
+        c := cents_of(l.net)
+        if l.category == "reduced" {
+            r = r + c
+        } else {
+            s = s + c
+        }
+    }
+    sh := cents_of(shipping)
+    mut ship_s := 0
+    mut ship_r := 0
+    if r == 0 {
+        ship_s = sh
+    } else if s == 0 {
+        ship_r = sh
+    } else {
+        ship_s = sh * s / (s + r)
+        ship_r = sh * r / (s + r)
+        left := sh - ship_s - ship_r
+        if s >= r {
+            ship_s = ship_s + left
+        } else {
+            ship_r = ship_r + left
+        }
+    }
+    n19c := s + ship_s
+    n7c := r + ship_r
+    total := n19c + n7c
+
+    mut treatment := "EXPORT"
+    if country == "DE" {
+        treatment = "GERMAN_VAT"
+    } else if is_eu_other(country) {
+        if len(vat_id) > 0 {
+            treatment = "REVERSE_CHARGE"
+        } else {
+            treatment = "GERMAN_VAT"
+        }
+    }
+
+    zero := eur(0)
+    mut n19 := zero
+    mut n7 := zero
+    mut n0 := zero
+    mut v19 := zero
+    mut v7 := zero
+    if treatment == "GERMAN_VAT" {
+        n19 = eur(n19c)
+        n7 = eur(n7c)
+        v19 = vat_of(n19, 0.19d)
+        v7 = vat_of(n7, 0.07d)
+    } else {
+        n0 = eur(total)
+    }
+    net := n19 + n7 + n0
+    vat := v19 + v7
+    return VatResult(
+        treatment: treatment,
+        net_19: n19,
+        net_7: n7,
+        net_0: n0,
+        vat_19: v19,
+        vat_7: v7,
+        net: net,
+        vat: vat,
+        gross: net + vat
+    )
+}

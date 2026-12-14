@@ -1,0 +1,83 @@
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+
+
+@dataclass
+class CostShare:
+    code: str
+    percent: Decimal   # e.g. 33.33
+    vat_exempt: bool   # True for the training academy's cost centres
+
+
+@dataclass
+class Booking:
+    code: str
+    net: Decimal
+    vat: Decimal
+    cost: Decimal
+
+
+@dataclass
+class CostSplit:
+    bookings: list[Booking]
+    recoverable_vat: Decimal
+
+
+_CENT = Decimal("0.01")
+
+
+def _check_amount(value: Decimal, name: str) -> None:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError(f"{name} must be a finite Decimal")
+    if value != value.quantize(_CENT):
+        raise ValueError(f"{name} must not have more than 2 decimal places")
+
+
+def _split(amount: Decimal, key: list[CostShare], top: int) -> list[Decimal]:
+    with localcontext() as ctx:
+        ctx.prec = 60
+        parts = [
+            (amount * s.percent / Decimal(100)).quantize(_CENT, rounding=ROUND_HALF_UP)
+            for s in key
+        ]
+        diff = amount - sum(parts, Decimal(0))
+        parts[top] += diff
+        return [p.quantize(_CENT) for p in parts]
+
+
+def split_invoice(net: Decimal, vat: Decimal, key: list[CostShare]) -> CostSplit:
+    """`net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+    Every amount in the result is in EUR. Raise ValueError for an error."""
+    _check_amount(net, "net")
+    _check_amount(vat, "vat")
+    if not key:
+        raise ValueError("key must not be empty")
+    for s in key:
+        if not isinstance(s.percent, Decimal) or not s.percent.is_finite():
+            raise ValueError("invalid percentage")
+        if s.percent < 0:
+            raise ValueError("percentage must not be negative")
+    with localcontext() as ctx:
+        ctx.prec = 60
+        total = sum((s.percent for s in key), Decimal(0))
+    if total != Decimal(100):
+        raise ValueError("key percentages must add up to exactly 100")
+
+    top = 0
+    for i, s in enumerate(key):
+        if s.percent > key[top].percent:
+            top = i
+
+    nets = _split(net, key, top)
+    vats = _split(vat, key, top)
+
+    bookings: list[Booking] = []
+    recoverable = Decimal("0.00")
+    for s, n, v in zip(key, nets, vats):
+        if s.vat_exempt:
+            cost = n + v
+        else:
+            cost = n
+            recoverable += v
+        bookings.append(Booking(code=s.code, net=n, vat=v, cost=cost))
+    return CostSplit(bookings=bookings, recoverable_vat=recoverable.quantize(_CENT))

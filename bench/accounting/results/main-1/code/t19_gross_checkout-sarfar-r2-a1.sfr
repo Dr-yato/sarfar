@@ -1,0 +1,80 @@
+struct CartItem {
+    quantity: int,
+    unit_price: money,  // EUR, gross (VAT included)
+    vat_rate: int       // 19 or 7
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,       // invoice total, gross
+    to_pay: money       // still to pay after the gift card
+}
+
+vat_part(gross: decimal, rate: decimal) -> decimal {
+    return round_to(gross * rate / (100d + rate), 2)
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    mut g19 := 0d
+    mut g7 := 0d
+    for it in &items {
+        line := to_decimal(it.quantity) * amount(it.unit_price)
+        if it.vat_rate == 7 {
+            g7 = g7 + line
+        } else {
+            g19 = g19 + line
+        }
+    }
+
+    // coupon per rate
+    c19 := round_to(g19 * coupon_pct / 100d, 2)
+    c7 := round_to(g7 * coupon_pct / 100d, 2)
+    a19 := g19 - c19
+    a7 := g7 - c7
+    goods := a19 + a7
+
+    // voucher
+    v := amount(voucher)
+    applied := min(v, goods)
+    mut share7 := 0d
+    if goods > 0d {
+        share7 = round_to(applied * a7 / goods, 2)
+    }
+    share19 := applied - share7
+
+    n19 := a19 - share19
+    n7 := a7 - share7
+    after := n19 + n7
+
+    mut ship := 0d
+    if after < 50d {
+        ship = amount(shipping_fee)
+    }
+
+    gross19 := n19 + ship
+    gross7 := n7
+
+    vat19 := vat_part(gross19, 19d)
+    vat7 := vat_part(gross7, 7d)
+
+    total := gross19 + gross7
+    gift := amount(gift_card)
+    used := min(gift, total)
+    pay := total - used
+
+    return CheckoutResult(
+        net_19: eur(gross19 - vat19),
+        vat_19: eur(vat19),
+        net_7: eur(gross7 - vat7),
+        vat_7: eur(vat7),
+        total: eur(total),
+        to_pay: eur(pay)
+    )
+}

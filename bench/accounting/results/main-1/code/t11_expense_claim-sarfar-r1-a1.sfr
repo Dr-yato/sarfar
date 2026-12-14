@@ -1,0 +1,83 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+to_eur(a: money, rate: decimal) -> money {
+    if currency(a) == "EUR" {
+        return a
+    }
+    return money(round_to(amount(a) * rate, 2), "EUR")
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    zero := money(0d, "EUR")
+    limit := money(10d, "EUR")
+    mut paid := zero
+    mut not_paid := zero
+    mut maxday := 0
+    for l in &lines {
+        if l.day > maxday {
+            maxday = l.day
+        }
+    }
+    for l in &lines {
+        if l.category == "mileage" {
+            paid = paid + money(0.30d, "EUR") * l.quantity
+        } else if l.category != "meal" {
+            e := to_eur(l.amount, rate)
+            if !l.has_receipt && e > limit {
+                not_paid = not_paid + e
+            } else if l.category == "hotel" {
+                cap := money(150d, "EUR") * l.quantity
+                if e > cap {
+                    paid = paid + cap
+                    not_paid = not_paid + (e - cap)
+                } else {
+                    paid = paid + e
+                }
+            } else {
+                paid = paid + e
+            }
+        }
+    }
+    mealcap := money(40d, "EUR")
+    for day in 1..=maxday {
+        mut sum := zero
+        for l in &lines {
+            if l.category == "meal" && l.day == day {
+                e := to_eur(l.amount, rate)
+                if !l.has_receipt && e > limit {
+                    not_paid = not_paid + e
+                } else {
+                    sum = sum + e
+                }
+            }
+        }
+        if sum > mealcap {
+            paid = paid + mealcap
+            not_paid = not_paid + (sum - mealcap)
+        } else {
+            paid = paid + sum
+        }
+    }
+    mut approvals: [string] := ["manager"]
+    if paid > money(500d, "EUR") {
+        push(&mut approvals, "department_head")
+    }
+    if paid > money(2500d, "EUR") {
+        push(&mut approvals, "finance_director")
+    }
+    return Payout(paid: paid, not_paid: not_paid, approvals: approvals)
+}

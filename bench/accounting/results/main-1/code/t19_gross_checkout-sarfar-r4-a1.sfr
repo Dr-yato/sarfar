@@ -1,0 +1,81 @@
+struct CartItem {
+    quantity: int,
+    unit_price: money,  // EUR, gross (VAT included)
+    vat_rate: int       // 19 or 7
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,       // invoice total, gross
+    to_pay: money       // still to pay after the gift card
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// `coupon_pct` is the coupon in percent (0 for none). `voucher` is the fixed-amount discount
+// voucher, `shipping_fee` the gross shipping fee and `gift_card` the gift card balance; each is
+// EUR and 0 when there is none. Every amount in the result is in EUR.
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    mut g19 := 0d
+    mut g7 := 0d
+    for it in &items {
+        line := to_decimal(it.quantity) * amount(it.unit_price)
+        if it.vat_rate == 7 {
+            g7 = g7 + line
+        } else {
+            g19 = g19 + line
+        }
+    }
+
+    c19 := round_to(g19 * coupon_pct / 100d, 2)
+    c7 := round_to(g7 * coupon_pct / 100d, 2)
+    a19 := g19 - c19
+    a7 := g7 - c7
+    t := a19 + a7
+
+    v := min(amount(voucher), t)
+    mut s7 := 0d
+    if t > 0d && v > 0d {
+        s7 = round_to(v * a7 / t, 2)
+    }
+    mut s19 := 0d
+    if v > 0d {
+        s19 = v - s7
+    } else {
+        s7 = 0d
+    }
+    b19 := a19 - s19
+    b7 := a7 - s7
+
+    goods := b19 + b7
+    mut ship := amount(shipping_fee)
+    if goods >= 50.00d {
+        ship = 0d
+    }
+
+    gross19 := b19 + ship
+    gross7 := b7
+
+    vat19 := round_to(gross19 * 19d / 119d, 2)
+    vat7 := round_to(gross7 * 7d / 107d, 2)
+    net19 := gross19 - vat19
+    net7 := gross7 - vat7
+
+    total := gross19 + gross7
+    paid := min(amount(gift_card), total)
+    to_pay := total - paid
+
+    return CheckoutResult(
+        net_19: eur(net19),
+        vat_19: eur(vat19),
+        net_7: eur(net7),
+        vat_7: eur(vat7),
+        total: eur(total),
+        to_pay: eur(to_pay)
+    )
+}

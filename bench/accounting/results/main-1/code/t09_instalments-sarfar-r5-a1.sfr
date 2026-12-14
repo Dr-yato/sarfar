@@ -1,0 +1,113 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+parse_part(s: string, size: int) -> Result[int, string] {
+    if len(s) != size {
+        return Result.Err(error: "bad date")
+    }
+    if contains(s, "+") || contains(s, ".") || contains(s, "-") || contains(s, " ") {
+        return Result.Err(error: "bad date")
+    }
+    r := parse_decimal(s)?
+    n := to_int(r)
+    if to_decimal(n) != r {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: n)
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+cents_money(c: int) -> money {
+    return money(0.01d, "EUR") * c
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "currency must be EUR")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be 1 to 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "bad down payment percentage")
+    }
+    total_cents := to_int(amount(total) * 100d)
+    if total_cents <= 0 {
+        return Result.Err(error: "total must be positive")
+    }
+    parts := split(start_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y0 := parse_part(parts[0], 4)?
+    m0 := parse_part(parts[1], 2)?
+    d0 := parse_part(parts[2], 2)?
+    if m0 < 1 || m0 > 12 || d0 < 1 || d0 > days_in_month(y0, m0) {
+        return Result.Err(error: "bad date")
+    }
+
+    down_amt := round_to(amount(total) * down_payment_pct / 100d, 2)
+    down_cents := to_int(down_amt * 100d)
+    rest_cents := total_cents - down_cents
+    base := rest_cents / instalments
+    rem := rest_cents % instalments
+    if base < 2500 {
+        return Result.Err(error: "instalment below 25.00")
+    }
+
+    mut out: [Payment] := []
+    if down_cents > 0 {
+        push(&mut out, Payment(due_date: fmt_date(y0, m0, d0), amount: cents_money(down_cents)))
+    }
+    for k in 1..=instalments {
+        tm := (m0 - 1) + k
+        y := y0 + tm / 12
+        mo := tm % 12 + 1
+        mut d := d0
+        dim := days_in_month(y, mo)
+        if d > dim {
+            d = dim
+        }
+        mut c := base
+        if k == 1 {
+            c = base + rem
+        }
+        push(&mut out, Payment(due_date: fmt_date(y, mo, d), amount: cents_money(c)))
+    }
+    return Result.Ok(value: out)
+}

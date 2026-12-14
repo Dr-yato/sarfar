@@ -1,0 +1,109 @@
+struct InvoiceLine {
+    net: money,       // EUR
+    category: string  // "standard" or "reduced"
+}
+
+struct VatResult {
+    treatment: string,
+    net_19: money,
+    net_7: money,
+    net_0: money,
+    vat_19: money,
+    vat_7: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+from_cents(c: int) -> money {
+    return money(to_decimal(c) * 0.01d, "EUR")
+}
+
+is_eu_other(country: string) -> bool {
+    eu := ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "ES", "FI", "FR", "GR", "EL", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "SE"]
+    return contains(eu, country)
+}
+
+vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: money) -> VatResult {
+    c := upper(trim(country))
+    mut treatment := "EXPORT"
+    if c == "DE" {
+        treatment = "GERMAN_VAT"
+    } else if is_eu_other(c) {
+        if len(vat_id) > 0 {
+            treatment = "REVERSE_CHARGE"
+        } else {
+            treatment = "GERMAN_VAT"
+        }
+    }
+
+    mut std := 0
+    mut red := 0
+    for line in &lines {
+        if line.category == "reduced" {
+            red = red + cents_of(line.net)
+        } else {
+            std = std + cents_of(line.net)
+        }
+    }
+
+    sc := cents_of(shipping)
+    mut ship_std := sc
+    mut ship_red := 0
+    if std > 0 && red > 0 {
+        tot := std + red
+        ship_std = sc * std / tot
+        ship_red = sc * red / tot
+        rem := sc - ship_std - ship_red
+        if std >= red {
+            ship_std = ship_std + rem
+        } else {
+            ship_red = ship_red + rem
+        }
+    } else if red > 0 && std == 0 {
+        ship_std = 0
+        ship_red = sc
+    }
+
+    n19 := std + ship_std
+    n7 := red + ship_red
+    total_c := n19 + n7
+
+    zero := money(0d, "EUR")
+    if treatment == "GERMAN_VAT" {
+        m19 := from_cents(n19)
+        m7 := from_cents(n7)
+        v19 := money(round_to(amount(m19) * 0.19d, 2), "EUR")
+        v7 := money(round_to(amount(m7) * 0.07d, 2), "EUR")
+        net := m19 + m7
+        vat := v19 + v7
+        return VatResult(
+            treatment: treatment,
+            net_19: m19,
+            net_7: m7,
+            net_0: zero,
+            vat_19: v19,
+            vat_7: v7,
+            net: net,
+            vat: vat,
+            gross: net + vat
+        )
+    }
+
+    net := from_cents(total_c)
+    return VatResult(
+        treatment: treatment,
+        net_19: zero,
+        net_7: zero,
+        net_0: net,
+        vat_19: zero,
+        vat_7: zero,
+        net: net,
+        vat: zero,
+        gross: net
+    )
+}

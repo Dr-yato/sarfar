@@ -1,0 +1,86 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+parse_num(s: string) -> int {
+    for n in 0..=9999 {
+        if to_string(n) == s {
+            return n
+        }
+        if n < 10 && "0" + to_string(n) == s {
+            return n
+        }
+    }
+    return 0
+}
+
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    mut y := parse_num(clone(parts[0]))
+    m := parse_num(clone(parts[1]))
+    d := parse_num(clone(parts[2]))
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    mut avail := payment
+    mut invs: [OpenItem] := []
+    for it in &items {
+        if it.kind == "credit_note" {
+            avail = avail + it.amount
+        } else {
+            push(&mut invs, clone(it))
+        }
+    }
+    sort_by(&mut invs, fn(a: OpenItem, b: OpenItem) -> bool {
+        da := day_number(clone(a.date))
+        db := day_number(clone(b.date))
+        da < db || (da == db && a.number < b.number)
+    })
+    pdays := day_number(payment_date)
+    zero := money(0.00d, "EUR")
+    mut lines: [Applied] := []
+    for inv in &invs {
+        if avail <= zero {
+            break
+        }
+        mut disc := zero
+        if inv.discount_pct > 0d && pdays - day_number(clone(inv.date)) <= inv.discount_days {
+            disc = money(round_to(amount(inv.amount) * inv.discount_pct / 100d, 2), "EUR")
+        }
+        net := inv.amount - disc
+        if avail >= net {
+            avail = avail - net
+            push(&mut lines, Applied(number: inv.number, applied: net, discount: disc))
+        } else {
+            push(&mut lines, Applied(number: inv.number, applied: avail, discount: zero))
+            avail = zero
+        }
+    }
+    return Application(lines: lines, left_on_account: avail)
+}

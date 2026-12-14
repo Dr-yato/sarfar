@@ -1,0 +1,99 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+pad2(i: int) -> string {
+    if i < 10 {
+        return "0" + to_string(i)
+    }
+    return to_string(i)
+}
+
+build_table() -> Map[string, int] {
+    mut t: Map[string, int] := {}
+    for i in 0..=99 {
+        t.insert(pad2(i), i)
+    }
+    for y in 1900..=2300 {
+        t.insert(to_string(y), y)
+    }
+    return t
+}
+
+day_num(s: &string, t: &Map[string, int]) -> int {
+    parts := split(s, "-")
+    y0 := t.get(parts[0]).unwrap_or(1970)
+    m := t.get(parts[1]).unwrap_or(1)
+    d := t.get(parts[2]).unwrap_or(1)
+    mut y := y0
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+imax(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    t := build_table()
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+    for inv in &invoices {
+        due := day_num(&inv.due_date, &t)
+        mut last := due
+        for p in &inv.payments {
+            pd := day_num(&p.date, &t)
+            if pd > last {
+                last = pd
+            }
+        }
+        days_late := imax(last - due, 0)
+        mut interest := money(0d, "EUR")
+        mut fee := money(0d, "EUR")
+        if days_late > 0 {
+            mut sum_days := amount(inv.amount) * to_decimal(days_late)
+            for p in &inv.payments {
+                pd := day_num(&p.date, &t)
+                n := imax(last - imax(due, pd), 0)
+                sum_days = sum_days - amount(p.amount) * to_decimal(n)
+            }
+            raw := sum_days * rate_pct / 36500d
+            interest = money(round_to(raw, 2), "EUR")
+            fee = money(40d, "EUR")
+        }
+        total = total + interest + fee
+        push(&mut lines, LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+    }
+    return LateCharges(lines: lines, total: total)
+}

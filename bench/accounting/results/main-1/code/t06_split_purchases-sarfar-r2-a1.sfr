@@ -1,0 +1,85 @@
+struct Request {
+    requester: string,
+    vendor_id: int,
+    date: string,   // "YYYY-MM-DD"
+    amount: money   // any currency
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+day_num(date: string, nums: &Map[string, int]) -> Result[int, string] {
+    parts := split(date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := nums.get(clone(parts[0])).ok_or("bad date")?
+    m := nums.get(clone(parts[1])).ok_or("bad date")?
+    d := nums.get(clone(parts[2])).ok_or("bad date")?
+    if m < 1 || m > 12 {
+        return Result.Err(error: "bad date")
+    }
+    cum := [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    yy := y - 1
+    mut total := y * 365 + yy / 4 - yy / 100 + yy / 400 + cum[m - 1] + d
+    if m > 2 && is_leap(y) {
+        total = total + 1
+    }
+    return Result.Ok(value: total)
+}
+
+to_eur(m: money, rates: &Map[string, decimal]) -> Result[decimal, string] {
+    code := currency(m)
+    if code == "EUR" {
+        return Result.Ok(value: amount(m))
+    }
+    match rates.get(clone(code)) {
+        Some(value) {
+            return Result.Ok(value: round_to(amount(m) * value, 2))
+        }
+        None {
+            return Result.Err(error: "no rate for " + code)
+        }
+    }
+}
+
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    mut nums: Map[string, int] := {}
+    for n in 0..=3000 {
+        nums.insert(to_string(n), n)
+        if n < 10 {
+            nums.insert("0" + to_string(n), n)
+        }
+    }
+    n := len(requests)
+    mut eur: [decimal] := []
+    mut days: [int] := []
+    for i in 0..n {
+        e := to_eur(requests[i].amount, &rates)?
+        push(&mut eur, e)
+        dn := day_num(clone(requests[i].date), &nums)?
+        push(&mut days, dn)
+    }
+    mut out: [[string]] := []
+    for i in 0..n {
+        mut total := eur[i]
+        for j in 0..i {
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id {
+                diff := days[i] - days[j]
+                if diff <= 30 {
+                    total = total + eur[j]
+                }
+            }
+        }
+        mut list: [string] := ["manager"]
+        if total > 1000d {
+            push(&mut list, "finance")
+        }
+        if total > 10000d {
+            push(&mut list, "cfo")
+        }
+        push(&mut out, list)
+    }
+    return Result.Ok(value: out)
+}
