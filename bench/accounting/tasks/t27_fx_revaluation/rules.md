@@ -1,0 +1,12 @@
+# t27 rules (never shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Each item is valued on its own: EUR value = open amount ÷ closing rate, because the rate is units of the foreign currency for 1 EUR. | Ticket ("Each item is valued on its own"; "how many units of the foreign currency 1 EUR buys") | No |
+| R2 | The EUR value is rounded to the cent half away from zero, whatever the number of decimals of the item's currency. | Ticket ("rounded commercially to the cent") | Mild: "commercially" means half up. One test has an exact half cent. Its rate (1.6) has an exact reciprocal, so the test does not depend on how the division is written. |
+| R3 | Receivable: difference = EUR value − booked amount. Payable: difference = booked amount − EUR value. A gain is positive, a loss negative. | Ticket ("A receivable that is worth more EUR than booked is a gain. A payable that is worth more EUR than booked is a loss.") | No |
+| R4 | For an item due later than one year after the closing date, a gain is not booked: the difference is 0.00 and the item stands at its booked amount. A loss on such an item is booked like any other. For a payable the gain is a lower EUR value. | Ticket ("we book losses only … the item stays at its booked amount"), German commercial law (§ 256a HGB) | No |
+| R5 | "No later than one year after the closing date" means a due date on or before the same day of the next year. The day itself still counts, an overdue item counts, and a year is a calendar year (366 days across a leap day), not the next calendar year-end. | Ticket ("fall due no later than one year after the closing date") | No. No test has a closing date of 29 February. |
+| R6 | For each currency: the sum of the gains booked and the sum of the losses booked, separately. A gain that is not booked counts nowhere and does not reduce the losses. The totals of the run are the sums over the currencies. | Ticket ("posted to different accounts and are not netted") | No |
+| R7 | There is one line for each currency that has open items, also when nothing is booked for it (0.00 and 0.00), and none for a currency that only has a rate. The lines are in alphabetical order of the code. With no open items there are only the totals, 0.00 and 0.00. | Ticket ("for each currency that has open items, in alphabetical order of the currency code") | No |
+| R8 | An item in a currency without a closing rate rejects the whole run, wherever the item is in the list. | Ticket ("stop the whole run") | No |

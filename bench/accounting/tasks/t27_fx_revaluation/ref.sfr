@@ -1,0 +1,85 @@
+struct OpenItem {
+    number: int,
+    kind: string,
+    amount: money,
+    booked_eur: money,
+    due: string
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,
+    difference: money
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,
+    losses: money
+}
+
+struct Revaluation {
+    items: [ItemResult],
+    currencies: [CurrencyResult],
+    total_gains: money,
+    total_losses: money
+}
+
+// The same day one year later. Dates in this form compare as text.
+a_year_later(date: string) -> string {
+    parts := split(date, "-")
+    year := parse_int(parts[0]).unwrap_or(0) + 1
+    return "{year}-{parts[1]}-{parts[2]}"
+}
+
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    zero := money(0d, "EUR")
+    short_term_until := a_year_later(closing_date)
+    mut results: [ItemResult] := []
+    mut codes: [string] := []
+    mut gains: Map[string, money] := {}
+    mut losses: Map[string, money] := {}
+    for item in &items {
+        code := currency(item.amount)
+        if !closing_rates.has(clone(code)) {
+            return Result.Err(error: "no closing rate for {code}")
+        }
+        rate := closing_rates.get(clone(code)).unwrap_or(1d)
+        mut value := money(round_to(amount(item.amount) / rate, 2), "EUR")
+        // Seen from our side: more EUR on a receivable is a gain, more EUR on a payable is a loss.
+        mut gain := value - item.booked_eur
+        if item.kind == "payable" {
+            gain = item.booked_eur - value
+        }
+        if gain > zero && item.due > short_term_until {
+            // Long-term: an unrealised gain is not booked.
+            value = item.booked_eur
+            gain = zero
+        }
+        push(&mut results, ItemResult(number: item.number, value_eur: value, difference: gain))
+        if !gains.has(clone(code)) {
+            push(&mut codes, clone(code))
+            gains.insert(clone(code), zero)
+            losses.insert(clone(code), zero)
+        }
+        if gain > zero {
+            so_far := gains.get(clone(code)).unwrap_or(zero)
+            gains.insert(clone(code), so_far + gain)
+        } else {
+            so_far := losses.get(clone(code)).unwrap_or(zero)
+            losses.insert(clone(code), so_far + gain)
+        }
+    }
+    sort(&mut codes)
+    mut currencies: [CurrencyResult] := []
+    mut total_gains := zero
+    mut total_losses := zero
+    for code in codes {
+        g := gains.get(clone(code)).unwrap_or(zero)
+        l := losses.get(clone(code)).unwrap_or(zero)
+        total_gains = total_gains + g
+        total_losses = total_losses + l
+        push(&mut currencies, CurrencyResult(currency: code, gains: g, losses: l))
+    }
+    return Result.Ok(value: Revaluation(items: results, currencies: currencies, total_gains: total_gains, total_losses: total_losses))
+}

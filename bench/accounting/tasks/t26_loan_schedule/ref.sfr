@@ -1,0 +1,63 @@
+struct ExtraRepayment {
+    month: int,
+    amount: money
+}
+
+struct MonthLine {
+    month: int,
+    paid: money,
+    interest: money,
+    repayment: money,
+    balance: money
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// One month's interest on what is owed. Dividing last keeps an exact half cent exact.
+month_interest(owed: money, annual_rate_pct: decimal) -> money {
+    return money(round_to(amount(owed) * annual_rate_pct / 1200d, 2), "EUR")
+}
+
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    zero := money(0d, "EUR")
+    if instalment <= month_interest(principal, annual_rate_pct) {
+        return Result.Err(error: "the instalment does not cover more than the first month's interest")
+    }
+    mut last_extra := 0
+    for e in &extras {
+        if e.month > last_extra {
+            last_extra = e.month
+        }
+    }
+    mut owed := principal
+    mut total := zero
+    mut lines: [MonthLine] := []
+    mut n := 0
+    while owed > zero {
+        n = n + 1
+        interest := month_interest(owed, annual_rate_pct)
+        mut paid := instalment
+        if owed + interest <= instalment {
+            paid = owed + interest
+        }
+        owed = owed - (paid - interest)
+        for e in &extras {
+            if e.month == n {
+                if e.amount > owed {
+                    return Result.Err(error: "the extra repayment in month {n} is more than is still owed")
+                }
+                paid = paid + e.amount
+                owed = owed - e.amount
+            }
+        }
+        total = total + interest
+        push(&mut lines, MonthLine(month: n, paid: paid, interest: interest, repayment: paid - interest, balance: owed))
+    }
+    if last_extra > n {
+        return Result.Err(error: "an extra repayment is planned after the loan is paid off")
+    }
+    return Result.Ok(value: Schedule(lines: lines, total_interest: total))
+}

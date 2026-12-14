@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SARFAR = os.environ.get("SARFAR_BIN", str(HERE.parent.parent / "target" / "release" / "sarfar"))
+SARFAR_CARD = Path(os.environ.get("SARFAR_CARD", str(HERE / "cards" / "sarfar.md")))   # the card must match SARFAR_BIN
 MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")   # the main runs use Sonnet 5.5
 MAX_ATTEMPTS = 5
 CASE_TIMEOUT = 10
@@ -131,7 +132,7 @@ def evaluate(lang, task, code, cases, workdir):
 
 def prompt(lang, task, t, prev=None, feedback=None):
     L = LANGS[lang]
-    card = (HERE / "cards" / f"{lang}.md").read_text()
+    card = (SARFAR_CARD if lang == "sarfar" else HERE / "cards" / f"{lang}.md").read_text()
     extra = "and types " if lang == "sarfar" else ", classes "
     no_main = "Do not write a `main` block." if lang == "sarfar" else "Do not write code that runs on import (no tests, no `if __name__ == ...`)."
     p = (f"You will write a {L['name']} function to a specification.\n\n# {L['name']} reference\n\n{card}\n\n"
@@ -235,6 +236,7 @@ def main():
     ap.add_argument("--tasks", default=",".join(sorted(x.name for x in (HERE / "tasks").iterdir() if x.is_dir())))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--langs", default=",".join(LANGS))
     a = ap.parse_args()
     tasks = a.tasks.split(",")
     SCRATCH.mkdir(parents=True, exist_ok=True)
@@ -254,9 +256,9 @@ def main():
     outdir = Path(a.out) if a.out else HERE / "results" / f"run-{stamp}"
     (outdir / "code").mkdir(parents=True, exist_ok=True)
     (outdir / "config.json").write_text(json.dumps({"model": MODEL, "max_attempts": MAX_ATTEMPTS, "reps": a.reps,
-                                                    "tasks": tasks, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
+                                                    "tasks": tasks, "langs": a.langs.split(","), "sarfar_card": SARFAR_CARD.name, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
                                                     "python": sys.version.split()[0]}, indent=1))
-    jobs = [(lang, task, rep) for rep in range(1, a.reps + 1) for task in tasks for lang in LANGS]
+    jobs = [(lang, task, rep) for rep in range(1, a.reps + 1) for task in tasks for lang in a.langs.split(",")]
     if (outdir / "runs.jsonl").exists():   # resume: keep finished runs, redo the ones that hit a harness error
         old = [json.loads(l) for l in (outdir / "runs.jsonl").read_text().splitlines() if l.strip()]
         good = [r for r in old if "harness_error" not in r]

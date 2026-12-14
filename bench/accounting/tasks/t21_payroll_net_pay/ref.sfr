@@ -1,0 +1,35 @@
+struct Payslip {
+    social: money,
+    taxable: money,
+    tax: money,
+    net: money
+}
+
+// Tax on whole-euro taxable pay: 12.5% up to 2,000, 27.5% from 2,000 to 5,000, 41.75% above.
+band_tax(base: decimal) -> decimal {
+    mut owed := 0d
+    owed = owed + min(base, 2000d) * 0.125d
+    if base > 2000d {
+        owed = owed + (min(base, 5000d) - 2000d) * 0.275d
+    }
+    if base > 5000d {
+        owed = owed + (base - 5000d) * 0.4175d
+    }
+    return owed
+}
+
+payslip(cash_pay: money, benefit_in_kind: money, expense_refunds: money, allowance: money) -> Payslip {
+    gross := cash_pay + benefit_in_kind
+    ceiling := money(6000d, "EUR")
+    social := money(round_to(amount(min(gross, ceiling)) * 0.093d, 2), "EUR")
+    mut left := amount(gross - social - allowance)
+    if left < 0d {
+        left = 0d
+    }
+    base := to_decimal(to_int(left))
+    // band_tax is never negative, so to_int truncation is rounding down
+    tax := to_decimal(to_int(band_tax(base) * 100d)) / 100d
+    taxm := money(round_to(tax, 2), "EUR")
+    net := cash_pay - social - taxm + expense_refunds
+    return Payslip(social: social, taxable: money(base, "EUR"), tax: taxm, net: net)
+}

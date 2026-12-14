@@ -2175,6 +2175,1263 @@ def depreciation_schedule(cost: Decimal, residual_value: Decimal, useful_life: i
 | 14 | useful life 1 year, bought in January: one year only | R3, R5 | `{"cost":"999.99","residual":"0.00","life":1,"year":2026,"month":1}` | 2026 999.99 0.00 |
 | 15 | long life with a residual value: 13 years from September, 14 calendar years | R1, R2, R3, R4, R5 | `{"cost":"47500.00","residual":"2500.00","life":13,"year":2024,"month":9}` | 2024 1153.85 46346.15; 2025 3461.54 42884.61; 2026 3461.54 39423.07; 2027 3461.54 35961.53; 2028 3461.54 32499.99; 2029 3461.54 29038.45; 2030 3461.54 25576.91; 2031 3461.54 22115.37; 2032 3461.54 18653.83; 2033 3461.54 15192.29; 2034 3461.54 11730.75; 2035 3461.54 8269.21; 2036 3461.54 4807.67; 2037 2307.67 2500.00 |
 
+# Hold-out suite (for the rerun after language changes)
+
+---
+
+## t21_payroll_net_pay
+
+## Ticket PAY-212: Deductions and net pay on the monthly payslip
+
+**From:** Payroll
+
+We are replacing our payroll spreadsheet. For one employee and one month, please work out the deductions and the net pay the way the spreadsheet does it today.
+
+**Gross pay** is the cash pay for the month (salary, overtime, bonuses) plus any taxable benefit in kind, such as private use of a company car. A benefit in kind is taxed and carries social contribution like cash pay, but we do not pay it out: the employee already has it.
+
+**Social contribution.** The employee pays 9.3% of gross pay, but only on gross pay up to the monthly ceiling of 6,000.00. Round it commercially to the cent.
+
+**Taxable pay** is gross pay less the employee's social contribution and less the monthly tax-free allowance on the employee's tax card. It cannot go below zero. The tax tables work in whole euros, so drop the cents.
+
+**Income tax** is progressive on the monthly taxable pay:
+- 12.5% on the first 2,000;
+- 27.5% on the part from 2,000 to 5,000;
+- 41.75% on the part above 5,000.
+
+Add up the bands and round the tax down to the cent.
+
+Travel and other **expense refunds** are not pay. They carry no social contribution and no tax, and we pay them out with the salary.
+
+**Net pay** is what we transfer to the employee: the cash pay less the social contribution and the income tax, plus the expense refunds.
+
+Return the social contribution, the taxable pay, the income tax and the net pay. All amounts are in EUR.
+
+### Examples
+Example 1. Cash pay 3,000.00; no benefit in kind; no expense refunds; allowance 1,000.00.
+
+Result: social contribution 279.00; taxable pay 1,721.00; income tax 215.12; net pay 2,505.88.
+
+Example 2. Cash pay 4,200.00; no benefit in kind; no expense refunds; allowance 900.00.
+
+Result: social contribution 390.60; taxable pay 2,909.00; income tax 499.97 (250.00 on the first 2,000 and 249.975 on the next 909, rounded down); net pay 3,309.43.
+
+**SARFAR declarations**
+
+```sfr
+struct Payslip {
+    social: money,    // employee social contribution
+    taxable: money,   // taxable pay, in whole euros
+    tax: money,       // income tax
+    net: money        // what we transfer to the employee
+}
+
+// All amounts are in EUR and never negative (0 when there is none). `allowance` is the
+// monthly tax-free allowance from the employee's tax card.
+payslip(cash_pay: money, benefit_in_kind: money, expense_refunds: money, allowance: money) -> Payslip {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Payslip:
+    social: Decimal    # employee social contribution
+    taxable: Decimal   # taxable pay, in whole euros
+    tax: Decimal       # income tax
+    net: Decimal       # what we transfer to the employee
+
+
+def payslip(cash_pay: Decimal, benefit_in_kind: Decimal, expense_refunds: Decimal, allowance: Decimal) -> Payslip:
+    """All amounts are in EUR and never negative (0 when there is none). `allowance` is the
+    monthly tax-free allowance from the employee's tax card."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Gross pay = cash pay + benefit in kind. Both carry social contribution and tax. | Ticket ("plus any taxable benefit in kind … taxed and carries social contribution like cash pay") | No |
+| R2 | Social contribution = 9.3% × the smaller of gross pay and 6,000.00, rounded to the cent half away from zero. | Ticket ("only on gross pay up to the monthly ceiling", "commercially") | Mild: "commercially" means half up; half-even fails one test. |
+| R3 | Taxable pay = gross − social contribution − allowance, set to 0 if negative, then the cents dropped (rounded down to whole euros). | Ticket ("cannot go below zero", "drop the cents") | No |
+| R4 | Tax is marginal: 12.5% on the part up to 2,000, 27.5% on the part from 2,000 to 5,000, 41.75% on the part above 5,000. | Ticket ("progressive", "on the part from … to …") | No. Band edges do not matter for a marginal scale. |
+| R5 | The band amounts are added unrounded and the total is rounded down to the cent. | Ticket ("Add up the bands and round the tax down to the cent") | No. Only the top band can have a fraction, so per-band rounding gives the same result. |
+| R6 | Expense refunds carry no contribution and no tax and are added to net pay. | Ticket | No |
+| R7 | Net pay = cash pay − social contribution − tax + expense refunds. The benefit in kind is not paid out. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | pay above the ceiling: contribution on 6,000.00 only (558.00, not 744.00); all three bands | R2, R4, R5 | `{"cash":"8000.00","benefit":"0.00","refunds":"0.00","allowance":"1000.00"}` | 558.00; 6442.00; 1677.03; 5764.97 |
+| 2 | benefit in kind pushes gross over the ceiling: 558.00 (cash only would give 539.40) | R1, R2, R7 | `{"cash":"5800.00","benefit":"450.00","refunds":"0.00","allowance":"1000.00"}` | 558.00; 4692.00; 990.30; 4251.70 |
+| 3 | benefit in kind is taxed and carries contribution but is not paid out | R1, R3, R7 | `{"cash":"2500.00","benefit":"380.00","refunds":"0.00","allowance":"1000.00"}` | 267.84; 1612.00; 201.50; 2030.66 |
+| 4 | expense refund: no contribution, no tax, added to net pay | R6, R7 | `{"cash":"3100.00","benefit":"0.00","refunds":"245.60","allowance":"1000.00"}` | 288.30; 1811.00; 226.37; 2830.93 |
+| 5 | allowance larger than pay: taxable 0, tax 0 (never a negative tax) | R3, R7 | `{"cash":"900.00","benefit":"0.00","refunds":"0.00","allowance":"1200.00"}` | 83.70; 0.00; 0.00; 816.30 |
+| 6 | contribution half cent: 3,225.00 x 9.3% = 299.925 -> 299.93 (half-even gives 299.92) | R2 | `{"cash":"3225.00","benefit":"0.00","refunds":"0.00","allowance":"1000.00"}` | 299.93; 1925.00; 240.62; 2684.45 |
+| 7 | taxable 1,377.52 drops the cents to 1,377 (rounding gives 1,378) | R3, R5 | `{"cash":"2345.67","benefit":"0.00","refunds":"0.00","allowance":"750.00"}` | 218.15; 1377.00; 172.12; 1955.40 |
+| 8 | tax 250.825 rounds down to 250.82 | R4, R5 | `{"cash":"3300.00","benefit":"0.00","refunds":"0.00","allowance":"990.00"}` | 306.90; 2003.00; 250.82; 2742.28 |
+| 9 | no allowance, first band only | R3, R4 | `{"cash":"1500.00","benefit":"0.00","refunds":"0.00","allowance":"0.00"}` | 139.50; 1360.00; 170.00; 1190.50 |
+| 10 | high earner with benefit and refund: ceiling, three bands, net without the benefit | R1, R2, R4, R5, R6, R7 | `{"cash":"12345.67","benefit":"512.30","refunds":"89.90","allowance":"1150.00"}` | 558.00; 11149.00; 3642.20; 8235.37 |
+| 11 | benefit in kind alone lifts taxable pay into the second band | R1, R4, R7 | `{"cash":"2600.00","benefit":"275.50","refunds":"0.00","allowance":"450.00"}` | 267.42; 2158.00; 293.45; 2039.13 |
+| 12 | allowance with cents; taxable 4,998.79 drops to 4,998 | R3, R4, R5 | `{"cash":"6100.00","benefit":"0.00","refunds":"0.00","allowance":"543.21"}` | 558.00; 4998.00; 1074.45; 4467.55 |
+| 13 | zero cash pay with only a refund: nothing deducted | R6, R7 | `{"cash":"0.00","benefit":"0.00","refunds":"120.00","allowance":"1000.00"}` | 0.00; 0.00; 0.00; 120.00 |
+| 14 | refund and benefit together, contribution half cent below the ceiling (5,535.00 x 9.3% = 514.755 -> 514.76) | R1, R2, R6, R7 | `{"cash":"5200.00","benefit":"335.00","refunds":"42.10","allowance":"1100.00"}` | 514.76; 3920.00; 778.00; 3949.34 |
+
+---
+
+## t22_deferred_revenue
+
+## Ticket GL-164: Release deferred revenue on prepaid subscriptions
+
+**From:** Revenue Accounting
+
+Our customers pay their subscriptions up front, for a service period of anything from a few weeks to a few years. We may only recognise the revenue as we deliver the service, so the invoice goes to deferred revenue and we release part of it at each month end. Today we do this in a spreadsheet. Please have the system produce the release schedule for one invoice.
+
+The service period runs from the start date to the end date, and both days are included. We recognise revenue by days: each calendar month gets the share of the invoice for the days of the service period that fall in it, so a 31-day month gets a little more than a 30-day month, and a part month only gets its own days. Round each month's share commercially to the cent. The months must add up exactly to the invoice, so the last month does not get its own rounded share but what is left after the earlier months.
+
+Sometimes a customer cancels early. We then agree a last service day: the customer is served up to and including that day, and we refund the unused days of the service period pro rata, also rounded commercially to the cent. Our revenue is then the invoice less the refund. The months before the month of the last service day are already closed and keep their normal share; the month of the last service day gets what is left of the revenue, and later months get nothing.
+
+Return the schedule: every month with its revenue, in calendar order, as `YYYY-MM`; then the refund, which is 0.00 if the customer did not cancel. The invoice amount is net of VAT, in EUR.
+
+### Examples
+Example 1. Invoice 1,200.00 for 2025-01-01 to 2025-03-31 (90 days); not cancelled.
+
+Result: 2025-01 413.33; 2025-02 373.33; 2025-03 413.34; refund 0.00.
+
+Example 2. Invoice 600.00 for 2025-04-01 to 2025-09-30 (183 days); cancelled with last service day 2025-05-20.
+
+Result: 2025-04 98.36; 2025-05 65.57; refund 436.07 (133 unused days). The revenue is 163.93.
+
+**SARFAR declarations**
+
+```sfr
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class MonthRevenue:
+    month: str        # "YYYY-MM"
+    revenue: Decimal
+
+
+@dataclass
+class Schedule:
+    months: list[MonthRevenue]   # in calendar order
+    refund: Decimal
+
+
+def revenue_schedule(invoice: Decimal, period_start: str, period_end: str, last_service_day: str) -> Schedule:
+    """`invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+    `period_end` is the last day of the service period. `last_service_day` is "" when the
+    customer did not cancel."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | The service period counts both the start and the end day: days = end − start + 1. | Ticket ("both days are included") | No |
+| R2 | A month's share = invoice × (days of the period in that month) / (days in the period). Months are weighted by their actual days, not equal twelfths. | Ticket ("by days … a 31-day month gets a little more than a 30-day month") | No |
+| R3 | Each share is rounded once, from the unrounded share, half away from zero to the cent. A daily rate is not rounded first. | Ticket ("Round each month's share commercially to the cent") | Mild: "commercially" means half up; half-even fails one test. Rounding a daily rate first is not "rounding the month's share". |
+| R4 | The last month gets the invoice (or the revenue, after a cancellation) less the earlier months, not its own share. Running totals are not rounded. | Ticket ("the last month … gets what is left after the earlier months") | No |
+| R5 | After a cancellation, unused days = end date − last service day; refund = invoice × unused days / period days, rounded half away from zero to the cent. Last service day = end date gives no refund. | Ticket ("served up to and including that day", "refund the unused days … pro rata", "commercially") | No. Computing the refund as invoice − rounded served share differs only on an exact half cent, which no test has. |
+| R6 | After a cancellation the months before the month of the last service day keep their normal share; that month gets revenue − earlier months; later months are not listed. | Ticket | No |
+| R7 | Revenue after a cancellation = invoice − refund, so months + refund = invoice. | Ticket | No |
+| R8 | A last service day on a month end ends the schedule with that month. | Ticket and R6 | No |
+| R9 | Days are calendar days, with leap years. | Standard practice | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | both the start and the end day count: 15 Jan to 14 Feb is 31 days, 17 in January | R1, R2 | `{"invoice":"310.00","start":"2025-01-15","end":"2025-02-14","last":""}` | 2025-01 170.00; 2025-02 140.00; refund 0.00 |
+| 2 | leap year: 366 days, February has 29 | R1, R2, R4, R9 | `{"invoice":"1200.00","start":"2024-01-01","end":"2024-12-31","last":""}` | 2024-01 101.64; 2024-02 95.08; 2024-03 101.64; 2024-04 98.36; 2024-05 101.64; 2024-06 98.36; 2024-07 101.64; 2024-08 101.64; 2024-09 98.36; 2024-10 101.64; 2024-11 98.36; 2024-12 101.64; refund 0.00 |
+| 3 | one year from mid-November crosses the year end: 13 calendar months, part months at both ends | R2, R3, R4, R9 | `{"invoice":"9999.00","start":"2025-11-16","end":"2026-11-15","last":""}` | 2025-11 410.92; 2025-12 849.23; 2026-01 849.23; 2026-02 767.05; 2026-03 849.23; 2026-04 821.84; 2026-05 849.23; 2026-06 821.84; 2026-07 849.23; 2026-08 849.23; 2026-09 821.84; 2026-10 849.23; 2026-11 410.90; refund 0.00 |
+| 4 | share from the unrounded amount: 1,000.00 x 31/365 = 84.93 (a daily rate rounded to 2.74 gives 84.94) | R2, R3 | `{"invoice":"1000.00","start":"2025-01-01","end":"2025-12-31","last":""}` | 2025-01 84.93; 2025-02 76.71; 2025-03 84.93; 2025-04 82.19; 2025-05 84.93; 2025-06 82.19; 2025-07 84.93; 2025-08 84.93; 2025-09 82.19; 2025-10 84.93; 2025-11 82.19; 2025-12 84.95; refund 0.00 |
+| 5 | month share exactly half a cent: 100.01 x 15/30 = 50.005 -> 50.01 (half-even gives 50.00) | R3, R4 | `{"invoice":"100.01","start":"2025-04-16","end":"2025-05-15","last":""}` | 2025-04 50.01; 2025-05 50.00; refund 0.00 |
+| 6 | last month takes what is left: 344.44, 311.11, 344.45 (rounding running totals gives 311.12 and 344.44) | R3, R4 | `{"invoice":"1000.00","start":"2025-01-01","end":"2025-03-31","last":""}` | 2025-01 344.44; 2025-02 311.11; 2025-03 344.45; refund 0.00 |
+| 7 | service period inside one month: all of it in that month | R1, R4 | `{"invoice":"499.99","start":"2025-02-01","end":"2025-02-28","last":""}` | 2025-02 499.99; refund 0.00 |
+| 8 | cancelled with the last service day on a month end: nothing after June, June takes the rest | R5, R6, R7, R8 | `{"invoice":"1800.00","start":"2025-01-01","end":"2025-12-31","last":"2025-06-30"}` | 2025-01 152.88; 2025-02 138.08; 2025-03 152.88; 2025-04 147.95; 2025-05 152.88; 2025-06 147.93; refund 907.40 |
+| 9 | cancelled in the first month: one month with the invoice less the refund | R5, R6, R7 | `{"invoice":"365.00","start":"2025-03-10","end":"2026-03-09","last":"2025-03-25"}` | 2025-03 16.00; refund 349.00 |
+| 10 | cancelled mid-September: September takes what is left, 93.16 (its own 17-day share is 93.15) | R5, R6, R7 | `{"invoice":"2000.00","start":"2025-05-01","end":"2026-04-30","last":"2025-09-17"}` | 2025-05 169.86; 2025-06 164.38; 2025-07 169.86; 2025-08 169.86; 2025-09 93.16; refund 1232.88 |
+| 11 | last service day is the end date: no refund, normal schedule | R5, R4 | `{"invoice":"900.00","start":"2025-07-01","end":"2025-09-30","last":"2025-09-30"}` | 2025-07 303.26; 2025-08 303.26; 2025-09 293.48; refund 0.00 |
+| 12 | cancellation over a leap February | R5, R6, R7, R9 | `{"invoice":"2400.00","start":"2024-01-15","end":"2025-01-14","last":"2024-03-10"}` | 2024-01 111.48; 2024-02 190.16; 2024-03 65.57; refund 2032.79 |
+| 13 | period starting on the 31st: January has one day | R1, R2, R4 | `{"invoice":"750.00","start":"2025-01-31","end":"2025-04-30","last":""}` | 2025-01 8.33; 2025-02 233.33; 2025-03 258.33; 2025-04 250.01; refund 0.00 |
+| 14 | two years over a leap day: 731 days, 24 months | R1, R2, R4, R9 | `{"invoice":"4800.00","start":"2024-03-01","end":"2026-02-28","last":""}` | 2024-03 203.84; 2024-04 197.26; 2024-05 203.84; 2024-06 197.26; 2024-07 203.84; 2024-08 203.84; 2024-09 197.26; 2024-10 203.84; 2024-11 197.26; 2024-12 203.84; 2025-01 203.84; 2025-02 184.11; 2025-03 203.84; 2025-04 197.26; 2025-05 203.84; 2025-06 197.26; 2025-07 203.84; 2025-08 203.84; 2025-09 197.26; 2025-10 203.84; 2025-11 197.26; 2025-12 203.84; 2026-01 203.84; 2026-02 184.05; refund 0.00 |
+
+---
+
+## t23_bank_reconciliation
+
+## Ticket AR-377: Match incoming bank payments to open invoices
+
+**From:** Accounts Receivable
+
+Every morning we import the bank statement and match the customers' payments to their open invoices by hand. Please have the system do the first pass for one customer: their incoming payments from the statement, and their open-items list. Whatever the system cannot match with confidence it should leave for us.
+
+Our invoice numbers look like `INV-1043`. Customers type them into the payment reference, in upper or lower case, sometimes with other words around them, and sometimes several numbers when they pay several invoices at once. The number has to be there in full: a reference to INV-1043 is not a payment of INV-104.
+
+Work it like this:
+
+1. **By reference.** First go through all the payments whose reference contains one or more of our invoice numbers. The payment settles those invoices if they are all still open and the amount received is their total, or less than their total by at most 15.00. A difference of up to 15.00 is the charge the customer's bank took off on the way, and we book it as bank charges. In every other case, such as an invoice that is not open (any more), a partial payment, or an overpayment, leave the payment for us. Do not try to match it by amount: the customer told us what it is for.
+2. **By amount.** Then go through the payments with no invoice number in the reference. Such a payment settles an invoice only if exactly one invoice that is still open has exactly that amount. If no invoice or more than one has it, leave the payment for us.
+
+Go through the payments in statement order in each step. An invoice can only be settled once.
+
+For each payment, return the invoices it settles, in the order of the open-items list, and the bank charges booked on it. Then return the invoices that are still open, in the order of the list, and the total bank charges. All amounts are in EUR.
+
+### Examples
+Example 1. Payments: line 1, 1,190.00, reference "Invoice INV-2001"; line 2, 250.00, no reference. Open items: INV-2001 1,190.00; INV-2002 250.00; INV-2003 99.00.
+
+Result: line 1 settles INV-2001, charges 0.00; line 2 settles INV-2002, charges 0.00. Still open: INV-2003. Total charges 0.00.
+
+Example 2. Payments: line 1, 488.50, reference "INV-3005 INV-3007". Open items: INV-3005 300.00; INV-3006 75.00; INV-3007 200.00.
+
+Result: line 1 settles INV-3005 and INV-3007, charges 11.50. Still open: INV-3006. Total charges 11.50.
+
+**SARFAR declarations**
+
+```sfr
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class StatementLine:
+    id: int
+    received: Decimal    # EUR, always positive
+    reference: str       # the payer's text, words separated by single spaces; may be ""
+
+
+@dataclass
+class OpenInvoice:
+    number: str          # e.g. "INV-1043"
+    open_amount: Decimal # EUR, always positive
+
+
+@dataclass
+class LineMatch:
+    id: int
+    invoices: list[str]  # the invoices this line settles; empty when it stays unmatched
+    charges: Decimal     # bank charges booked for this line (0 when none)
+
+
+@dataclass
+class Reconciliation:
+    lines: list[LineMatch]   # one per statement line, in statement order
+    still_open: list[str]    # invoices left open, in the order of the open-items list
+    charges: Decimal         # total bank charges
+
+
+def reconcile(payments: list[StatementLine], invoices: list[OpenInvoice]) -> Reconciliation:
+    """`payments` are one customer's incoming payments in statement order; `invoices` is
+    that customer's open-items list. Invoice numbers are unique."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | An invoice number in a reference is recognised in any letter case, and only as a whole word: `INV-1043` does not name `INV-104`. | Ticket ("in upper or lower case", "The number has to be there in full") | No |
+| R2 | A reference naming several open invoices settles them together against their total. The invoices are listed in the order of the open-items list. | Ticket | No |
+| R3 | A reference payment settles when 0 ≤ total − received ≤ 15.00; the difference is booked as bank charges on that line. Exactly 15.00 short is accepted. | Ticket ("less than their total by at most 15.00") | Mild: "at most" includes 15.00. One test sits on it. |
+| R4 | A payment whose reference names an invoice number but does not settle (an invoice not open or unknown, shortfall over 15.00, overpayment) stays unmatched and is never matched by amount. | Ticket ("In every other case … leave the payment for us. Do not try to match it by amount") | No |
+| R5 | All reference payments are matched before any payment is matched by amount. | Ticket ("First go through all the payments whose reference contains …", "Then go through the payments with no invoice number") | No |
+| R6 | A payment without an invoice number settles an invoice only when exactly one still-open invoice has exactly the received amount. No bank-charge allowance by amount. | Ticket | No |
+| R7 | An invoice is settled at most once; a second payment naming it finds it no longer open. | Ticket ("An invoice can only be settled once") | No |
+| R8 | Total charges = sum of the charges of all lines; still-open invoices are listed in the order of the open-items list. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | reference in lower case still matches | R1, R2 | `{"lines":[[7,"640.00","inv-4410 thank you"]],"invoices":[["INV-4410","640.00"],["INV-4411","640.00"]]}` | 7 INV-4410 0.00; open INV-4411; charges 0.00 |
+| 2 | INV-1043 is not INV-104: the whole number must match (a substring test settles INV-104 too) | R1, R2 | `{"lines":[[1,"120.00","payment INV-1043"]],"invoices":[["INV-104","80.00"],["INV-1043","120.00"]]}` | 1 INV-1043 0.00; open INV-104; charges 0.00 |
+| 3 | short by exactly 15.00: still within the bank-charge limit | R3, R8 | `{"lines":[[3,"985.00","INV-5001"]],"invoices":[["INV-5001","1000.00"]]}` | 3 INV-5001 15.00; open -; charges 15.00 |
+| 4 | short by 15.01: left for us, and not matched by amount to the 984.99 invoice either | R3, R4 | `{"lines":[[3,"984.99","INV-5001"]],"invoices":[["INV-5001","1000.00"],["INV-5002","984.99"]]}` | 3 - 0.00; open INV-5001,INV-5002; charges 0.00 |
+| 5 | overpayment by reference: left for us, the invoice stays open | R3, R4 | `{"lines":[[4,"510.00","INV-6001"]],"invoices":[["INV-6001","500.00"]]}` | 4 - 0.00; open INV-6001; charges 0.00 |
+| 6 | references first: the line without a reference must not take the invoice a later line names | R5, R6 | `{"lines":[[1,"500.00",""],[2,"500.00","INV-7002"]],"invoices":[["INV-7001","450.00"],["INV-7002","500.00"]]}` | 1 - 0.00; 2 INV-7002 0.00; open INV-7001; charges 0.00 |
+| 7 | after the reference step only one 300.00 invoice is left, so the line without a reference gets it | R5, R6 | `{"lines":[[1,"300.00",""],[2,"300.00","Rechnung INV-7102"]],"invoices":[["INV-7101","300.00"],["INV-7102","300.00"]]}` | 1 INV-7101 0.00; 2 INV-7102 0.00; open -; charges 0.00 |
+| 8 | two open invoices with the same amount: no guess, both stay open | R6 | `{"lines":[[1,"99.00","monthly fee"]],"invoices":[["INV-7201","99.00"],["INV-7202","99.00"]]}` | 1 - 0.00; open INV-7201,INV-7202; charges 0.00 |
+| 9 | by amount only the exact amount counts, no bank-charge allowance (5.00 short) | R6, R3 | `{"lines":[[1,"395.00",""]],"invoices":[["INV-7301","400.00"]]}` | 1 - 0.00; open INV-7301; charges 0.00 |
+| 10 | duplicate payment: the second line naming a settled invoice is left for us, not matched to the other 200.00 invoice | R4, R7 | `{"lines":[[1,"200.00","INV-8001"],[2,"200.00","INV-8001"]],"invoices":[["INV-8001","200.00"],["INV-8002","200.00"]]}` | 1 INV-8001 0.00; 2 - 0.00; open INV-8002; charges 0.00 |
+| 11 | reference to an invoice that is not open: left for us even though the amount fits another invoice | R4 | `{"lines":[[1,"150.00","INV-0999"]],"invoices":[["INV-1000","150.00"]]}` | 1 - 0.00; open INV-1000; charges 0.00 |
+| 12 | several invoices named, one of them not open: the whole payment is left for us | R2, R4 | `{"lines":[[1,"300.00","INV-9001 INV-9009"]],"invoices":[["INV-9001","100.00"],["INV-9002","200.00"]]}` | 1 - 0.00; open INV-9001,INV-9002; charges 0.00 |
+| 13 | invoices listed in the order of the open items, not of the reference; charges add up over lines | R2, R3, R8 | `{"lines":[[1,"735.10","INV-9103 and INV-9101"],[2,"49.00","INV-9102"]],"invoices":[["INV-9101","500.00"],["INV-9102","60.00"],["INV-9103","245.10"]]}` | 1 INV-9101,INV-9103 10.00; 2 INV-9102 11.00; open -; charges 21.00 |
+| 14 | no payments: every invoice stays open | R8 | `{"lines":[],"invoices":[["INV-9201","10.00"],["INV-9202","20.00"]]}` | open INV-9201,INV-9202; charges 0.00 |
+| 15 | a mixed statement: reference with charges, lower case, amount and unmatched lines | R1, R2, R3, R4, R5, R6, R8 | `{"lines":[[11,"80.00",""],[12,"1487.30","Inv-9301 Inv-9302"],[13,"75.00","payment"],[14,"35.00","INV-9304"],[15,"220.00","rent"]],"invoices":[["INV-9301","1000.00"],["INV-9302","500.00"],["INV-9303","80.00"],["INV-9304","40.00"],["INV-9305","220.00"]]}` | 11 INV-9303 0.00; 12 INV-9301,INV-9302 12.70; 13 - 0.00; 14 INV-9304 5.00; 15 INV-9305 0.00; open -; charges 17.70 |
+
+---
+
+## t24_withholding_tax
+
+## Ticket TAX-77: Withhold tax on fees paid to freelancers
+
+**From:** Tax Department
+
+Under the new rules we have to withhold income tax on the fees we pay to freelancers and pay it to the tax office for them. Please add this to the supplier payment run.
+
+A freelancer is free of withholding until the fees we pay them in a calendar year add up to 2,400.00. On every euro of fees above 2,400.00 in that year we withhold 15%. When a payment takes a freelancer over the 2,400.00, only the part above it is subject to withholding. The count starts again from zero on 1 January; what counts is the year in which we pay.
+
+Only the fee counts. The VAT a freelancer charges is not part of the 2,400.00, we never withhold on it, and we always pay it in full.
+
+Some freelancers have a certificate from the tax office that exempts them from withholding for a period; the first and the last day of the period are both covered. We withhold nothing from a payment we make while the certificate is valid. These payments are still fees, so they count towards the freelancer's 2,400.00 for the year.
+
+Work out each payment's withholding on its own and round it commercially to the cent.
+
+For each payment, return the tax we withhold and the amount we transfer to the freelancer: the fee plus VAT, less the tax withheld. All amounts are in EUR.
+
+### Examples
+Example 1. No certificates. Payments to anna:
+- 2025-02-10, fee 1,500.00, VAT 285.00;
+- 2025-04-15, fee 1,500.00, VAT 285.00.
+
+Result: first payment: withheld 0.00, transferred 1,785.00. Second payment: 600.00 of the fee is above 2,400.00, so withheld 90.00, transferred 1,695.00.
+
+Example 2. Certificate for ben from 2025-01-01 to 2025-12-31. Payments to ben:
+- 2025-05-05, fee 3,000.00, no VAT.
+
+Result: withheld 0.00, transferred 3,000.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Payment:
+    supplier: str
+    date: str        # "YYYY-MM-DD", the day we pay
+    fee: Decimal     # EUR, the fee before VAT, always positive
+    vat: Decimal     # EUR, the VAT on the fee (0 for freelancers who charge none)
+
+
+@dataclass
+class Certificate:
+    supplier: str
+    valid_from: str  # "YYYY-MM-DD"
+    valid_until: str # "YYYY-MM-DD"
+
+
+@dataclass
+class Payout:
+    withheld: Decimal
+    transferred: Decimal
+
+
+def withholding(payments: list[Payment], certificates: list[Certificate]) -> list[Payout]:
+    """`payments` are in date order and include every earlier payment of each year they
+    cover. Return one Payout per payment, in the same order."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Nothing is withheld while a freelancer's fees in the year are at most 2,400.00; reaching exactly 2,400.00 is still free. | Ticket ("free of withholding until … add up to 2,400.00", "every euro … above 2,400.00") | No |
+| R2 | The part of a payment subject to withholding = fees after it − the larger of (fees before it, 2,400.00), and never below 0. A payment crossing the threshold is subject only on the part above. | Ticket | No |
+| R3 | Withholding = 15% of the subject part. | Ticket | No |
+| R4 | The count is per calendar year of the payment date and starts again at 0 on 1 January. | Ticket ("starts again from zero on 1 January; what counts is the year in which we pay") | No |
+| R5 | A payment is exempt when its date is on or between a certificate's valid_from and valid_until for the same freelancer. A freelancer may have several certificates. | Ticket ("both covered") | No |
+| R6 | Exempt payments still count towards the 2,400.00. Tax not withheld on them is never caught up later. | Ticket ("still fees, so they count", "withhold nothing from a payment … while the certificate is valid", "each payment's withholding on its own") | No |
+| R7 | VAT is not counted towards the threshold, not subject to withholding, and paid in full: transferred = fee + VAT − withheld. | Ticket | No |
+| R8 | Each freelancer has their own count, and certificates only apply to their own freelancer. | Ticket | No |
+| R9 | Each payment's withholding is rounded on its own, half away from zero to the cent; the year's total is not rounded as a whole. | Ticket ("each payment's withholding on its own and round it commercially") | Mild: "commercially" means half up; half-even fails one test. |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | fees reach exactly 2,400.00: nothing withheld; the next 100.00 is all above it | R1, R2 | `{"payments":[["cleo","2025-01-20","1200.00","0.00"],["cleo","2025-02-20","1200.00","0.00"],["cleo","2025-03-20","100.00","0.00"]],"certificates":[]}` | 0.00 1200.00; 0.00 1200.00; 15.00 85.00 |
+| 2 | a single payment above the threshold: only the part above 2,400.00, not the whole fee | R1, R2, R3 | `{"payments":[["dev","2025-06-01","5000.00","950.00"]],"certificates":[]}` | 390.00 5560.00 |
+| 3 | withholding on the fee only, never on the VAT (15% of fee + VAT would be 42.75 more) | R3, R7 | `{"payments":[["eli","2025-03-01","2400.00","456.00"],["eli","2025-04-01","1500.00","285.00"]],"certificates":[]}` | 0.00 2856.00; 225.00 1560.00 |
+| 4 | a new calendar year starts from zero: the January payment is free again | R4, R2 | `{"payments":[["fay","2024-11-15","2000.00","0.00"],["fay","2024-12-20","1000.00","0.00"],["fay","2025-01-10","1000.00","0.00"]],"certificates":[]}` | 0.00 2000.00; 90.00 910.00; 0.00 1000.00 |
+| 5 | payments under a certificate still count: after it ends the freelancer is already over 2,400.00 | R5, R6 | `{"payments":[["gus","2025-02-01","2000.00","380.00"],["gus","2025-07-01","1000.00","190.00"]],"certificates":[["gus","2025-01-01","2025-06-30"]]}` | 0.00 2380.00; 90.00 1100.00 |
+| 6 | payment on the last day of the certificate is still exempt | R5 | `{"payments":[["hal","2025-03-31","3000.00","0.00"]],"certificates":[["hal","2025-01-01","2025-03-31"]]}` | 0.00 3000.00 |
+| 7 | payment the day after the certificate ends: withheld | R5, R2 | `{"payments":[["hal","2025-04-01","3000.00","0.00"]],"certificates":[["hal","2025-01-01","2025-03-31"]]}` | 90.00 2910.00 |
+| 8 | certificate starting later in the year: earlier payments are withheld, later ones are not | R5, R6 | `{"payments":[["ida","2025-01-15","2600.00","0.00"],["ida","2025-09-01","800.00","0.00"],["ida","2025-09-02","100.00","0.00"]],"certificates":[["ida","2025-09-01","2025-12-31"]]}` | 30.00 2570.00; 0.00 800.00; 0.00 100.00 |
+| 9 | another freelancer's certificate does not help; each freelancer has their own 2,400.00 | R5, R8 | `{"payments":[["jo","2025-05-01","2000.00","0.00"],["kai","2025-05-02","2000.00","0.00"],["jo","2025-05-03","1000.00","0.00"],["kai","2025-05-04","1000.00","0.00"]],"certificates":[["kai","2025-01-01","2025-12-31"]]}` | 0.00 2000.00; 0.00 2000.00; 90.00 910.00; 0.00 1000.00 |
+| 10 | half cent: 15% of 10.30 = 1.545 -> 1.55 (half-even gives 1.54) | R9 | `{"payments":[["lou","2025-03-03","2410.30","0.00"]],"certificates":[]}` | 1.55 2408.75 |
+| 11 | each payment rounded on its own: three times 15% of 0.10 = 0.015 -> 0.02, 0.06 in all (rounding the year total gives 0.05) | R9, R2 | `{"payments":[["max","2025-01-05","2400.00","0.00"],["max","2025-01-06","0.10","0.00"],["max","2025-01-07","0.10","0.00"],["max","2025-01-08","0.10","0.00"]],"certificates":[]}` | 0.00 2400.00; 0.02 0.08; 0.02 0.08; 0.02 0.08 |
+| 12 | renewed certificate with a gap: only the payment in the gap is withheld | R5, R6 | `{"payments":[["ned","2025-03-01","3000.00","570.00"],["ned","2025-07-15","500.00","95.00"],["ned","2025-09-01","500.00","95.00"]],"certificates":[["ned","2025-01-01","2025-06-30"],["ned","2025-08-01","2026-07-31"]]}` | 0.00 3570.00; 75.00 520.00; 0.00 595.00 |
+| 13 | year end with interleaved freelancers and a payment crossing the threshold in the new year | R2, R4, R8 | `{"payments":[["ola","2024-12-30","2500.00","475.00"],["pia","2024-12-31","800.00","0.00"],["ola","2025-01-02","1900.00","361.00"],["pia","2025-01-03","2399.99","0.00"],["ola","2025-01-30","1234.57","234.57"],["pia","2025-02-01","0.02","0.00"]],"certificates":[]}` | 15.00 2960.00; 0.00 800.00; 0.00 2261.00; 0.00 2399.99; 110.19 1358.95; 0.00 0.02 |
+| 14 | exempt payment that crosses the threshold; the next payment is fully subject | R5, R6, R2 | `{"payments":[["quin","2025-01-10","1500.00","0.00"],["quin","2025-05-31","1500.00","0.00"],["quin","2025-06-01","333.33","63.33"]],"certificates":[["quin","2025-05-01","2025-05-31"]]}` | 0.00 1500.00; 0.00 1500.00; 50.00 346.66 |
+
+---
+
+## t25_sales_commission
+
+## Ticket SC-142: Quarterly commission statements for the sales team
+
+**From:** Sales Controlling
+
+We work out the sales reps' commission in a spreadsheet every quarter, and the returns keep going wrong. Please build the calculation for one rep's quarterly statement.
+
+The commission plan:
+
+- Commission is paid on the rep's net sales of the quarter (the net amounts of the invoices, without VAT). The rates work in bands, like tax brackets: 2% on the first 100,000.00, 3.5% on the part between 100,000.00 and 250,000.00, and 5% on everything above 250,000.00.
+- The commission for one quarter is capped at 12,000.00.
+- Commission is rounded commercially to the cent.
+
+When a customer sends goods back, the rep loses the commission on them:
+
+- A return of goods that were sold in the same quarter simply reduces that quarter's sales.
+- For goods sold in an earlier quarter the commission has already been paid, so we claw it back. We work out what the commission of that earlier quarter would have been without the returned goods, under the same plan. The clawback is the difference between the commission that was paid and this recalculated commission. For each earlier quarter with returns you get the net sales its commission was last worked out on.
+
+The cap limits what a rep can earn on a quarter's own sales. Clawbacks are deducted from the commission after that. We never ask a rep to pay money back: if there is more to deduct than the commission, the payout is 0.00 and the shortfall is carried forward to the next statement, where it is deducted in the same way. A shortfall brought forward from the last statement comes with the request.
+
+Return the quarter's net sales (after returns of this quarter's goods), the commission on them, the total clawback, the payout, and the shortfall carried forward. All amounts are in EUR.
+
+### Examples
+Example 1. Quarter 2025-Q3; invoices of 80,000.00, 95,000.00 and 45,000.00; no returns; nothing brought forward.
+
+Result: net sales 220,000.00; commission 6,200.00 (2,000.00 on the first 100,000.00 and 4,200.00 on the other 120,000.00); clawback 0.00; payout 6,200.00; carried forward 0.00.
+
+Example 2. Quarter 2025-Q3; invoices of 60,000.00 and 30,000.00; nothing brought forward. Returns:
+- 5,000.00 of goods sold in 2025-Q3;
+- 20,000.00 of goods sold in 2025-Q2. The commission for 2025-Q2 was worked out on net sales of 110,000.00.
+
+Result: net sales 85,000.00; commission 1,700.00; clawback 550.00 (2025-Q2 paid 2,350.00, and on 90,000.00 it would have been 1,800.00); payout 1,150.00; carried forward 0.00.
+
+**SARFAR declarations**
+
+```sfr
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class SalesReturn:
+    amount: Decimal   # EUR net value of the returned goods, positive
+    sold_in: str      # the quarter the goods were sold in, e.g. "2025-Q1"
+
+
+@dataclass
+class Statement:
+    net_sales: Decimal         # this quarter's sales less returns of this quarter's goods
+    commission: Decimal        # on this quarter's net sales, after the cap
+    clawback: Decimal          # total for returns of goods sold in earlier quarters, 0 or positive
+    payout: Decimal
+    carried_forward: Decimal   # shortfall for the next statement, 0 or positive
+
+
+def commission_statement(quarter: str, sales: list[Decimal], returns: list[SalesReturn],
+                         earlier_sales: dict[str, Decimal], brought_forward: Decimal) -> Statement:
+    """`quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+    quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+    sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+    statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+    their quarter."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Commission is worked out on the quarter's total net sales in marginal bands: 2% on the first 100,000.00, 3.5% on the part from 100,000.00 to 250,000.00, 5% on the part above 250,000.00. | Ticket ("in bands, like tax brackets"), and public example 1 | No. The bands are marginal, so it does not matter which band a limit itself belongs to. |
+| R2 | The commission of one quarter is at most 12,000.00. | Ticket ("capped at 12,000.00") | No |
+| R3 | A quarter's commission is rounded to the cent, half away from zero. | Ticket ("rounded commercially to the cent") | Mild: "commercially" means half up. Two tests have an exact half cent. Only the top band a rep reaches can have a fraction of a cent, so rounding per band or on the total gives the same figure. |
+| R4 | A return of goods sold in the statement's quarter reduces that quarter's net sales before the bands. It is not a clawback. | Ticket ("simply reduces that quarter's sales") | No |
+| R5 | A return of goods sold in an earlier quarter does not touch this quarter's sales. Clawback = commission paid for that quarter (on the net sales given) minus the commission on those net sales less the returned goods. Both are commissions as a statement shows them, so each is rounded to the cent. | Ticket ("the difference between the commission that was paid and this recalculated commission") | Mild. Someone could take the difference of the unrounded figures and round that. The ticket compares two commissions, and a commission is always in cents. One test depends on it. |
+| R6 | Several returns to the same earlier quarter are taken out of that quarter together, so each euro comes off the bands once. | Ticket ("what the commission of that earlier quarter would have been without the returned goods") | No. Taking them out one after the other gives the same total. Recalculating each from the full sales counts the top band twice. |
+| R7 | The recalculation uses the whole plan, cap included. A quarter that stays over the cap gives no clawback, and one that falls under it gives 12,000.00 minus the new commission. | Ticket ("under the same plan"; "the commission that was paid") | No. The rep was paid 12,000.00, so no more than that can come back. |
+| R8 | The cap is applied to the commission on the quarter's own sales. Clawbacks and the shortfall brought forward are deducted after the cap. | Ticket ("The cap limits what a rep can earn on a quarter's own sales. Clawbacks are deducted from the commission after that.") | No |
+| R9 | The payout is never negative. When the deductions are more than the commission, the payout is 0.00 and the difference is carried forward. Otherwise nothing is carried forward. | Ticket ("We never ask a rep to pay money back…") | No |
+| R10 | A shortfall brought forward is deducted from the commission like a clawback. It is not part of the clawback figure. | Ticket ("carried forward to the next statement, where it is deducted in the same way") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | first band: 2% of 50,000.25 is exactly 1,000.005 and rounds up to 1,000.01 (half-even gives 1,000.00); boundary on commercial rounding | R1, R3 | `{"quarter":"2025-Q1","sales":["20000.10","30000.15"],"returns":[],"earlier_sales":{},"brought_forward":"0.00"}` | 50000.25; 1000.01; 0.00; 1000.01; 0.00 |
+| 2 | second band: 3.5% of the 3.00 above 100,000.00 is exactly 0.105, so 2,000.11 (half-even gives 2,000.10); boundary on commercial rounding | R1, R3 | `{"quarter":"2025-Q1","sales":["100003.00"],"returns":[],"earlier_sales":{},"brought_forward":"0.00"}` | 100003.00; 2000.11; 0.00; 2000.11; 0.00 |
+| 3 | the bands apply to the quarter's total, not to each invoice: 3 x 60,000.00 earns 4,800.00 (2% of each invoice would be 3,600.00) | R1 | `{"quarter":"2025-Q2","sales":["60000.00","60000.00","60000.00"],"returns":[],"earlier_sales":{},"brought_forward":"0.00"}` | 180000.00; 4800.00; 0.00; 4800.00; 0.00 |
+| 4 | over the cap: 400,000.00 would earn 14,750.00 and is capped at 12,000.00 | R1, R2 | `{"quarter":"2025-Q4","sales":["180000.00","220000.00"],"returns":[],"earlier_sales":{},"brought_forward":"0.00"}` | 400000.00; 12000.00; 0.00; 12000.00; 0.00 |
+| 5 | a return of this quarter's goods reduces the sales before the bands: 120,000.00 - 30,000.00 = 90,000.00 earns 1,800.00, and there is no clawback | R4 | `{"quarter":"2025-Q2","sales":["70000.00","50000.00"],"returns":[["30000.00","2025-Q2"]],"earlier_sales":{},"brought_forward":"0.00"}` | 90000.00; 1800.00; 0.00; 1800.00; 0.00 |
+| 6 | a return of last quarter's goods comes off the top of that quarter: 2,700.00 - 1,800.00 = 900.00 (not 600.00 at 2% or 1,050.00 at 3.5%), and this quarter's sales stay 150,000.00 | R5 | `{"quarter":"2025-Q2","sales":["150000.00"],"returns":[["30000.00","2025-Q1"]],"earlier_sales":{"2025-Q1":"120000.00"},"brought_forward":"0.00"}` | 150000.00; 3750.00; 900.00; 2850.00; 0.00 |
+| 7 | two returns to the same earlier quarter are taken out together: 3,050.00 - 1,700.00 = 1,350.00 (each on its own from 130,000.00 gives 700.00 + 875.00 = 1,575.00) | R5, R6 | `{"quarter":"2025-Q3","sales":["90000.00","35500.00"],"returns":[["20000.00","2025-Q2"],["25000.00","2025-Q2"]],"earlier_sales":{"2025-Q2":"130000.00"},"brought_forward":"0.00"}` | 125500.00; 2892.50; 1350.00; 1542.50; 0.00 |
+| 8 | returns to two earlier quarters and one of this quarter's goods, in mixed order: each earlier quarter is recalculated on its own (380.00 + 400.00) | R4, R5, R6 | `{"quarter":"2025-Q4","sales":["200000.00"],"returns":[["12000.00","2025-Q2"],["8000.00","2025-Q3"],["2500.00","2025-Q4"],["4000.00","2025-Q2"]],"earlier_sales":{"2025-Q2":"104000.00","2025-Q3":"260000.00"},"brought_forward":"0.00"}` | 197500.00; 5412.50; 780.00; 4632.50; 0.00 |
+| 9 | the earlier quarter was far over the cap: 370,000.00 still earns 12,000.00, so nothing is clawed back (5% of 30,000.00 would be 1,500.00) | R7 | `{"quarter":"2026-Q1","sales":["80000.00"],"returns":[["30000.00","2025-Q4"]],"earlier_sales":{"2025-Q4":"400000.00"},"brought_forward":"0.00"}` | 80000.00; 1600.00; 0.00; 1600.00; 0.00 |
+| 10 | the earlier quarter was over the cap and the return brings it under: 12,000.00 was paid and 300,000.00 earns 9,750.00, so 2,250.00 (not 14,750.00 - 9,750.00 = 5,000.00) | R7 | `{"quarter":"2026-Q1","sales":["210000.00"],"returns":[["100000.00","2025-Q4"]],"earlier_sales":{"2025-Q4":"400000.00"},"brought_forward":"0.00"}` | 210000.00; 5850.00; 2250.00; 3600.00; 0.00 |
+| 11 | the cap comes before the deductions: 365,000.00 earns 13,000.00, capped at 12,000.00, less the clawback of 900.00 = 11,100.00 (capping after the deduction gives 12,000.00) | R2, R8 | `{"quarter":"2025-Q2","sales":["365000.00"],"returns":[["30000.00","2025-Q1"]],"earlier_sales":{"2025-Q1":"120000.00"},"brought_forward":"0.00"}` | 365000.00; 12000.00; 900.00; 11100.00; 0.00 |
+| 12 | the clawback (900.00) is more than the commission (250.00): the payout is 0.00 and 650.00 is carried forward | R5, R9 | `{"quarter":"2025-Q2","sales":["12500.00"],"returns":[["30000.00","2025-Q1"]],"earlier_sales":{"2025-Q1":"120000.00"},"brought_forward":"0.00"}` | 12500.00; 250.00; 900.00; 0.00; 650.00 |
+| 13 | a shortfall brought forward is deducted from the commission: 1,900.00 - 650.00 | R10 | `{"quarter":"2025-Q3","sales":["95000.00"],"returns":[],"earlier_sales":{},"brought_forward":"650.00"}` | 95000.00; 1900.00; 0.00; 1250.00; 0.00 |
+| 14 | shortfall brought forward plus a new clawback are more than the commission: 600.00 - 200.00 - 450.50 leaves 50.50 to carry forward | R9, R10 | `{"quarter":"2025-Q3","sales":["30000.00"],"returns":[["10000.00","2025-Q1"]],"earlier_sales":{"2025-Q1":"60000.00"},"brought_forward":"450.50"}` | 30000.00; 600.00; 200.00; 0.00; 50.50 |
+| 15 | the clawback is the difference of two commissions as paid: 1,200.01 - 1,000.00 = 200.01 (2% of the 10,000.10 returned is 200.002, which rounds to 200.00) | R3, R5 | `{"quarter":"2025-Q2","sales":["75000.00"],"returns":[["10000.10","2025-Q1"]],"earlier_sales":{"2025-Q1":"60000.30"},"brought_forward":"0.00"}` | 75000.00; 1500.00; 200.01; 1299.99; 0.00 |
+| 16 | no sales this quarter, only a return of last quarter's goods: nothing is paid and the clawback of 120.00 is carried forward | R5, R9 | `{"quarter":"2025-Q2","sales":[],"returns":[["6000.00","2025-Q1"]],"earlier_sales":{"2025-Q1":"40000.00"},"brought_forward":"0.00"}` | 0.00; 0.00; 120.00; 0.00; 120.00 |
+
+---
+
+## t26_loan_schedule
+
+## Ticket TR-73: Repayment schedules for our bank loans
+
+**From:** Treasury
+
+We finance machines and vehicles with annuity loans from our banks. Accounting needs the repayment schedule of each loan, so that every month the interest can be posted as an expense and the rest of the payment against the loan. So far we have typed in the banks' schedules by hand. Please calculate them instead.
+
+This is how our banks do it:
+
+- The contract gives the loan amount, the nominal interest rate per year and the fixed monthly instalment.
+- Interest is charged every month on what is owed at the start of that month. Every month counts as one twelfth of a year, whatever its length. The bank rounds each month's interest commercially to the cent.
+- The instalment pays the month's interest first, and the rest of it repays the loan.
+- The instalment is the same every month. Only the last one is different: it is what is still owed plus that month's interest, and it is never more than a regular instalment.
+- Some contracts allow extra repayments. An extra repayment is paid together with a month's instalment and comes off the loan in full. The instalment does not change, so the loan is paid off earlier.
+
+Please reject a loan when the schedule cannot be right: when the instalment is not higher than the first month's interest (the loan would never be repaid), and when an extra repayment is more than what is still owed after that month's instalment, or is planned for a month in which the loan is already paid off.
+
+Return one line per month until the loan is paid off: the number of the month (starting at 1), the amount paid (the instalment plus any extra repayment), the interest, the repayment (everything paid that is not interest), and what is still owed after the payment. Then return the total interest over the whole loan. All amounts are in EUR.
+
+### Examples
+Example 1. Loan 6,000.00 at 4.8% a year, instalment 1,520.00, no extra repayments.
+
+Result:
+- month 1: paid 1,520.00, interest 24.00, repayment 1,496.00, still owed 4,504.00;
+- month 2: paid 1,520.00, interest 18.02, repayment 1,501.98, still owed 3,002.02;
+- month 3: paid 1,520.00, interest 12.01, repayment 1,507.99, still owed 1,494.03;
+- month 4: paid 1,500.01, interest 5.98, repayment 1,494.03, still owed 0.00.
+
+Total interest 60.01.
+
+Example 2. Loan 9,000.00 at 5.4% a year, instalment 1,850.00, extra repayment of 2,000.00 in month 2.
+
+Result:
+- month 1: paid 1,850.00, interest 40.50, repayment 1,809.50, still owed 7,190.50;
+- month 2: paid 3,850.00, interest 32.36, repayment 3,817.64, still owed 3,372.86;
+- month 3: paid 1,850.00, interest 15.18, repayment 1,834.82, still owed 1,538.04;
+- month 4: paid 1,544.96, interest 6.92, repayment 1,538.04, still owed 0.00.
+
+Total interest 94.96.
+
+**SARFAR declarations**
+
+```sfr
+struct ExtraRepayment {
+    month: int,      // paid together with this month's instalment; at most one per month
+    amount: money    // EUR, positive
+}
+
+struct MonthLine {
+    month: int,          // 1, 2, 3, ...
+    paid: money,         // the instalment plus any extra repayment
+    interest: money,
+    repayment: money,    // everything paid that is not interest
+    balance: money       // still owed after this month's payment
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class ExtraRepayment:
+    month: int        # paid together with this month's instalment; at most one per month
+    amount: Decimal   # EUR, positive
+
+
+@dataclass
+class MonthLine:
+    month: int           # 1, 2, 3, ...
+    paid: Decimal        # the instalment plus any extra repayment
+    interest: Decimal
+    repayment: Decimal   # everything paid that is not interest
+    balance: Decimal     # still owed after this month's payment
+
+
+@dataclass
+class Schedule:
+    lines: list[MonthLine]
+    total_interest: Decimal
+
+
+def loan_schedule(principal: Decimal, annual_rate_pct: Decimal, instalment: Decimal,
+                  extras: list[ExtraRepayment]) -> Schedule:
+    """`principal` is the loan amount; it and `instalment` are in EUR and positive.
+    `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+    Raise ValueError for a loan that must be rejected."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A month's interest = what is owed at the start of the month × annual rate / 12, rounded to the cent half away from zero, every month. The next month starts from the rounded figures. | Ticket ("Every month counts as one twelfth of a year"; "rounds each month's interest commercially to the cent") | Mild: "commercially" means half up. Two tests have an exact half cent in month 1. In one of them the exact value (81.005) is only reached when the division by 12 comes last; a monthly rate of 0.3333…% worked out first gives 81.00 in both languages. |
+| R2 | The repayment part of an instalment is the instalment less the month's interest, and it reduces what is owed. | Ticket ("pays the month's interest first, and the rest of it repays the loan") | No |
+| R3 | The last instalment is what is owed plus that month's interest. It is paid in the first month in which that sum is not more than the regular instalment. While the sum is more, a regular instalment is paid, also when the amount owed alone is below the instalment. | Ticket ("what is still owed plus that month's interest, and it is never more than a regular instalment") | No |
+| R4 | An extra repayment is paid with that month's instalment and reduces what is owed after it. That month's interest is on the amount owed at the start of the month. The amount paid is the instalment plus the extra, and the repayment is the amount paid less the interest. The instalment of later months does not change. | Ticket ("paid together with a month's instalment and comes off the loan in full"; "Interest is charged … on what is owed at the start of that month") | No |
+| R5 | A loan is rejected when an extra repayment is more than what is owed after that month's instalment. That includes an extra repayment in the month of the last instalment (nothing is owed after it) and one planned for a month after the loan is paid off. | Ticket ("more than what is still owed after that month's instalment, or is planned for a month in which the loan is already paid off") | No |
+| R6 | A loan is rejected when the instalment is not higher than the first month's (rounded) interest. | Ticket ("not higher than the first month's interest") | No. No test has an instalment between the unrounded and the rounded interest. |
+| R7 | The total interest is the sum of the monthly interest figures as rounded. | Ticket ("the total interest over the whole loan"), and standard practice: the total of a schedule is the sum of its lines | No |
+| R8 | An extra repayment equal to what is owed after the instalment pays the loan off: that month is the last line, with 0.00 still owed. | Ticket (only "more than what is still owed" is rejected) | No |
+| R9 | Months are numbered from 1, and the schedule ends with the line on which 0.00 is still owed. There is no line after it. | Ticket ("one line per month until the loan is paid off") | No |
+
+**Flagged test (coordinator's note, 2026-12-14).** Hidden test 2 (24,301.50 at 4%) is flagged in
+`meta.json`. The rule itself is not open: 24,301.50 x 4% / 12 is exactly 81.005, which rounds to 81.01.
+But the test only fails for code that works out a monthly rate first and loses the exact half cent to
+the precision of its number type. In the blind check an independent solver made exactly that mistake in
+Python. It is a real numerical trap, and it bites both languages, so it stays; results are also reported
+with this test left out.
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | first month's interest is exactly 35.985 and rounds up to 35.99 (half-even gives 35.98); boundary on commercial rounding | R1, R2 | `{"principal":"7197.00","rate":"6","instalment":"2450.00","extras":[]}` | 1 2450.00 35.99 2414.01 4782.99; 2 2450.00 23.91 2426.09 2356.90; 3 2368.68 11.78 2356.90 0.00; 71.68 |
+| 2 | 24,301.50 x 4% / 12 is exactly 81.005, so 81.01; a monthly rate worked out first (0.3333...%) gives 81.00; boundary on commercial rounding ⚑ | R1 | `{"principal":"24301.50","rate":"4","instalment":"6150.00","extras":[]}` | 1 6150.00 81.01 6068.99 18232.51; 2 6150.00 60.78 6089.22 12143.29; 3 6150.00 40.48 6109.52 6033.77; 4 6053.88 20.11 6033.77 0.00; 202.38 |
+| 3 | month 2: 1,005.00 is owed, less than the instalment of 1,010.00, but with 7.54 interest it is more, so a regular instalment is paid and 2.54 is left for a third month | R3 | `{"principal":"2000.00","rate":"9","instalment":"1010.00","extras":[]}` | 1 1010.00 15.00 995.00 1005.00; 2 1010.00 7.54 1002.46 2.54; 3 2.56 0.02 2.54 0.00; 22.56 |
+| 4 | in month 3 what is owed plus interest is exactly the instalment of 841.68: three equal payments and no fourth line | R3, R9 | `{"principal":"2500.00","rate":"6","instalment":"841.68","extras":[]}` | 1 841.68 12.50 829.18 1670.82; 2 841.68 8.35 833.33 837.49; 3 841.68 4.19 837.49 0.00; 25.04 |
+| 5 | the instalment equals the first month's interest (50.00): the loan would never be repaid, rejected | R6 | `{"principal":"12000.00","rate":"5","instalment":"50.00","extras":[]}` | error |
+| 6 | the instalment is larger than the loan plus one month's interest: one payment of 805.00 | R3, R9 | `{"principal":"800.00","rate":"7.5","instalment":"1000.00","extras":[]}` | 1 805.00 5.00 800.00 0.00; 5.00 |
+| 7 | interest-free loan: no interest, and the last instalment is the 100.00 that is left | R1, R3, R7 | `{"principal":"1000.00","rate":"0","instalment":"300.00","extras":[]}` | 1 300.00 0.00 300.00 700.00; 2 300.00 0.00 300.00 400.00; 3 300.00 0.00 300.00 100.00; 4 100.00 0.00 100.00 0.00; 0.00 |
+| 8 | an extra repayment in month 1: that month's interest is still on the full 10,000.00 (50.00, not 35.00), and month 2 pays interest on 4,950.00 | R4 | `{"principal":"10000.00","rate":"6","instalment":"2100.00","extras":[[1,"3000.00"]]}` | 1 5100.00 50.00 5050.00 4950.00; 2 2100.00 24.75 2075.25 2874.75; 3 2100.00 14.37 2085.63 789.12; 4 793.07 3.95 789.12 0.00; 93.07 |
+| 9 | the extra repayment is exactly what is owed after the instalment (3,036.08): the loan ends in month 2 with 0.00 | R4, R8 | `{"principal":"5000.00","rate":"4.8","instalment":"1000.00","extras":[[2,"3036.08"]]}` | 1 1000.00 20.00 980.00 4020.00; 2 4036.08 16.08 4020.00 0.00; 36.08 |
+| 10 | the extra repayment is one cent more than what is owed after the instalment: rejected | R5 | `{"principal":"5000.00","rate":"4.8","instalment":"1000.00","extras":[[2,"3036.09"]]}` | error |
+| 11 | an extra repayment planned for month 6 of a loan that is paid off in month 4: rejected | R5 | `{"principal":"3000.00","rate":"6","instalment":"1004.00","extras":[[6,"50.00"]]}` | error |
+| 12 | an extra repayment in the month of the last instalment: nothing is owed after that instalment, rejected | R5 | `{"principal":"3000.00","rate":"6","instalment":"1004.00","extras":[[4,"10.00"]]}` | error |
+| 13 | two extra repayments, listed out of order (month 4 before month 2) | R4, R7 | `{"principal":"30000.00","rate":"5.4","instalment":"3500.00","extras":[[4,"2500.00"],[2,"4000.00"]]}` | 1 3500.00 135.00 3365.00 26635.00; 2 7500.00 119.86 7380.14 19254.86; 3 3500.00 86.65 3413.35 15841.51; 4 6000.00 71.29 5928.71 9912.80; 5 3500.00 44.61 3455.39 6457.41; 6 3500.00 29.06 3470.94 2986.47; 7 2999.91 13.44 2986.47 0.00; 499.91 |
+| 14 | a two-year loan: the interest is rounded every month, and the total is the sum of the 24 rounded figures | R1, R2, R3, R7 | `{"principal":"48000.00","rate":"3.9","instalment":"2083.00","extras":[]}` | 1 2083.00 156.00 1927.00 46073.00; 2 2083.00 149.74 1933.26 44139.74; 3 2083.00 143.45 1939.55 42200.19; 4 2083.00 137.15 1945.85 40254.34; 5 2083.00 130.83 1952.17 38302.17; 6 2083.00 124.48 1958.52 36343.65; 7 2083.00 118.12 1964.88 34378.77; 8 2083.00 111.73 1971.27 32407.50; 9 2083.00 105.32 1977.68 30429.82; 10 2083.00 98.90 1984.10 28445.72; 11 2083.00 92.45 1990.55 26455.17; 12 2083.00 85.98 1997.02 24458.15; 13 2083.00 79.49 2003.51 22454.64; 14 2083.00 72.98 2010.02 20444.62; 15 2083.00 66.45 2016.55 18428.07; 16 2083.00 59.89 2023.11 16404.96; 17 2083.00 53.32 2029.68 14375.28; 18 2083.00 46.72 2036.28 12339.00; 19 2083.00 40.10 2042.90 10296.10; 20 2083.00 33.46 2049.54 8246.56; 21 2083.00 26.80 2056.20 6190.36; 22 2083.00 20.12 2062.88 4127.48; 23 2083.00 13.41 2069.59 2057.89; 24 2064.58 6.69 2057.89 0.00; 1973.58 |
+| 15 | a one-year loan with odd cents and an extra repayment in month 5 | R1, R2, R3, R4, R7 | `{"principal":"18450.75","rate":"7.25","instalment":"1600.00","extras":[[5,"1234.56"]]}` | 1 1600.00 111.47 1488.53 16962.22; 2 1600.00 102.48 1497.52 15464.70; 3 1600.00 93.43 1506.57 13958.13; 4 1600.00 84.33 1515.67 12442.46; 5 2834.56 75.17 2759.39 9683.07; 6 1600.00 58.50 1541.50 8141.57; 7 1600.00 49.19 1550.81 6590.76; 8 1600.00 39.82 1560.18 5030.58; 9 1600.00 30.39 1569.61 3460.97; 10 1600.00 20.91 1579.09 1881.88; 11 1600.00 11.37 1588.63 293.25; 12 295.02 1.77 293.25 0.00; 678.83 |
+
+---
+
+## t27_fx_revaluation
+
+## Ticket GL-118: Revaluation of open foreign-currency items at closing
+
+**From:** General Ledger
+
+At every closing we have to value our open receivables and payables in foreign currencies at the closing rate. We still do this in a spreadsheet, and the auditors want it out of there. Please calculate the revaluation run for us.
+
+- Every open item comes with its open amount in the foreign currency and the EUR amount this is booked at, which is its value at the rate of the day it was posted. The postings of a revaluation are reversed before the next run, so every run starts from these original amounts.
+- Each item is valued on its own: its open amount at the closing rate, rounded commercially to the cent. We use the ECB reference rates, which say how many units of the foreign currency 1 EUR buys (for example 1.0850 USD).
+- The difference between this EUR value and the booked amount is an unrealised exchange gain or loss. A receivable that is worth more EUR than booked is a gain. A payable that is worth more EUR than booked is a loss.
+- We report under German commercial law. For items that fall due no later than one year after the closing date we book gains and losses alike. For items that fall due later we book losses only: an unrealised gain on such an item must not be shown, so the item stays at its booked amount.
+- Gains and losses are posted to different accounts and are not netted. For every currency we need the total of the gains booked and the total of the losses booked, and the same two totals for the whole run.
+- If there is no closing rate for the currency of an item, stop the whole run. We do not want half a revaluation in the ledger.
+
+Return for each item, in the order given: its number, the EUR amount it stands at after the run, and the difference booked (a gain as a positive figure, a loss as a negative one, 0.00 when nothing is booked). Then for each currency that has open items, in alphabetical order of the currency code: the gains and the losses (as a negative figure). Then the gains and the losses of the whole run.
+
+### Examples
+Example 1. Closing date 2025-12-31. Closing rate: USD 1.1000.
+- item 1, receivable, USD 11,000.00, booked at EUR 10,476.19, due 2026-01-31
+- item 2, receivable, USD 2,200.00, booked at EUR 1,913.04, due 2026-03-15
+
+Result: item 1 stands at 10,000.00, difference -476.19; item 2 stands at 2,000.00, difference 86.96. USD: gains 86.96, losses -476.19. Whole run: gains 86.96, losses -476.19.
+
+Example 2. Closing date 2025-12-31. Closing rates: USD 1.1000, GBP 0.8700.
+- item 7, payable, USD 5,500.00, booked at EUR 4,782.61, due 2026-02-15
+- item 8, receivable, GBP 8,700.00, booked at EUR 10,235.29, due 2027-06-30
+- item 9, payable, GBP 4,350.00, booked at EUR 5,178.57, due 2026-01-20
+
+Result: item 7 stands at 5,000.00, difference -217.39; item 8 stands at 10,000.00, difference -235.29; item 9 stands at 5,000.00, difference 178.57. GBP: gains 178.57, losses -235.29. USD: gains 0.00, losses -217.39. Whole run: gains 178.57, losses -452.68.
+
+**SARFAR declarations**
+
+```sfr
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class OpenItem:
+    number: int
+    kind: str             # "receivable" or "payable"
+    amount: Decimal       # open amount in the item's currency, positive
+    currency: str         # ISO 4217 code, never EUR
+    booked_eur: Decimal   # EUR amount the open amount is booked at, positive (also for a payable)
+    due: str              # due date, "YYYY-MM-DD"
+
+
+@dataclass
+class ItemResult:
+    number: int
+    value_eur: Decimal    # EUR amount the item stands at after the run, positive
+    difference: Decimal   # booked gain positive, booked loss negative
+
+
+@dataclass
+class CurrencyResult:
+    currency: str
+    gains: Decimal        # 0 or positive
+    losses: Decimal       # 0 or negative
+
+
+@dataclass
+class Revaluation:
+    items: list[ItemResult]            # one per open item, in the order given
+    currencies: list[CurrencyResult]   # one per currency that has open items, by currency code
+    total_gains: Decimal
+    total_losses: Decimal
+
+
+def revalue(closing_date: str, items: list[OpenItem], closing_rates: dict[str, Decimal]) -> Revaluation:
+    """`closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+    currency for 1 EUR. Raise ValueError when the run must be stopped."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Each item is valued on its own: EUR value = open amount ÷ closing rate, because the rate is units of the foreign currency for 1 EUR. | Ticket ("Each item is valued on its own"; "how many units of the foreign currency 1 EUR buys") | No |
+| R2 | The EUR value is rounded to the cent half away from zero, whatever the number of decimals of the item's currency. | Ticket ("rounded commercially to the cent") | Mild: "commercially" means half up. One test has an exact half cent. Its rate (1.6) has an exact reciprocal, so the test does not depend on how the division is written. |
+| R3 | Receivable: difference = EUR value − booked amount. Payable: difference = booked amount − EUR value. A gain is positive, a loss negative. | Ticket ("A receivable that is worth more EUR than booked is a gain. A payable that is worth more EUR than booked is a loss.") | No |
+| R4 | For an item due later than one year after the closing date, a gain is not booked: the difference is 0.00 and the item stands at its booked amount. A loss on such an item is booked like any other. For a payable the gain is a lower EUR value. | Ticket ("we book losses only … the item stays at its booked amount"), German commercial law (§ 256a HGB) | No |
+| R5 | "No later than one year after the closing date" means a due date on or before the same day of the next year. The day itself still counts, an overdue item counts, and a year is a calendar year (366 days across a leap day), not the next calendar year-end. | Ticket ("fall due no later than one year after the closing date") | No. No test has a closing date of 29 February. |
+| R6 | For each currency: the sum of the gains booked and the sum of the losses booked, separately. A gain that is not booked counts nowhere and does not reduce the losses. The totals of the run are the sums over the currencies. | Ticket ("posted to different accounts and are not netted") | No |
+| R7 | There is one line for each currency that has open items, also when nothing is booked for it (0.00 and 0.00), and none for a currency that only has a rate. The lines are in alphabetical order of the code. With no open items there are only the totals, 0.00 and 0.00. | Ticket ("for each currency that has open items, in alphabetical order of the currency code") | No |
+| R8 | An item in a currency without a closing rate rejects the whole run, wherever the item is in the list. | Ticket ("stop the whole run") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | a long-term receivable is worth more than booked: the gain of 434.78 is not booked and the item stays at 9,565.22 | R4, R7 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000"},"items":[[1,"receivable","USD","11000.00","9565.22","2027-06-30"]]}` | 1 9565.22 0.00; USD 0.00 0.00; 0.00 0.00 |
+| 2 | long-term payables: one costs less EUR than booked (a gain, not booked), one costs more (a loss, booked); a long-term receivable with a loss is booked too | R3, R4 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000","CHF":"0.9400"},"items":[[21,"payable","USD","11000.00","10476.19","2028-01-15"],[22,"payable","USD","33000.00","28695.65","2027-09-30"],[23,"receivable","CHF","4700.00","5108.70","2027-03-31"]]}` | 21 10476.19 0.00; 22 30000.00 -1304.35; 23 5000.00 -108.70; CHF 0.00 -108.70; USD 0.00 -1304.35; 0.00 -1413.05 |
+| 3 | due exactly one year after the closing date (2026-12-31): not later than one year, so the gain is booked | R5 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000"},"items":[[5,"receivable","USD","11000.00","9565.22","2026-12-31"]]}` | 5 10000.00 434.78; USD 434.78 0.00; 434.78 0.00 |
+| 4 | due one year and one day after the closing date (2027-01-01): long-term, so the gain is not booked | R4, R5 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000"},"items":[[5,"receivable","USD","11000.00","9565.22","2027-01-01"]]}` | 5 9565.22 0.00; USD 0.00 0.00; 0.00 0.00 |
+| 5 | an overdue item (due before the closing date) is not long-term: the gain on the payable is booked | R3, R5 | `{"closing_date":"2025-12-31","rates":{"GBP":"0.8700"},"items":[[31,"payable","GBP","4350.00","5178.57","2025-11-30"]]}` | 31 5000.00 178.57; GBP 178.57 0.00; 178.57 0.00 |
+| 6 | closing in the middle of the year (2025-06-30): due 2026-06-30 is within one year (gain booked), due 2026-07-01 is not, although it is in the next calendar year | R4, R5 | `{"closing_date":"2025-06-30","rates":{"USD":"1.1000"},"items":[[41,"receivable","USD","11000.00","9565.22","2026-06-30"],[42,"receivable","USD","11000.00","9565.22","2026-07-01"]]}` | 41 10000.00 434.78; 42 9565.22 0.00; USD 434.78 0.00; 434.78 0.00 |
+| 7 | one year across a leap day: closing 2023-12-31, due 2024-12-31 is 366 days later and still within one year | R5 | `{"closing_date":"2023-12-31","rates":{"USD":"1.1000"},"items":[[51,"payable","USD","5500.00","5238.10","2024-12-31"]]}` | 51 5000.00 238.10; USD 238.10 0.00; 238.10 0.00 |
+| 8 | the EUR value is exactly 2,500.025 and rounds up to 2,500.03 (half-even gives 2,500.02); boundary on commercial rounding | R2 | `{"closing_date":"2025-12-31","rates":{"AUD":"1.6000"},"items":[[61,"receivable","AUD","4000.04","2450.00","2026-02-28"]]}` | 61 2500.03 50.03; AUD 50.03 0.00; 50.03 0.00 |
+| 9 | gains and losses of one currency are not netted (USD and CHF have both); three currencies given out of alphabetical order; the GBP and JPY rates have no open items and get no line | R1, R3, R6, R7 | `{"closing_date":"2025-12-31","rates":{"USD":"1.0850","CHF":"0.9400","GBP":"0.8700","SEK":"11.2500","JPY":"162.40"},"items":[[71,"receivable","USD","12500.00","11363.64","2026-01-15"],[72,"payable","SEK","90000.00","7826.09","2026-02-10"],[73,"receivable","USD","8400.00","7850.47","2026-03-01"],[74,"payable","CHF","15000.00","15463.92","2026-01-31"],[75,"payable","USD","3100.00","2767.86","2026-04-30"],[76,"receivable","CHF","2600.00","2736.84","2026-02-15"]]}` | 71 11520.74 157.10; 72 8000.00 -173.91; 73 7741.94 -108.53; 74 15957.45 -493.53; 75 2857.14 -89.28; 76 2765.96 29.12; CHF 29.12 -493.53; SEK 0.00 -173.91; USD 157.10 -197.81; 186.22 -865.25 |
+| 10 | no closing rate for the currency of the last item: the whole run is stopped | R8 | `{"closing_date":"2025-12-31","rates":{"USD":"1.0850","GBP":"0.8700"},"items":[[81,"receivable","USD","1000.00","900.00","2026-01-31"],[82,"payable","GBP","2000.00","2350.00","2026-01-31"],[83,"receivable","CHF","500.00","530.00","2026-01-31"]]}` | error |
+| 11 | a JPY item (no decimals) and a KWD item (three decimals): the EUR values are still rounded to the cent | R1, R2, R3 | `{"closing_date":"2025-12-31","rates":{"JPY":"162.40","KWD":"0.3362"},"items":[[91,"receivable","JPY","2480000","15214.72","2026-03-31"],[92,"payable","KWD","12500.500","37313.43","2026-02-28"]]}` | 91 15270.94 56.22; 92 37181.74 131.69; JPY 56.22 0.00; KWD 131.69 0.00; 187.91 0.00 |
+| 12 | two USD receivables with a gain, one due in three months and one in three years: only the first gain is booked; the loss on a long-term GBP payable is booked | R3, R4, R6 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000","GBP":"0.8700"},"items":[[101,"receivable","USD","11000.00","9565.22","2026-03-31"],[102,"receivable","USD","22000.00","19130.43","2028-12-31"],[103,"payable","GBP","8700.00","9666.67","2029-06-30"]]}` | 101 10000.00 434.78; 102 19130.43 0.00; 103 10000.00 -333.33; GBP 0.00 -333.33; USD 434.78 0.00; 434.78 -333.33 |
+| 13 | an unbooked long-term gain does not reduce the losses of its currency: USD shows the loss of 476.19 only | R4, R6 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000"},"items":[[111,"receivable","USD","22000.00","19130.43","2028-06-30"],[112,"receivable","USD","11000.00","10476.19","2026-01-31"]]}` | 111 19130.43 0.00; 112 10000.00 -476.19; USD 0.00 -476.19; 0.00 -476.19 |
+| 14 | no open items: no item lines, no currency lines, and totals of 0.00 | R7 | `{"closing_date":"2025-12-31","rates":{"USD":"1.1000"},"items":[]}` | 0.00 0.00 |
+| 15 | a receivable and a payable in each direction, all short-term, plus one item whose value has not changed (0.00, neither gain nor loss) | R3, R6 | `{"closing_date":"2025-09-30","rates":{"USD":"1.1000","GBP":"0.8700"},"items":[[121,"receivable","USD","5500.00","4782.61","2025-10-31"],[122,"receivable","GBP","8700.00","10235.29","2025-11-15"],[123,"payable","GBP","4350.00","5178.57","2025-10-20"],[124,"payable","USD","5500.00","4782.61","2025-12-01"],[125,"receivable","USD","1100.00","1000.00","2025-10-05"]]}` | 121 5000.00 217.39; 122 10000.00 -235.29; 123 5000.00 178.57; 124 5000.00 -217.39; 125 1000.00 0.00; GBP 178.57 -235.29; USD 217.39 -217.39; 395.96 -452.68 |
+
+---
+
+## t28_inventory_fifo
+
+## Ticket INV-77: FIFO cost of sales and closing stock for the spare parts warehouse
+
+**From:** Inventory Accounting
+
+We value our spare parts first in, first out. The warehouse system books cost of sales at the latest purchase price, and our auditors have asked us to fix it before year end. Please work out the month for one article from its stock movements, which come in the order they happened:
+
+- **Purchases.** Each purchase is a lot: a number of units and the invoice amount we paid for the lot (net). The opening stock comes in as the first lot. A lot's unit cost is its invoice amount divided by its units. Don't round the unit cost.
+- **Sales.** A sale takes units from the oldest lot that still has units, then from the next one, and so on. The cost of the units taken from a lot is units × that lot's unit cost, rounded commercially to the cent. When a sale takes the last units of a lot, it takes whatever value is still left in that lot instead, so that a lot that is used up leaves no stray cents in the stock account.
+- We never sell stock we don't have. If a sale is for more units than are in stock, reject the whole month so that the warehouse can check the counts.
+- **Customer returns.** Returned units go back on the shelf as a new lot, at the moment of the return. Each return says which sale it belongs to. We value it at that sale's average cost: the cost of the sale × units returned / units sold, rounded commercially to the cent. That value is the new lot's value and comes off the cost of sales.
+
+Return the cost of each sale, in the order of the sales; the cost of sales for the month (the sales less the returns); and the closing stock in units and its value. The purchases, opening stock included, must always come to exactly the cost of sales plus the closing stock. All amounts are in EUR.
+
+### Examples
+Example 1.
+- purchase P1: 10 units for 50.00
+- purchase P2: 10 units for 60.00
+- sale S1: 15 units
+
+Result: sale costs 80.00. Cost of sales 80.00. Closing stock 5 units, value 30.00.
+
+Example 2.
+- purchase P1: 4 units for 20.00
+- purchase P2: 6 units for 36.00
+- sale S1: 6 units
+- return of 2 units from sale S1
+
+Result: sale costs 32.00. Cost of sales 21.33. Closing stock 6 units, value 34.67. (The return is worth 32.00 × 2 / 6 = 10.67.)
+
+**SARFAR declarations**
+
+```sfr
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Movement:
+    kind: str                # "purchase", "sale" or "return"
+    reference: str           # purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int            # units, always above zero
+    invoice_amount: Decimal  # purchase: EUR paid for the whole lot (net); 0.00 on a sale or a return
+
+
+@dataclass
+class FifoMonth:
+    sale_costs: list[Decimal]  # the cost of each sale, in the order of the sales
+    cost_of_sales: Decimal     # the sales less the returns
+    closing_quantity: int      # units
+    closing_value: Decimal
+
+
+def fifo_month(movements: list[Movement]) -> FifoMonth:
+    """`movements` are one article's stock movements for the month, in the order they happened.
+    Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A lot's unit cost is its invoice amount / its units, not rounded. | Ticket ("Don't round the unit cost") | No |
+| R2 | A sale takes units from the oldest lot that still has units, then the next, in the order the lots came in. | Ticket ("first in, first out"; "from the oldest lot that still has units") | No |
+| R3 | Units taken from a lot without emptying it cost units × the lot's unit cost (invoice amount / units bought), rounded commercially to the cent, once per lot a sale takes from. It is not the average of the value left in the lot. | Ticket ("units × that lot's unit cost, rounded commercially to the cent") | No. Within one sale only the last lot it touches can be taken in part, so rounding per lot or per sale is the same thing except through R4. |
+| R4 | When a sale takes the last units of a lot, it takes the value left in that lot, so a used-up lot is at exactly 0.00. | Ticket ("takes whatever value is still left in that lot instead") | No |
+| R5 | A sale for more units than are in stock (purchased and returned units still on hand) rejects the whole month. A sale of exactly the stock on hand is allowed. | Ticket ("more units than are in stock, reject the whole month") | No |
+| R6 | A return becomes a new lot at the moment of the return: behind every lot that came in before it, ahead of every later purchase. | Ticket ("go back on the shelf as a new lot, at the moment of the return") | No |
+| R7 | A return is valued at its sale's cost × units returned / units sold, rounded commercially to the cent. That is the new lot's value (its unit cost is that value / its units), and it comes off the cost of sales. | Ticket ("the cost of the sale × units returned / units sold") | No |
+| R8 | A return belongs to the sale it names, which need not be the latest sale. | Ticket ("Each return says which sale it belongs to") | No |
+| R9 | Commercial rounding is half away from zero (half up for these positive amounts). | Standard practice | Mild. Banker's rounding fails two tests (5.005 at R3 and at R7). |
+| R10 | Cost of sales = all sale costs − all return values. Closing stock = units and value left in all lots. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | 3 units for 10.00 sold one at a time: 3.33, 3.33, then 3.34 because the last unit takes what is left of the lot | R1, R3, R4 | `{"movements":[["purchase","P1",3,"10.00"],["sale","S1",1,"0.00"],["sale","S2",1,"0.00"],["sale","S3",1,"0.00"]]}` | 3.33; 3.33; 3.34; 10.00; 0 0.00 |
+| 2 | the second unit of a 3-for-10.00 lot is 3.33 at the lot's unit cost, not 3.34 from the average of what is left | R1, R3 | `{"movements":[["purchase","P1",3,"10.00"],["sale","S1",1,"0.00"],["sale","S2",1,"0.00"]]}` | 3.33; 3.33; 6.66; 1 3.34 |
+| 3 | 4 of 7 units for 100.00 cost 57.14; rounding the unit cost to 14.29 first gives 57.16 | R1, R3 | `{"movements":[["purchase","P1",7,"100.00"],["sale","S1",4,"0.00"]]}` | 57.14; 57.14; 3 42.86 |
+| 4 | 1 of 2 units for 10.01 is 5.005 and rounds up to 5.01 (half-even gives 5.00) | R3, R9 | `{"movements":[["purchase","P1",2,"10.01"],["sale","S1",1,"0.00"]]}` | 5.01; 5.01; 1 5.00 |
+| 5 | one sale empties a partly used lot (6.66 left of 10.00 after two sales of 1.67), takes a whole lot, and part of a third: 49.06, not 49.07 | R2, R3, R4 | `{"movements":[["purchase","P1",6,"10.00"],["sale","S1",1,"0.00"],["sale","S2",1,"0.00"],["purchase","P2",4,"26.00"],["purchase","P3",5,"41.00"],["sale","S3",10,"0.00"]]}` | 1.67; 1.67; 49.06; 52.40; 3 24.60 |
+| 6 | a sale of 7 when only 6 are left rejects the whole month, even after a good sale | R5 | `{"movements":[["purchase","P1",10,"50.00"],["sale","S1",4,"0.00"],["sale","S2",7,"0.00"]]}` | error |
+| 7 | a sale of exactly the stock on hand is allowed and empties it to 0.00 | R4, R5 | `{"movements":[["purchase","P1",5,"12.34"],["purchase","P2",3,"9.99"],["sale","S1",8,"0.00"]]}` | 22.33; 22.33; 0 0.00 |
+| 8 | a return after a new purchase queues behind it: the next sale takes the purchase at 12.00 first (36.00), not the returned units | R6, R7 | `{"movements":[["purchase","P1",5,"50.00"],["sale","S1",5,"0.00"],["purchase","P2",5,"60.00"],["return","S1",2,"0.00"],["sale","S2",3,"0.00"]]}` | 50.00; 36.00; 66.00; 4 44.00 |
+| 9 | a return before a new purchase is sold before it: 2 returned at 10.00 plus 1 new at 12.00 | R6, R7 | `{"movements":[["purchase","P1",5,"50.00"],["sale","S1",5,"0.00"],["return","S1",2,"0.00"],["purchase","P2",5,"60.00"],["sale","S2",3,"0.00"]]}` | 50.00; 32.00; 62.00; 4 48.00 |
+| 10 | 1 unit back from a sale of 6 costing 32.00 is worth 5.33 (the sale's average), not 6.00 or 5.00 from a lot | R7 | `{"movements":[["purchase","P1",4,"20.00"],["purchase","P2",6,"36.00"],["sale","S1",6,"0.00"],["return","S1",1,"0.00"]]}` | 32.00; 26.67; 5 29.33 |
+| 11 | a return names an earlier sale: valued at S1's 10.00 a unit, not at the latest sale's 15.00 | R7, R8 | `{"movements":[["purchase","P1",2,"20.00"],["sale","S1",2,"0.00"],["purchase","P2",4,"60.00"],["sale","S2",3,"0.00"],["return","S1",1,"0.00"]]}` | 20.00; 45.00; 55.00; 2 25.00 |
+| 12 | 1 unit back from a sale of 2 costing 10.01 is 5.005 and rounds up to 5.01 | R7, R9 | `{"movements":[["purchase","P1",2,"10.01"],["sale","S1",2,"0.00"],["return","S1",1,"0.00"]]}` | 10.01; 5.00; 1 5.01 |
+| 13 | a returned lot of 3 units worth 10.00 sold as 2 (6.67) and then 1 (what is left, 3.33) | R3, R4, R6, R7 | `{"movements":[["purchase","P1",6,"20.00"],["sale","S1",6,"0.00"],["return","S1",3,"0.00"],["sale","S2",2,"0.00"],["sale","S3",1,"0.00"]]}` | 20.00; 6.67; 3.33; 20.00; 0 0.00 |
+| 14 | returned units are stock and can be sold again | R5, R6 | `{"movements":[["purchase","P1",5,"50.00"],["sale","S1",5,"0.00"],["return","S1",2,"0.00"],["sale","S2",2,"0.00"]]}` | 50.00; 20.00; 50.00; 0 0.00 |
+| 15 | after a return of 2 only 2 units are in stock, so a sale of 3 rejects the month | R5, R6 | `{"movements":[["purchase","P1",5,"50.00"],["sale","S1",5,"0.00"],["return","S1",2,"0.00"],["sale","S2",3,"0.00"]]}` | error |
+| 16 | a full month: odd unit costs, a sale across two lots, a return of a third of it, and a sale through the returned lot | R1, R2, R3, R4, R6, R7, R10 | `{"movements":[["purchase","P1",12,"101.00"],["purchase","P2",20,"175.30"],["sale","S1",1,"0.00"],["sale","S2",4,"0.00"],["sale","S3",9,"0.00"],["return","S3",3,"0.00"],["purchase","P3",10,"90.00"],["sale","S4",20,"0.00"]]}` | 8.42; 33.67; 76.44; 174.76; 267.81; 11 98.49 |
+
+---
+
+## t29_per_diem
+
+## Ticket PAY-208: Per diem allowances for business trips
+
+**From:** Payroll
+
+Employees get a per diem for their meals on business trips. Payroll works it out by hand from the travel times on the trip report, and we get it wrong too often. Please calculate it. Our travel policy follows the tax rules:
+
+- A trip that starts and ends on the same calendar day earns the reduced rate if the employee was away from home for more than 8 hours. Otherwise it earns nothing.
+- On a trip over several calendar days, the day of departure and the day of return each earn the reduced rate, however many hours of them the trip takes. Every day in between earns the full rate.
+- The rates depend on the country of the trip, so each trip comes with its full-day rate and its reduced rate.
+- When the employee was given a meal (by the hotel, a customer or at a conference), we cut that day's allowance: by 20% of the full-day rate for a breakfast, and by 40% of the full-day rate for a lunch and for a dinner. The cut is always taken from the full-day rate, also on a day that earns the reduced rate. Round each cut commercially to the cent.
+- An allowance cannot go below zero. If the cuts are more than a day's allowance, that day gets nothing, and the rest of the trip is not affected.
+
+Return the allowance for each calendar day of the trip, from the day of departure to the day of return, and then the total for the trip. All amounts are in EUR.
+
+### Examples
+Example 1. Full-day rate 28.00, reduced rate 14.00. Departure 2025-05-12 06:30, back 2025-05-14 19:10. Meals given: breakfast and lunch on 2025-05-13.
+
+Result: 14.00, 11.20, 14.00; total 39.20.
+
+Example 2. Full-day rate 28.00, reduced rate 14.00. Departure 2025-06-03 07:15, back 2025-06-03 18:40. No meals given.
+
+Result: 14.00; total 14.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Meal:
+    date: str   # "YYYY-MM-DD", a day of the trip
+    kind: str   # "breakfast", "lunch" or "dinner"
+
+
+@dataclass
+class Allowance:
+    days: list[Decimal]  # one per calendar day, from the day of departure to the day of return
+    total: Decimal
+
+
+def per_diem(departure: str, back_home: str, full_day: Decimal, reduced: Decimal, meals: list[Meal]) -> Allowance:
+    """`departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+    `full_day` and `reduced` are the country's rates in EUR."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A trip that starts and ends on the same calendar day earns the reduced rate only if it lasts strictly more than 8 hours; exactly 8:00 earns nothing. | Ticket ("more than 8 hours") | Mild. "More than" means strictly more; a reader could treat 8 hours as enough. One test sits exactly on 8:00. |
+| R2 | On a trip over several calendar days, the day of departure and the day of return each earn the reduced rate whatever their hours; every day between earns the full rate. One allowance per calendar day, both end days included. | Ticket ("however many hours of them the trip takes"; "Every day in between earns the full rate") | No |
+| R3 | The rates come with the trip; nothing is fixed at 28.00/14.00. | Ticket | No |
+| R4 | Each meal given cuts its day by a share of the full-day rate: 20% for breakfast, 40% for lunch, 40% for dinner, also on a reduced-rate day and on a one-day trip. | Ticket ("always taken from the full-day rate, also on a day that earns the reduced rate") | No |
+| R5 | A day's allowance is max(0, the day's rate − its cuts). A negative day is not carried to other days or to the total. A day that earns nothing stays 0.00 when a meal is given. | Ticket ("cannot go below zero … the rest of the trip is not affected") | No |
+| R6 | Each cut is rounded commercially to the cent on its own, then the cuts are added. | Ticket ("Round each cut commercially to the cent") | No. No cut can end in exactly half a cent (20% and 40% of a cent amount), so the half rule never matters; what matters is rounding per cut and not per day. |
+| R7 | Days are calendar days: leap years, month ends and year ends. | Standard practice | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | a day trip of exactly 8 hours earns nothing: it must be more than 8 hours (boundary of 'more than') | R1 | `{"departure":"2025-07-01 08:00","back_home":"2025-07-01 16:00","full_day":"28.00","reduced":"14.00","meals":[]}` | 0.00; 0.00 |
+| 2 | a day trip of 8 hours and 1 minute earns the reduced rate | R1 | `{"departure":"2025-07-01 08:00","back_home":"2025-07-01 16:01","full_day":"28.00","reduced":"14.00","meals":[]}` | 14.00; 14.00 |
+| 3 | a day trip of 6 hours with a lunch given earns 0.00, not -11.20 | R1, R5 | `{"departure":"2025-07-02 09:00","back_home":"2025-07-02 15:00","full_day":"28.00","reduced":"14.00","meals":[["2025-07-02","lunch"]]}` | 0.00; 0.00 |
+| 4 | a day trip of 10 hours with a lunch given: 14.00 less 40% of the full-day rate = 2.80 | R1, R4 | `{"departure":"2025-07-03 07:00","back_home":"2025-07-03 17:00","full_day":"28.00","reduced":"14.00","meals":[["2025-07-03","lunch"]]}` | 2.80; 2.80 |
+| 5 | leaving at 21:00 and back the next afternoon: both days earn the reduced rate, the 3-hour first day too | R2 | `{"departure":"2025-09-08 21:00","back_home":"2025-09-09 17:30","full_day":"28.00","reduced":"14.00","meals":[]}` | 14.00; 14.00; 28.00 |
+| 6 | back home at 00:40 after a long trip: the day of return still earns the reduced rate | R2 | `{"departure":"2025-02-10 13:00","back_home":"2025-02-13 00:40","full_day":"28.00","reduced":"14.00","meals":[]}` | 14.00; 28.00; 28.00; 14.00; 84.00 |
+| 7 | breakfast on the day of return is cut by 20% of the full-day rate (5.60), not of the reduced rate (2.80) | R2, R4 | `{"departure":"2025-05-12 06:30","back_home":"2025-05-14 19:10","full_day":"28.00","reduced":"14.00","meals":[["2025-05-13","breakfast"],["2025-05-14","breakfast"]]}` | 14.00; 22.40; 8.40; 44.80 |
+| 8 | France 53.00/36.00: a dinner on the departure day and a lunch on the return day each cut 21.20 from 36.00 | R2, R3, R4 | `{"departure":"2025-10-06 14:00","back_home":"2025-10-07 20:00","full_day":"53.00","reduced":"36.00","meals":[["2025-10-06","dinner"],["2025-10-07","lunch"]]}` | 14.80; 14.80; 29.60 |
+| 9 | lunch and dinner on the departure day wipe it out (0.00, not -8.40), and the other days keep their full allowance (total 42.00, not 33.60) | R4, R5 | `{"departure":"2025-11-03 06:00","back_home":"2025-11-05 18:00","full_day":"28.00","reduced":"14.00","meals":[["2025-11-03","lunch"],["2025-11-03","dinner"]]}` | 0.00; 28.00; 14.00; 42.00 |
+| 10 | all three meals on a full day: 28.00 less 5.60, 11.20 and 11.20 is exactly 0.00 | R4, R5 | `{"departure":"2025-11-10 07:00","back_home":"2025-11-12 21:00","full_day":"28.00","reduced":"14.00","meals":[["2025-11-11","breakfast"],["2025-11-11","lunch"],["2025-11-11","dinner"]]}` | 14.00; 0.00; 14.00; 28.00 |
+| 11 | rate 33.34: each 40% cut is 13.336 and rounds to 13.34 on its own, so lunch and dinner leave 6.66 (rounding the 80% together leaves 6.67) | R4, R6 | `{"departure":"2025-03-17 08:00","back_home":"2025-03-19 12:00","full_day":"33.34","reduced":"22.23","meals":[["2025-03-18","lunch"],["2025-03-18","dinner"]]}` | 22.23; 6.66; 22.23; 51.12 |
+| 12 | leap year: 28 February to 1 March 2024 is three days, with 29 February a full day | R2, R7 | `{"departure":"2024-02-28 08:00","back_home":"2024-03-01 17:00","full_day":"28.00","reduced":"14.00","meals":[]}` | 14.00; 28.00; 14.00; 56.00 |
+| 13 | UK 66.00/44.00 over New Year with hotel breakfasts, listed out of order: 44.00, 52.80, 52.80, 52.80, 30.80 | R2, R3, R4, R7 | `{"departure":"2025-12-29 10:00","back_home":"2026-01-02 15:00","full_day":"66.00","reduced":"44.00","meals":[["2026-01-02","breakfast"],["2025-12-30","breakfast"],["2026-01-01","breakfast"],["2025-12-31","breakfast"]]}` | 44.00; 52.80; 52.80; 52.80; 30.80; 233.20 |
+| 14 | Switzerland 64.00/43.00: lunch and dinner on the day of return cut 51.20, so that day is 0.00 | R3, R4, R5 | `{"departure":"2025-04-07 05:45","back_home":"2025-04-08 22:10","full_day":"64.00","reduced":"43.00","meals":[["2025-04-08","lunch"],["2025-04-08","dinner"]]}` | 43.00; 0.00; 43.00 |
+| 15 | USA 59.00/40.00: breakfast on the day of return is cut by 11.80 (20% of 59.00), leaving 28.20 | R3, R4 | `{"departure":"2025-08-18 09:00","back_home":"2025-08-22 23:30","full_day":"59.00","reduced":"40.00","meals":[["2025-08-19","breakfast"],["2025-08-22","breakfast"]]}` | 40.00; 47.20; 59.00; 59.00; 28.20; 233.40 |
+
+---
+
+## t30_refund_allocation
+
+## Ticket CS-466: Refunds for orders paid with more than one payment method
+
+**From:** Accounting (web shop), with Customer Service
+
+Customers can pay one order with several payment methods: a gift card, store credit from an earlier return, and a card for the rest. When they send back part of such an order, Customer Service decides by hand where the money goes, and the VAT team then corrects the VAT from a spreadsheet. Both go wrong too often. Please work out the refund for one return:
+
+- We refund the price paid for each unit that comes back. Our prices include VAT. Shipping is refunded only when the whole order has come back, counting the earlier returns of the same order.
+- A customer cannot send back more units of a line than they still have. If that happens, reject the return so that Customer Service looks at it.
+- Money goes back to the card first, up to what was paid by card less what we have already refunded to the card for earlier returns. Whatever the card cannot take goes back to the gift card in the same way, and only then to store credit. (Card money is real money; refunding it last leads to chargebacks.)
+- Gift cards and store credit are only means of payment, so how the order was paid does not change the VAT. We correct the VAT per rate on the total refunded at that rate: gross × rate / (100 + rate), rounded commercially to the cent. Our items are at 19% or 7%; shipping is at 19%.
+
+Return the amount refunded to each payment of the order, in the order the payments are listed, then the gross refunded and the VAT correction at 19%, and the gross refunded and the VAT correction at 7%. All amounts are in EUR.
+
+### Examples
+Example 1. Order: 2 × 24.99 at 19%, 1 × 12.00 at 7%, shipping 4.95. Paid: gift card 25.00, card 41.93. Nothing returned before. Now coming back: 1 × 24.99.
+
+Result: gift card 0.00, card 24.99. At 19%: gross 24.99, VAT 3.99. At 7%: gross 0.00, VAT 0.00.
+
+Example 2. Order: 1 × 89.00 at 19%, 2 × 15.00 at 7%, free shipping (0.00). Paid: card 50.00, gift card 69.00. Nothing returned before. Now coming back: the item at 89.00.
+
+Result: card 50.00, gift card 39.00. At 19%: gross 89.00, VAT 14.21. At 7%: gross 0.00, VAT 0.00.
+
+**SARFAR declarations**
+
+```sfr
+struct OrderLine {
+    unit_price: money,     // EUR, including VAT
+    quantity: int,         // units ordered
+    vat_rate: int,         // 19 or 7
+    returned_before: int,  // units of this line sent back on earlier returns of the order
+    returned_now: int      // units of this line coming back now (may be 0)
+}
+
+struct Payment {
+    method: string,          // "card", "gift_card" or "store_credit"; each at most once per order
+    paid: money,             // EUR paid with this method for the order
+    refunded_before: money   // EUR already refunded to this method for earlier returns
+}
+
+struct Refund {
+    to_payments: [money],    // refunded to each payment, in the order of `payments`
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+// `shipping` is what the customer paid for shipping, in EUR including VAT (EUR 0.00 if free).
+// Return Result.Err with any message for an error.
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class OrderLine:
+    unit_price: Decimal   # EUR, including VAT
+    quantity: int         # units ordered
+    vat_rate: int         # 19 or 7
+    returned_before: int  # units of this line sent back on earlier returns of the order
+    returned_now: int     # units of this line coming back now (may be 0)
+
+
+@dataclass
+class Payment:
+    method: str               # "card", "gift_card" or "store_credit"; each at most once per order
+    paid: Decimal             # EUR paid with this method for the order
+    refunded_before: Decimal  # EUR already refunded to this method for earlier returns
+
+
+@dataclass
+class Refund:
+    to_payments: list[Decimal]  # refunded to each payment, in the order of `payments`
+    gross_19: Decimal
+    vat_19: Decimal
+    gross_7: Decimal
+    vat_7: Decimal
+
+
+def refund_return(lines: list[OrderLine], shipping: Decimal, payments: list[Payment]) -> Refund:
+    """`shipping` is what the customer paid for shipping, in EUR including VAT (0.00 if free).
+    Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | The goods refund is unit price (VAT included) × units coming back now, per line. | Ticket ("the price paid for each unit that comes back") | No |
+| R2 | Shipping is refunded, at 19%, only when after this return every unit of every line is back (earlier returns plus this one). If one unit is still with the customer, no shipping. | Ticket ("only when the whole order has come back, counting the earlier returns"; "shipping is at 19%") | No |
+| R3 | If on any line the units back before plus now exceed the units ordered, the whole return is rejected. Exactly all remaining units is allowed. | Ticket ("cannot send back more units of a line than they still have") | No |
+| R4 | The refund goes to the card first, then the gift card, then store credit, whatever order the payments are listed in. A method the order did not use is skipped. | Ticket | No |
+| R5 | Each method takes at most what was paid with it less what was refunded to it before. | Ticket ("less what we have already refunded to the card"; "the gift card in the same way") | No |
+| R6 | VAT per rate = gross refunded at that rate × rate / (100 + rate), rounded commercially to the cent once per rate on the total (shipping included at 19%), not per item. | Ticket ("per rate on the total refunded at that rate") | No. The rate formula cannot produce an exact half cent at 19% or 7%, so the half rule never matters. |
+| R7 | The refunded amounts are returned in the order the payments are listed, 0.00 for a method that gets nothing. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | the card is listed last but is refunded first | R4, R7 | `{"lines":[["59.00",1,19,0,0],["18.50",1,7,0,1]],"shipping":"4.90","payments":[["store_credit","10.00","0.00"],["gift_card","20.00","0.00"],["card","52.40","0.00"]]}` | store_credit 0.00; gift_card 0.00; card 18.50; 19 0.00 0.00; 7 18.50 1.21 |
+| 2 | the card already got 59.90 back of its 64.70, so it takes only 4.80 and the gift card the other 25.15 | R5 | `{"lines":[["29.95",4,19,2,1]],"shipping":"4.90","payments":[["gift_card","60.00","0.00"],["card","64.70","59.90"]]}` | gift_card 25.15; card 4.80; 19 29.95 4.78; 7 0.00 0.00 |
+| 3 | card used up by an earlier return: 80.00 goes 30.00 to what is left on the gift card, then 50.00 to store credit | R2, R4, R5 | `{"lines":[["120.00",1,19,1,0],["40.00",2,19,0,2]],"shipping":"0.00","payments":[["card","50.00","50.00"],["gift_card","100.00","70.00"],["store_credit","50.00","0.00"]]}` | card 0.00; gift_card 30.00; store_credit 50.00; 19 80.00 12.77; 7 0.00 0.00 |
+| 4 | 149.00 back runs through all three methods: card 40.00, gift card 100.00, store credit 9.00, shown in the order listed | R4, R7 | `{"lines":[["149.00",1,19,0,1],["29.90",1,7,0,0]],"shipping":"4.90","payments":[["card","40.00","0.00"],["store_credit","43.80","0.00"],["gift_card","100.00","0.00"]]}` | card 40.00; store_credit 9.00; gift_card 100.00; 19 149.00 23.79; 7 0.00 0.00 |
+| 5 | this return completes the order with an earlier one, so shipping 4.90 is refunded too; VAT on 44.88 together is 7.17 (separately 7.16) | R2, R6 | `{"lines":[["19.99",2,19,0,2],["9.95",1,7,1,0]],"shipping":"4.90","payments":[["card","54.83","9.95"]]}` | card 44.88; 19 44.88 7.17; 7 0.00 0.00 |
+| 6 | one unit is still with the customer, so no shipping is refunded | R2, R6 | `{"lines":[["19.99",2,19,0,1],["9.95",1,7,0,1]],"shipping":"4.90","payments":[["card","54.83","0.00"]]}` | card 29.94; 19 19.99 3.19; 7 9.95 0.65 |
+| 7 | books only, all sent back at once: the shipping is the only thing at 19% | R2, R4, R6 | `{"lines":[["14.99",2,7,0,2]],"shipping":"3.95","payments":[["gift_card","20.00","0.00"],["card","13.93","0.00"]]}` | gift_card 20.00; card 13.93; 19 3.95 0.63; 7 29.98 1.96 |
+| 8 | 2 units back when 3 were ordered and 2 came back before: rejected | R3 | `{"lines":[["9.99",3,19,2,2],["5.00",1,7,0,1]],"shipping":"0.00","payments":[["card","34.97","19.98"]]}` | error |
+| 9 | a line that came back in full before cannot take one more, even when the other line is fine | R3 | `{"lines":[["12.50",2,19,0,1],["8.00",1,7,1,1]],"shipping":"4.90","payments":[["card","37.90","8.00"]]}` | error |
+| 10 | 2 units back when 3 were ordered and 1 came back before is allowed | R2, R3 | `{"lines":[["9.99",3,19,1,2],["5.00",1,7,0,0]],"shipping":"4.90","payments":[["card","39.87","9.99"]]}` | card 19.98; 19 19.98 3.19; 7 0.00 0.00 |
+| 11 | VAT per rate on the totals: 3 x 4.99 at 19% gives 2.39 (2.40 item by item), 3 x 1.49 at 7% gives 0.29 (0.30 item by item) | R6 | `{"lines":[["4.99",3,19,0,3],["1.49",3,7,0,3],["25.00",1,19,0,0]],"shipping":"0.00","payments":[["card","44.44","0.00"]]}` | card 19.44; 19 14.97 2.39; 7 4.47 0.29 |
+| 12 | no card on the order: the gift card is refunded before store credit | R4 | `{"lines":[["22.75",2,19,0,1]],"shipping":"0.00","payments":[["store_credit","15.50","0.00"],["gift_card","30.00","0.00"]]}` | store_credit 0.00; gift_card 22.75; 19 22.75 3.63; 7 0.00 0.00 |
+| 13 | the gift card got 10.00 back before, so of 60.00 it takes 30.00 and store credit the other 30.00 | R4, R5 | `{"lines":[["30.00",3,19,1,2]],"shipping":"0.00","payments":[["card","20.00","20.00"],["gift_card","40.00","10.00"],["store_credit","30.00","0.00"]]}` | card 0.00; gift_card 30.00; store_credit 30.00; 19 60.00 9.58; 7 0.00 0.00 |
+| 14 | the last return of a mixed order: both rates, shipping, an earlier card refund, payments listed out of priority order | R2, R4, R5, R6, R7 | `{"lines":[["34.95",2,19,1,1],["12.99",3,7,1,2],["7.49",1,7,0,1]],"shipping":"5.90","payments":[["gift_card","50.00","0.00"],["store_credit","12.26","0.00"],["card","60.00","47.94"]]}` | gift_card 50.00; store_credit 12.26; card 12.06; 19 40.85 6.52; 7 33.47 2.19 |
+
 # Baseline suite (rules spelled out; reported separately)
 
 ---

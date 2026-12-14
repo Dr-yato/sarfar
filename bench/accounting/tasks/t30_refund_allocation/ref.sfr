@@ -1,0 +1,70 @@
+struct OrderLine {
+    unit_price: money,
+    quantity: int,
+    vat_rate: int,
+    returned_before: int,
+    returned_now: int
+}
+
+struct Payment {
+    method: string,
+    paid: money,
+    refunded_before: money
+}
+
+struct Refund {
+    to_payments: [money],
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// The VAT contained in a gross amount at `rate` percent.
+contained_vat(gross: money, rate: int) -> money {
+    r := to_decimal(rate)
+    return eur(amount(gross) * r / (100d + r))
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    mut g19 := eur(0d)
+    mut g7 := eur(0d)
+    mut all_back := true
+    for l in &lines {
+        out_with_customer := l.quantity - l.returned_before
+        if l.returned_now > out_with_customer {
+            return Result.Err(error: "more units sent back than the customer still has")
+        }
+        if l.returned_now < out_with_customer {
+            all_back = false
+        }
+        if l.vat_rate == 19 {
+            g19 = g19 + l.unit_price * l.returned_now
+        } else {
+            g7 = g7 + l.unit_price * l.returned_now
+        }
+    }
+    if all_back {
+        g19 = g19 + shipping
+    }
+    mut still := g19 + g7
+    mut to_payments: [money] := []
+    for p in &payments {
+        push(&mut to_payments, eur(0d))
+    }
+    for method in ["card", "gift_card", "store_credit"] {
+        for i, p in &payments {
+            if p.method == method {
+                room := p.paid - p.refunded_before
+                back := min(still, room)
+                to_payments[i] = back
+                still = still - back
+            }
+        }
+    }
+    return Result.Ok(value: Refund(to_payments: to_payments, gross_19: g19, vat_19: contained_vat(g19, 19), gross_7: g7, vat_7: contained_vat(g7, 7)))
+}

@@ -1,0 +1,76 @@
+struct MonthRevenue {
+    month: string,
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],
+    refund: money
+}
+
+// Days since 1970-01-01 for a year, month and day (Howard Hinnant's days_from_civil).
+civil_days(year: int, month: int, day: int) -> int {
+    mut y := year
+    if month <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mut mp := month - 3
+    if month <= 2 {
+        mp = month + 9
+    }
+    doy := (153 * mp + 2) / 5 + day - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+part(text: &string, i: int) -> int {
+    return parse_int(split(clone(text), "-")[i]).unwrap_or(0)
+}
+
+day_of(text: &string) -> int {
+    return civil_days(part(&text, 0), part(&text, 1), part(&text, 2))
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    first := day_of(&period_start)
+    final_day := day_of(&period_end)
+    mut served := final_day
+    if last_service_day != "" {
+        served = day_of(&last_service_day)
+    }
+    period_days := to_decimal(final_day - first + 1)
+    inv := amount(invoice)
+    refund := eur(inv * to_decimal(final_day - served) / period_days)
+    revenue := invoice - refund
+    mut months: [MonthRevenue] := []
+    mut booked := money(0d, "EUR")
+    mut y := part(&period_start, 0)
+    mut m := part(&period_start, 1)
+    mut from_day := first
+    while from_day <= served {
+        mut ny := y
+        mut nm := m + 1
+        if nm == 13 {
+            nm = 1
+            ny = y + 1
+        }
+        month_end := civil_days(ny, nm, 1) - 1
+        label := "{y}-" + pad_start(to_string(m), 2, "0")
+        mut share := revenue - booked
+        if month_end < served {
+            share = eur(inv * to_decimal(month_end - from_day + 1) / period_days)
+        }
+        push(&mut months, MonthRevenue(month: label, revenue: share))
+        booked = booked + share
+        from_day = month_end + 1
+        y = ny
+        m = nm
+    }
+    return Schedule(months: months, refund: refund)
+}

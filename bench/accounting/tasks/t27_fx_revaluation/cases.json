@@ -1,0 +1,664 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      1,
+      "receivable",
+      "USD",
+      "11000.00",
+      "10476.19",
+      "2026-01-31"
+     ],
+     [
+      2,
+      "receivable",
+      "USD",
+      "2200.00",
+      "1913.04",
+      "2026-03-15"
+     ]
+    ]
+   },
+   "expected": [
+    "1 10000.00 -476.19",
+    "2 2000.00 86.96",
+    "USD 86.96 -476.19",
+    "86.96 -476.19"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000",
+     "GBP": "0.8700"
+    },
+    "items": [
+     [
+      7,
+      "payable",
+      "USD",
+      "5500.00",
+      "4782.61",
+      "2026-02-15"
+     ],
+     [
+      8,
+      "receivable",
+      "GBP",
+      "8700.00",
+      "10235.29",
+      "2027-06-30"
+     ],
+     [
+      9,
+      "payable",
+      "GBP",
+      "4350.00",
+      "5178.57",
+      "2026-01-20"
+     ]
+    ]
+   },
+   "expected": [
+    "7 5000.00 -217.39",
+    "8 10000.00 -235.29",
+    "9 5000.00 178.57",
+    "GBP 178.57 -235.29",
+    "USD 0.00 -217.39",
+    "178.57 -452.68"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a long-term receivable is worth more than booked: the gain of 434.78 is not booked and the item stays at 9,565.22",
+   "rules": [
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      1,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2027-06-30"
+     ]
+    ]
+   },
+   "expected": [
+    "1 9565.22 0.00",
+    "USD 0.00 0.00",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "long-term payables: one costs less EUR than booked (a gain, not booked), one costs more (a loss, booked); a long-term receivable with a loss is booked too",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000",
+     "CHF": "0.9400"
+    },
+    "items": [
+     [
+      21,
+      "payable",
+      "USD",
+      "11000.00",
+      "10476.19",
+      "2028-01-15"
+     ],
+     [
+      22,
+      "payable",
+      "USD",
+      "33000.00",
+      "28695.65",
+      "2027-09-30"
+     ],
+     [
+      23,
+      "receivable",
+      "CHF",
+      "4700.00",
+      "5108.70",
+      "2027-03-31"
+     ]
+    ]
+   },
+   "expected": [
+    "21 10476.19 0.00",
+    "22 30000.00 -1304.35",
+    "23 5000.00 -108.70",
+    "CHF 0.00 -108.70",
+    "USD 0.00 -1304.35",
+    "0.00 -1413.05"
+   ]
+  },
+  {
+   "why": "due exactly one year after the closing date (2026-12-31): not later than one year, so the gain is booked",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      5,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2026-12-31"
+     ]
+    ]
+   },
+   "expected": [
+    "5 10000.00 434.78",
+    "USD 434.78 0.00",
+    "434.78 0.00"
+   ]
+  },
+  {
+   "why": "due one year and one day after the closing date (2027-01-01): long-term, so the gain is not booked",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      5,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2027-01-01"
+     ]
+    ]
+   },
+   "expected": [
+    "5 9565.22 0.00",
+    "USD 0.00 0.00",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "an overdue item (due before the closing date) is not long-term: the gain on the payable is booked",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "GBP": "0.8700"
+    },
+    "items": [
+     [
+      31,
+      "payable",
+      "GBP",
+      "4350.00",
+      "5178.57",
+      "2025-11-30"
+     ]
+    ]
+   },
+   "expected": [
+    "31 5000.00 178.57",
+    "GBP 178.57 0.00",
+    "178.57 0.00"
+   ]
+  },
+  {
+   "why": "closing in the middle of the year (2025-06-30): due 2026-06-30 is within one year (gain booked), due 2026-07-01 is not, although it is in the next calendar year",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "closing_date": "2025-06-30",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      41,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2026-06-30"
+     ],
+     [
+      42,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2026-07-01"
+     ]
+    ]
+   },
+   "expected": [
+    "41 10000.00 434.78",
+    "42 9565.22 0.00",
+    "USD 434.78 0.00",
+    "434.78 0.00"
+   ]
+  },
+  {
+   "why": "one year across a leap day: closing 2023-12-31, due 2024-12-31 is 366 days later and still within one year",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "closing_date": "2023-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      51,
+      "payable",
+      "USD",
+      "5500.00",
+      "5238.10",
+      "2024-12-31"
+     ]
+    ]
+   },
+   "expected": [
+    "51 5000.00 238.10",
+    "USD 238.10 0.00",
+    "238.10 0.00"
+   ]
+  },
+  {
+   "why": "the EUR value is exactly 2,500.025 and rounds up to 2,500.03 (half-even gives 2,500.02); boundary on commercial rounding",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "AUD": "1.6000"
+    },
+    "items": [
+     [
+      61,
+      "receivable",
+      "AUD",
+      "4000.04",
+      "2450.00",
+      "2026-02-28"
+     ]
+    ]
+   },
+   "expected": [
+    "61 2500.03 50.03",
+    "AUD 50.03 0.00",
+    "50.03 0.00"
+   ]
+  },
+  {
+   "why": "gains and losses of one currency are not netted (USD and CHF have both); three currencies given out of alphabetical order; the GBP and JPY rates have no open items and get no line",
+   "rules": [
+    "R1",
+    "R3",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.0850",
+     "CHF": "0.9400",
+     "GBP": "0.8700",
+     "SEK": "11.2500",
+     "JPY": "162.40"
+    },
+    "items": [
+     [
+      71,
+      "receivable",
+      "USD",
+      "12500.00",
+      "11363.64",
+      "2026-01-15"
+     ],
+     [
+      72,
+      "payable",
+      "SEK",
+      "90000.00",
+      "7826.09",
+      "2026-02-10"
+     ],
+     [
+      73,
+      "receivable",
+      "USD",
+      "8400.00",
+      "7850.47",
+      "2026-03-01"
+     ],
+     [
+      74,
+      "payable",
+      "CHF",
+      "15000.00",
+      "15463.92",
+      "2026-01-31"
+     ],
+     [
+      75,
+      "payable",
+      "USD",
+      "3100.00",
+      "2767.86",
+      "2026-04-30"
+     ],
+     [
+      76,
+      "receivable",
+      "CHF",
+      "2600.00",
+      "2736.84",
+      "2026-02-15"
+     ]
+    ]
+   },
+   "expected": [
+    "71 11520.74 157.10",
+    "72 8000.00 -173.91",
+    "73 7741.94 -108.53",
+    "74 15957.45 -493.53",
+    "75 2857.14 -89.28",
+    "76 2765.96 29.12",
+    "CHF 29.12 -493.53",
+    "SEK 0.00 -173.91",
+    "USD 157.10 -197.81",
+    "186.22 -865.25"
+   ]
+  },
+  {
+   "why": "no closing rate for the currency of the last item: the whole run is stopped",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.0850",
+     "GBP": "0.8700"
+    },
+    "items": [
+     [
+      81,
+      "receivable",
+      "USD",
+      "1000.00",
+      "900.00",
+      "2026-01-31"
+     ],
+     [
+      82,
+      "payable",
+      "GBP",
+      "2000.00",
+      "2350.00",
+      "2026-01-31"
+     ],
+     [
+      83,
+      "receivable",
+      "CHF",
+      "500.00",
+      "530.00",
+      "2026-01-31"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a JPY item (no decimals) and a KWD item (three decimals): the EUR values are still rounded to the cent",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "JPY": "162.40",
+     "KWD": "0.3362"
+    },
+    "items": [
+     [
+      91,
+      "receivable",
+      "JPY",
+      "2480000",
+      "15214.72",
+      "2026-03-31"
+     ],
+     [
+      92,
+      "payable",
+      "KWD",
+      "12500.500",
+      "37313.43",
+      "2026-02-28"
+     ]
+    ]
+   },
+   "expected": [
+    "91 15270.94 56.22",
+    "92 37181.74 131.69",
+    "JPY 56.22 0.00",
+    "KWD 131.69 0.00",
+    "187.91 0.00"
+   ]
+  },
+  {
+   "why": "two USD receivables with a gain, one due in three months and one in three years: only the first gain is booked; the loss on a long-term GBP payable is booked",
+   "rules": [
+    "R3",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000",
+     "GBP": "0.8700"
+    },
+    "items": [
+     [
+      101,
+      "receivable",
+      "USD",
+      "11000.00",
+      "9565.22",
+      "2026-03-31"
+     ],
+     [
+      102,
+      "receivable",
+      "USD",
+      "22000.00",
+      "19130.43",
+      "2028-12-31"
+     ],
+     [
+      103,
+      "payable",
+      "GBP",
+      "8700.00",
+      "9666.67",
+      "2029-06-30"
+     ]
+    ]
+   },
+   "expected": [
+    "101 10000.00 434.78",
+    "102 19130.43 0.00",
+    "103 10000.00 -333.33",
+    "GBP 0.00 -333.33",
+    "USD 434.78 0.00",
+    "434.78 -333.33"
+   ]
+  },
+  {
+   "why": "an unbooked long-term gain does not reduce the losses of its currency: USD shows the loss of 476.19 only",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": [
+     [
+      111,
+      "receivable",
+      "USD",
+      "22000.00",
+      "19130.43",
+      "2028-06-30"
+     ],
+     [
+      112,
+      "receivable",
+      "USD",
+      "11000.00",
+      "10476.19",
+      "2026-01-31"
+     ]
+    ]
+   },
+   "expected": [
+    "111 19130.43 0.00",
+    "112 10000.00 -476.19",
+    "USD 0.00 -476.19",
+    "0.00 -476.19"
+   ]
+  },
+  {
+   "why": "no open items: no item lines, no currency lines, and totals of 0.00",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "closing_date": "2025-12-31",
+    "rates": {
+     "USD": "1.1000"
+    },
+    "items": []
+   },
+   "expected": [
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "a receivable and a payable in each direction, all short-term, plus one item whose value has not changed (0.00, neither gain nor loss)",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "closing_date": "2025-09-30",
+    "rates": {
+     "USD": "1.1000",
+     "GBP": "0.8700"
+    },
+    "items": [
+     [
+      121,
+      "receivable",
+      "USD",
+      "5500.00",
+      "4782.61",
+      "2025-10-31"
+     ],
+     [
+      122,
+      "receivable",
+      "GBP",
+      "8700.00",
+      "10235.29",
+      "2025-11-15"
+     ],
+     [
+      123,
+      "payable",
+      "GBP",
+      "4350.00",
+      "5178.57",
+      "2025-10-20"
+     ],
+     [
+      124,
+      "payable",
+      "USD",
+      "5500.00",
+      "4782.61",
+      "2025-12-01"
+     ],
+     [
+      125,
+      "receivable",
+      "USD",
+      "1100.00",
+      "1000.00",
+      "2025-10-05"
+     ]
+    ]
+   },
+   "expected": [
+    "121 5000.00 217.39",
+    "122 10000.00 -235.29",
+    "123 5000.00 178.57",
+    "124 5000.00 -217.39",
+    "125 1000.00 0.00",
+    "GBP 178.57 -235.29",
+    "USD 217.39 -217.39",
+    "395.96 -452.68"
+   ]
+  }
+ ]
+}

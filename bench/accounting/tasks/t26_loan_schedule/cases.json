@@ -1,0 +1,382 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "principal": "6000.00",
+    "rate": "4.8",
+    "instalment": "1520.00",
+    "extras": []
+   },
+   "expected": [
+    "1 1520.00 24.00 1496.00 4504.00",
+    "2 1520.00 18.02 1501.98 3002.02",
+    "3 1520.00 12.01 1507.99 1494.03",
+    "4 1500.01 5.98 1494.03 0.00",
+    "60.01"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "principal": "9000.00",
+    "rate": "5.4",
+    "instalment": "1850.00",
+    "extras": [
+     [
+      2,
+      "2000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1850.00 40.50 1809.50 7190.50",
+    "2 3850.00 32.36 3817.64 3372.86",
+    "3 1850.00 15.18 1834.82 1538.04",
+    "4 1544.96 6.92 1538.04 0.00",
+    "94.96"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "first month's interest is exactly 35.985 and rounds up to 35.99 (half-even gives 35.98); boundary on commercial rounding",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "principal": "7197.00",
+    "rate": "6",
+    "instalment": "2450.00",
+    "extras": []
+   },
+   "expected": [
+    "1 2450.00 35.99 2414.01 4782.99",
+    "2 2450.00 23.91 2426.09 2356.90",
+    "3 2368.68 11.78 2356.90 0.00",
+    "71.68"
+   ]
+  },
+  {
+   "why": "24,301.50 x 4% / 12 is exactly 81.005, so 81.01; a monthly rate worked out first (0.3333...%) gives 81.00; boundary on commercial rounding",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "principal": "24301.50",
+    "rate": "4",
+    "instalment": "6150.00",
+    "extras": []
+   },
+   "expected": [
+    "1 6150.00 81.01 6068.99 18232.51",
+    "2 6150.00 60.78 6089.22 12143.29",
+    "3 6150.00 40.48 6109.52 6033.77",
+    "4 6053.88 20.11 6033.77 0.00",
+    "202.38"
+   ]
+  },
+  {
+   "why": "month 2: 1,005.00 is owed, less than the instalment of 1,010.00, but with 7.54 interest it is more, so a regular instalment is paid and 2.54 is left for a third month",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "principal": "2000.00",
+    "rate": "9",
+    "instalment": "1010.00",
+    "extras": []
+   },
+   "expected": [
+    "1 1010.00 15.00 995.00 1005.00",
+    "2 1010.00 7.54 1002.46 2.54",
+    "3 2.56 0.02 2.54 0.00",
+    "22.56"
+   ]
+  },
+  {
+   "why": "in month 3 what is owed plus interest is exactly the instalment of 841.68: three equal payments and no fourth line",
+   "rules": [
+    "R3",
+    "R9"
+   ],
+   "input": {
+    "principal": "2500.00",
+    "rate": "6",
+    "instalment": "841.68",
+    "extras": []
+   },
+   "expected": [
+    "1 841.68 12.50 829.18 1670.82",
+    "2 841.68 8.35 833.33 837.49",
+    "3 841.68 4.19 837.49 0.00",
+    "25.04"
+   ]
+  },
+  {
+   "why": "the instalment equals the first month's interest (50.00): the loan would never be repaid, rejected",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "principal": "12000.00",
+    "rate": "5",
+    "instalment": "50.00",
+    "extras": []
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the instalment is larger than the loan plus one month's interest: one payment of 805.00",
+   "rules": [
+    "R3",
+    "R9"
+   ],
+   "input": {
+    "principal": "800.00",
+    "rate": "7.5",
+    "instalment": "1000.00",
+    "extras": []
+   },
+   "expected": [
+    "1 805.00 5.00 800.00 0.00",
+    "5.00"
+   ]
+  },
+  {
+   "why": "interest-free loan: no interest, and the last instalment is the 100.00 that is left",
+   "rules": [
+    "R1",
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "principal": "1000.00",
+    "rate": "0",
+    "instalment": "300.00",
+    "extras": []
+   },
+   "expected": [
+    "1 300.00 0.00 300.00 700.00",
+    "2 300.00 0.00 300.00 400.00",
+    "3 300.00 0.00 300.00 100.00",
+    "4 100.00 0.00 100.00 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "an extra repayment in month 1: that month's interest is still on the full 10,000.00 (50.00, not 35.00), and month 2 pays interest on 4,950.00",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "principal": "10000.00",
+    "rate": "6",
+    "instalment": "2100.00",
+    "extras": [
+     [
+      1,
+      "3000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 5100.00 50.00 5050.00 4950.00",
+    "2 2100.00 24.75 2075.25 2874.75",
+    "3 2100.00 14.37 2085.63 789.12",
+    "4 793.07 3.95 789.12 0.00",
+    "93.07"
+   ]
+  },
+  {
+   "why": "the extra repayment is exactly what is owed after the instalment (3,036.08): the loan ends in month 2 with 0.00",
+   "rules": [
+    "R4",
+    "R8"
+   ],
+   "input": {
+    "principal": "5000.00",
+    "rate": "4.8",
+    "instalment": "1000.00",
+    "extras": [
+     [
+      2,
+      "3036.08"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1000.00 20.00 980.00 4020.00",
+    "2 4036.08 16.08 4020.00 0.00",
+    "36.08"
+   ]
+  },
+  {
+   "why": "the extra repayment is one cent more than what is owed after the instalment: rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "principal": "5000.00",
+    "rate": "4.8",
+    "instalment": "1000.00",
+    "extras": [
+     [
+      2,
+      "3036.09"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment planned for month 6 of a loan that is paid off in month 4: rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "principal": "3000.00",
+    "rate": "6",
+    "instalment": "1004.00",
+    "extras": [
+     [
+      6,
+      "50.00"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment in the month of the last instalment: nothing is owed after that instalment, rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "principal": "3000.00",
+    "rate": "6",
+    "instalment": "1004.00",
+    "extras": [
+     [
+      4,
+      "10.00"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "two extra repayments, listed out of order (month 4 before month 2)",
+   "rules": [
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "principal": "30000.00",
+    "rate": "5.4",
+    "instalment": "3500.00",
+    "extras": [
+     [
+      4,
+      "2500.00"
+     ],
+     [
+      2,
+      "4000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 3500.00 135.00 3365.00 26635.00",
+    "2 7500.00 119.86 7380.14 19254.86",
+    "3 3500.00 86.65 3413.35 15841.51",
+    "4 6000.00 71.29 5928.71 9912.80",
+    "5 3500.00 44.61 3455.39 6457.41",
+    "6 3500.00 29.06 3470.94 2986.47",
+    "7 2999.91 13.44 2986.47 0.00",
+    "499.91"
+   ]
+  },
+  {
+   "why": "a two-year loan: the interest is rounded every month, and the total is the sum of the 24 rounded figures",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "principal": "48000.00",
+    "rate": "3.9",
+    "instalment": "2083.00",
+    "extras": []
+   },
+   "expected": [
+    "1 2083.00 156.00 1927.00 46073.00",
+    "2 2083.00 149.74 1933.26 44139.74",
+    "3 2083.00 143.45 1939.55 42200.19",
+    "4 2083.00 137.15 1945.85 40254.34",
+    "5 2083.00 130.83 1952.17 38302.17",
+    "6 2083.00 124.48 1958.52 36343.65",
+    "7 2083.00 118.12 1964.88 34378.77",
+    "8 2083.00 111.73 1971.27 32407.50",
+    "9 2083.00 105.32 1977.68 30429.82",
+    "10 2083.00 98.90 1984.10 28445.72",
+    "11 2083.00 92.45 1990.55 26455.17",
+    "12 2083.00 85.98 1997.02 24458.15",
+    "13 2083.00 79.49 2003.51 22454.64",
+    "14 2083.00 72.98 2010.02 20444.62",
+    "15 2083.00 66.45 2016.55 18428.07",
+    "16 2083.00 59.89 2023.11 16404.96",
+    "17 2083.00 53.32 2029.68 14375.28",
+    "18 2083.00 46.72 2036.28 12339.00",
+    "19 2083.00 40.10 2042.90 10296.10",
+    "20 2083.00 33.46 2049.54 8246.56",
+    "21 2083.00 26.80 2056.20 6190.36",
+    "22 2083.00 20.12 2062.88 4127.48",
+    "23 2083.00 13.41 2069.59 2057.89",
+    "24 2064.58 6.69 2057.89 0.00",
+    "1973.58"
+   ]
+  },
+  {
+   "why": "a one-year loan with odd cents and an extra repayment in month 5",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "principal": "18450.75",
+    "rate": "7.25",
+    "instalment": "1600.00",
+    "extras": [
+     [
+      5,
+      "1234.56"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1600.00 111.47 1488.53 16962.22",
+    "2 1600.00 102.48 1497.52 15464.70",
+    "3 1600.00 93.43 1506.57 13958.13",
+    "4 1600.00 84.33 1515.67 12442.46",
+    "5 2834.56 75.17 2759.39 9683.07",
+    "6 1600.00 58.50 1541.50 8141.57",
+    "7 1600.00 49.19 1550.81 6590.76",
+    "8 1600.00 39.82 1560.18 5030.58",
+    "9 1600.00 30.39 1569.61 3460.97",
+    "10 1600.00 20.91 1579.09 1881.88",
+    "11 1600.00 11.37 1588.63 293.25",
+    "12 295.02 1.77 293.25 0.00",
+    "678.83"
+   ]
+  }
+ ]
+}
