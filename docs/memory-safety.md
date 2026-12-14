@@ -99,6 +99,23 @@ After `if` / `else`, a binding is still live only when it is live on both paths.
 
 Inside `repeat`, `for`, or `while` (including the `while` condition, which runs every iteration), moving an array, struct, or other non-copy value that was declared outside that loop is `SFR-E0030`; a `string` is copied, so passing one on inside a loop is fine (v0.68). The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
 
+### A return ends its path (v0.69)
+
+The checker follows each path through a function body to where it ends. A path ends at `return`, at a statement call of the built-in `panic` (also as the last expression of a branch used as a value), at `break`, and at `continue`. A path that has ended adds nothing to the state where branches meet:
+
+- A branch of an `if`, `else if`, or `else`, an arm of a `match`, statement or value form, or a nested `{ ... }` block that ends in `return` or `panic` on every path through it does not count after the construct. So `if flag { return out }` followed by `return out` is accepted: the move in the branch happens only on a path that has left the function. A branch that moves and goes on still counts, and so does one where only an inner `if` returns.
+- Inside a loop, a move of a value declared outside it is `SFR-E0030` only when a path from the move reaches the loop's next iteration: the end of the body, or `continue`. When every path from the move ends in `return` or `panic` first (`return out`, `return total(out)`, `n := total(out)` then `return n`), it is not. A `while` condition runs again on every iteration whatever the body does, so a move there is always `SFR-E0030`.
+- `break` after a move leaves the loop with the value moved: the move does not reach this loop's next iteration, and after the loop the value is moved (or maybe moved, which is the same to the checker), so a later use is `SFR-E0028`. Leaving an inner loop does not leave the outer one: a value declared outside both is still `SFR-E0030` there, while one declared in the outer loop's body is moved once per outer iteration, which is fine.
+- `?` returns early only when it meets an error; a value it consumes is moved on the path that goes on, as before.
+- A `return` inside a closure ends the closure's paths, not those of the code around the closure.
+- The right side of `&&` and `||` may be skipped, so a path that ends inside it, as in `ok := a || (if c { return 1 } else { panic("no") })`, does not end the code after it: the state after the operator joins the state after the left side with the state after both, and moves before it still count. This holds in a `while` condition and a `match` guard too.
+
+After a loop, a binding is live only if it is live before the loop (a loop may run zero times) and on every path that leaves it: `break`, and `continue` or the end of the body followed by the loop's end. Before v0.69 the state after a loop was the state at the end of its body, so `y := x` then `for i in 0..n { x = [3] }` then `echo(x)` was accepted and, with `n` 0, stopped the interpreter with `SFR-E0025`; it is now `SFR-E0028`. A `while true` loop is treated the same way, so a value moved before it and assigned in it is still moved after it.
+
+The type checker already refuses a statement after `return`, `panic`, `break`, or `continue` in the same block (`SFR-E0017`), and an `if` or `match` whose every branch returns ends its block the same way, so the move checker never has to check code after a path ends, with one exception: an `if` whose branches all `break` or `continue`. The statements after it never run; the checker reports no `SFR-E0030` there, and any use-after-move it reports there is in code that cannot run.
+
+`SFR-E0030` is decided when the path is known, but it is reported in its place among the other diagnostics, in source order, and once per move, however many paths from it go round.
+
 `for x in nums` moves `nums` once, before the body. The loop variable owns each element for that iteration. To keep `nums`, loop over a borrow instead (see below):
 
 ```sfr
@@ -390,6 +407,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - A `for key, value in &mut m` loop (v0.51) cannot add or remove entries, even ones it has already passed: collect the changes and `insert` or `remove` them after the loop.
 - `echo`, interpolation, comparisons, and element reads copy. They are not loans. Since v0.33 the interpreter copies only the element read from a variable (`xs[i]`, `p.f`); an element of a temporary still copies the temporary.
 - One-sided moves and both sides of `&&` / `||` are rejected conservatively.
+- A loop over `&xs` keeps its loan on every path, also one that returns: `for x in &xs { if x == 0 { return xs } }` is still `SFR-E0035`. Return a `clone(xs)`, or find the position in the loop and return after it. A borrow local likewise keeps its loan to its last use whatever path the code takes (v0.69 changed moves only).
+- A loop that always runs at least once (`while true`, `repeat 3`) is still treated as one that may run zero times when its exits are joined.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
 - The host process can still run out of memory, and a `while` loop can run forever. v0.11 imposes neither a heap limit nor a step limit.
@@ -403,7 +422,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 | --- | --- |
 | `SFR-E0028` | Use of a moved value: an array, map, set, tuple, struct, enum value, or `dyn` value (a `string` until v0.67). `expected_type` is the binding's type. `actual_type` is `moved`. |
 | `SFR-E0029` | Move of a non-copy element or field out of a stored array or struct. `expected_type` is `a copied type` (`int or bool` until v0.67). `actual_type` is the element type. |
-| `SFR-E0030` | Move, inside `repeat` or `for`, of a non-copy binding declared outside that loop. `actual_type` is `moved inside a loop`. |
+| `SFR-E0030` | Move, inside `repeat`, `for`, or `while`, of a non-copy binding declared outside that loop, on a path that reaches the loop's next iteration (v0.69: not one that ends in `return` or `panic` first). `actual_type` is `moved inside a loop`. |
 | `SFR-E0031` | `&T` or `&mut T` inside another type, or a `mut` borrow local. |
 | `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument, a `for` source, a local's initializer, or a returned value, or on something that is not a place. |
 | `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |

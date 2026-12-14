@@ -1,0 +1,59 @@
+// A return ends its path (v0.69): a value returned inside an `if` or a
+// loop is still there on the paths that go on, and a move followed by
+// `return` inside a loop never reaches the next iteration.
+
+struct Batch {
+    posted: [int],
+    total: int
+}
+
+// Post amounts in cents until one is not positive; return what was posted.
+post(amounts: [int]) -> Batch {
+    mut batch := Batch(posted: [], total: 0)
+    for amount in &amounts {
+        if amount <= 0 {
+            return batch
+        }
+        batch.total = batch.total + amount
+        push(&mut batch.posted, amount)
+    }
+    return batch
+}
+
+count(xs: [int]) -> int {
+    return len(xs)
+}
+
+// How many amounts were seen before the first one over the limit, times
+// 100, or -1 when every amount fits.
+first_over(amounts: [int], limit: int) -> int {
+    mut seen: [int] := []
+    for amount in &amounts {
+        if amount > limit {
+            n := count(seen)
+            return n * 100
+        }
+        push(&mut seen, amount)
+    }
+    return -1
+}
+
+// Drop a trailing zero amount, if there is one.
+trim(amounts: [int]) -> [int] {
+    n := len(amounts)
+    if n == 0 || amounts[n - 1] != 0 {
+        return amounts
+    }
+    return slice(amounts, 0, n - 1)
+}
+
+main {
+    a := post([1250, 300, 0, 999])
+    echo("posted {a.posted}, total {a.total}")
+    b := post([5, 7])
+    echo("posted {b.posted}, total {b.total}")
+    echo(first_over([10, 20, 300, 5], 100))
+    echo(first_over([10, 20], 100))
+    echo(trim([1, 2, 0]))
+    echo(trim([1, 2]))
+}

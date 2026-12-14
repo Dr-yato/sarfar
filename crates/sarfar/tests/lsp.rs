@@ -454,6 +454,28 @@ fn an_unsatisfied_bound_is_published_as_a_diagnostic() {
 }
 
 #[test]
+fn a_value_returned_inside_an_if_is_not_reported_as_moved() {
+    // v0.69: the editor shows what `sarfar check` reports, path by path.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/return_paths.sfr";
+    let text = "f(flag: bool) -> [int] {\n    out: [int] := [1]\n    if flag {\n        return out\n    }\n    return out\n}\n\nmain {\n    echo(f(true))\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Without the `return`, the move reaches the second `return`.
+    let moved = text.replace("return out\n    }", "kept := out\n    }");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": moved}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0028");
+    assert_eq!(diags[0]["range"]["start"]["line"], 5);
+    client.finish();
+}
+
+#[test]
 fn formatting_returns_the_canonical_text() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/fmt.sfr";

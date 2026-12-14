@@ -494,6 +494,24 @@ fn check_reports_what_sarfar_check_reports() {
 }
 
 #[test]
+fn check_follows_a_return_to_the_end_of_its_path() {
+    // v0.69: a value returned inside a loop is not moved for the paths that
+    // go on, and a move that reaches the next iteration is still SFR-E0030.
+    let mut server = Server::ready();
+    let accepted = "f(xs: [int], flag: bool) -> [int] {\n    mut out: [int] := []\n    for x in &xs {\n        if flag {\n            return out\n        }\n        push(&mut out, x)\n    }\n    return out\n}\n\nmain {\n    echo(f([1, 2], false))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": accepted}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": accepted}));
+    assert_eq!(structured(&result)["stdout"], "[1, 2]\n");
+    let refused = "f(xs: [int]) -> [int] {\n    mut out: [int] := []\n    mut kept: [int] := []\n    for x in &xs {\n        kept = out\n        continue\n    }\n    return kept\n}\n\nmain {\n    echo(f([1]))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": refused}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0030");
+    assert_eq!(first_diagnostic(&result)["span"]["start"]["line"], 5);
+    server.finish();
+}
+
+#[test]
 fn check_reports_closures_that_change_captures() {
     // v0.62: SFR-E0088 and SFR-E0089 come back from `sarfar_check`, and
     // `sarfar_explain` knows them.
