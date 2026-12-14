@@ -1,0 +1,742 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "meal",
+      "EUR",
+      "28.50",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "18.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "other",
+      "EUR",
+      "89.90",
+      1,
+      true
+     ],
+     [
+      1,
+      "other",
+      "EUR",
+      "9.00",
+      1,
+      false
+     ],
+     [
+      1,
+      "mileage",
+      "EUR",
+      "0.00",
+      46,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "152.70",
+    "6.50",
+    "manager"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "rate": "0.92",
+    "lines": [
+     [
+      1,
+      "hotel",
+      "USD",
+      "540.00",
+      3,
+      true
+     ],
+     [
+      1,
+      "other",
+      "USD",
+      "35.00",
+      1,
+      false
+     ],
+     [
+      2,
+      "meal",
+      "USD",
+      "30.00",
+      1,
+      true
+     ],
+     [
+      3,
+      "other",
+      "EUR",
+      "120.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "597.60",
+    "79.00",
+    "manager,department_head"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "meals of 55.50 on day 1 and 18.00 on day 2: 40.00 + 18.00; day 2's unused allowance does not cover day 1",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "meal",
+      "EUR",
+      "31.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "24.50",
+      1,
+      true
+     ],
+     [
+      2,
+      "meal",
+      "EUR",
+      "18.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "58.00",
+    "15.50",
+    "manager"
+   ]
+  },
+  {
+   "why": "meal lines not sorted by day: day 1 has 39.00 (paid in full), day 2 has 47.00 (cut to 40.00)",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      2,
+      "meal",
+      "EUR",
+      "22.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "30.00",
+      1,
+      true
+     ],
+     [
+      2,
+      "meal",
+      "EUR",
+      "25.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "9.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "79.00",
+    "7.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "two hotel bills: 2 nights for 356.00 are cut to 300.00, and the cheap night in the other hotel (98.00) does not make up for it",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "hotel",
+      "EUR",
+      "356.00",
+      2,
+      true
+     ],
+     [
+      3,
+      "hotel",
+      "EUR",
+      "98.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "398.00",
+    "56.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "a line of exactly 10.00 without a receipt is paid",
+   "rules": [
+    "R2",
+    "R6"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "other",
+      "EUR",
+      "10.00",
+      1,
+      false
+     ],
+     [
+      1,
+      "other",
+      "EUR",
+      "64.20",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "74.20",
+    "0.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "a line of 10.01 without a receipt is not paid at all (not 10.00 of it)",
+   "rules": [
+    "R2",
+    "R6"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "other",
+      "EUR",
+      "10.01",
+      1,
+      false
+     ],
+     [
+      1,
+      "other",
+      "EUR",
+      "64.20",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "64.20",
+    "10.01",
+    "manager"
+   ]
+  },
+  {
+   "why": "a 12.00 meal without a receipt is refused and takes nothing from the day's meal limit: the 35.00 meal is paid in full",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "meal",
+      "EUR",
+      "35.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "12.00",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "35.00",
+    "12.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "an 8.00 meal without a receipt is accepted, so it counts towards the day's 40.00 like any meal",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "meal",
+      "EUR",
+      "36.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "8.00",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "40.00",
+    "4.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "three receipts of USD 13.00 at 0.925: each is 12.025 and rounds to 12.03, so 36.09 (converting the sum gives 36.08; half-even gives 36.06)",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "rate": "0.925",
+    "lines": [
+     [
+      1,
+      "other",
+      "USD",
+      "13.00",
+      1,
+      true
+     ],
+     [
+      2,
+      "other",
+      "USD",
+      "13.00",
+      1,
+      true
+     ],
+     [
+      3,
+      "other",
+      "USD",
+      "13.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "36.09",
+    "0.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "USD 10.80 without a receipt is EUR 9.99 and is paid: the 10.00 limit is checked in EUR",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "rate": "0.925",
+    "lines": [
+     [
+      1,
+      "other",
+      "USD",
+      "240.00",
+      1,
+      true
+     ],
+     [
+      2,
+      "other",
+      "USD",
+      "10.80",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "231.99",
+    "0.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "CHF 9.60 without a receipt is EUR 10.27 and is not paid: the 10.00 limit is checked in EUR",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "rate": "1.07",
+    "lines": [
+     [
+      1,
+      "other",
+      "CHF",
+      "88.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "other",
+      "CHF",
+      "9.60",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "94.16",
+    "10.27",
+    "manager"
+   ]
+  },
+  {
+   "why": "mileage has no receipt and is still paid: 412 km at 0.30",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "mileage",
+      "EUR",
+      "0.00",
+      206,
+      false
+     ],
+     [
+      2,
+      "other",
+      "EUR",
+      "18.00",
+      1,
+      true
+     ],
+     [
+      3,
+      "mileage",
+      "EUR",
+      "0.00",
+      206,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "141.60",
+    "0.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "we pay exactly 500.00: not more than 500.00, so the manager alone approves (boundary of 'more than')",
+   "rules": [
+    "R7",
+    "R4"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "hotel",
+      "EUR",
+      "298.00",
+      2,
+      true
+     ],
+     [
+      1,
+      "other",
+      "EUR",
+      "162.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "47.50",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "500.00",
+    "7.50",
+    "manager"
+   ]
+  },
+  {
+   "why": "565.00 claimed but 490.00 paid: approvals follow the amount paid",
+   "rules": [
+    "R7",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "hotel",
+      "EUR",
+      "520.00",
+      3,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "45.00",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "490.00",
+    "75.00",
+    "manager"
+   ]
+  },
+  {
+   "why": "a USD hotel bill is converted first and then cut: 305.25 becomes 300.00; the day's USD and EUR meals are added in EUR and cut to 40.00",
+   "rules": [
+    "R1",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "rate": "0.925",
+    "lines": [
+     [
+      1,
+      "hotel",
+      "USD",
+      "330.00",
+      2,
+      true
+     ],
+     [
+      2,
+      "meal",
+      "USD",
+      "24.00",
+      1,
+      true
+     ],
+     [
+      2,
+      "meal",
+      "EUR",
+      "19.50",
+      1,
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "340.00",
+    "6.95",
+    "manager"
+   ]
+  },
+  {
+   "why": "nothing is payable: the amount paid is 0.00 and the claim still goes to the manager",
+   "rules": [
+    "R2",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "rate": "1",
+    "lines": [
+     [
+      1,
+      "other",
+      "EUR",
+      "45.00",
+      1,
+      false
+     ],
+     [
+      1,
+      "meal",
+      "EUR",
+      "14.90",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "59.90",
+    "manager"
+   ]
+  },
+  {
+   "why": "a week in the UK with every rule at once: over 2,500.00 paid, so all three approve",
+   "rules": [
+    "R1",
+    "R2",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "rate": "1.17",
+    "lines": [
+     [
+      1,
+      "other",
+      "EUR",
+      "1840.00",
+      1,
+      true
+     ],
+     [
+      1,
+      "hotel",
+      "GBP",
+      "610.00",
+      5,
+      true
+     ],
+     [
+      1,
+      "meal",
+      "GBP",
+      "38.00",
+      1,
+      true
+     ],
+     [
+      2,
+      "meal",
+      "GBP",
+      "25.40",
+      1,
+      true
+     ],
+     [
+      3,
+      "meal",
+      "GBP",
+      "31.00",
+      1,
+      true
+     ],
+     [
+      4,
+      "meal",
+      "GBP",
+      "12.00",
+      1,
+      true
+     ],
+     [
+      4,
+      "meal",
+      "GBP",
+      "30.00",
+      1,
+      true
+     ],
+     [
+      5,
+      "other",
+      "GBP",
+      "22.00",
+      1,
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "2699.69",
+    "39.34",
+    "manager,department_head,finance_director"
+   ]
+  }
+ ]
+}

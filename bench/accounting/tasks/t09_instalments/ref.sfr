@@ -1,0 +1,54 @@
+struct Payment {
+    due_date: string,
+    amount: money
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        return if is_leap(y) { 29 } else { 28 }
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+two(n: int) -> string {
+    return pad_start(to_string(n), 2, "0")
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "a plan has 1 to 60 monthly instalments")
+    }
+    parts := split(start_date, "-")
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    down := money(round_to(amount(total) * down_payment_pct / 100d, 2), "EUR")
+    rest := total - down
+    // Whole cents per instalment, rounded down; the cents left over go on the first one.
+    rest_cents := to_int(amount(rest) * 100d)
+    each := money(to_decimal(rest_cents / instalments) / 100d, "EUR")
+    if each < money(25d, "EUR") {
+        return Result.Err(error: "monthly instalments would be below 25.00")
+    }
+    first := rest - each * (instalments - 1)
+    mut out: [Payment] := []
+    if down_payment_pct > 0d {
+        push(&mut out, Payment(due_date: clone(start_date), amount: down))
+    }
+    for i in 1..=instalments {
+        months := (m - 1) + i
+        yy := y + months / 12
+        mm := months % 12 + 1
+        dd := min(d, days_in_month(yy, mm))
+        due := "{yy}-{two(mm)}-{two(dd)}"
+        push(&mut out, Payment(due_date: due, amount: if i == 1 { first } else { each }))
+    }
+    return Result.Ok(value: out)
+}

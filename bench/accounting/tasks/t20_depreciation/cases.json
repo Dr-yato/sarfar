@@ -1,0 +1,351 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "cost": "12000.00",
+    "residual": "0.00",
+    "life": 5,
+    "year": 2025,
+    "month": 3
+   },
+   "expected": [
+    "2025 2000.00 10000.00",
+    "2026 2400.00 7600.00",
+    "2027 2400.00 5200.00",
+    "2028 2400.00 2800.00",
+    "2029 2400.00 400.00",
+    "2030 400.00 0.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "cost": "30000.00",
+    "residual": "6000.00",
+    "life": 6,
+    "year": 2024,
+    "month": 1
+   },
+   "expected": [
+    "2024 4000.00 26000.00",
+    "2025 4000.00 22000.00",
+    "2026 4000.00 18000.00",
+    "2027 4000.00 14000.00",
+    "2028 4000.00 10000.00",
+    "2029 4000.00 6000.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a cost of exactly 800.00 is a low-value asset: expensed in full in the year of purchase",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "cost": "800.00",
+    "residual": "0.00",
+    "life": 5,
+    "year": 2025,
+    "month": 6
+   },
+   "expected": [
+    "2025 800.00 0.00"
+   ]
+  },
+  {
+   "why": "800.01 is over the limit and is depreciated normally",
+   "rules": [
+    "R7",
+    "R1",
+    "R5"
+   ],
+   "input": {
+    "cost": "800.01",
+    "residual": "0.00",
+    "life": 3,
+    "year": 2025,
+    "month": 1
+   },
+   "expected": [
+    "2025 266.67 533.34",
+    "2026 266.67 266.67",
+    "2027 266.67 0.00"
+   ]
+  },
+  {
+   "why": "the limit looks at the cost (850.00), not the depreciable amount (750.00)",
+   "rules": [
+    "R7",
+    "R1"
+   ],
+   "input": {
+    "cost": "850.00",
+    "residual": "100.00",
+    "life": 5,
+    "year": 2025,
+    "month": 1
+   },
+   "expected": [
+    "2025 150.00 700.00",
+    "2026 150.00 550.00",
+    "2027 150.00 400.00",
+    "2028 150.00 250.00",
+    "2029 150.00 100.00"
+   ]
+  },
+  {
+   "why": "a low-value asset bought in December is still expensed in full, not for one month",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "cost": "799.99",
+    "residual": "0.00",
+    "life": 3,
+    "year": 2025,
+    "month": 12
+   },
+   "expected": [
+    "2025 799.99 0.00"
+   ]
+  },
+  {
+   "why": "bought in December: one month in the first year (not zero), and the schedule runs into a fourth year",
+   "rules": [
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "cost": "3600.00",
+    "residual": "0.00",
+    "life": 3,
+    "year": 2025,
+    "month": 12
+   },
+   "expected": [
+    "2025 100.00 3500.00",
+    "2026 1200.00 2300.00",
+    "2027 1200.00 1100.00",
+    "2028 1100.00 0.00"
+   ]
+  },
+  {
+   "why": "bought in July: July to December is six months (not five)",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "cost": "2400.00",
+    "residual": "0.00",
+    "life": 2,
+    "year": 2025,
+    "month": 7
+   },
+   "expected": [
+    "2025 600.00 1800.00",
+    "2026 1200.00 600.00",
+    "2027 600.00 0.00"
+   ]
+  },
+  {
+   "why": "the last year takes the rest, 833.34, so the book value ends at 0.00 (pro rata 833.33 would leave 0.01)",
+   "rules": [
+    "R5",
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "cost": "10000.00",
+    "residual": "0.00",
+    "life": 3,
+    "year": 2025,
+    "month": 4
+   },
+   "expected": [
+    "2025 2500.00 7500.00",
+    "2026 3333.33 4166.67",
+    "2027 3333.33 833.34",
+    "2028 833.34 0.00"
+   ]
+  },
+  {
+   "why": "January, 1,000.00 over 3 years: 333.33 a year, the rest 333.34 in the last; monthly rounding (27.78 x 12) gives 333.36",
+   "rules": [
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "cost": "1000.00",
+    "residual": "0.00",
+    "life": 3,
+    "year": 2025,
+    "month": 1
+   },
+   "expected": [
+    "2025 333.33 666.67",
+    "2026 333.33 333.34",
+    "2027 333.34 0.00"
+   ]
+  },
+  {
+   "why": "rounded once per year: 5,000.00 x 9 / 84 = 535.71 (rounding the annual 714.29 first gives 535.72, the monthly 59.52 gives 535.68)",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "cost": "5000.00",
+    "residual": "0.00",
+    "life": 7,
+    "year": 2025,
+    "month": 4
+   },
+   "expected": [
+    "2025 535.71 4464.29",
+    "2026 714.29 3750.00",
+    "2027 714.29 3035.71",
+    "2028 714.29 2321.42",
+    "2029 714.29 1607.13",
+    "2030 714.29 892.84",
+    "2031 714.29 178.55",
+    "2032 178.55 0.00"
+   ]
+  },
+  {
+   "why": "first year 2,400.60 x 2 / 48 = 100.025 rounds up to 100.03 (half-even gives 100.02); boundary on commercial rounding",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "cost": "2400.60",
+    "residual": "0.00",
+    "life": 4,
+    "year": 2025,
+    "month": 11
+   },
+   "expected": [
+    "2025 100.03 2300.57",
+    "2026 600.15 1700.42",
+    "2027 600.15 1100.27",
+    "2028 600.15 500.12",
+    "2029 500.12 0.00"
+   ]
+  },
+  {
+   "why": "full years exactly on half a cent: 1,000.05 / 2 = 500.025 gives 500.03, the last year 500.02; boundary on commercial rounding",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "cost": "1000.05",
+    "residual": "0.00",
+    "life": 2,
+    "year": 2024,
+    "month": 1
+   },
+   "expected": [
+    "2024 500.03 500.02",
+    "2025 500.02 0.00"
+   ]
+  },
+  {
+   "why": "residual value with a part first year: depreciate 20,000.00 and end at 5,000.00",
+   "rules": [
+    "R1",
+    "R2",
+    "R5"
+   ],
+   "input": {
+    "cost": "25000.00",
+    "residual": "5000.00",
+    "life": 4,
+    "year": 2025,
+    "month": 8
+   },
+   "expected": [
+    "2025 2083.33 22916.67",
+    "2026 5000.00 17916.67",
+    "2027 5000.00 12916.67",
+    "2028 5000.00 7916.67",
+    "2029 2916.67 5000.00"
+   ]
+  },
+  {
+   "why": "useful life 1 year, bought in November: 2 months then 10 months",
+   "rules": [
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "cost": "1200.00",
+    "residual": "0.00",
+    "life": 1,
+    "year": 2025,
+    "month": 11
+   },
+   "expected": [
+    "2025 200.00 1000.00",
+    "2026 1000.00 0.00"
+   ]
+  },
+  {
+   "why": "useful life 1 year, bought in January: one year only",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "cost": "999.99",
+    "residual": "0.00",
+    "life": 1,
+    "year": 2026,
+    "month": 1
+   },
+   "expected": [
+    "2026 999.99 0.00"
+   ]
+  },
+  {
+   "why": "long life with a residual value: 13 years from September, 14 calendar years",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "cost": "47500.00",
+    "residual": "2500.00",
+    "life": 13,
+    "year": 2024,
+    "month": 9
+   },
+   "expected": [
+    "2024 1153.85 46346.15",
+    "2025 3461.54 42884.61",
+    "2026 3461.54 39423.07",
+    "2027 3461.54 35961.53",
+    "2028 3461.54 32499.99",
+    "2029 3461.54 29038.45",
+    "2030 3461.54 25576.91",
+    "2031 3461.54 22115.37",
+    "2032 3461.54 18653.83",
+    "2033 3461.54 15192.29",
+    "2034 3461.54 11730.75",
+    "2035 3461.54 8269.21",
+    "2036 3461.54 4807.67",
+    "2037 2307.67 2500.00"
+   ]
+  }
+ ]
+}

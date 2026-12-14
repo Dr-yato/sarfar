@@ -1,0 +1,11 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+// `total` is the invoice total in EUR. `start_date` is "YYYY-MM-DD". `instalments` is the number
+// of monthly instalments. `down_payment_pct` is a percentage of the total (0 for no down payment).
+// Return Result.Err with any message for an error.
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    // your code
+}

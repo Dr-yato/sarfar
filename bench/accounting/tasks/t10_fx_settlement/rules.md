@@ -1,0 +1,11 @@
+# t10 rules (never shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | EUR received = payment amount ÷ the payment's rate. The rate is units of the invoice currency for 1 EUR, so the amount is divided, not multiplied. | Ticket ("units of the foreign currency for 1 EUR") | No. Both public examples show it. |
+| R2 | EUR received and booked EUR cleared are each rounded to the cent, half away from zero. | Ticket ("round EUR amounts commercially to the cent") | Mild. "Commercially" means half up; a reader used to banker's rounding might use half-even. Two tests sit exactly on a half cent, one for each figure. |
+| R3 | A part payment clears booked EUR × payment ÷ full invoice amount. Each payment is worked out on its own, from the original booked amount and the original invoice amount. | Ticket ("the same share of the booked EUR amount as it pays of the full invoice amount") | Mild. Other systems clear the share of the open balance (open EUR × payment ÷ open amount) or round the running total. The ticket says "full invoice amount". One test separates the open-balance reading by one cent. Rounding the running total would also change the two tests with three and five payments, where the ticket's per-payment wording is followed. |
+| R4 | The payment that brings the open invoice amount to zero clears all booked EUR still open, whatever the pro rata figure would be. | Ticket ("clears whatever booked EUR is still open at that point") | No |
+| R5 | A payment larger than the amount open when it arrives rejects the whole request. A payment exactly equal to the open amount is accepted. A payment on a settled invoice is larger than the open amount (zero), so it is rejected. | Ticket ("larger than what is still open … when it arrives, reject the whole request") | No |
+| R6 | Difference = EUR received − booked EUR cleared, taken from the two rounded figures. More EUR than booked is positive (gain); fewer is negative (loss). | Ticket ("EUR received minus booked EUR cleared. A gain is positive, a loss is negative.") | No. The figures are booked as rounded, so their difference is what gets posted. |
+| R7 | Still open: invoice amount − payments, in the invoice currency, and booked EUR − the booked EUR cleared so far. | Ticket | No |

@@ -1,0 +1,552 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "items": [
+     [
+      1,
+      2,
+      "20.00"
+     ],
+     [
+      2,
+      1,
+      "60.00"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "1 0.00 6.00 0.58 33.42",
+    "2 0.00 9.00 0.87 50.13",
+    "1.45",
+    "15.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "items": [
+     [
+      4,
+      3,
+      "10.00"
+     ],
+     [
+      2,
+      1,
+      "50.00"
+     ]
+    ],
+    "voucher": "8.00"
+   },
+   "expected": [
+    "2 5.00 7.50 0.69 41.81",
+    "4 3.00 4.50 0.42 25.08",
+    "1.11",
+    "4.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a seller with 10.00 of items pays the 2.00 minimum (15% would be 1.50)",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "items": [
+     [
+      11,
+      1,
+      "10.00"
+     ],
+     [
+      12,
+      1,
+      "90.00"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "11 0.00 2.00 0.15 7.85",
+    "12 0.00 13.50 1.30 75.20",
+    "1.45",
+    "15.50"
+   ]
+  },
+  {
+   "why": "the minimum is per seller per order, not per item: two items of 8.00 give 2.40 (per item gives 4.00)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "items": [
+     [
+      21,
+      1,
+      "8.00"
+     ],
+     [
+      22,
+      1,
+      "45.00"
+     ],
+     [
+      21,
+      1,
+      "8.00"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "21 0.00 2.40 0.26 13.34",
+    "22 0.00 6.75 0.72 37.53",
+    "0.98",
+    "9.15"
+   ]
+  },
+  {
+   "why": "commission half cent rounds up: 15% of 13.90 = 2.085 -> 2.09 (half-even gives 2.08)",
+   "rules": [
+    "R2",
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      31,
+      1,
+      "13.90"
+     ],
+     [
+      32,
+      2,
+      "20.00"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "31 0.00 2.09 0.23 11.58",
+    "32 0.00 6.00 0.67 33.33",
+    "0.90",
+    "8.09"
+   ]
+  },
+  {
+   "why": "payment fee half cent rounds up: 1.2% of 103.75 = 1.245 -> 1.25, fee 1.50",
+   "rules": [
+    "R4",
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      41,
+      1,
+      "53.75"
+     ],
+     [
+      42,
+      1,
+      "50.00"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "41 0.00 8.06 0.78 44.91",
+    "42 0.00 7.50 0.72 41.78",
+    "1.50",
+    "15.56"
+   ]
+  },
+  {
+   "why": "the fee is on what the customer paid after the voucher (59.82 - 10.00), and split by what was paid for each seller (by item value gives 0.35 / 0.50)",
+   "rules": [
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      51,
+      1,
+      "24.28"
+     ],
+     [
+      52,
+      2,
+      "17.77"
+     ]
+    ],
+    "voucher": "10.00"
+   },
+   "expected": [
+    "51 4.06 3.64 0.34 20.30",
+    "52 5.94 5.33 0.51 29.70",
+    "0.85",
+    "-1.03"
+   ]
+  },
+  {
+   "why": "10.00 voucher over three equal sellers: 3.34 / 3.33 / 3.33, the extra cent to the lowest seller number",
+   "rules": [
+    "R3",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "items": [
+     [
+      63,
+      1,
+      "30.00"
+     ],
+     [
+      61,
+      1,
+      "30.00"
+     ],
+     [
+      62,
+      1,
+      "30.00"
+     ]
+    ],
+    "voucher": "10.00"
+   },
+   "expected": [
+    "61 3.34 4.50 0.40 25.10",
+    "62 3.33 4.50 0.41 25.09",
+    "63 3.33 4.50 0.40 25.10",
+    "1.21",
+    "3.50"
+   ]
+  },
+  {
+   "why": "tie goes to the lower seller number even when that seller's items come later in the basket",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "items": [
+     [
+      79,
+      2,
+      "25.00"
+     ],
+     [
+      73,
+      1,
+      "50.00"
+     ]
+    ],
+    "voucher": "0.05"
+   },
+   "expected": [
+    "73 0.03 7.50 0.72 41.78",
+    "79 0.02 7.50 0.73 41.77",
+    "1.45",
+    "14.95"
+   ]
+  },
+  {
+   "why": "0.07 over 70/20/10: the two missing cents go to the largest rounding losses (sellers 81 and 83), not both to the largest seller",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      81,
+      1,
+      "70.00"
+     ],
+     [
+      82,
+      1,
+      "20.00"
+     ],
+     [
+      83,
+      1,
+      "10.00"
+     ]
+    ],
+    "voucher": "0.07"
+   },
+   "expected": [
+    "81 0.05 10.50 1.02 58.48",
+    "82 0.01 3.00 0.29 16.71",
+    "83 0.01 2.00 0.14 7.86",
+    "1.45",
+    "15.43"
+   ]
+  },
+  {
+   "why": "one missing cent, three equal losses: the lowest seller number gets it (rounding each share and fixing the last gives seller 94 0.73)",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      91,
+      1,
+      "10.00"
+     ],
+     [
+      92,
+      1,
+      "10.00"
+     ],
+     [
+      93,
+      1,
+      "10.00"
+     ],
+     [
+      94,
+      1,
+      "70.00"
+     ]
+    ],
+    "voucher": "1.03"
+   },
+   "expected": [
+    "91 0.11 2.00 0.14 7.86",
+    "92 0.10 2.00 0.15 7.85",
+    "93 0.10 2.00 0.14 7.86",
+    "94 0.72 10.50 1.01 58.49",
+    "1.44",
+    "15.47"
+   ]
+  },
+  {
+   "why": "voucher larger than our commission: our net is negative",
+   "rules": [
+    "R3",
+    "R9"
+   ],
+   "input": {
+    "items": [
+     [
+      101,
+      1,
+      "15.00"
+     ],
+     [
+      102,
+      1,
+      "12.00"
+     ]
+    ],
+    "voucher": "20.00"
+   },
+   "expected": [
+    "101 11.11 2.25 0.18 12.57",
+    "102 8.89 2.00 0.15 9.85",
+    "0.33",
+    "-15.75"
+   ]
+  },
+  {
+   "why": "one seller: it gets the whole voucher share and the whole fee",
+   "rules": [
+    "R3",
+    "R4",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "items": [
+     [
+      5,
+      3,
+      "9.99"
+     ]
+    ],
+    "voucher": "5.00"
+   },
+   "expected": [
+    "5 5.00 4.50 0.55 24.92",
+    "0.55",
+    "-0.50"
+   ]
+  },
+  {
+   "why": "one seller's items spread over the basket are added up before the commission",
+   "rules": [
+    "R1",
+    "R2",
+    "R8"
+   ],
+   "input": {
+    "items": [
+     [
+      7,
+      1,
+      "4.99"
+     ],
+     [
+      3,
+      2,
+      "19.95"
+     ],
+     [
+      7,
+      3,
+      "1.25"
+     ],
+     [
+      3,
+      1,
+      "0.10"
+     ],
+     [
+      7,
+      1,
+      "2.50"
+     ]
+    ],
+    "voucher": "2.50"
+   },
+   "expected": [
+    "3 1.95 6.00 0.65 33.35",
+    "7 0.55 2.00 0.18 9.06",
+    "0.83",
+    "5.50"
+   ]
+  },
+  {
+   "why": "five sellers, cents in both splits, minimum for two of them",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "items": [
+     [
+      15,
+      1,
+      "33.33"
+     ],
+     [
+      12,
+      2,
+      "6.66"
+     ],
+     [
+      18,
+      1,
+      "101.01"
+     ],
+     [
+      11,
+      3,
+      "2.22"
+     ],
+     [
+      14,
+      1,
+      "47.47"
+     ]
+    ],
+    "voucher": "12.34"
+   },
+   "expected": [
+    "11 0.41 2.00 0.08 4.58",
+    "12 0.81 2.00 0.17 11.15",
+    "14 2.90 7.12 0.59 39.76",
+    "15 2.04 5.00 0.42 27.91",
+    "18 6.18 15.15 1.26 84.60",
+    "2.52",
+    "18.93"
+   ]
+  },
+  {
+   "why": "large order: the parts still add up to what the customer paid",
+   "rules": [
+    "R1",
+    "R4",
+    "R5",
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "items": [
+     [
+      300,
+      7,
+      "1234.56"
+     ],
+     [
+      100,
+      3,
+      "999.99"
+     ],
+     [
+      200,
+      1,
+      "5.01"
+     ]
+    ],
+    "voucher": "250.00"
+   },
+   "expected": [
+    "100 64.39 450.00 35.29 2514.68",
+    "200 0.11 2.00 0.06 2.95",
+    "300 185.50 1296.29 101.66 7243.97",
+    "137.01",
+    "1498.29"
+   ]
+  },
+  {
+   "why": "exactly 13.33 x 15% = 1.9995 rounds to 2.00, and 13.37 gives 2.01",
+   "rules": [
+    "R2",
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      1,
+      "13.33"
+     ],
+     [
+      2,
+      1,
+      "13.37"
+     ]
+    ],
+    "voucher": "0.00"
+   },
+   "expected": [
+    "1 0.00 2.00 0.28 11.05",
+    "2 0.00 2.01 0.29 11.07",
+    "0.57",
+    "4.01"
+   ]
+  }
+ ]
+}

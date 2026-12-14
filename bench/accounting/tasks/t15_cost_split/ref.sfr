@@ -1,0 +1,58 @@
+struct CostShare {
+    code: string,
+    percent: decimal,
+    vat_exempt: bool
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+// Each share rounded half away from zero; the rounding difference goes to `top`.
+shares(total: money, key: &[CostShare], top: int) -> [money] {
+    mut out: [money] := []
+    mut booked := money(0d, "EUR")
+    for s in &key {
+        part := money(round_to(amount(total) * s.percent / 100d, 2), "EUR")
+        push(&mut out, part)
+        booked = booked + part
+    }
+    out[top] = out[top] + (total - booked)
+    return out
+}
+
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string] {
+    mut sum := 0d
+    mut top := 0
+    for i, s in &key {
+        sum = sum + s.percent
+        if s.percent > key[top].percent {
+            top = i
+        }
+    }
+    if sum != 100d {
+        return Result.Err(error: "the key adds up to {sum}%, not 100%")
+    }
+    nets := shares(net, &key, top)
+    vats := shares(vat, &key, top)
+    mut bookings: [Booking] := []
+    mut recoverable := money(0d, "EUR")
+    for i, s in &key {
+        mut cost := nets[i]
+        if s.vat_exempt {
+            cost = cost + vats[i]
+        } else {
+            recoverable = recoverable + vats[i]
+        }
+        push(&mut bookings, Booking(code: clone(s.code), net: nets[i], vat: vats[i], cost: cost))
+    }
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: recoverable))
+}

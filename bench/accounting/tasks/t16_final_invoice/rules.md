@@ -1,0 +1,11 @@
+# t16 rules (never shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Contract VAT = contract net × the final invoice's rate, rounded to the cent half away from zero. Gross = net + VAT. | Ticket ("rounded commercially to the cent") | Mild: "commercially" means half up. Banker's rounding fails two tests. |
+| R2 | Every deposit invoice issued is taken off, whether it is paid, part-paid or unpaid. | Ticket ("every deposit invoice we issued for the project, paid or not") | No. Some companies take off only paid deposits, but the ticket is explicit. |
+| R3 | A deposit invoice's net and VAT are used as printed. The VAT is not worked out again from the net, at the old rate or the new one. | Ticket ("take these figures as they are and do not work the VAT out again") | No |
+| R4 | Remaining net = contract net − deposit nets. Remaining VAT = contract VAT − deposit VATs. It is this difference, not the rate applied to the remaining net, and it can be a cent or two away from that figure, or negative. | Ticket ("together must show exactly the contract net and the VAT on it"; "can even be negative") and standard practice for final invoices | No. This is the point of the ticket. |
+| R5 | Received = the sum of the payments on the deposit invoices. Amount due = contract gross − received, so the open part of an unpaid or part-paid deposit invoice is still due. It is not the remaining net plus the remaining VAT. | Ticket ("the customer owes us the contract gross less the money we have actually received") | No |
+| R6 | When the customer has paid more than the contract gross, the amount due is negative. It is not set to zero. | Ticket ("the amount due is negative and we refund it") | No |
+| R7 | The final invoice is rejected when the deposit nets add up to more than the contract net. Exactly equal is accepted. The check is on net and on all issued deposit invoices, not on gross amounts and not on payments. | Ticket ("add up to more net than the contract net") | Mild. "More than" is strict. One test has deposits exactly equal to the contract net, and one test (the 18.10 refund) has a deposit gross above the contract gross with a smaller net. |

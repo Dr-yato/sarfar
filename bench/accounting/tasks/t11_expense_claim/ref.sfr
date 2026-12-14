@@ -1,0 +1,61 @@
+struct ClaimLine {
+    day: int,
+    category: string,
+    amount: money,
+    quantity: int,
+    has_receipt: bool
+}
+
+struct Payout {
+    paid: money,
+    not_paid: money,
+    approvals: [string]
+}
+
+eur(d: decimal) -> money {
+    return money(d, "EUR")
+}
+
+// The EUR value of a line as claimed.
+claimed_value(l: &ClaimLine, rate: decimal) -> money {
+    if l.category == "mileage" {
+        return eur(0.30d) * l.quantity
+    }
+    if currency(l.amount) == "EUR" {
+        return l.amount
+    }
+    return eur(round_to(amount(l.amount) * rate, 2))
+}
+
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    mut claimed := eur(0d)
+    mut paid := eur(0d)
+    mut meal_totals: Map[int, money] := {}
+    for l in &lines {
+        value := claimed_value(&l, rate)
+        claimed = claimed + value
+        accepted := l.category == "mileage" || l.has_receipt || value <= eur(10d)
+        if !accepted {
+            continue
+        }
+        if l.category == "meal" {
+            so_far := meal_totals.get(l.day).unwrap_or(eur(0d))
+            meal_totals.insert(l.day, so_far + value)
+        } else if l.category == "hotel" {
+            paid = paid + min(value, eur(150d) * l.quantity)
+        } else {
+            paid = paid + value
+        }
+    }
+    for day, total in &meal_totals {
+        paid = paid + min(total, eur(40d))
+    }
+    mut approvals := ["manager"]
+    if paid > eur(500d) {
+        push(&mut approvals, "department_head")
+    }
+    if paid > eur(2500d) {
+        push(&mut approvals, "finance_director")
+    }
+    return Payout(paid: paid, not_paid: claimed - paid, approvals: approvals)
+}

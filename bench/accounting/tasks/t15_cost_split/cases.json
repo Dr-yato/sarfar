@@ -1,0 +1,547 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "net": "1000.00",
+    "vat": "190.00",
+    "key": [
+     [
+      "ADMIN",
+      "50",
+      false
+     ],
+     [
+      "SALES",
+      "30",
+      false
+     ],
+     [
+      "ACADEMY",
+      "20",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 500.00 95.00 500.00",
+    "SALES 300.00 57.00 300.00",
+    "ACADEMY 200.00 38.00 238.00",
+    "152.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "net": "500.00",
+    "vat": "95.00",
+    "key": [
+     [
+      "ADMIN",
+      "60",
+      false
+     ],
+     [
+      "SALES",
+      "30",
+      false
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "the left-over cent goes to the largest percentage, not the largest remainder (B 4.54; largest remainder gives C)",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "net": "10.07",
+    "vat": "1.91",
+    "key": [
+     [
+      "A",
+      "20",
+      false
+     ],
+     [
+      "B",
+      "45",
+      false
+     ],
+     [
+      "C",
+      "35",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "A 2.01 0.38 2.01",
+    "B 4.54 0.86 4.54",
+    "C 3.52 0.67 3.52",
+    "1.91"
+   ]
+  },
+  {
+   "why": "both halves round up (50.005): the extra cent comes off the first of two equal largest shares",
+   "rules": [
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "net": "100.01",
+    "vat": "19.00",
+    "key": [
+     [
+      "ADMIN",
+      "50",
+      false
+     ],
+     [
+      "SALES",
+      "50",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 50.00 9.50 50.00",
+    "SALES 50.01 9.50 50.01",
+    "19.00"
+   ]
+  },
+  {
+   "why": "thirds of a key with 33.34 first: the VAT difference also goes to 33.34",
+   "rules": [
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "net": "100.00",
+    "vat": "19.00",
+    "key": [
+     [
+      "ADMIN",
+      "33.34",
+      false
+     ],
+     [
+      "SALES",
+      "33.33",
+      false
+     ],
+     [
+      "IT",
+      "33.33",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 33.34 6.34 33.34",
+    "SALES 33.33 6.33 33.33",
+    "IT 33.33 6.33 33.33",
+    "19.00"
+   ]
+  },
+  {
+   "why": "a key of 3 x 33.33 adds up to 99.99: rejected",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "net": "300.00",
+    "vat": "57.00",
+    "key": [
+     [
+      "ADMIN",
+      "33.33",
+      false
+     ],
+     [
+      "SALES",
+      "33.33",
+      false
+     ],
+     [
+      "IT",
+      "33.33",
+      false
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a key adding up to 100.01: rejected",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "net": "300.00",
+    "vat": "57.00",
+    "key": [
+     [
+      "ADMIN",
+      "50.01",
+      false
+     ],
+     [
+      "SALES",
+      "50",
+      false
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "decimal percentages that add up to exactly 100 are accepted",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "net": "840.00",
+    "vat": "159.60",
+    "key": [
+     [
+      "ADMIN",
+      "12.5",
+      false
+     ],
+     [
+      "SALES",
+      "37.5",
+      true
+     ],
+     [
+      "IT",
+      "50",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 105.00 19.95 105.00",
+    "SALES 315.00 59.85 374.85",
+    "IT 420.00 79.80 420.00",
+    "99.75"
+   ]
+  },
+  {
+   "why": "the exempt share of the VAT is its split of the printed VAT, and the difference lands on an exempt centre",
+   "rules": [
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "net": "999.99",
+    "vat": "190.01",
+    "key": [
+     [
+      "ADMIN",
+      "30",
+      false
+     ],
+     [
+      "ACADEMY",
+      "40",
+      true
+     ],
+     [
+      "SALES",
+      "30",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 300.00 57.00 300.00",
+    "ACADEMY 399.99 76.01 476.00",
+    "SALES 300.00 57.00 300.00",
+    "114.00"
+   ]
+  },
+  {
+   "why": "every cost centre is exempt: nothing is recoverable, cost = gross",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "net": "250.00",
+    "vat": "47.50",
+    "key": [
+     [
+      "ACAD1",
+      "60",
+      true
+     ],
+     [
+      "ACAD2",
+      "40",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ACAD1 150.00 28.50 178.50",
+    "ACAD2 100.00 19.00 119.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "no exempt cost centre: all VAT is recoverable",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "net": "1234.56",
+    "vat": "234.57",
+    "key": [
+     [
+      "ADMIN",
+      "25",
+      false
+     ],
+     [
+      "SALES",
+      "25",
+      false
+     ],
+     [
+      "IT",
+      "50",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 308.64 58.64 308.64",
+    "SALES 308.64 58.64 308.64",
+    "IT 617.28 117.29 617.28",
+    "234.57"
+   ]
+  },
+  {
+   "why": "a credit note splits the same way; halves round away from zero and the cent goes back to the first",
+   "rules": [
+    "R2",
+    "R3",
+    "R4",
+    "R9"
+   ],
+   "input": {
+    "net": "-100.01",
+    "vat": "-19.00",
+    "key": [
+     [
+      "ADMIN",
+      "50",
+      false
+     ],
+     [
+      "SALES",
+      "50",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN -50.00 -9.50 -50.00",
+    "SALES -50.01 -9.50 -59.51",
+    "-9.50"
+   ]
+  },
+  {
+   "why": "credit note with an exempt centre: its negative VAT share lowers its cost",
+   "rules": [
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "net": "-420.00",
+    "vat": "-79.80",
+    "key": [
+     [
+      "ADMIN",
+      "70",
+      false
+     ],
+     [
+      "ACADEMY",
+      "30",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN -294.00 -55.86 -294.00",
+    "ACADEMY -126.00 -23.94 -149.94",
+    "-55.86"
+   ]
+  },
+  {
+   "why": "invoice without VAT",
+   "rules": [
+    "R5",
+    "R8"
+   ],
+   "input": {
+    "net": "80.00",
+    "vat": "0.00",
+    "key": [
+     [
+      "ADMIN",
+      "75",
+      false
+     ],
+     [
+      "ACADEMY",
+      "25",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 60.00 0.00 60.00",
+    "ACADEMY 20.00 0.00 20.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "one cost centre at 100%",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "net": "59.90",
+    "vat": "11.38",
+    "key": [
+     [
+      "ACADEMY",
+      "100",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "ACADEMY 59.90 11.38 71.28",
+    "0.00"
+   ]
+  },
+  {
+   "why": "seven centres: three cents of difference all go to the largest (largest remainder spreads them)",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "net": "1000.03",
+    "vat": "190.01",
+    "key": [
+     [
+      "CC1",
+      "14.28",
+      false
+     ],
+     [
+      "CC2",
+      "14.28",
+      false
+     ],
+     [
+      "CC3",
+      "14.28",
+      false
+     ],
+     [
+      "CC4",
+      "14.28",
+      false
+     ],
+     [
+      "CC5",
+      "14.28",
+      false
+     ],
+     [
+      "CC6",
+      "14.28",
+      false
+     ],
+     [
+      "CC7",
+      "14.32",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "CC1 142.80 27.13 142.80",
+    "CC2 142.80 27.13 142.80",
+    "CC3 142.80 27.13 142.80",
+    "CC4 142.80 27.13 142.80",
+    "CC5 142.80 27.13 142.80",
+    "CC6 142.80 27.13 142.80",
+    "CC7 143.23 27.23 143.23",
+    "190.01"
+   ]
+  },
+  {
+   "why": "a cent short on both net and VAT: both go to the largest centre, which sits in the middle and is exempt",
+   "rules": [
+    "R2",
+    "R3",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "net": "200.03",
+    "vat": "38.02",
+    "key": [
+     [
+      "ADMIN",
+      "15",
+      false
+     ],
+     [
+      "ACADEMY",
+      "55",
+      true
+     ],
+     [
+      "SALES",
+      "15",
+      false
+     ],
+     [
+      "IT",
+      "15",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "ADMIN 30.00 5.70 30.00",
+    "ACADEMY 110.03 20.92 130.95",
+    "SALES 30.00 5.70 30.00",
+    "IT 30.00 5.70 30.00",
+    "17.10"
+   ]
+  }
+ ]
+}

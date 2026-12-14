@@ -1,0 +1,22 @@
+struct InvoiceLine {
+    quantity: int,     // units invoiced
+    unit_price: money, // EUR, net, before the invoice discount
+    vat_rate: int      // 19 or 7
+}
+
+struct CreditNote {
+    line_credits: [money], // net credited for each invoice line, in invoice order
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+// `discount_pct` is the invoice discount in percent (0 for none). `earlier_returns` holds the
+// earlier credit notes for this invoice, oldest first; each gives the units returned per invoice
+// line. `returned` gives the units returned now per invoice line. Return Result.Err with any
+// message for an error.
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    // your code
+}

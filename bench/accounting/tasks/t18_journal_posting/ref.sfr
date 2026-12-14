@@ -1,0 +1,71 @@
+struct Line {
+    account: int,
+    side: string,
+    amount: money
+}
+
+struct Entry {
+    rate: decimal,
+    lines: [Line]
+}
+
+struct Balance {
+    account: int,
+    side: string,
+    amount: money
+}
+
+// Adds a signed EUR value (debit positive, credit negative) to an account and returns
+// the account's new balance.
+book(ledger: &mut Map[int, money], account: int, value: money) -> money {
+    after := ledger.get(account).unwrap_or(money(0d, "EUR")) + value
+    ledger.insert(account, after)
+    return after
+}
+
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    zero := money(0d, "EUR")
+    mut ledger: Map[int, money] := {}
+    for e in &entries {
+        if len(e.lines) == 0 {
+            continue
+        }
+        code := currency(e.lines[0].amount)
+        mut own_debit := money(0d, code)
+        mut own_credit := money(0d, code)
+        mut eur_debit := zero
+        mut eur_credit := zero
+        for l in &e.lines {
+            // Commercial rounding; `convert` would round half to even.
+            booked := money(round_to(amount(l.amount) * e.rate, 2), "EUR")
+            if l.side == "D" {
+                own_debit = own_debit + l.amount
+                eur_debit = eur_debit + booked
+                book(&mut ledger, l.account, booked)
+            } else {
+                own_credit = own_credit + l.amount
+                eur_credit = eur_credit + booked
+                book(&mut ledger, l.account, -booked)
+            }
+        }
+        if own_debit != own_credit {
+            return Result.Err(error: "an entry does not balance")
+        }
+        if eur_debit != eur_credit {
+            // Debits higher: credit the difference. Credits higher: debit it.
+            book(&mut ledger, rounding_account, eur_credit - eur_debit)
+        }
+    }
+    mut accounts := ledger.keys()
+    sort(&mut accounts)
+    mut out: [Balance] := []
+    for a in &accounts {
+        value := ledger.get(a).unwrap_or(zero)
+        if value > zero {
+            push(&mut out, Balance(account: a, side: "D", amount: value))
+        } else if value < zero {
+            push(&mut out, Balance(account: a, side: "C", amount: -value))
+        }
+    }
+    return Result.Ok(value: out)
+}

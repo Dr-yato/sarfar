@@ -1,0 +1,45 @@
+struct Deposit {
+    net: money,
+    vat: money,
+    paid: money
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    mut billed_net := money(0d, "EUR")
+    mut billed_vat := money(0d, "EUR")
+    mut cash := money(0d, "EUR")
+    for d in &deposits {
+        billed_net = billed_net + d.net
+        billed_vat = billed_vat + d.vat
+        cash = cash + d.paid
+    }
+    if billed_net > contract_net {
+        return Result.Err(error: "the deposit invoices are higher than the contract")
+    }
+    // Commercial rounding: `money * decimal` would round half to even.
+    vat := money(round_to(amount(contract_net) * vat_pct / 100d, 2), "EUR")
+    gross := contract_net + vat
+    return Result.Ok(value: FinalInvoice(
+        net: contract_net,
+        vat: vat,
+        gross: gross,
+        deposits_net: billed_net,
+        deposits_vat: billed_vat,
+        remaining_net: contract_net - billed_net,
+        remaining_vat: vat - billed_vat,
+        received: cash,
+        amount_due: gross - cash
+    ))
+}

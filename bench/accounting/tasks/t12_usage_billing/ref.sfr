@@ -1,0 +1,60 @@
+struct Tier {
+    up_to: int,
+    unit_price: decimal
+}
+
+struct Plan {
+    kind: string,
+    included_units: int,
+    tiers: [Tier],
+    minimum_charge: money
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// The unrounded charge for `units` billable units.
+exact_charge(plan: &Plan, units: int) -> decimal {
+    mut total := 0d
+    mut below := 0          // billable units that belong to the tiers before this one
+    for t in &plan.tiers {
+        last_tier := t.up_to == 0 || units <= t.up_to
+        if plan.kind == "volume" {
+            if last_tier {
+                return t.unit_price * to_decimal(units)
+            }
+        } else {
+            if last_tier {
+                return total + t.unit_price * to_decimal(units - below)
+            }
+            total = total + t.unit_price * to_decimal(t.up_to - below)
+            below = t.up_to
+        }
+    }
+    return total
+}
+
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    mut billable := units_used - plan.included_units
+    if billable < 0 {
+        billable = 0
+    }
+    usage := eur(exact_charge(&plan, billable))
+    mut top_up := eur(0d)
+    if usage < plan.minimum_charge {
+        top_up = plan.minimum_charge - usage
+    }
+    net := usage + top_up
+    vat := eur(amount(net) * 0.19d)
+    return UsageInvoice(billable_units: billable, usage_charge: usage, top_up: top_up, net: net, vat: vat, gross: net + vat)
+}

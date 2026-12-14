@@ -1,0 +1,70 @@
+struct InvoiceLine {
+    quantity: int,
+    unit_price: money,
+    vat_rate: int
+}
+
+struct CreditNote {
+    line_credits: [money],
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// What one credit note credits per line, given the units already back and the net already
+// credited before it. Updates both.
+apply_note(invoice_lines: &[InvoiceLine], charged: &[money], back: &mut [int], credited: &mut [money], units: &[int]) -> Result[[money], string] {
+    mut out: [money] := []
+    for i, l in &invoice_lines {
+        k := units[i]
+        if back[i] + k > l.quantity {
+            return Result.Err(error: "line {i + 1}: more units returned than are left")
+        }
+        mut c := eur(0d)
+        if k > 0 {
+            if back[i] + k == l.quantity {
+                c = charged[i] - credited[i]
+            } else {
+                c = eur(amount(charged[i]) * to_decimal(k) / to_decimal(l.quantity))
+            }
+        }
+        back[i] = back[i] + k
+        credited[i] = credited[i] + c
+        push(&mut out, c)
+    }
+    return Result.Ok(value: out)
+}
+
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    mut charged: [money] := []
+    mut back: [int] := []
+    mut credited: [money] := []
+    for l in &invoice_lines {
+        gross_line := amount(l.unit_price) * to_decimal(l.quantity)
+        push(&mut charged, eur(gross_line * (100d - discount_pct) / 100d))
+        push(&mut back, 0)
+        push(&mut credited, eur(0d))
+    }
+    for note in &earlier_returns {
+        apply_note(&invoice_lines, &charged, &mut back, &mut credited, &note)?
+    }
+    now := apply_note(&invoice_lines, &charged, &mut back, &mut credited, &returned)?
+    mut n19 := eur(0d)
+    mut n7 := eur(0d)
+    for i, l in &invoice_lines {
+        if l.vat_rate == 19 {
+            n19 = n19 + now[i]
+        } else {
+            n7 = n7 + now[i]
+        }
+    }
+    v19 := eur(amount(n19) * 0.19d)
+    v7 := eur(amount(n7) * 0.07d)
+    return Result.Ok(value: CreditNote(line_credits: now, net_19: n19, vat_19: v19, net_7: n7, vat_7: v7, gross: n19 + v19 + n7 + v7))
+}

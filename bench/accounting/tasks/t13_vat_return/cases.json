@@ -1,0 +1,735 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      19,
+      "1000.00",
+      "190.00",
+      true
+     ],
+     [
+      "sale",
+      false,
+      7,
+      "200.00",
+      "14.00",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "500.00",
+      "95.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "190.00",
+    "14.00",
+    "0.00",
+    "0.00",
+    "95.00",
+    "109.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      0,
+      "800.00",
+      "0.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      19,
+      "300.00",
+      "0.00",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "100.00",
+      "19.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "800.00",
+    "57.00",
+    "76.00",
+    "-19.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "VAT is taken as printed: 9.55 on net 50.15 and 2.34 on net 33.30 (recomputing gives 9.53 and 2.33)",
+   "rules": [
+    "R2",
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      19,
+      "50.15",
+      "9.55",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      7,
+      "33.30",
+      "2.34",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "9.55",
+    "0.00",
+    "0.00",
+    "0.00",
+    "2.34",
+    "7.21"
+   ]
+  },
+  {
+   "why": "a sales credit note at 7% reduces output VAT at 7%",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      7,
+      "500.00",
+      "35.00",
+      true
+     ],
+     [
+      "sale",
+      true,
+      7,
+      "100.00",
+      "7.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "28.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "28.00"
+   ]
+  },
+  {
+   "why": "a supplier credit note reduces input VAT (adding it would raise input VAT)",
+   "rules": [
+    "R3",
+    "R7",
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      19,
+      "1000.00",
+      "190.00",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "400.00",
+      "76.00",
+      true
+     ],
+     [
+      "purchase",
+      true,
+      19,
+      "50.00",
+      "9.50",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "190.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "66.50",
+    "123.50"
+   ]
+  },
+  {
+   "why": "EU purchase VAT on the boundary: 1,233.50 x 19% = 234.365 rounds to 234.37 (banker's rounding gives 234.36)",
+   "rules": [
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "documents": [
+     [
+      "eu_purchase",
+      false,
+      19,
+      "1233.50",
+      "0.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "234.37",
+    "234.37",
+    "0.00"
+   ]
+  },
+  {
+   "why": "EU purchase VAT is rounded per document: 3 x 19.00 = 57.00 (rounding the total gives 57.01)",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "documents": [
+     [
+      "eu_purchase",
+      false,
+      19,
+      "100.02",
+      "0.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      19,
+      "100.02",
+      "0.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      19,
+      "100.02",
+      "0.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "57.00",
+    "57.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "EU purchase for the exempt rentals: acquisition VAT is still owed, but not deductible",
+   "rules": [
+    "R5",
+    "R7",
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      19,
+      "3000.00",
+      "570.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      19,
+      "2000.00",
+      "0.00",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "570.00",
+    "0.00",
+    "0.00",
+    "380.00",
+    "0.00",
+    "950.00"
+   ]
+  },
+  {
+   "why": "German purchase for the exempt rentals: its VAT is not input VAT",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "documents": [
+     [
+      "purchase",
+      false,
+      19,
+      "1000.00",
+      "190.00",
+      false
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "200.00",
+      "38.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "38.00",
+    "-38.00"
+   ]
+  },
+  {
+   "why": "a credit note on a non-deductible purchase does not change input VAT",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "documents": [
+     [
+      "purchase",
+      false,
+      19,
+      "1000.00",
+      "190.00",
+      false
+     ],
+     [
+      "purchase",
+      true,
+      19,
+      "100.00",
+      "19.00",
+      false
+     ],
+     [
+      "purchase",
+      false,
+      7,
+      "100.00",
+      "7.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "7.00",
+    "-7.00"
+   ]
+  },
+  {
+   "why": "EU purchase of books at 7%: acquisition VAT, not output VAT at 7%; 249.50 x 7% = 17.465 rounds to 17.47",
+   "rules": [
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      7,
+      "100.00",
+      "7.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      7,
+      "249.50",
+      "0.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "7.00",
+    "0.00",
+    "17.47",
+    "17.47",
+    "7.00"
+   ]
+  },
+  {
+   "why": "an EU supplier credit note reverses both acquisition and input VAT, computed per document",
+   "rules": [
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "documents": [
+     [
+      "eu_purchase",
+      false,
+      19,
+      "1000.00",
+      "0.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      true,
+      19,
+      "10.55",
+      "0.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "188.00",
+    "188.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "credit note on a non-deductible EU purchase reduces acquisition VAT only",
+   "rules": [
+    "R3",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "documents": [
+     [
+      "eu_purchase",
+      false,
+      19,
+      "500.00",
+      "0.00",
+      false
+     ],
+     [
+      "eu_purchase",
+      true,
+      19,
+      "100.00",
+      "0.00",
+      false
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "76.00",
+    "0.00",
+    "76.00"
+   ]
+  },
+  {
+   "why": "exports and EU reverse-charge sales are tax-free sales; a credit note on an export reduces them",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      0,
+      "800.00",
+      "0.00",
+      true
+     ],
+     [
+      "sale",
+      false,
+      0,
+      "1200.00",
+      "0.00",
+      true
+     ],
+     [
+      "sale",
+      true,
+      0,
+      "150.00",
+      "0.00",
+      true
+     ],
+     [
+      "sale",
+      false,
+      19,
+      "10.00",
+      "1.90",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "1.90",
+    "0.00",
+    "1850.00",
+    "0.00",
+    "0.00",
+    "1.90"
+   ]
+  },
+  {
+   "why": "more input VAT than output VAT: the balance is negative (a refund)",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "purchase",
+      false,
+      19,
+      "10000.00",
+      "1900.00",
+      true
+     ],
+     [
+      "sale",
+      false,
+      19,
+      "2000.00",
+      "380.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "380.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "1900.00",
+    "-1520.00"
+   ]
+  },
+  {
+   "why": "credit notes larger than the sales at 19%: output VAT at 19% is negative",
+   "rules": [
+    "R1",
+    "R3",
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      true,
+      19,
+      "500.00",
+      "95.00",
+      true
+     ],
+     [
+      "sale",
+      false,
+      19,
+      "100.00",
+      "19.00",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "-76.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "-76.00"
+   ]
+  },
+  {
+   "why": "no documents: every figure is 0.00",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "documents": []
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a full month with every kind of document",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "documents": [
+     [
+      "sale",
+      false,
+      19,
+      "12480.35",
+      "2371.28",
+      true
+     ],
+     [
+      "sale",
+      false,
+      7,
+      "3120.40",
+      "218.42",
+      true
+     ],
+     [
+      "sale",
+      true,
+      19,
+      "480.00",
+      "91.20",
+      true
+     ],
+     [
+      "sale",
+      false,
+      0,
+      "5600.00",
+      "0.00",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "2310.90",
+      "439.07",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      7,
+      "88.80",
+      "6.22",
+      true
+     ],
+     [
+      "purchase",
+      false,
+      19,
+      "740.00",
+      "140.60",
+      false
+     ],
+     [
+      "eu_purchase",
+      false,
+      19,
+      "1450.50",
+      "0.00",
+      true
+     ],
+     [
+      "eu_purchase",
+      false,
+      7,
+      "320.15",
+      "0.00",
+      false
+     ],
+     [
+      "purchase",
+      true,
+      19,
+      "120.00",
+      "22.80",
+      true
+     ]
+    ]
+   },
+   "expected": [
+    "2280.08",
+    "218.42",
+    "5600.00",
+    "298.01",
+    "698.09",
+    "2098.42"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,74 @@
+struct Payment {
+    date: string,
+    amount: money
+}
+
+struct Invoice {
+    number: int,
+    amount: money,
+    due_date: string,
+    payments: [Payment]
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+// Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+day_number(text: string) -> int {
+    parts := split(text, "-")
+    mut y := parse_int(parts[0]).unwrap_or(0)
+    m := parse_int(parts[1]).unwrap_or(0)
+    d := parse_int(parts[2]).unwrap_or(0)
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mut mp := m - 3
+    if m <= 2 {
+        mp = m + 9
+    }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    zero := money(0d, "EUR")
+    mut lines: [LateCharge] := []
+    mut total := zero
+    for inv in &invoices {
+        due := day_number(clone(inv.due_date))
+        // Each euro bears interest from the day after the due date up to and including
+        // the day it reaches us, so the balance-days are the sum of amount x days late.
+        mut euro_days := 0d
+        mut paid_in_full := due
+        for p in &inv.payments {
+            day := day_number(clone(p.date))
+            if day > due {
+                euro_days = euro_days + amount(p.amount) * to_decimal(day - due)
+            }
+            if day > paid_in_full {
+                paid_in_full = day
+            }
+        }
+        late := paid_in_full - due
+        interest := money(round_to(euro_days * rate_pct / 36500d, 2), "EUR")
+        mut fee := zero
+        if late > 0 {
+            fee = money(40d, "EUR")
+        }
+        push(&mut lines, LateCharge(number: inv.number, days_late: late, interest: interest, fee: fee))
+        total = total + interest + fee
+    }
+    return LateCharges(lines: lines, total: total)
+}
