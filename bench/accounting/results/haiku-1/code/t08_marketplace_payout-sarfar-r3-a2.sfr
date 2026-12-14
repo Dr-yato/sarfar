@@ -1,0 +1,141 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+// Whole EUR cents of a money value.
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// EUR money value from whole cents.
+eur_from_cents(c: int) -> money {
+    return money(round_to(to_decimal(c) / 100d, 2), "EUR")
+}
+
+// Splits `total` cents in proportion to `weights` (largest remainder method).
+// Returns one share per weight, in the same order. Ties in the remainder go to the
+// earlier index. If all weights are zero, every share is zero.
+split_cents(total: int, weights: &[int]) -> [int] {
+    mut wsum := 0
+    for i in 0..len(weights) {
+        wsum = wsum + weights[i]
+    }
+    mut divisor := wsum
+    if divisor == 0 {
+        divisor = 1
+    }
+    mut shares: [int] := []
+    mut rems: [int] := []
+    mut given := 0
+    for i in 0..len(weights) {
+        num := total * weights[i]
+        push(&mut shares, num / divisor)
+        push(&mut rems, num % divisor)
+        given = given + num / divisor
+    }
+    mut left := 0
+    if wsum > 0 {
+        left = total - given
+    }
+    while left > 0 {
+        mut best := -1
+        mut best_rem := -1
+        for i in 0..len(rems) {
+            if rems[i] > best_rem {
+                best_rem = rems[i]
+                best = i
+            }
+        }
+        shares[best] = shares[best] + 1
+        rems[best] = -1
+        left = left - 1
+    }
+    return shares
+}
+
+// `items` are the order's items in the order they were added to the basket. `voucher` is
+// the voucher amount in EUR (0 for none). All amounts are EUR.
+settle_order(items: [Item], voucher: money) -> Settlement {
+    // Distinct sellers, sorted by seller number.
+    mut ids: [int] := []
+    for it in &items {
+        mut found := false
+        for j in 0..len(ids) {
+            if ids[j] == it.seller_id {
+                found = true
+            }
+        }
+        if found == false {
+            push(&mut ids, it.seller_id)
+        }
+    }
+    sort(&mut ids)
+
+    // Item value per seller (in cents), and the order total.
+    mut vals: [int] := []
+    for j in 0..len(ids) {
+        push(&mut vals, 0)
+    }
+    mut total := 0
+    for it in &items {
+        mut k := 0
+        for j in 0..len(ids) {
+            if ids[j] == it.seller_id {
+                k = j
+            }
+        }
+        c := cents_of(it.unit_price) * it.quantity
+        vals[k] = vals[k] + c
+        total = total + c
+    }
+
+    // Vouchers: split in proportion to item value.
+    v := cents_of(voucher)
+    vouchers := split_cents(v, &vals)
+
+    // Commission: 15% of item value, commercial rounding, at least 2.00.
+    // Amount still to be paid by each seller after its voucher share.
+    mut comm: [int] := []
+    mut paid: [int] := []
+    mut comm_total := 0
+    for j in 0..len(ids) {
+        mut c2 := (vals[j] * 15 + 50) / 100
+        if c2 < 200 {
+            c2 = 200
+        }
+        push(&mut comm, c2)
+        comm_total = comm_total + c2
+        push(&mut paid, vals[j] - vouchers[j])
+    }
+
+    // Payment fee: 1.2% of what the customer paid, commercial rounding, plus 0.25.
+    paid_total := total - v
+    fee := (paid_total * 12 + 500) / 1000 + 25
+
+    // Fee shares: in proportion to what the customer paid for each seller's items.
+    fees := split_cents(fee, &paid)
+
+    mut lines: [SellerLine] := []
+    for j in 0..len(ids) {
+        payout := vals[j] - comm[j] - fees[j]
+        push(&mut lines, SellerLine(seller_id: ids[j], voucher_share: eur_from_cents(vouchers[j]), commission: eur_from_cents(comm[j]), fee_share: eur_from_cents(fees[j]), payout: eur_from_cents(payout)))
+    }
+
+    return Settlement(sellers: lines, payment_fee: eur_from_cents(fee), platform_net: eur_from_cents(comm_total - v))
+}

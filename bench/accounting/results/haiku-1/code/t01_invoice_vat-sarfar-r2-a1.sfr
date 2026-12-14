@@ -1,0 +1,63 @@
+struct Line {
+    qty: int,
+    unit_price: money,
+    discount_pct: decimal,
+    vat_rate: int
+}
+
+struct Totals {
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// Minor units (decimal places) of the currencies used on invoices.
+minor_units(currency: string) -> int {
+    if currency == "JPY" {
+        return 0
+    }
+    if currency == "KWD" {
+        return 3
+    }
+    return 2
+}
+
+// A zero amount in the given currency.
+zero_money(currency: string) -> money {
+    return money(round_to(0d, minor_units(currency)), currency)
+}
+
+// Line net = qty × unit price × (100 − discount) / 100, rounded to the minor unit.
+// Computed in decimal so the rounding is half away from zero, not banker's rounding.
+line_net(unit_price: money, qty: int, discount_pct: decimal, currency: string) -> money {
+    places := minor_units(currency)
+    base := amount(unit_price) * to_decimal(qty)
+    factor := 100d - discount_pct
+    raw := base * factor / 100d
+    return money(round_to(raw, places), currency)
+}
+
+// Every unit_price is in `currency`. Return all three totals in `currency`.
+invoice_totals(lines: [Line], currency: string) -> Totals {
+    places := minor_units(currency)
+    mut net := zero_money(currency)
+    mut rate_totals: Map[int, money] := {}
+
+    // Sum line nets, and group them by VAT rate.
+    for line in &lines {
+        ln := line_net(line.unit_price, line.qty, line.discount_pct, currency)
+        net = net + ln
+        current := rate_totals.get(line.vat_rate).unwrap_or(zero_money(currency))
+        rate_totals.insert(line.vat_rate, current + ln)
+    }
+
+    // VAT is computed once per rate on the rounded rate total.
+    mut vat := zero_money(currency)
+    for rate, total in &rate_totals {
+        raw := amount(total) * to_decimal(rate) / 100d
+        vat = vat + money(round_to(raw, places), currency)
+    }
+
+    gross := net + vat
+    return Totals(net: net, vat: vat, gross: gross)
+}

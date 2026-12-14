@@ -1,0 +1,83 @@
+// Helper: turns a signed count of minor units (cents) into a money value in `cur`.
+cents_to_money(c: int, cur: string) -> Result[money, string] {
+    a := abs(c)
+    whole := a / 100
+    frac := a % 100
+    mut digits := to_string(frac)
+    if frac < 10 {
+        digits = "0" + digits
+    }
+    mut text := to_string(whole) + "." + digits
+    if c < 0 {
+        text = "-" + text
+    }
+    d := parse_decimal(text)?
+    return Result.Ok(value: money(d, cur))
+}
+
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    if len(weights) == 0 {
+        return Result.Err(error: "no weights")
+    }
+    mut sum := 0
+    for w in &weights {
+        if w < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + w
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+
+    cur := currency(total)
+    cents := to_int(amount(total) * 100d)
+    neg := cents < 0
+    abs_cents := abs(cents)
+    n := len(weights)
+
+    // Floor shares and fractional remainders (in cents).
+    mut bases: [int] := []
+    mut rems: [int] := []
+    mut given_base := 0
+    for w in &weights {
+        p := abs_cents * w
+        b := p / sum
+        push(&mut bases, b)
+        push(&mut rems, p % sum)
+        given_base = given_base + b
+    }
+
+    // Hand out leftover cents to largest remainders; ties go to earlier part.
+    mut extra := abs_cents - given_base
+    while extra > 0 {
+        mut best := -1
+        mut best_rem := -1
+        for i in 0..n {
+            if weights[i] > 0 && rems[i] > best_rem {
+                best = i
+                best_rem = rems[i]
+            }
+        }
+        if best < 0 {
+            extra = 0
+        } else {
+            bases[best] = bases[best] + 1
+            rems[best] = -1
+            extra = extra - 1
+        }
+    }
+
+    // Apply sign for negative totals and convert back to money.
+    mut parts: [money] := []
+    for i in 0..n {
+        mut c := bases[i]
+        if neg {
+            c = 0 - c
+        }
+        m := cents_to_money(c, clone(cur))?
+        push(&mut parts, m)
+    }
+    return Result.Ok(value: parts)
+}

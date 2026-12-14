@@ -1,0 +1,118 @@
+struct InvoiceLine {
+    quantity: int,     // units invoiced
+    unit_price: money, // EUR, net, before the invoice discount
+    vat_rate: int      // 19 or 7
+}
+
+struct CreditNote {
+    line_credits: [money], // net credited for each invoice line, in invoice order
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+// Credit for one line on one return. `units_before` units were already returned and
+// `credited_before` was already credited for them. A return of 0 units credits nothing.
+// A return that brings back the last units credits whatever is left of the line.
+// Otherwise the credit is the same share of the charged amount, rounded to the cent.
+line_share(charged: decimal, qty: int, units_before: int, u: int, credited_before: decimal) -> decimal {
+    if u == 0 {
+        return 0.00d
+    }
+    if units_before + u == qty {
+        return charged - credited_before
+    }
+    return round_to(charged * to_decimal(u) / to_decimal(qty), 2)
+}
+
+// `discount_pct` is the invoice discount in percent (0 for none). `earlier_returns` holds the
+// earlier credit notes for this invoice, oldest first; each gives the units returned per invoice
+// line. `returned` gives the units returned now per invoice line. Return Result.Err with any
+// message for an error.
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    n := len(invoice_lines)
+    if len(returned) != n {
+        return Result.Err(error: "returned has the wrong number of lines")
+    }
+    ne := len(earlier_returns)
+    for e in 0..ne {
+        if len(earlier_returns[e]) != n {
+            return Result.Err(error: "earlier return has the wrong number of lines")
+        }
+    }
+    if discount_pct < 0d {
+        return Result.Err(error: "discount is negative")
+    }
+    if discount_pct > 100d {
+        return Result.Err(error: "discount is over 100 percent")
+    }
+
+    mut credits: [money] := []
+    mut net_19 := 0.00d
+    mut net_7 := 0.00d
+
+    for i in 0..n {
+        qty := invoice_lines[i].quantity
+        rate := invoice_lines[i].vat_rate
+        if rate != 19 && rate != 7 {
+            return Result.Err(error: "VAT rate must be 19 or 7")
+        }
+        if qty < 0 {
+            return Result.Err(error: "invoiced quantity is negative")
+        }
+
+        // What we charged for the line: net extension, less the discount, rounded to the cent.
+        ext := amount(clone(invoice_lines[i].unit_price)) * to_decimal(qty)
+        charged := round_to(ext * (100d - discount_pct) / 100d, 2)
+
+        // Replay the earlier credit notes for this line, oldest first.
+        mut units_out := 0
+        mut credited := 0.00d
+        for e in 0..ne {
+            u := earlier_returns[e][i]
+            if u < 0 {
+                return Result.Err(error: "returned units are negative")
+            }
+            left := qty - units_out
+            if u > left {
+                return Result.Err(error: "more units returned than are out with the customer")
+            }
+            c := line_share(charged, qty, units_out, u, credited)
+            units_out = units_out + u
+            credited = credited + c
+        }
+
+        // The return being made now.
+        u := returned[i]
+        if u < 0 {
+            return Result.Err(error: "returned units are negative")
+        }
+        left := qty - units_out
+        if u > left {
+            return Result.Err(error: "more units returned than are out with the customer")
+        }
+        c := line_share(charged, qty, units_out, u, credited)
+
+        push(&mut credits, money(c, "EUR"))
+        if rate == 19 {
+            net_19 = net_19 + c
+        } else {
+            net_7 = net_7 + c
+        }
+    }
+
+    vat_19 := round_to(net_19 * 19d / 100d, 2)
+    vat_7 := round_to(net_7 * 7d / 100d, 2)
+    gross := net_19 + vat_19 + net_7 + vat_7
+
+    return Result.Ok(value: CreditNote(
+        line_credits: credits,
+        net_19: money(net_19, "EUR"),
+        vat_19: money(vat_19, "EUR"),
+        net_7: money(net_7, "EUR"),
+        vat_7: money(vat_7, "EUR"),
+        gross: money(gross, "EUR")
+    ))
+}

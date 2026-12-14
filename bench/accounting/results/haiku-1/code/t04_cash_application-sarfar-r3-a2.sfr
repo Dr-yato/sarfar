@@ -1,0 +1,107 @@
+// Converts one "YYYY-MM-DD" component (or any integer text) to int.
+parse_part(s: string) -> int {
+    n := parse_decimal(s).expect("bad date part")
+    return to_int(n)
+}
+
+// Day count for a "YYYY-MM-DD" date. Differences between two results are day counts.
+to_day_number(s: string) -> int {
+    mut y := 0
+    mut m := 0
+    mut d := 0
+    mut k := 0
+    parts := split(s, "-")
+    for p in parts {
+        v := parse_part(p)
+        if k == 0 { y = v }
+        if k == 1 { m = v }
+        if k == 2 { d = v }
+        k = k + 1
+    }
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    zero := money(0d, "EUR")
+
+    // Open credit notes are used up together with the payment.
+    mut pool := payment
+    mut invoices: [OpenItem] := []
+    for it in items {
+        if it.kind == "credit_note" {
+            pool = pool + it.amount
+        } else {
+            push(&mut invoices, it)
+        }
+    }
+
+    // Oldest invoice date first; ties go to the lower invoice number.
+    sort_by(&mut invoices, fn(a: OpenItem, b: OpenItem) -> bool {
+        da := to_day_number(clone(a.date))
+        db := to_day_number(clone(b.date))
+        if da != db {
+            return da < db
+        }
+        return a.number < b.number
+    })
+
+    pay_day := to_day_number(clone(payment_date))
+    mut lines: [Applied] := []
+
+    for inv in invoices {
+        if pool > zero {
+            inv_day := to_day_number(clone(inv.date))
+            // Discount amount, rounded half away from zero to cents.
+            disc_amt := round_to(amount(inv.amount) * inv.discount_pct / 100d, 2)
+            discount := money(disc_amt, "EUR")
+            discounted := inv.amount - discount
+            eligible := (inv.discount_pct > 0d) && (pay_day - inv_day <= inv.discount_days)
+
+            mut pay := pool
+            mut disc := zero
+            if eligible && pool >= discounted {
+                // Discount taken: the invoice is settled by paying the rest.
+                pay = discounted
+                disc = discount
+            } else if pool >= inv.amount {
+                // Full settlement without discount.
+                pay = inv.amount
+            }
+            // Otherwise the whole remaining pool is a part payment without discount.
+
+            pool = pool - pay
+            push(&mut lines, Applied(number: inv.number, applied: pay, discount: disc))
+        }
+    }
+
+    return Application(lines: lines, left_on_account: pool)
+}

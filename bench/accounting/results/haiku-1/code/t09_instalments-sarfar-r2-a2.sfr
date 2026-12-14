@@ -1,0 +1,149 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+struct CalDate {
+    year: int,
+    month: int,
+    day: int
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if contains([4, 6, 9, 11], m) {
+        return 30
+    }
+    return 31
+}
+
+parse_int(s: string) -> Result[int, string] {
+    if len(s) == 0 {
+        return Result.Err(error: "empty number")
+    }
+    if len(s) > 9 {
+        return Result.Err(error: "number too long")
+    }
+    d := parse_decimal(s)?
+    n := to_int(d)
+    if to_decimal(n) != d {
+        return Result.Err(error: "not a whole number")
+    }
+    return Result.Ok(value: n)
+}
+
+pad_num(n: int, width: int) -> string {
+    mut s := to_string(n)
+    while len(s) < width {
+        s = "0" + s
+    }
+    return s
+}
+
+format_date(d: &CalDate) -> string {
+    return pad_num(d.year, 4) + "-" + pad_num(d.month, 2) + "-" + pad_num(d.day, 2)
+}
+
+parse_date(s: string) -> Result[CalDate, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "start date must be YYYY-MM-DD")
+    }
+    y := parse_int(clone(parts[0]))?
+    m := parse_int(clone(parts[1]))?
+    d := parse_int(clone(parts[2]))?
+    if m < 1 {
+        return Result.Err(error: "month out of range")
+    }
+    if m > 12 {
+        return Result.Err(error: "month out of range")
+    }
+    dim := days_in_month(y, m)
+    if d < 1 {
+        return Result.Err(error: "day out of range")
+    }
+    if d > dim {
+        return Result.Err(error: "day out of range")
+    }
+    cd := CalDate(year: y, month: m, day: d)
+    if format_date(&cd) != s {
+        return Result.Err(error: "start date must be YYYY-MM-DD")
+    }
+    return Result.Ok(value: cd)
+}
+
+// Date that is k months after start, on the same day of the month
+// as start, or on the last day of that month if it is shorter.
+add_months(start: &CalDate, k: int) -> CalDate {
+    idx := start.month - 1 + k
+    year := start.year + idx / 12
+    month := idx % 12 + 1
+    dim := days_in_month(year, month)
+    day := if start.day > dim { dim } else { start.day }
+    return CalDate(year: year, month: month, day: day)
+}
+
+// `total` is the invoice total in EUR. `start_date` is "YYYY-MM-DD". `instalments` is the number
+// of monthly instalments. `down_payment_pct` is a percentage of the total (0 for no down payment).
+// Return Result.Err with any message for an error.
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "total must be in EUR")
+    }
+    total_amt := amount(total)
+    if total_amt <= 0d {
+        return Result.Err(error: "total must be positive")
+    }
+    if instalments < 1 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d {
+        return Result.Err(error: "down payment percentage cannot be negative")
+    }
+    if down_payment_pct >= 100d {
+        return Result.Err(error: "down payment percentage must be below 100")
+    }
+
+    start := parse_date(start_date)?
+
+    down_amt := round_to(total_amt * down_payment_pct / 100d, 2)
+    rest_amt := total_amt - down_amt
+    if rest_amt <= 0d {
+        return Result.Err(error: "down payment leaves nothing to pay")
+    }
+
+    parts := split(money(rest_amt, "EUR"), instalments)
+    for i in 0..instalments {
+        if amount(parts[i]) < 25d {
+            return Result.Err(error: "every monthly instalment must be at least 25.00")
+        }
+    }
+
+    mut plan: [Payment] := []
+    if down_amt > 0d {
+        push(&mut plan, Payment(due_date: format_date(&start), amount: money(down_amt, "EUR")))
+    }
+    for k in 0..instalments {
+        due := add_months(&start, k + 1)
+        push(&mut plan, Payment(due_date: format_date(&due), amount: parts[k]))
+    }
+    return Result.Ok(value: plan)
+}

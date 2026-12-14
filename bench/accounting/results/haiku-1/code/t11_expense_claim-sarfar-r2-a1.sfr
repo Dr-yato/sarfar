@@ -1,0 +1,82 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    mut claimed := 0.00d
+    mut allowed: [decimal] := []
+
+    for idx, line in &lines {
+        // Amount claimed for this line, in EUR, rounded to the cent.
+        mut e := 0.00d
+        if line.category == "mileage" {
+            e = to_decimal(line.quantity) * 0.30d
+        } else if currency(line.amount) == "EUR" {
+            e = amount(line.amount)
+        } else {
+            e = amount(line.amount) * rate
+        }
+        e = round_to(e, 2)
+        claimed = claimed + e
+
+        // Start from the claimed amount, then apply the policy limits.
+        mut a := e
+
+        // Missing receipt: only lines of at most EUR 10.00 count (mileage is exempt).
+        if line.category != "mileage" && line.has_receipt == false && e > 10.00d {
+            a = 0.00d
+        }
+
+        // Hotel: EUR 150.00 per night on the bill.
+        if line.category == "hotel" {
+            a = min(a, 150.00d * to_decimal(line.quantity))
+        }
+
+        // Meals: EUR 40.00 per day. Earlier meals on the same day have already
+        // been capped in `allowed`, so sum those.
+        if line.category == "meal" {
+            mut used := 0.00d
+            for j in 0..idx {
+                if lines[j].category == "meal" && lines[j].day == line.day {
+                    used = used + allowed[j]
+                }
+            }
+            a = min(a, 40.00d - used)
+        }
+
+        push(&mut allowed, a)
+    }
+
+    mut paid_total := 0.00d
+    for k in 0..len(allowed) {
+        paid_total = paid_total + allowed[k]
+    }
+    paid_total = round_to(paid_total, 2)
+    unpaid_total := round_to(claimed - paid_total, 2)
+
+    mut approvals: [string] := ["manager"]
+    if paid_total > 500.00d {
+        push(&mut approvals, "department_head")
+    }
+    if paid_total > 2500.00d {
+        push(&mut approvals, "finance_director")
+    }
+
+    return Payout(
+        paid: money(paid_total, "EUR"),
+        not_paid: money(unpaid_total, "EUR"),
+        approvals: approvals
+    )
+}

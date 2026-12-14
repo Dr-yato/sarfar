@@ -1,0 +1,63 @@
+struct Deposit {
+    net: money,   // as printed on the deposit invoice
+    vat: money,   // as printed on the deposit invoice
+    paid: money   // money received on this deposit invoice so far (0 if unpaid)
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+eur_zero() -> money {
+    return money(0d, "EUR")
+}
+
+// VAT on a net amount at a percentage, rounded commercially (half away from zero) to the cent.
+vat_of(net: money, vat_pct: decimal) -> money {
+    raw := amount(net) * vat_pct / 100d
+    return money(round_to(raw, 2), "EUR")
+}
+
+// `vat_pct` is the VAT rate of the final invoice in percent (19 means 19%). All amounts
+// are in EUR. Return Result.Err with any message when the final invoice must be rejected.
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    contract_vat := vat_of(contract_net, vat_pct)
+    contract_gross := contract_net + contract_vat
+
+    mut deposits_net := eur_zero()
+    mut deposits_vat := eur_zero()
+    mut received := eur_zero()
+    for d in &deposits {
+        deposits_net = deposits_net + d.net
+        deposits_vat = deposits_vat + d.vat
+        received = received + d.paid
+    }
+
+    if deposits_net > contract_net {
+        return Result.Err(error: "deposit invoices exceed the contract net; correct the deposit invoices before issuing the final invoice")
+    }
+
+    remaining_net := contract_net - deposits_net
+    remaining_vat := contract_vat - deposits_vat
+    amount_due := contract_gross - received
+
+    return Result.Ok(value: FinalInvoice(
+        net: contract_net,
+        vat: contract_vat,
+        gross: contract_gross,
+        deposits_net: deposits_net,
+        deposits_vat: deposits_vat,
+        remaining_net: remaining_net,
+        remaining_vat: remaining_vat,
+        received: received,
+        amount_due: amount_due
+    ))
+}

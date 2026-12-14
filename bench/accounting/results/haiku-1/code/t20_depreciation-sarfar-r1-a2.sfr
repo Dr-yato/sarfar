@@ -1,0 +1,67 @@
+struct ScheduleYear {
+    year: int,
+    depreciation: money,  // EUR
+    book_value: money     // EUR, at the end of the year
+}
+
+// Low-value path: the whole cost is expensed in the year of purchase.
+low_value_schedule(cost: money, purchase_year: int) -> [ScheduleYear] {
+    mut out: [ScheduleYear] := []
+    push(&mut out, ScheduleYear(year: purchase_year, depreciation: cost, book_value: money(0.00d, currency(cost))))
+    return out
+}
+
+// `cost` and `residual_value` are net EUR amounts (`residual_value` may be 0 and is below
+// `cost`). `useful_life` is in whole years (at least 1). The asset was bought in month
+// `purchase_month` (1 to 12) of `purchase_year`. Returns one entry per year, in order.
+depreciation_schedule(cost: money, residual_value: money, useful_life: int, purchase_year: int, purchase_month: int) -> [ScheduleYear] {
+    cost_dec := amount(cost)
+
+    // Low-value assets (cost up to 800.00) are expensed in full in the year of purchase.
+    if cost_dec <= 800.00d {
+        return low_value_schedule(cost, purchase_year)
+    }
+
+    // Depreciable amount, computed in decimal so that rounding is controlled explicitly.
+    depreciable := cost_dec - amount(residual_value)
+
+    // Months are counted from the purchase month; the purchase month counts in full.
+    total_months := useful_life * 12
+    total_dec := to_decimal(total_months)
+
+    mut result: [ScheduleYear] := []
+    mut months_left := total_months
+    mut accumulated := 0.00d
+    mut year := purchase_year
+
+    while months_left > 0 {
+        mut in_year := 12
+        if year == purchase_year {
+            in_year = 13 - purchase_month
+        }
+        if in_year > months_left {
+            in_year = months_left
+        }
+
+        mut dep_dec := 0.00d
+        if months_left == in_year {
+            // Final year takes whatever is left, so the book value ends at the residual value.
+            dep_dec = depreciable - accumulated
+        } else {
+            // Share by months of the depreciable amount, rounded commercially to the cent once per year.
+            dep_dec = round_to(depreciable * to_decimal(in_year) / total_dec, 2)
+        }
+
+        accumulated = accumulated + dep_dec
+        months_left = months_left - in_year
+
+        push(&mut result, ScheduleYear(
+            year: year,
+            depreciation: money(dep_dec, currency(cost)),
+            book_value: money(cost_dec - accumulated, currency(cost))
+        ))
+        year = year + 1
+    }
+
+    return result
+}

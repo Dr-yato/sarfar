@@ -1,0 +1,76 @@
+struct CostShare {
+    code: string,
+    percent: decimal,  // e.g. 33.33
+    vat_exempt: bool   // true for the training academy's cost centres
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+// One share of a total, rounded commercially to the cent.
+share_of(total: decimal, pct: decimal) -> decimal {
+    return round_to(total * pct / 100d, 2)
+}
+
+// Splits a total by the key's percentages. Rounding differences go to the
+// cost centre with the largest percentage (the first one if several tie).
+split_amount(total: decimal, key: &[CostShare]) -> [decimal] {
+    mut parts: [decimal] := []
+    mut given := 0d
+    mut big := 0
+    for i in 0..len(key) {
+        p := share_of(total, key[i].percent)
+        push(&mut parts, p)
+        given = given + p
+        if key[i].percent > key[big].percent {
+            big = i
+        }
+    }
+    diff := total - given
+    parts[big] = parts[big] + diff
+    return parts
+}
+
+// `net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+// Every amount in the result is in EUR. Return Result.Err with any message for an error.
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string] {
+    if currency(net) != "EUR" || currency(vat) != "EUR" {
+        return Result.Err(error: "amounts must be in EUR")
+    }
+
+    mut total_pct := 0d
+    for i in 0..len(key) {
+        total_pct = total_pct + key[i].percent
+    }
+    if total_pct != 100d {
+        return Result.Err(error: "cost key percentages must add up to exactly 100")
+    }
+
+    net_parts := split_amount(amount(net), &key)
+    vat_parts := split_amount(amount(vat), &key)
+
+    mut bookings: [Booking] := []
+    mut recoverable := money(0d, "EUR")
+    for i in 0..len(key) {
+        n := money(net_parts[i], "EUR")
+        v := money(vat_parts[i], "EUR")
+        mut cost := n
+        if key[i].vat_exempt {
+            cost = n + v
+        } else {
+            recoverable = recoverable + v
+        }
+        push(&mut bookings, Booking(code: clone(key[i].code), net: n, vat: v, cost: cost))
+    }
+
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: recoverable))
+}

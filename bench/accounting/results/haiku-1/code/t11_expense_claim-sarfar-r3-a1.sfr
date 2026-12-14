@@ -1,0 +1,96 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// Converts a receipt amount to EUR. `rate` is EUR per 1 unit of the foreign
+// currency. The result is rounded half away from zero to the cent.
+to_eur(m: money, rate: decimal) -> money {
+    if currency(m) == "EUR" {
+        return m
+    }
+    return money(round_to(amount(m) * rate, 2), "EUR")
+}
+
+// A line counts if it has a receipt, or if it has no receipt but is at most EUR 10.00.
+is_eligible(has_receipt: bool, eur: money) -> bool {
+    if has_receipt {
+        return true
+    }
+    return eur <= money(10.00d, "EUR")
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    mut claimed := money(0.00d, "EUR")
+    mut paid := money(0.00d, "EUR")
+
+    // Highest day of the trip, so we know how many per-day meal buckets to make.
+    mut max_day := 0
+    for line in &lines {
+        if line.day > max_day {
+            max_day = line.day
+        }
+    }
+
+    // Eligible meal totals per day, indexed by day number.
+    mut meal_days: [money] := []
+    for d in 0..=max_day {
+        push(&mut meal_days, money(0.00d, "EUR"))
+    }
+
+    for line in &lines {
+        if line.category == "mileage" {
+            pay := money(0.30d, "EUR") * line.quantity
+            claimed = claimed + pay
+            paid = paid + pay
+        } else {
+            eur := to_eur(line.amount, rate)
+            claimed = claimed + eur
+            if line.category == "meal" {
+                // Meal allowance is capped per day, applied after the loop.
+                if is_eligible(line.has_receipt, eur) {
+                    meal_days[line.day] = meal_days[line.day] + eur
+                }
+            } else if line.category == "hotel" {
+                // Hotel allowance is capped at EUR 150.00 per night on this bill.
+                if is_eligible(line.has_receipt, eur) {
+                    hotel_cap := money(150.00d, "EUR") * line.quantity
+                    paid = paid + min(eur, hotel_cap)
+                }
+            } else {
+                // Train, flight, taxi, parking and anything else: paid in full.
+                if is_eligible(line.has_receipt, eur) {
+                    paid = paid + eur
+                }
+            }
+        }
+    }
+
+    // Each day pays at most EUR 40.00 of meals.
+    for m in &meal_days {
+        paid = paid + min(m, money(40.00d, "EUR"))
+    }
+
+    mut approvals: [string] := []
+    push(&mut approvals, "manager")
+    if paid > money(500.00d, "EUR") {
+        push(&mut approvals, "department_head")
+    }
+    if paid > money(2500.00d, "EUR") {
+        push(&mut approvals, "finance_director")
+    }
+
+    not_paid := claimed - paid
+    return Payout(paid: paid, not_paid: not_paid, approvals: approvals)
+}

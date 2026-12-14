@@ -1,0 +1,93 @@
+struct Invoice {
+    amount: money,       // invoice amount in the invoice currency (never EUR)
+    booked_eur: money    // the EUR amount the receivable was booked at
+}
+
+struct Payment {
+    amount: money,       // in the invoice currency, always positive
+    rate: decimal        // units of the invoice currency for 1 EUR on the payment day
+}
+
+struct PaymentResult {
+    eur_received: money,
+    cleared_eur: money,
+    difference: money    // gain positive, loss negative
+}
+
+struct Settlement {
+    lines: [PaymentResult],   // one per payment, in the same order
+    open_amount: money,       // still open, in the invoice currency
+    open_eur: money           // booked EUR still open
+}
+
+// Return Result.Err with any message for a rejected request.
+settle(invoice: Invoice, payments: [Payment]) -> Result[Settlement, string] {
+    invoice_ccy := currency(invoice.amount)
+    if invoice_ccy == "EUR" {
+        return Result.Err(error: "invoice currency must not be EUR")
+    }
+    if currency(invoice.booked_eur) != "EUR" {
+        return Result.Err(error: "booked amount must be in EUR")
+    }
+
+    total := amount(invoice.amount)
+    if total <= 0d {
+        return Result.Err(error: "invoice amount must be positive")
+    }
+    booked := amount(invoice.booked_eur)
+    if booked < 0d {
+        return Result.Err(error: "booked EUR must not be negative")
+    }
+
+    mut open_dec := total
+    mut open_eur := booked
+    mut lines: [PaymentResult] := []
+
+    for p in &payments {
+        if currency(p.amount) != invoice_ccy {
+            return Result.Err(error: "payment currency does not match invoice")
+        }
+        pay := amount(p.amount)
+        if pay <= 0d {
+            return Result.Err(error: "payment must be positive")
+        }
+        if p.rate <= 0d {
+            return Result.Err(error: "rate must be above zero")
+        }
+        if pay > open_dec {
+            return Result.Err(error: "payment exceeds open amount")
+        }
+
+        // EUR received: payment converted at its own rate, rounded to the cent
+        eur_in := round_to(pay / p.rate, 2)
+
+        // Booked EUR cleared: proportional share of the booked amount,
+        // or everything still open when the invoice is settled by this payment
+        mut cleared := 0d
+        if pay == open_dec {
+            cleared = open_eur
+        } else {
+            cleared = round_to(booked * pay / total, 2)
+            if cleared > open_eur {
+                cleared = open_eur
+            }
+        }
+
+        diff := eur_in - cleared
+
+        push(&mut lines, PaymentResult(
+            eur_received: money(eur_in, "EUR"),
+            cleared_eur: money(cleared, "EUR"),
+            difference: money(diff, "EUR")
+        ))
+
+        open_dec = open_dec - pay
+        open_eur = open_eur - cleared
+    }
+
+    return Result.Ok(value: Settlement(
+        lines: lines,
+        open_amount: money(open_dec, invoice_ccy),
+        open_eur: money(open_eur, "EUR")
+    ))
+}

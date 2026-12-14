@@ -1,0 +1,64 @@
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    n := len(weights)
+    if n == 0 {
+        return Result.Err(error: "no weights")
+    }
+
+    mut wsum := 0
+    for i in 0..n {
+        if weights[i] < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        wsum = wsum + weights[i]
+    }
+    if wsum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+
+    code := currency(total)
+    cents := to_int(amount(total) * 100d)
+    neg := cents < 0
+    a := abs(cents)
+
+    // Rule 1: floor of exact share, in cents, plus its remainder.
+    mut base: [int] := []
+    mut rem: [int] := []
+    mut extra: [int] := []
+    mut given := 0
+    for i in 0..n {
+        p := a * weights[i]
+        push(&mut base, p / wsum)
+        push(&mut rem, p % wsum)
+        push(&mut extra, 0)
+        given = given + p / wsum
+    }
+
+    // Rule 2: hand out leftover cents by largest remainder, earlier part wins ties.
+    mut left := a - given
+    while left > 0 {
+        mut best := -1
+        mut best_val := -1
+        for i in 0..n {
+            if rem[i] > best_val {
+                best_val = rem[i]
+                best = i
+            }
+        }
+        extra[best] = 1
+        rem[best] = -1
+        left = left - 1
+    }
+
+    // Rule 4: negative totals are split as absolute values, then negated.
+    mut out: [money] := []
+    for i in 0..n {
+        mut c := base[i] + extra[i]
+        if neg {
+            c = -c
+        }
+        push(&mut out, money(round_to(to_decimal(c) / 100d, 2), code))
+    }
+
+    return Result.Ok(value: out)
+}

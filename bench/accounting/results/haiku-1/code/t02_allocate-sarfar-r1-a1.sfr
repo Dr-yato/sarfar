@@ -1,0 +1,78 @@
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    n := len(weights)
+    if n == 0 {
+        return Result.Err(error: "no weights given")
+    }
+    mut sum := 0
+    for w in &weights {
+        if w < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + w
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+
+    // Work in whole cents. EUR amounts have exactly 2 places, so this is exact.
+    cents := to_int(amount(total) * 100d)
+    negative := cents < 0
+    mut magnitude := cents
+    if negative {
+        magnitude = -cents
+    }
+
+    parts := split_cents(magnitude, &weights, sum)
+
+    cur := currency(total)
+    mut out: [money] := []
+    for i in 0..n {
+        mut c := parts[i]
+        if negative {
+            c = -c
+        }
+        push(&mut out, money(round_to(to_decimal(c) / 100d, 2), cur))
+    }
+    return Result.Ok(value: out)
+}
+
+// Splits a non-negative number of cents by whole-number weights (sum > 0, no negative weights).
+// Each part gets the floor of its exact share; leftover cents go to the largest
+// remainders, ties to the earlier part.
+split_cents(magnitude: int, weights: &[int], sum: int) -> [int] {
+    n := len(weights)
+    mut parts: [int] := []
+    mut rems: [int] := []
+    mut given := 0
+    for i in 0..n {
+        exact := magnitude * weights[i]
+        base := exact / sum
+        push(&mut parts, base)
+        push(&mut rems, exact % sum)
+        given = given + base
+    }
+
+    mut left := magnitude - given
+    mut bumped: [bool] := []
+    for i in 0..n {
+        push(&mut bumped, false)
+    }
+
+    while left > 0 {
+        mut best := -1
+        for i in 0..n {
+            if !bumped[i] {
+                if best < 0 {
+                    best = i
+                } else if rems[i] > rems[best] {
+                    best = i
+                }
+            }
+        }
+        bumped[best] = true
+        parts[best] = parts[best] + 1
+        left = left - 1
+    }
+    return parts
+}

@@ -1,0 +1,77 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+zero_eur() -> money {
+    return money(0d, "EUR")
+}
+
+// Credit notes reverse their invoice, so their amounts count negatively.
+signed_amount(m: money, credit: bool) -> money {
+    if credit {
+        return zero_eur() - m
+    }
+    return m
+}
+
+// German VAT on a net amount, rounded commercially (half away from zero) to the cent.
+vat_on_net(net: money, rate: int) -> money {
+    product := amount(net) * to_decimal(rate)
+    return money(round_to(product / 100d, 2), "EUR")
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    mut output_19 := zero_eur()
+    mut output_7 := zero_eur()
+    mut tax_free := zero_eur()
+    mut acquisition := zero_eur()
+    mut input := zero_eur()
+
+    for doc in &documents {
+        if doc.kind == "sale" {
+            if doc.rate == 19 {
+                output_19 = output_19 + signed_amount(doc.vat, doc.credit_note)
+            } else if doc.rate == 7 {
+                output_7 = output_7 + signed_amount(doc.vat, doc.credit_note)
+            } else if doc.rate == 0 {
+                tax_free = tax_free + signed_amount(doc.net, doc.credit_note)
+            }
+        } else if doc.kind == "purchase" {
+            if doc.deductible {
+                input = input + signed_amount(doc.vat, doc.credit_note)
+            }
+        } else if doc.kind == "eu_purchase" {
+            acq := signed_amount(vat_on_net(doc.net, doc.rate), doc.credit_note)
+            acquisition = acquisition + acq
+            if doc.deductible {
+                input = input + acq
+            }
+        }
+    }
+
+    balance := output_19 + output_7 + acquisition - input
+
+    return VatReturn(
+        output_vat_19: output_19,
+        output_vat_7: output_7,
+        tax_free_sales: tax_free,
+        acquisition_vat: acquisition,
+        input_vat: input,
+        balance: balance
+    )
+}

@@ -1,0 +1,31 @@
+// Returns the EUR value of one unit of `code`. EUR is always 1, and any
+// "EUR" entry in `rates` is ignored. Other currencies need a rate above zero.
+eur_rate(code: string, rates: Map[string, decimal]) -> Result[decimal, string] {
+    if code == "EUR" {
+        return Result.Ok(value: 1d)
+    }
+    if rates.has(code) {
+        r := rates.get(code).expect("rate lookup")
+        if r <= 0d {
+            return Result.Err(error: "rate for " + code + " must be above zero")
+        }
+        return Result.Ok(value: r)
+    }
+    return Result.Err(error: "no rate for currency " + code)
+}
+
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    amt := amount(expense)
+    if amt <= 0d {
+        return Result.Err(error: "amount must be above zero")
+    }
+    rate := eur_rate(currency(expense), rates)?
+    eur := round_to(amt * rate, 2)
+    if eur < 500.00d {
+        return Result.Ok(value: ["manager"])
+    }
+    if eur <= 5000.00d {
+        return Result.Ok(value: ["manager", "finance"])
+    }
+    return Result.Ok(value: ["manager", "finance", "cfo"])
+}

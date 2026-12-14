@@ -1,0 +1,75 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+// Adds v to acc, or subtracts it when the document is a credit note.
+apply_sign(acc: money, v: money, credit: bool) -> money {
+    if credit {
+        return acc - v
+    }
+    return acc + v
+}
+
+// German VAT on a net amount at the given rate, rounded commercially
+// (half away from zero) to the cent.
+eu_vat(net: money, rate: int) -> money {
+    raw := amount(net) * to_decimal(rate) / 100d
+    return money(round_to(raw, 2), "EUR")
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    zero := money(0.00d, "EUR")
+    mut out19 := zero
+    mut out7 := zero
+    mut tax_free := zero
+    mut acq := zero
+    mut input := zero
+
+    for d in &documents {
+        if d.kind == "sale" {
+            if d.rate == 19 {
+                out19 = apply_sign(out19, d.vat, d.credit_note)
+            } else if d.rate == 7 {
+                out7 = apply_sign(out7, d.vat, d.credit_note)
+            } else if d.rate == 0 {
+                tax_free = apply_sign(tax_free, d.net, d.credit_note)
+            }
+        } else if d.kind == "purchase" {
+            if d.deductible {
+                input = apply_sign(input, d.vat, d.credit_note)
+            }
+        } else if d.kind == "eu_purchase" {
+            tax := eu_vat(d.net, d.rate)
+            acq = apply_sign(acq, tax, d.credit_note)
+            if d.deductible {
+                input = apply_sign(input, tax, d.credit_note)
+            }
+        }
+    }
+
+    balance := out19 + out7 + acq - input
+
+    return VatReturn(
+        output_vat_19: out19,
+        output_vat_7: out7,
+        tax_free_sales: tax_free,
+        acquisition_vat: acq,
+        input_vat: input,
+        balance: balance
+    )
+}

@@ -1,0 +1,62 @@
+struct Deposit {
+    net: money,   // as printed on the deposit invoice
+    vat: money,   // as printed on the deposit invoice
+    paid: money   // money received on this deposit invoice so far (0 if unpaid)
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+eur_zero() -> money {
+    return money(0d, "EUR")
+}
+
+// `vat_pct` is the VAT rate of the final invoice in percent (19 means 19%). All amounts
+// are in EUR. Return Result.Err with any message when the final invoice must be rejected.
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    // VAT on the whole contract, rounded commercially (half away from zero) to the cent.
+    net_amt := amount(contract_net)
+    vat_amt := round_to((net_amt * vat_pct) / 100d, 2)
+    vat := money(vat_amt, "EUR")
+    gross := contract_net + vat
+
+    // Totals of the deposit invoices, taken as printed.
+    mut deposits_net := eur_zero()
+    mut deposits_vat := eur_zero()
+    mut received := eur_zero()
+    for d in &deposits {
+        deposits_net = deposits_net + d.net
+        deposits_vat = deposits_vat + d.vat
+        received = received + d.paid
+    }
+
+    // Deposits must not exceed the contract net; such a case needs correction first.
+    if deposits_net > contract_net {
+        return Result.Err(error: "deposit invoices exceed the contract net; correct the deposit invoices first")
+    }
+
+    remaining_net := contract_net - deposits_net
+    remaining_vat := vat - deposits_vat
+    amount_due := gross - received
+
+    return Result.Ok(value: FinalInvoice(
+        net: contract_net,
+        vat: vat,
+        gross: gross,
+        deposits_net: deposits_net,
+        deposits_vat: deposits_vat,
+        remaining_net: remaining_net,
+        remaining_vat: remaining_vat,
+        received: received,
+        amount_due: amount_due
+    ))
+}

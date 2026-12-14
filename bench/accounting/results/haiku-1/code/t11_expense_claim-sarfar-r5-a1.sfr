@@ -1,0 +1,107 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// Converts a line amount to EUR: foreign amounts use the claim's rate,
+// rounded commercially (half away from zero) to the cent.
+to_eur(m: money, rate: decimal) -> money {
+    if currency(m) == "EUR" {
+        return m
+    }
+    return money(round_to(amount(m) * rate, 2), "EUR")
+}
+
+// A line counts if it has a receipt, or if it has no receipt and is at most EUR 10.00.
+is_counted(m: money, has_receipt: bool, rate: decimal) -> bool {
+    if has_receipt {
+        return true
+    }
+    ten := money(10.00d, "EUR")
+    return to_eur(m, rate) <= ten
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    zero := money(0.00d, "EUR")
+    mut paid := zero
+    mut not_paid := zero
+
+    // Find the first and last day of the trip, for the per-day meal allowance.
+    mut min_day := 0
+    mut max_day := 0
+    mut seen_any := false
+    for line in &lines {
+        if !seen_any {
+            min_day = line.day
+            max_day = line.day
+            seen_any = true
+        }
+        if line.day < min_day {
+            min_day = line.day
+        }
+        if line.day > max_day {
+            max_day = line.day
+        }
+    }
+
+    // Lines other than meals. Meals are pooled per day below.
+    for line in &lines {
+        eur := to_eur(line.amount, rate)
+        ok := is_counted(line.amount, line.has_receipt, rate)
+        if line.category == "mileage" {
+            // Mileage is paid at EUR 0.30 per km and has no receipt.
+            paid = paid + (money(0.30d, "EUR") * line.quantity)
+        } else if ok == false {
+            // A line without a receipt over EUR 10.00 is not paid.
+            not_paid = not_paid + eur
+        } else if line.category == "meal" {
+            // Handled per day below.
+        } else if line.category == "hotel" {
+            // Paid up to EUR 150.00 per night covered by the bill.
+            hotel_cap := money(150.00d, "EUR") * line.quantity
+            allowed := min(eur, hotel_cap)
+            paid = paid + allowed
+            not_paid = not_paid + (eur - allowed)
+        } else {
+            // Train, flight, taxi, parking and other items are paid in full.
+            paid = paid + eur
+        }
+    }
+
+    // Meals: at most EUR 40.00 per day of the trip.
+    meal_cap := money(40.00d, "EUR")
+    for d in min_day..=max_day {
+        mut pool := zero
+        for line in &lines {
+            if line.category == "meal" && line.day == d && is_counted(line.amount, line.has_receipt, rate) {
+                pool = pool + to_eur(line.amount, rate)
+            }
+        }
+        allowed := min(pool, meal_cap)
+        paid = paid + allowed
+        not_paid = not_paid + (pool - allowed)
+    }
+
+    // Approvals, based on the amount paid.
+    mut approvals: [string] := []
+    push(&mut approvals, "manager")
+    if paid > money(500.00d, "EUR") {
+        push(&mut approvals, "department_head")
+    }
+    if paid > money(2500.00d, "EUR") {
+        push(&mut approvals, "finance_director")
+    }
+
+    return Payout(paid: paid, not_paid: not_paid, approvals: approvals)
+}
