@@ -466,3 +466,98 @@ fn the_formatting_built_ins_of_v0_61_show_their_forms_too() {
     assert_eq!(overloads("s := hex(").0.len(), 1);
     assert_eq!(overloads("s := to_base(").0.len(), 1);
 }
+
+#[test]
+fn the_money_built_ins_of_v0_70_show_their_rounding() {
+    // One form each: the `Rounding` is the last parameter.
+    let (labels, _, active) = overloads("x := mul(money(1d, \"EUR\"), 0.19d, ");
+    assert_eq!(labels, ["mul(m: money, by: decimal, r: Rounding) -> money"]);
+    assert_eq!(active, 2);
+    // `by` and the two parts of a share show the types they are given.
+    assert_eq!(
+        overloads("x := div(money(1d, \"EUR\"), 3, ").0,
+        ["div(m: money, by: int, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := prorate(").0,
+        ["prorate(m: money, part: int, whole: int, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := prorate(money(1d, \"EUR\"), 1.5d, ").0,
+        ["prorate(m: money, part: decimal, whole: decimal, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := prorate(money(1d, \"EUR\"), money(1d, \"USD\"), ").0,
+        ["prorate(m: money, part: money, whole: money, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := ratio(").0,
+        ["ratio(a: money, b: money) -> decimal"]
+    );
+    assert_eq!(
+        overloads("x := convert(").0,
+        ["convert(m: money, code: string, rate: decimal, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := convert_div(money(1d, \"USD\"), \"EUR\", ").0,
+        ["convert_div(m: money, code: string, rate: decimal, r: Rounding) -> money"]
+    );
+    assert_eq!(
+        overloads("x := convert_div(money(1d, \"USD\"), \"EUR\", 1d, ").2,
+        3
+    );
+    assert_eq!(
+        overloads("x := allocate(").0,
+        ["allocate(m: money, weights: [int]) -> [money]"]
+    );
+    assert_eq!(
+        overloads("x := allocate(money(1d, \"EUR\"), [0.5d, 0.5d]").0,
+        ["allocate(m: money, weights: [decimal]) -> [money]"]
+    );
+    assert_eq!(
+        overloads("x := sign(").0,
+        [
+            "sign(n: int) -> int",
+            "sign(d: decimal) -> int",
+            "sign(m: money) -> int",
+        ]
+    );
+    assert_eq!(overloads("x := sign(money(1d, \"EUR\")").1, 2);
+    // `split` of money has its `Leftover`.
+    let (labels, active_signature, active) = overloads("x := split(money(1d, \"EUR\"), 3, ");
+    assert_eq!(
+        labels,
+        [
+            "split(s: string, sep: string) -> [string]",
+            "split(m: money, parts: int, leftover: Leftover) -> [money]",
+        ]
+    );
+    assert_eq!((active_signature, active), (1, 2));
+    // `round_to` and `money` have a shorter and a longer form; the longer
+    // one is in use once its `Rounding` is being written.
+    let (labels, active_signature, _) = overloads("x := round_to(");
+    assert_eq!(
+        labels,
+        [
+            "round_to(d: decimal, places: int) -> decimal",
+            "round_to(d: decimal, places: int, r: Rounding) -> decimal",
+            "round_to(m: money, places: int, r: Rounding) -> money",
+        ]
+    );
+    assert_eq!(active_signature, 0);
+    assert_eq!(overloads("x := round_to(1.5d, ").1, 0);
+    let (_, active_signature, active) = overloads("x := round_to(1.5d, 0, ");
+    assert_eq!((active_signature, active), (1, 2));
+    assert_eq!(overloads("x := round_to(money(1d, \"EUR\"), ").1, 2);
+    let (labels, active_signature, _) = overloads("x := money(1.005d, ");
+    assert_eq!(
+        labels,
+        [
+            "money(value: decimal, code: string) -> money",
+            "money(value: decimal, code: string, r: Rounding) -> money",
+        ]
+    );
+    assert_eq!(active_signature, 0);
+    let (_, active_signature, active) = overloads("x := money(1.005d, \"EUR\", ");
+    assert_eq!((active_signature, active), (1, 2));
+}

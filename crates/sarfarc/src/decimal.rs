@@ -39,6 +39,95 @@ fn rescale(coeff: i128, from: u32, to: u32) -> Result<i128, DecError> {
         .ok_or(DecError::Overflow)
 }
 
+/// How a number that falls between two steps is rounded (v0.70): the
+/// variants of the prelude's `Rounding` enum, with the meanings of the
+/// modes of Python's `decimal` module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rounding {
+    /// To the nearest; a tie goes away from zero. The commercial rule.
+    HalfUp,
+    /// To the nearest; a tie goes to the even neighbor. Banker's rounding.
+    HalfEven,
+    /// To the nearest; a tie goes toward zero.
+    HalfDown,
+    /// Away from zero.
+    Up,
+    /// Toward zero.
+    Down,
+    /// Toward negative infinity.
+    Floor,
+    /// Toward positive infinity.
+    Ceiling,
+}
+
+impl Rounding {
+    /// Every rounding, in the order the prelude declares them.
+    pub const ALL: [Rounding; 7] = [
+        Rounding::HalfUp,
+        Rounding::HalfEven,
+        Rounding::HalfDown,
+        Rounding::Up,
+        Rounding::Down,
+        Rounding::Floor,
+        Rounding::Ceiling,
+    ];
+
+    /// The variant's name in the prelude.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rounding::HalfUp => "HalfUp",
+            Rounding::HalfEven => "HalfEven",
+            Rounding::HalfDown => "HalfDown",
+            Rounding::Up => "Up",
+            Rounding::Down => "Down",
+            Rounding::Floor => "Floor",
+            Rounding::Ceiling => "Ceiling",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Rounding> {
+        Rounding::ALL.into_iter().find(|r| r.name() == name)
+    }
+
+    /// The whole number `n / d` rounds to, for any `d` but zero. `None`
+    /// when `d` is zero or the result does not fit.
+    pub fn div(self, n: i128, d: i128) -> Option<i128> {
+        if d == 0 {
+            return None;
+        }
+        let q = n.checked_div(d)?;
+        let r = n.checked_rem(d)?;
+        if r == 0 {
+            return Some(q);
+        }
+        // The exact quotient is not whole, so it has a sign, and `q` is
+        // the neighbor nearer zero.
+        let negative = (n < 0) != (d < 0);
+        // `r` is below `d` in size, so twice it fits in a `u128`.
+        let half = (r.unsigned_abs() * 2).cmp(&d.unsigned_abs());
+        let away = match self {
+            Rounding::Up => true,
+            Rounding::Down => false,
+            Rounding::Floor => negative,
+            Rounding::Ceiling => !negative,
+            Rounding::HalfUp => half != Ordering::Less,
+            Rounding::HalfDown => half == Ordering::Greater,
+            Rounding::HalfEven => match half {
+                Ordering::Greater => true,
+                Ordering::Equal => q % 2 != 0,
+                Ordering::Less => false,
+            },
+        };
+        if !away {
+            Some(q)
+        } else if negative {
+            q.checked_sub(1)
+        } else {
+            q.checked_add(1)
+        }
+    }
+}
+
 /// `n / d` rounded half away from zero, for `d > 0`.
 fn div_round(n: i128, d: i128) -> i128 {
     let q = n / d;
@@ -215,6 +304,31 @@ impl Dec {
         })
     }
 
+    /// [`Dec::round_to`] with the rounding named (v0.70).
+    pub fn round_to_with(self, places: u32, rounding: Rounding) -> DecResult {
+        if places >= self.scale {
+            return self.round_to(places);
+        }
+        let p = pow10(self.scale - places).ok_or(DecError::Overflow)?;
+        let coeff = rounding.div(self.coeff, p).ok_or(DecError::Overflow)?;
+        Ok(Dec {
+            coeff,
+            scale: places,
+        })
+    }
+
+    /// This number and `other` as whole numbers of one unit, the smaller
+    /// of their two (v0.70): `1.5` and `0.25` are `150` and `25`.
+    pub fn aligned_coeffs(self, other: Dec) -> Result<(i128, i128), DecError> {
+        let (a, b, _) = self.aligned(other)?;
+        Ok((a, b))
+    }
+
+    /// -1, 0, or 1 (v0.70).
+    pub fn signum(self) -> i64 {
+        self.coeff.signum() as i64
+    }
+
     /// The whole part, toward zero.
     pub fn trunc(self) -> i128 {
         match pow10(self.scale) {
@@ -275,6 +389,62 @@ mod tests {
         assert_eq!(d("-0.05").to_text(), "-0.05");
         assert_eq!(d("2.345").round_to(2).unwrap().to_text(), "2.35");
         assert_eq!(d("-2.345").round_to(2).unwrap().to_text(), "-2.35");
+    }
+
+    #[test]
+    fn each_rounding_does_what_its_name_says() {
+        use Rounding::*;
+        // 2.5, 3.5, 2.4, 2.6, and their negatives, as tenths over 10.
+        // Columns: HalfUp, HalfEven, HalfDown, Up, Down, Floor, Ceiling.
+        let table: [(i128, [i128; 7]); 10] = [
+            (25, [3, 2, 2, 3, 2, 2, 3]),
+            (35, [4, 4, 3, 4, 3, 3, 4]),
+            (24, [2, 2, 2, 3, 2, 2, 3]),
+            (26, [3, 3, 3, 3, 2, 2, 3]),
+            (-25, [-3, -2, -2, -3, -2, -3, -2]),
+            (-35, [-4, -4, -3, -4, -3, -4, -3]),
+            (-24, [-2, -2, -2, -3, -2, -3, -2]),
+            (-26, [-3, -3, -3, -3, -2, -3, -2]),
+            (20, [2, 2, 2, 2, 2, 2, 2]),
+            (-5, [-1, 0, 0, -1, 0, -1, 0]),
+        ];
+        for (n, expected) in table {
+            for (rounding, want) in Rounding::ALL.into_iter().zip(expected) {
+                assert_eq!(rounding.div(n, 10), Some(want), "{n} {rounding:?}");
+                // A negative divisor: the same quotient with the sign turned.
+                assert_eq!(rounding.div(-n, -10), Some(want), "{n} {rounding:?}");
+            }
+        }
+        assert_eq!(HalfUp.div(1, 0), None);
+        assert_eq!(Down.div(i128::MIN, -1), None);
+        assert_eq!(Up.div(i128::MAX, 2), Some(i128::MAX / 2 + 1));
+        assert_eq!(Floor.div(i128::MIN + 1, 2), Some(i128::MIN / 2));
+        // The largest remainder there is does not overflow the comparison.
+        assert_eq!(HalfUp.div(i128::MAX - 1, i128::MAX), Some(1));
+        assert_eq!(HalfUp.div(i128::MIN + 2, i128::MIN), Some(1));
+        assert_eq!(Ceiling.div(i128::MAX, 1), Some(i128::MAX));
+        for rounding in Rounding::ALL {
+            assert_eq!(Rounding::from_name(rounding.name()), Some(rounding));
+        }
+        assert_eq!(Rounding::from_name("halfup"), None);
+    }
+
+    #[test]
+    fn round_to_with_a_rounding() {
+        let r = |text: &str, places, rounding| {
+            d(text).round_to_with(places, rounding).unwrap().to_text()
+        };
+        assert_eq!(r("2.345", 2, Rounding::HalfUp), "2.35");
+        assert_eq!(r("2.345", 2, Rounding::HalfEven), "2.34");
+        assert_eq!(r("2.355", 2, Rounding::HalfEven), "2.36");
+        assert_eq!(r("-2.345", 2, Rounding::Floor), "-2.35");
+        assert_eq!(r("-2.345", 2, Rounding::Ceiling), "-2.34");
+        assert_eq!(r("-0.001", 2, Rounding::Down), "0.00");
+        assert_eq!(r("1.5", 3, Rounding::Up), "1.500");
+        assert_eq!(d("1.50").aligned_coeffs(d("0.025")), Ok((1500, 25)));
+        assert_eq!(d("-0.00").signum(), 0);
+        assert_eq!(d("-0.01").signum(), -1);
+        assert_eq!(d("7").signum(), 1);
     }
 
     #[test]

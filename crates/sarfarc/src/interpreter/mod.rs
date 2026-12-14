@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.69.
+//! Interpreter for SARFAR v0.70.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -441,8 +441,8 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.bind(&name, value, mutable);
             }
-            Op::Builtin { which, span } => {
-                self.builtin(which, span)?;
+            Op::Builtin { which, argc, span } => {
+                self.builtin(which, argc, span)?;
                 // Under a step limit, what a built-in builds counts too
                 // (v0.40); what it moves out of an array or map does not.
                 if self.limited()

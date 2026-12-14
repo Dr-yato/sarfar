@@ -1075,10 +1075,14 @@ impl Checker {
                         return Type::Error;
                     }
                 };
-                // `3 * price` and `0.5d * price` scale money (v0.46).
+                // `3 * price` scales money (v0.46). `0.5d * price` would
+                // round without saying how (v0.70).
                 if op == BinOp::Mul && matches!(l, Type::Int | Type::Decimal) {
                     let r = self.check_expr(right, None);
                     if r == Type::Money {
+                        if l == Type::Decimal {
+                            return self.unrounded_product(left, right, right, left);
+                        }
                         return Type::Money;
                     }
                     let r = self.numeric_right(op, left, &want, right, r);

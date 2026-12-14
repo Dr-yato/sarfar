@@ -1537,6 +1537,78 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
 }
 
 #[test]
+fn check_and_explain_know_the_rounding_ids_of_v0_70() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0097", "money times a decimal without a rounding"),
+        (
+            "SFR-E0098",
+            "a money built-in without its rounding or left-over rule",
+        ),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert!(out["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Rounding.HalfUp"));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports, with
+    // the call to write in each fix.
+    let src = "main {\n    net := money(100d, \"EUR\")\n    echo(net * 0.19d)\n    echo(split(net, 3))\n    echo(convert(net, \"USD\", 1.08d))\n    echo(convert_div(net, \"USD\", 0.8d))\n}\n";
+    let dir = temp_dir("rounding");
+    let file = dir.join("old.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0097", "SFR-E0098", "SFR-E0098", "SFR-E0098"]);
+    for (d, call) in diags.iter().zip([
+        "`mul(net, 0.19d, Rounding.HalfUp)`",
+        "`split(net, 3, Leftover.Spread)`",
+        "`convert(net, \"USD\", 1.08d, Rounding.HalfUp)`",
+        "`convert_div(net, \"USD\", 0.8d, Rounding.HalfUp)`",
+    ]) {
+        assert!(d["suggested_fix"].as_str().unwrap().contains(call), "{d}");
+        assert_eq!(d["category"], "type");
+    }
+    // With the fixes pasted in, it checks and runs.
+    let fixed = src
+        .replace("net * 0.19d", "mul(net, 0.19d, Rounding.HalfUp)")
+        .replace("split(net, 3)", "split(net, 3, Leftover.Spread)")
+        .replace(
+            "convert(net, \"USD\", 1.08d)",
+            "convert(net, \"USD\", 1.08d, Rounding.HalfUp)",
+        )
+        .replace(
+            "convert_div(net, \"USD\", 0.8d)",
+            "convert_div(net, \"USD\", 0.8d, Rounding.HalfUp)",
+        );
+    let result = server.call("sarfar_check", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        structured(&result)["stdout"],
+        "EUR 19.00\n[EUR 33.34, EUR 33.33, EUR 33.33]\nUSD 108.00\nUSD 125.00\n"
+    );
+    // A zero divisor stops the run with the id of any division by zero.
+    let src = "main {\n    echo(div(money(1d, \"EUR\"), 0, Rounding.HalfUp))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0019");
+    server.finish();
+}
+
+#[test]
 fn check_and_explain_know_the_trait_object_ids_of_v0_56() {
     let shapes = "trait Same {\n    same(self: &Self, other: &Self) -> bool\n}\n\ntrait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Square {\n    side: int\n}\n\nimpl Shape for Square {\n    area(self: &Square) -> int {\n        return self.side * self.side\n    }\n}\n\n";
     let mut server = Server::ready();

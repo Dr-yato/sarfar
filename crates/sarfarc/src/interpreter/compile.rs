@@ -1019,7 +1019,11 @@ impl Compiler<'_> {
                 for arg in args {
                     self.expr(arg, mode);
                 }
-                self.code.push(Op::Builtin { which, span: *span });
+                self.code.push(Op::Builtin {
+                    which,
+                    argc: args.len(),
+                    span: *span,
+                });
             }
             Expr::Call { callee, args, span } => {
                 let Expr::Name { name, .. } = callee.as_ref() else {

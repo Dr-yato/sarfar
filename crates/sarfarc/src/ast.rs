@@ -455,7 +455,9 @@ impl Type {
     /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`,
     /// `string` (v0.68), `range` (v0.58), and function values (v0.25) are
     /// copied. `[T]`, maps, sets, tuples, structs, enums, and `dyn` values
-    /// are moved, whatever they hold.
+    /// are moved, whatever they hold. The prelude's `Rounding` and
+    /// `Leftover` (v0.70) are the exception among enums: each value is one of
+    /// a few names and holds nothing, so they are copied like a `bool`.
     pub fn is_copy(&self) -> bool {
         match self {
             Type::Int
@@ -466,9 +468,15 @@ impl Type {
             | Type::Bool
             | Type::Range
             | Type::Fn(..) => true,
+            Type::Enum(name, args) => args.is_empty() && is_rounding_enum(name),
             // `money` as written, before the type checker resolves it: no
-            // declared type can have that name (v0.46).
-            Type::Named(name, args) => name == "money" && args.is_empty(),
+            // declared type can have that name (v0.46). The same for
+            // `Rounding` and `Leftover`: a program cannot declare them, and
+            // a file reached through an import alias that does has its own
+            // named `alias.Rounding`.
+            Type::Named(name, args) => {
+                args.is_empty() && (name == "money" || is_rounding_enum(name))
+            }
             _ => false,
         }
     }
@@ -1193,6 +1201,12 @@ pub fn struct_fields(program: &Program) -> std::collections::HashMap<String, Vec
 /// `Enum.Variant`: how a variant is named at run time and printed.
 pub fn variant_key(enum_name: &str, variant: &str) -> String {
     format!("{enum_name}.{variant}")
+}
+
+/// The prelude's `Rounding` and `Leftover` enums (v0.70), by the name they
+/// have in every file: the two enums whose values are copied.
+pub fn is_rounding_enum(name: &str) -> bool {
+    matches!(name, "Rounding" | "Leftover")
 }
 
 /// The name an item was declared with. An item of a file reached only

@@ -1,0 +1,6 @@
+// Money times a decimal would have to round without saying how. It does not
+// compile (SFR-E0097); the fix names the call to write.
+main {
+    net := money(33.50d, "EUR")
+    echo(net * 0.07d)
+}

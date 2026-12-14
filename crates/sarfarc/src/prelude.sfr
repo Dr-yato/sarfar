@@ -1,5 +1,6 @@
 // The SARFAR prelude (v0.17): declared before every program. These names are
-// taken; a program cannot declare its own `Option` or `Result`.
+// taken; a program cannot declare its own `Option` or `Result`, or, since
+// v0.70, its own `Rounding` or `Leftover`.
 
 enum Option[T] {
     Some(value: T),
@@ -169,6 +170,36 @@ impl Result {
             Err(error) { panic(message + ": " + to_string(error)) }
         }
     }
+}
+
+// How money arithmetic rounds (v0.70). Every built-in that can leave part
+// of a minor unit takes one: `mul`, `div`, `prorate`, `convert`,
+// `money(d, code, r)`, and `round_to(x, places, r)`. The names and meanings
+// are those of Python's `decimal` module.
+enum Rounding {
+    // To the nearest; a tie goes away from zero. The commercial rule.
+    HalfUp,
+    // To the nearest; a tie goes to the even neighbor. Banker's rounding.
+    HalfEven,
+    // To the nearest; a tie goes toward zero.
+    HalfDown,
+    // Away from zero.
+    Up,
+    // Toward zero.
+    Down,
+    // Toward negative infinity.
+    Floor,
+    // Toward positive infinity.
+    Ceiling
+}
+
+// Where `split(m, n, leftover)` puts the minor units left over when `m`
+// does not divide evenly (v0.70): one each to the first parts, all to the
+// first part, or all to the last.
+enum Leftover {
+    Spread,
+    First,
+    Last
 }
 
 // Functions over arrays (v0.25). Each borrows the array and calls `f` on a

@@ -5,7 +5,7 @@
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
-use crate::decimal::{Dec, DecError, MAX_SCALE};
+use crate::decimal::{Dec, DecError, Rounding, MAX_SCALE};
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
 
@@ -42,10 +42,17 @@ impl Vm<'_> {
     }
 
     /// The decimal built-ins, and `to_float` / `to_int` of a decimal.
-    pub(super) fn decimal_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+    pub(super) fn decimal_builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<Value> {
         let value = match which {
             Builtin::ToDecimal => Value::Decimal(Dec::from_int(self.pop_int(span)?)),
             Builtin::RoundTo => {
+                // Two arguments round half away from zero (v0.30); a third
+                // names the rounding (v0.70).
+                let rounding = if argc == 3 {
+                    self.pop_rounding(span)?
+                } else {
+                    Rounding::HalfUp
+                };
                 let places = self.pop_int(span)?;
                 let d = self.pop_decimal(span)?;
                 if !(0..=i64::from(MAX_SCALE)).contains(&places) {
@@ -57,7 +64,7 @@ impl Vm<'_> {
                     ));
                 }
                 let rounded = d
-                    .round_to(places as u32)
+                    .round_to_with(places as u32, rounding)
                     .map_err(|e| self.decimal_error(e, "round_to", false, span))?;
                 Value::Decimal(rounded)
             }

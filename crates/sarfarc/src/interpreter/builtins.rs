@@ -7,7 +7,7 @@ use crate::diagnostics::ErrorId;
 use crate::span::Span;
 
 impl Vm<'_> {
-    pub(super) fn builtin(&mut self, which: Builtin, span: Span) -> Rt<()> {
+    pub(super) fn builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<()> {
         // `len` and `contains` of a range, `step`, and `to_array` (v0.58).
         let on_range = match which {
             Builtin::Step | Builtin::ToArray => true,
@@ -141,16 +141,32 @@ impl Vm<'_> {
                 let value = self.io_builtin(which, span)?;
                 self.stack.push(value);
             }
+            // v0.70: `round_to(m, places, r)` of money; its first argument
+            // is three from the top.
+            Builtin::RoundTo if self.first_arg_is_money(argc) => {
+                let value = self.money_builtin(which, argc, span)?;
+                self.stack.push(value);
+            }
             // v0.30: the decimal built-ins, and `to_float` / `to_int` of a decimal.
             Builtin::ToDecimal | Builtin::RoundTo | Builtin::ParseDecimal => {
-                let value = self.decimal_builtin(which, span)?;
+                let value = self.decimal_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
             Builtin::ToFloat | Builtin::ToInt
                 if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
             {
-                let value = self.decimal_builtin(which, span)?;
+                let value = self.decimal_builtin(which, argc, span)?;
                 self.stack.push(value);
+            }
+            // v0.70: `sign` of an `int`, a `decimal`, or money.
+            Builtin::Sign => {
+                let sign = match self.pop(span)? {
+                    Value::Int(n) => n.signum(),
+                    Value::Decimal(d) => d.signum(),
+                    Value::Money(m) => m.signum(),
+                    _ => return Err(self.internal(span, "sign of a value that is not a number")),
+                };
+                self.stack.push(Value::Int(sign));
             }
             Builtin::Abs | Builtin::Min | Builtin::Max
                 if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
@@ -158,19 +174,26 @@ impl Vm<'_> {
                 let value = self.decimal_numeric(which, span)?;
                 self.stack.push(value);
             }
-            // v0.46: the money built-ins, `split` of money (its part count is
-            // on top), and `abs`, `min`, and `max` of money.
+            // v0.46: the money built-ins, `split` of money, and `abs`,
+            // `min`, and `max` of money. v0.70: `mul`, `div`, `prorate`,
+            // and `ratio`; `split` of money is the call with a `Leftover`,
+            // its third argument.
             Builtin::Money
             | Builtin::ParseMoney
             | Builtin::Amount
             | Builtin::Currency
             | Builtin::Allocate
-            | Builtin::Convert => {
-                let value = self.money_builtin(which, span)?;
+            | Builtin::Convert
+            | Builtin::ConvertDiv
+            | Builtin::Mul
+            | Builtin::Div
+            | Builtin::Prorate
+            | Builtin::Ratio => {
+                let value = self.money_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
-            Builtin::Split if matches!(self.stack.last(), Some(Value::Int(_))) => {
-                let value = self.money_builtin(which, span)?;
+            Builtin::Split if argc == 3 => {
+                let value = self.money_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
             Builtin::Abs | Builtin::Min | Builtin::Max

@@ -1,8 +1,11 @@
 //! Types of `money` arithmetic (v0.46). Money adds to and subtracts from
-//! money, and is multiplied by an `int` or a `decimal`, on either side.
-//! Nothing else: no `money * money`, no number added to money, and no `/`
-//! or `%`, which `split` and `allocate` replace. Currencies are values, so
-//! two currencies meeting is a run-time error (`SFR-E0070`), not a type
+//! money, and is multiplied by an `int`, on either side: the operators
+//! that are exact. Nothing else: no `money * money`, no number added to
+//! money, and no `/` or `%`. Since v0.70 `money * decimal` is not an
+//! operator either (`SFR-E0097`), because it would have to round without
+//! saying how: `mul`, `div`, `prorate`, and `ratio` take its place, and
+//! `split` and `allocate` hand out every minor unit. Currencies are values,
+//! so two currencies meeting is a run-time error (`SFR-E0070`), not a type
 //! error.
 
 use super::Checker;
@@ -19,13 +22,17 @@ impl Checker {
         }
         let fits = match op {
             BinOp::Add | BinOp::Sub => r == Type::Money,
-            BinOp::Mul => matches!(r, Type::Int | Type::Decimal),
+            BinOp::Mul => r == Type::Int,
             _ => false,
         };
         if fits {
             return Type::Money;
         }
+        if op == BinOp::Mul && r == Type::Decimal {
+            return self.unrounded_product(left, right, left, right);
+        }
         let symbol = op.symbol();
+        let (m, x) = (operand_arg(left), operand_arg(right));
         let (message, fix, expected) = match op {
             BinOp::Add | BinOp::Sub => (
                 format!("`{symbol}` takes two `money` values, found `money` and `{r}`"),
@@ -47,17 +54,26 @@ impl Checker {
                 "money",
             ),
             BinOp::Mul => (
-                format!("`*` multiplies `money` by an `int` or a `decimal`, found `{r}`"),
+                format!("`*` multiplies `money` by an `int`, found `{r}`"),
                 match r {
-                    Type::Money => "Money times money has no meaning. Multiply by a number, for example a quantity or a `decimal` rate.".to_string(),
-                    Type::Float => "Write the factor as a decimal literal, such as `1.5d`: a `float` is not exact.".to_string(),
-                    _ => "Multiply by an `int`, such as a quantity, or a `decimal`, such as a rate.".to_string(),
+                    Type::Money => format!("Money times money has no meaning. For a share of an amount, write `prorate({m}, part, whole, Rounding.HalfUp)`; for the quotient of two amounts, `ratio(a, b)`; for a rate, `mul({m}, rate, Rounding.HalfUp)`."),
+                    Type::Float => format!("A `float` is not exact. Write the factor as a decimal literal and say how the product rounds: `mul({m}, 1.5d, Rounding.HalfUp)`."),
+                    _ => format!("Multiply by an `int`, such as a quantity, which is exact, or by a `decimal` with `mul({m}, rate, Rounding.HalfUp)`."),
                 },
-                "int or decimal",
+                "int",
+            ),
+            BinOp::Div => (
+                format!("`{symbol}` does not take `money`, since a quotient could lose part of a minor unit"),
+                match r {
+                    Type::Money => format!("For the quotient of two amounts as a `decimal`, write `ratio({m}, {x})`. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`."),
+                    Type::Int | Type::Decimal => format!("Say how the quotient rounds: `div({m}, {x}, Rounding.HalfUp)`. For parts that add up to the whole, use `split(m, n, Leftover.Spread)` or `allocate(m, weights)`; for a share, `prorate(m, part, whole, Rounding.HalfUp)`."),
+                    _ => format!("Divide by a `decimal` or an `int` with `div({m}, by, Rounding.HalfUp)`, which says how the quotient rounds, or use `split(m, n, Leftover.Spread)` or `allocate(m, weights)` for parts that add up to the whole."),
+                },
+                "",
             ),
             _ => (
                 format!("`{symbol}` does not take `money`, since a quotient could lose part of a minor unit"),
-                "Divide with `split(m, n)` for equal parts or `allocate(m, ratios)` for shares, which hand out every minor unit, or multiply by a `decimal`, which rounds half to even.".to_string(),
+                format!("Money has no remainder. `split({m}, n, Leftover.Spread)` and `allocate({m}, weights)` hand out every minor unit, and `div({m}, by, Rounding.Down)` is the quotient rounded toward zero."),
                 "",
             ),
         };
@@ -71,6 +87,40 @@ impl Checker {
         );
         Type::Error
     }
+
+    /// `SFR-E0097` (v0.70): `money * decimal`, either way round, would
+    /// round without saying how. The fix is the same product as a `mul`.
+    pub(super) fn unrounded_product(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        money: &Expr,
+        factor: &Expr,
+    ) -> Type {
+        let (m, d) = (operand_arg(money), operand_arg(factor));
+        let actual = if std::ptr::eq(left, money) {
+            "money and decimal"
+        } else {
+            "decimal and money"
+        };
+        self.emit(
+            ErrorId::UnroundedMoney,
+            left.span().merge(right.span()),
+            "money times a `decimal` must say how it rounds",
+            Some(format!("Write `mul({m}, {d}, Rounding.HalfUp)`: the exact product, rounded once to the currency's minor unit. `Rounding.HalfUp` rounds a tie away from zero (the commercial rule); `Rounding.HalfEven` is what `*` did before v0.70; the others are `HalfDown`, `Up`, `Down`, `Floor`, and `Ceiling`. Money times an `int` is exact and keeps `*`.")),
+            Some("mul(money, decimal, Rounding)".into()),
+            Some(actual.into()),
+        );
+        // The product is money whatever the rounding, so what uses it is
+        // still checked.
+        Type::Money
+    }
+}
+
+/// An operand as an argument of a call: `(a + b) * rate` passes `a + b`,
+/// since the tree keeps no parentheses.
+fn operand_arg(expr: &Expr) -> String {
+    expr_text(expr)
 }
 
 /// The fix for a number on the left of `+`, `-`, `/`, or `%` and `money`
@@ -90,6 +140,8 @@ pub(super) fn money_fix(op: BinOp, left: &Expr, want: &Type, right: &Expr) -> St
                 operand_text(right)
             )
         }
-        _ => "Money adds to and subtracts from money, and is multiplied by an `int` or a `decimal`. Divide it with `split` or `allocate`.".to_string(),
+        (BinOp::Mul, Type::Float) => format!("A `float` is not exact. Write the factor as a decimal literal and say how the product rounds: `mul({}, 1.5d, Rounding.HalfUp)`.", operand_arg(right)),
+        (BinOp::Div, _) => format!("A number cannot be divided by money. For the quotient of two amounts, write `ratio(a, b)`; to divide money by a number, `div({}, {}, Rounding.HalfUp)`.", operand_arg(right), operand_arg(left)),
+        _ => "Money adds to and subtracts from money, and is multiplied by an `int`. `mul`, `div`, and `prorate` take a `Rounding`; `split` and `allocate` hand out every minor unit.".to_string(),
     }
 }

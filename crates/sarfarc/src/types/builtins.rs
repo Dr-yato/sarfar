@@ -3,6 +3,7 @@
 use super::Checker;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
+use crate::pretty::expr_text;
 use crate::span::Span;
 
 impl Checker {
@@ -16,13 +17,22 @@ impl Checker {
         expected: Option<&Type>,
     ) -> Type {
         let name = which.name();
-        if args.len() != which.arity() {
+        // A call that leaves out only its rounding (v0.70) is checked as
+        // far as it goes, and reported as `SFR-E0098` where the rounding
+        // belongs.
+        let fewest = which.arity() - usize::from(which.names_its_rounding());
+        let most = which.max_arity();
+        if args.len() < fewest || args.len() > most {
+            let wanted = if most > which.arity() {
+                format!("{} or {most}", which.arity())
+            } else {
+                which.arity().to_string()
+            };
             self.emit(
                 ErrorId::Arity,
                 span,
                 format!(
-                    "`{name}` expects {} argument(s), found {}",
-                    which.arity(),
+                    "`{name}` expects {wanted} argument(s), found {}",
                     args.len()
                 ),
                 Some(format!(
@@ -193,30 +203,200 @@ impl Checker {
                     Type::Int
                 }
             }
-            // `split(m, n)` divides `money` into `n` parts (v0.46); on a
-            // string it cuts at a separator (v0.15).
+            // `split(m, n, leftover)` divides `money` into `n` parts
+            // (v0.46), and says where the left-over minor units go (v0.70);
+            // on a string it cuts at a separator (v0.15).
             Builtin::Split => {
                 let first = self.check_expr(&args[0], None);
                 match first.referent() {
                     Type::Money => {
                         let _ = self.check_expr(&args[1], Some(&Type::Int));
+                        self.named_arg(which, args, 2, span, "Leftover");
                         Type::Array(Box::new(Type::Money))
                     }
                     Type::String => {
                         let _ = self.check_expr(&args[1], Some(&Type::String));
+                        if let Some(extra) = args.get(2) {
+                            self.emit(
+                                ErrorId::Arity,
+                                span,
+                                "`split` of a `string` expects 2 argument(s), found 3",
+                                Some("Remove the third argument: only `split` of `money` takes a `Leftover`.".into()),
+                                None,
+                                None,
+                            );
+                            let _ = self.check_loose(extra);
+                            return Type::Error;
+                        }
                         Type::Array(Box::new(Type::String))
                     }
                     Type::Error => {
-                        let _ = self.check_expr(&args[1], None);
+                        for arg in &args[1..] {
+                            let _ = self.check_loose(arg);
+                        }
                         Type::Error
                     }
                     other => {
                         let other = other.clone();
                         self.builtin_mismatch(&args[0], name, "`string` or `money`", &other);
-                        let _ = self.check_expr(&args[1], None);
+                        for arg in &args[1..] {
+                            let _ = self.check_loose(arg);
+                        }
                         Type::Error
                     }
                 }
+            }
+            // Money arithmetic that says how it rounds (v0.70).
+            Builtin::Mul | Builtin::Div => {
+                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let by = self.check_expr(&args[1], None);
+                if !matches!(by, Type::Int | Type::Decimal | Type::Error) {
+                    let verb = if which == Builtin::Mul {
+                        "multiplies"
+                    } else {
+                        "divides"
+                    };
+                    let fix = match (&by, which) {
+                        (Type::Float, _) => "A `float` is not exact. Write the number as a decimal literal, such as `1.5d`.".to_string(),
+                        (Type::Money, Builtin::Div) => format!(
+                            "For the quotient of two amounts as a `decimal`, write `ratio({}, {})`; for a share of an amount, `prorate(m, part, whole, Rounding.HalfUp)`.",
+                            expr_text(&args[0]),
+                            expr_text(&args[1])
+                        ),
+                        (Type::Money, _) => "Money times money has no meaning. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`.".to_string(),
+                        _ => format!("Pass a `decimal`, such as a rate, or an `int`, such as a quantity, to `{name}`."),
+                    };
+                    self.emit(
+                        ErrorId::TypeMismatch,
+                        args[1].span(),
+                        format!("`{name}` {verb} `money` by a `decimal` or an `int`, found `{by}`"),
+                        Some(fix),
+                        Some("decimal or int".into()),
+                        Some(by.to_string()),
+                    );
+                }
+                self.named_arg(which, args, 2, span, "Rounding");
+                Type::Money
+            }
+            // `prorate(m, part, whole, r)`: `part` and `whole` are two
+            // `int`s, two `decimal`s, or two `money` values.
+            Builtin::Prorate => {
+                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let part = self.check_expr(&args[1], None);
+                let whole = self.check_expr(&args[2], None);
+                let share = |ty: &Type| matches!(ty, Type::Int | Type::Decimal | Type::Money);
+                if part != Type::Error && !share(&part) {
+                    self.builtin_mismatch(&args[1], name, "`int`, `decimal`, or `money`", &part);
+                } else if whole != Type::Error && !share(&whole) {
+                    self.builtin_mismatch(&args[2], name, "`int`, `decimal`, or `money`", &whole);
+                } else if part != Type::Error && whole != Type::Error && part != whole {
+                    // An `int` beside a `decimal`: say how to write the
+                    // `int` one as a `decimal`.
+                    let as_decimal = |arg: &Expr| match arg {
+                        Expr::Int { value, .. } => format!("{value}d"),
+                        other => format!("to_decimal({})", expr_text(other)),
+                    };
+                    let fix = match (&part, &whole) {
+                        (Type::Int, Type::Decimal) => format!(
+                            "Write both as `decimal`s: `{}` for the part.",
+                            as_decimal(&args[1])
+                        ),
+                        (Type::Decimal, Type::Int) => format!(
+                            "Write both as `decimal`s: `{}` for the whole.",
+                            as_decimal(&args[2])
+                        ),
+                        _ => "A share is a part of a whole of the same kind: two `int`s (15 of 31 days), two `decimal`s (12.5d of 100d), or two `money` values in one currency.".to_string(),
+                    };
+                    self.emit(
+                        ErrorId::TypeMismatch,
+                        args[1].span().merge(args[2].span()),
+                        format!("`prorate` takes its part and its whole in one type, found `{part}` and `{whole}`"),
+                        Some(fix),
+                        Some("two `int`s, two `decimal`s, or two `money` values".into()),
+                        Some(format!("{part} and {whole}")),
+                    );
+                }
+                self.named_arg(which, args, 3, span, "Rounding");
+                Type::Money
+            }
+            Builtin::Sign => {
+                let first = self.check_expr(&args[0], None);
+                if !matches!(first, Type::Int | Type::Decimal | Type::Money | Type::Error) {
+                    self.builtin_mismatch(&args[0], name, "`int`, `decimal`, or `money`", &first);
+                }
+                Type::Int
+            }
+            Builtin::Convert | Builtin::ConvertDiv => {
+                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let _ = self.check_expr(&args[1], Some(&Type::String));
+                let _ = self.check_expr(&args[2], Some(&Type::Decimal));
+                self.named_arg(which, args, 3, span, "Rounding");
+                Type::Money
+            }
+            // `money(d, code)` is strict; `money(d, code, r)` rounds.
+            Builtin::Money => {
+                let _ = self.check_expr(&args[0], Some(&Type::Decimal));
+                let _ = self.check_expr(&args[1], Some(&Type::String));
+                if args.len() == 3 {
+                    self.named_arg(which, args, 2, span, "Rounding");
+                }
+                Type::Money
+            }
+            // `round_to(d, places)` rounds a `decimal` half away from zero
+            // (v0.30), `round_to(d, places, r)` as `r` says, and
+            // `round_to(m, places, r)` rounds `money` to a coarser unit,
+            // which always names its rounding (v0.70).
+            Builtin::RoundTo => {
+                let first = self.check_expr(&args[0], None);
+                let _ = self.check_expr(&args[1], Some(&Type::Int));
+                match first {
+                    Type::Money => {
+                        self.named_arg(which, args, 2, span, "Rounding");
+                        Type::Money
+                    }
+                    Type::Decimal | Type::Error => {
+                        if args.len() == 3 {
+                            self.named_arg(which, args, 2, span, "Rounding");
+                        }
+                        first
+                    }
+                    other => {
+                        self.type_mismatch(args[0].span(), &Type::Decimal, &other);
+                        if let Some(extra) = args.get(2) {
+                            let _ = self.check_loose(extra);
+                        }
+                        Type::Error
+                    }
+                }
+            }
+            // `allocate(m, weights)`: `[int]` ratios (v0.46), or `[decimal]`
+            // or `[money]` weights (v0.70). An empty literal is `[int]`.
+            Builtin::Allocate => {
+                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let ints = Type::Array(Box::new(Type::Int));
+                if matches!(&args[1], Expr::Array { elems, .. } if elems.is_empty()) {
+                    let _ = self.check_expr(&args[1], Some(&ints));
+                } else {
+                    let weights = self.check_expr(&args[1], None);
+                    let fits = match &weights {
+                        Type::Array(elem) => {
+                            matches!(**elem, Type::Int | Type::Decimal | Type::Money)
+                        }
+                        Type::Error => true,
+                        _ => false,
+                    };
+                    if !fits {
+                        self.emit(
+                            ErrorId::TypeMismatch,
+                            args[1].span(),
+                            format!("`allocate` expects `[int]`, `[decimal]`, or `[money]` weights, found `{weights}`"),
+                            Some("Pass one weight per part: whole numbers such as `[70, 30]`, decimals such as `[0.7d, 0.3d]`, or amounts in one currency. A `float` is not exact.".into()),
+                            Some("[int], [decimal], or [money]".into()),
+                            Some(weights.to_string()),
+                        );
+                    }
+                }
+                Type::Array(Box::new(Type::Money))
             }
             // `panic(message)` never returns (v0.35), so it takes the type
             // its place expects, or `int` where nothing is expected.
@@ -331,6 +511,100 @@ impl Checker {
         }
     }
 
+    /// The last argument of a money built-in (v0.70): a `Rounding`, or for
+    /// `split` a `Leftover`, at `args[index]`. A call without it is
+    /// `SFR-E0098`, whose fix is the call as written with the argument
+    /// added; any other type is `SFR-E0008`, with the variants to choose
+    /// from.
+    fn named_arg(&mut self, which: Builtin, args: &[Expr], index: usize, span: Span, kind: &str) {
+        let name = which.name();
+        let rounding = kind == "Rounding";
+        let choices = if rounding {
+            "`Rounding.HalfUp` rounds to the nearest, a tie away from zero (the commercial rule); `Rounding.HalfEven` sends a tie to the even neighbor (banker's rounding); the others are `Rounding.HalfDown`, `Rounding.Up`, `Rounding.Down`, `Rounding.Floor`, and `Rounding.Ceiling`."
+        } else {
+            "`Leftover.Spread` gives the left-over minor units one each to the first parts, `Leftover.First` gives them all to the first part, and `Leftover.Last` all to the last part."
+        };
+        let Some(arg) = args.get(index) else {
+            let written: Vec<String> = args.iter().map(expr_text).collect();
+            let default = if rounding {
+                "Rounding.HalfUp"
+            } else {
+                "Leftover.Spread"
+            };
+            let call = format!("{name}({}, {default})", written.join(", "));
+            let (message, was) = match which {
+                Builtin::Split => (
+                    "`split` of `money` must say where the left-over minor units go".to_string(),
+                    " `Leftover.Spread` is what `split(m, n)` did before v0.70.",
+                ),
+                Builtin::Convert => (
+                    "`convert` must say how it rounds".to_string(),
+                    " `Rounding.HalfEven` is what `convert(m, to, rate)` did before v0.70.",
+                ),
+                Builtin::RoundTo => (
+                    "`round_to` of `money` must say how it rounds".to_string(),
+                    "",
+                ),
+                _ => (format!("`{name}` must say how it rounds"), ""),
+            };
+            self.emit(
+                ErrorId::RoundingNotNamed,
+                span,
+                message,
+                Some(format!("Write `{call}`. {choices}{was}")),
+                Some(kind.to_string()),
+                None,
+            );
+            return;
+        };
+        // A variant written without its enum, `HalfUp`, is an undefined
+        // name; say what to write instead of suggesting a binding.
+        if let Expr::Name {
+            name: variant,
+            span: at,
+        } = arg
+        {
+            let is_variant = if rounding {
+                crate::decimal::Rounding::from_name(variant).is_some()
+            } else {
+                crate::money::Leftover::from_name(variant).is_some()
+            };
+            if is_variant && !self.names_a_value(variant) {
+                self.emit(
+                    ErrorId::UndefinedName,
+                    *at,
+                    format!("undefined name `{variant}`"),
+                    Some(format!(
+                        "A variant is written with its enum: `{kind}.{variant}`."
+                    )),
+                    Some(kind.to_string()),
+                    None,
+                );
+                return;
+            }
+        }
+        let ty = self.check_expr(arg, None);
+        let fits = matches!(&ty, Type::Enum(found, params) if found == kind && params.is_empty());
+        if !fits && ty != Type::Error {
+            self.emit(
+                ErrorId::TypeMismatch,
+                arg.span(),
+                format!("`{name}` expects a `{kind}` here, found `{ty}`"),
+                Some(format!("Pass a `{kind}`. {choices}")),
+                Some(kind.to_string()),
+                Some(ty.to_string()),
+            );
+        }
+    }
+
+    /// True when `name` is a local, a constant, or a function: something
+    /// a bare name can mean.
+    fn names_a_value(&self, name: &str) -> bool {
+        self.lookup(name).is_some()
+            || self.consts.contains_key(name)
+            || self.functions.contains_key(name)
+    }
+
     /// `SFR-E0087` (v0.61) for a literal `arg` outside `low..=high`, the
     /// `what` (places, base) of the formatting built-in `name`. A value
     /// known only at run time is checked then (`SFR-E0047`).
@@ -407,6 +681,15 @@ fn is_literal_zero(expr: &Expr) -> bool {
     }
 }
 
+/// The prelude's `Rounding` and `Leftover` enums (v0.70).
+fn rounding() -> Type {
+    Type::Enum("Rounding".into(), Vec::new())
+}
+
+fn leftover() -> Type {
+    Type::Enum("Leftover".into(), Vec::new())
+}
+
 /// Parameter and result types of the built-ins with a fixed signature.
 fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
     let string = || Type::String;
@@ -422,24 +705,24 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         // Floats (v0.26).
         // Decimals (v0.30).
         Builtin::ToDecimal => (vec![Type::Int], Type::Decimal),
-        Builtin::RoundTo => (vec![Type::Decimal, Type::Int], Type::Decimal),
         Builtin::ParseDecimal => (
             vec![string()],
             Type::Enum("Result".into(), vec![Type::Decimal, Type::String]),
         ),
-        // Money (v0.46).
-        Builtin::Money => (vec![Type::Decimal, string()], Type::Money),
+        // Money (v0.46). `money`, `round_to`, `allocate`, `mul`, `div`,
+        // `prorate`, and `sign` are typed apart (v0.70), each form with
+        // its own parameters.
         Builtin::ParseMoney => (
             vec![string()],
             Type::Enum("Result".into(), vec![Type::Money, Type::String]),
         ),
         Builtin::Amount => (vec![Type::Money], Type::Decimal),
         Builtin::Currency => (vec![Type::Money], string()),
-        Builtin::Allocate => (
-            vec![Type::Money, Type::Array(Box::new(Type::Int))],
-            Type::Array(Box::new(Type::Money)),
+        Builtin::Convert | Builtin::ConvertDiv => (
+            vec![Type::Money, string(), Type::Decimal, rounding()],
+            Type::Money,
         ),
-        Builtin::Convert => (vec![Type::Money, string(), Type::Decimal], Type::Money),
+        Builtin::Ratio => (vec![Type::Money, Type::Money], Type::Decimal),
         Builtin::Floor | Builtin::Ceil | Builtin::Round | Builtin::Sqrt => {
             (vec![Type::Float], Type::Float)
         }
@@ -519,7 +802,7 @@ pub(super) fn closure_for(which: Builtin, expected: Option<&Type>) -> String {
         }
         _ => (vec![None; arity], None),
     };
-    let (params, ret) = value_signature(which, &hints, ret_hint);
+    let (params, ret) = value_signature(which, &hints, ret_hint, false);
     let written: Vec<String> = params
         .iter()
         .map(|(name, ty)| format!("{name}: {ty}"))
@@ -540,35 +823,48 @@ pub(super) fn closure_for(which: Builtin, expected: Option<&Type>) -> String {
 }
 
 /// A built-in's parameters, named, and its result, for signature help
-/// (v0.57): the form that `first`, the type of its first argument, calls
-/// for (`len` of an array or of a string), else its first form, as
-/// [`closure_for`] shows it.
+/// (v0.57): the form that `args`, the types of its arguments as far as
+/// they are known, call for (`len` of an array or of a string), else its
+/// first form, as [`closure_for`] shows it. `longer` asks for the form
+/// with a `Rounding` at the end, of a built-in that has two (v0.70).
 pub(crate) fn builtin_signature(
     which: Builtin,
-    first: Option<&Type>,
+    args: &[Option<Type>],
+    longer: bool,
 ) -> (Vec<(&'static str, Type)>, Type) {
-    value_signature(which, &[first.cloned()], None)
+    value_signature(which, args, None, longer)
 }
 
-/// The first-argument types that pick each form of `which`, for signature
-/// help (v0.63): one per form of a built-in whose parameters follow the
-/// type of its first argument, in the order they are shown; empty for a
+/// The forms of `which`, for signature help (v0.63): the first-argument
+/// type that picks each form of a built-in whose parameters follow that
+/// type, in the order they are shown, and whether the form is the longer
+/// one that ends in a `Rounding` (v0.70: `round_to(d, places)` and
+/// `round_to(d, places, r)` are two forms of one first type). Empty for a
 /// built-in with one form, or one that takes any type.
-pub(crate) fn builtin_forms(which: Builtin) -> Vec<Type> {
+pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
     let array = || Type::Array(Box::new(Type::Param("T".into())));
+    let short = |types: Vec<Type>| types.into_iter().map(|ty| (ty, false)).collect();
     match which {
-        Builtin::Len | Builtin::Contains => vec![Type::String, array(), Type::Range],
-        Builtin::Slice => vec![Type::String, array()],
+        Builtin::Len | Builtin::Contains => short(vec![Type::String, array(), Type::Range]),
+        Builtin::Slice => short(vec![Type::String, array()]),
         Builtin::Abs | Builtin::Min | Builtin::Max => {
-            vec![Type::Int, Type::Float, Type::Decimal, Type::Money]
+            short(vec![Type::Int, Type::Float, Type::Decimal, Type::Money])
         }
-        Builtin::Pow => vec![Type::Int, Type::Float],
-        Builtin::ToFloat => vec![Type::Int, Type::Decimal],
-        Builtin::ToInt => vec![Type::Float, Type::Decimal],
-        Builtin::Split => vec![Type::String, Type::Money],
+        Builtin::Pow => short(vec![Type::Int, Type::Float]),
+        Builtin::ToFloat => short(vec![Type::Int, Type::Decimal]),
+        Builtin::ToInt => short(vec![Type::Float, Type::Decimal]),
+        Builtin::Split => short(vec![Type::String, Type::Money]),
         // The forms of v0.61's formatting built-ins (added at integration).
-        Builtin::ToFixed => vec![Type::Float, Type::Decimal],
-        Builtin::GroupDigits => vec![Type::Int, Type::Decimal, Type::Money],
+        Builtin::ToFixed => short(vec![Type::Float, Type::Decimal]),
+        Builtin::GroupDigits => short(vec![Type::Int, Type::Decimal, Type::Money]),
+        // v0.70.
+        Builtin::Sign => short(vec![Type::Int, Type::Decimal, Type::Money]),
+        Builtin::RoundTo => vec![
+            (Type::Decimal, false),
+            (Type::Decimal, true),
+            (Type::Money, true),
+        ],
+        Builtin::Money => vec![(Type::Decimal, false), (Type::Decimal, true)],
         _ => Vec::new(),
     }
 }
@@ -594,6 +890,7 @@ fn value_signature(
     which: Builtin,
     hints: &[Option<Type>],
     ret_hint: Option<Type>,
+    longer: bool,
 ) -> (Vec<(&'static str, Type)>, Type) {
     let hint = |i: usize| hints.get(i).cloned().flatten();
     let first = hint(0);
@@ -706,9 +1003,14 @@ fn value_signature(
                 string,
             )
         }
+        // v0.70: `split` of money names where the left-over units go.
         Builtin::Split => match first_ref {
             Some(Type::Money) => (
-                vec![("m", fit(0, &Type::Money)), ("parts", fit(1, &int))],
+                vec![
+                    ("m", fit(0, &Type::Money)),
+                    ("parts", fit(1, &int)),
+                    ("leftover", leftover()),
+                ],
                 Type::Array(Box::new(Type::Money)),
             ),
             _ => (
@@ -716,6 +1018,74 @@ fn value_signature(
                 Type::Array(Box::new(Type::String)),
             ),
         },
+        // Money arithmetic that says how it rounds (v0.70). `mul` and
+        // `div` take a `decimal` or an `int`.
+        Builtin::Mul | Builtin::Div => {
+            let by = match hint(1).as_ref().map(Type::referent) {
+                Some(Type::Int) => Type::Int,
+                _ => Type::Decimal,
+            };
+            (
+                vec![
+                    ("m", fit(0, &Type::Money)),
+                    ("by", fit(1, &by)),
+                    ("r", rounding()),
+                ],
+                Type::Money,
+            )
+        }
+        Builtin::Prorate => {
+            let share = match hint(1).as_ref().map(Type::referent) {
+                Some(ty @ (Type::Decimal | Type::Money)) => ty.clone(),
+                _ => Type::Int,
+            };
+            (
+                vec![
+                    ("m", fit(0, &Type::Money)),
+                    ("part", fit(1, &share)),
+                    ("whole", fit(2, &share)),
+                    ("r", rounding()),
+                ],
+                Type::Money,
+            )
+        }
+        Builtin::Sign => {
+            let x = match first_ref {
+                Some(ty @ (Type::Decimal | Type::Money)) => ty,
+                _ => Type::Int,
+            };
+            (vec![(name_for(&x), fit(0, &x))], int)
+        }
+        Builtin::RoundTo => {
+            let x = match first_ref {
+                Some(Type::Money) => Type::Money,
+                _ => Type::Decimal,
+            };
+            let mut params = vec![(name_for(&x), fit(0, &x)), ("places", fit(1, &int))];
+            if longer || x == Type::Money {
+                params.push(("r", rounding()));
+            }
+            (params, x)
+        }
+        Builtin::Money => {
+            let mut params = vec![("value", fit(0, &Type::Decimal)), ("code", fit(1, &string))];
+            if longer {
+                params.push(("r", rounding()));
+            }
+            (params, Type::Money)
+        }
+        Builtin::Allocate => {
+            let weights = match hint(1).as_ref().map(Type::referent) {
+                Some(Type::Array(elem)) if matches!(**elem, Type::Decimal | Type::Money) => {
+                    Type::Array(elem.clone())
+                }
+                _ => Type::Array(Box::new(int.clone())),
+            };
+            (
+                vec![("m", fit(0, &Type::Money)), ("weights", fit(1, &weights))],
+                Type::Array(Box::new(Type::Money)),
+            )
+        }
         // `panic` never returns, so the result is whatever is wanted.
         Builtin::Panic => (
             vec![("message", fit(0, &string))],
@@ -763,10 +1133,8 @@ fn value_signature(
                 Builtin::StartsWith | Builtin::StripPrefix => &["s", "prefix"],
                 Builtin::EndsWith | Builtin::StripSuffix => &["s", "suffix"],
                 Builtin::Replace => &["s", "old", "new"],
-                Builtin::RoundTo => &["d", "places"],
-                Builtin::Money => &["value", "code"],
-                Builtin::Allocate => &["m", "ratios"],
-                Builtin::Convert => &["m", "code", "rate"],
+                Builtin::Convert | Builtin::ConvertDiv => &["m", "code", "rate", "r"],
+                Builtin::Ratio => &["a", "b"],
                 Builtin::ToBase => &["n", "base"],
                 Builtin::ParseIntBase => &["s", "base"],
                 Builtin::Find | Builtin::LastFind => &["s", "part"],
