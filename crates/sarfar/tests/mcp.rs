@@ -552,6 +552,34 @@ fn check_reports_refutable_struct_patterns() {
 }
 
 #[test]
+fn check_treats_strings_as_copied_values() {
+    // v0.68: a string passed on and read out of a borrowed struct is copied,
+    // so `sarfar_check` reports nothing; an array moved the same way is
+    // still SFR-E0028, and a `[string]` field still SFR-E0029.
+    let mut server = Server::ready();
+    let types = "struct Invoice {\n    due: string,\n    lines: [string]\n}\n\nkeep(s: string) -> string {\n    return s\n}\n\n";
+    let fine = format!("{types}main {{\n    cur := \"EUR\"\n    k := keep(cur)\n    inv := Invoice(due: cur, lines: [])\n    d := inv.due\n    echo(\"{{k}} {{d}} {{cur}}\")\n}}\n");
+    let result = server.call("sarfar_check", json!({"source": fine}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fine}));
+    assert_eq!(structured(&result)["stdout"], "EUR EUR EUR\n", "{result}");
+    let moved = "main {\n    xs := [\"a\"]\n    ys := xs\n    echo(xs)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": moved}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0028", "{result}");
+    assert_eq!(d["expected_type"], "[string]");
+    let field = format!(
+        "{types}main {{\n    inv := Invoice(due: \"x\", lines: [])\n    ls := inv.lines\n}}\n"
+    );
+    let result = server.call("sarfar_check", json!({"source": field}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0029", "{result}");
+    assert_eq!(d["expected_type"], "a copied type");
+    server.finish();
+}
+
+#[test]
 fn run_returns_the_output_exit_status_and_diagnostics() {
     let mut server = Server::ready();
     let result = server.call(

@@ -390,11 +390,11 @@ main {
 fn a_value_cannot_be_moved_out_of_a_borrow() {
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
-relay(s: &string) -> string {
+relay(s: &[string]) -> [string] {
     return take(s)
 }
 
@@ -406,7 +406,7 @@ main {
     );
     assert_static(
         "\
-keep(s: &string) -> string {
+keep(s: &[string]) -> [string] {
     t := s
     return t
 }
@@ -434,12 +434,12 @@ main {
     );
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
 main {
-    words := [\"a\"]
+    words := [[\"a\"]]
     for w in &words {
         echo(take(w))
     }
@@ -496,16 +496,16 @@ main {
 fn a_shared_borrow_cannot_be_moved_in_the_same_call() {
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
-pair(a: &string, b: string) -> int {
+pair(a: &[string], b: [string]) -> int {
     return 0
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     echo(pair(&s, take(s)))
 }
 ",
@@ -620,16 +620,16 @@ main {
 fn borrowing_a_moved_value_is_use_after_move() {
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
-show(s: &string) -> string {
+show(s: &[string]) -> [string] {
     return clone(s)
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     t := take(s)
     echo(show(&s))
 }

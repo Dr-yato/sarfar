@@ -191,6 +191,11 @@ struct User {
     name: string,
     age: int
 }
+
+struct Team {
+    lead: User,
+    names: [string]
+}
 ";
     assert_run(
         &format!(
@@ -200,20 +205,23 @@ main {{
     echo(u.name)
     n := clone(u.name)
     age := u.age
+    m := u.name
     echo(n)
     echo(u)
     echo(age)
+    echo(m)
 }}
 "
         ),
-        "ada\nada\nUser(name: \"ada\", age: 36)\n36\n",
+        "ada\nada\nUser(name: \"ada\", age: 36)\n36\nada\n",
     );
     assert_static(
         &format!(
             "{user}
 main {{
     u := User(name: \"ada\", age: 36)
-    n := u.name
+    t := Team(lead: u, names: [\"ada\"])
+    n := t.names
 }}
 "
         ),

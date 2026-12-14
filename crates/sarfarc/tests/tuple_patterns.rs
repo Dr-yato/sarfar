@@ -361,7 +361,7 @@ for (_, _, c) in [(1, 2, 3)] {
 
 #[test]
 fn a_for_pattern_follows_the_move_and_borrow_rules() {
-    let take = "take(s: string) -> int {\n    return len(s)\n}\n\n";
+    let take = "take(s: [string]) -> int {\n    return len(s)\n}\n\n";
     assert_static(
         &main_of("pairs := [(\"a\", 1)]\nfor (s, n) in pairs {\n    echo(s)\n}\necho(pairs)"),
         "SFR-E0028",
@@ -375,14 +375,14 @@ fn a_for_pattern_follows_the_move_and_borrow_rules() {
     assert_static(
         &format!(
             "{take}{}",
-            main_of("pairs := [(\"a\", 1)]\nfor (s, _) in &pairs {\n    echo(take(s))\n    echo(take(s))\n}")
+            main_of("pairs := [([\"a\"], 1)]\nfor (s, _) in &pairs {\n    echo(take(s))\n    echo(take(s))\n}")
         ),
         "SFR-E0028",
     );
     assert_static(
         &format!(
             "{take}{}",
-            main_of("word := \"w\"\nfor (s, n) in [(\"a\", 1)] {\n    echo(take(word))\n}")
+            main_of("word := [\"w\"]\nfor (s, n) in [(\"a\", 1)] {\n    echo(take(word))\n}")
         ),
         "SFR-E0030",
     );
@@ -534,12 +534,12 @@ main {
     );
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return len(s)
 }
 
 main {
-    t := (\"abc\", 2)
+    t := ([\"abc\"], 2)
     match t {
         (s, n) if take(s) > n {
             echo(n)
@@ -959,18 +959,18 @@ main {
     // still moves its arguments, and binding the tuple first moves `s`.
     assert_static(
         &main_of(
-            "s := \"a\"\nt := (s, 1)\nmatch t {\n    (x, _) {\n        echo(x)\n    }\n}\necho(s)",
+            "s := [\"a\"]\nt := (s, 1)\nmatch t {\n    (x, _) {\n        echo(x)\n    }\n}\necho(s)",
         ),
         "SFR-E0028",
     );
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     match (take(s), 1) {
         (x, _) {
             echo(x)

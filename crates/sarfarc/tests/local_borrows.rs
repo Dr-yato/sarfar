@@ -180,12 +180,12 @@ fn a_mutable_borrow_local_hides_the_owner() {
 fn the_owner_cannot_be_moved_while_lent_to_a_local() {
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
 main {
-    s := \"x\"
+    s := [\"x\"]
     r := &s
     echo(take(s))
     echo(r)
@@ -211,11 +211,11 @@ main {
         "SFR-E0008",
     );
     assert_static(
-        "main {\n    s := \"x\"\n    r := &s\n    keep := [r]\n    echo(keep)\n}\n",
+        "main {\n    s := [\"x\"]\n    r := &s\n    keep := [r]\n    echo(keep)\n}\n",
         "SFR-E0034",
     );
     assert_static(
-        "main {\n    s := \"x\"\n    r := &s\n    t := r\n    echo(t)\n}\n",
+        "main {\n    s := [\"x\"]\n    r := &s\n    t := r\n    echo(t)\n}\n",
         "SFR-E0034",
     );
 }

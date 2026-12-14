@@ -247,12 +247,12 @@ main {
 fn a_mutable_loop_variable_cannot_be_moved() {
     assert_static(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
 main {
-    mut words := [\"a\"]
+    mut words := [[\"a\"]]
     for w in &mut words {
         echo(take(w))
     }

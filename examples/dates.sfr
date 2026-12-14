@@ -1,0 +1,48 @@
+// Strings are plain values (v0.68): passing one to a function, binding it,
+// or reading it out of a borrowed array or struct copies it, as for an
+// `int`. The struct and the array that hold the strings still move whole.
+
+struct Invoice {
+    number: int,
+    due_date: string, // "YYYY-MM-DD"
+    currency: string
+}
+
+part(s: string) -> int {
+    return parse_int(s).unwrap_or(0)
+}
+
+// Days since 0000-03-01, so two dates can be subtracted.
+days_of(date: string) -> int {
+    parts := split(date, "-")
+    mut y := part(parts[0])
+    m := part(parts[1])
+    d := part(parts[2])
+    if m <= 2 {
+        y = y - 1
+    }
+    mp := (m + 9) % 12
+    return y * 365 + y / 4 - y / 100 + y / 400 + (153 * mp + 2) / 5 + d - 1
+}
+
+days_late(inv: &Invoice, paid_on: string) -> int {
+    due := inv.due_date
+    late := days_of(paid_on) - days_of(due)
+    if late < 0 {
+        return 0
+    }
+    return late
+}
+
+main {
+    currency := "EUR"
+    january := Invoice(number: 1, due_date: "2026-01-31", currency: currency)
+    february := Invoice(number: 2, due_date: "2026-02-28", currency: currency)
+    invoices := [january, february]
+    paid_on := "2026-03-02"
+    for inv in &invoices {
+        echo("invoice {inv.number}: {days_late(&inv, paid_on)} days late")
+    }
+    first := invoices[0].due_date
+    echo("first due {first}, paid {paid_on}, in {currency}")
+}

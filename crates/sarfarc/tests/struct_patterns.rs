@@ -606,7 +606,7 @@ main {
     );
     // A name owns its part: moving it twice is use after move.
     assert_static(
-        &with_types("take(s: string) -> int {\n    return 0\n}\n\nmain {\n    Person(name) := Person(name: \"a\", tags: [])\n    take(name)\n    take(name)\n}\n"),
+        &with_types("take(s: [string]) -> int {\n    return 0\n}\n\nmain {\n    Person(tags) := Person(name: \"a\", tags: [])\n    take(tags)\n    take(tags)\n}\n"),
         "SFR-E0028",
     );
 }
@@ -673,7 +673,7 @@ fn destructuring_an_outer_struct_inside_a_loop_moves_it_every_time() {
 #[test]
 fn a_match_arm_may_move_its_copies_but_a_guard_may_not() {
     assert_static(
-        &with_types("take(s: string) -> bool {\n    return true\n}\n\nmain {\n    p := Person(name: \"a\", tags: [])\n    match p {\n        Person(name) if take(name) { echo(1) }\n        else { echo(0) }\n    }\n}\n"),
+        &with_types("take(s: [string]) -> bool {\n    return true\n}\n\nmain {\n    p := Person(name: \"a\", tags: [])\n    match p {\n        Person(tags) if take(tags) { echo(1) }\n        else { echo(0) }\n    }\n}\n"),
         "SFR-E0034",
     );
 }

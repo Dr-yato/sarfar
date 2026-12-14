@@ -354,12 +354,12 @@ main {
 fn the_value_is_borrowed_not_owned() {
     assert_only(
         "\
-take(s: string) -> string {
+take(s: [string]) -> [string] {
     return s
 }
 
 main {
-    mut m := {1: \"a\"}
+    mut m := {1: [\"a\"]}
     for k, v in &mut m {
         echo(take(v))
     }

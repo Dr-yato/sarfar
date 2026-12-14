@@ -498,11 +498,11 @@ fn borrows_cannot_hide_in_an_arm() {
 #[test]
 fn a_value_moved_into_an_arm_is_gone_afterwards() {
     assert_static(
-        "main {\n    s := \"x\"\n    y := if true { s } else { \"z\" }\n    echo(y)\n    echo(s)\n}\n",
+        "main {\n    s := [\"x\"]\n    y := if true { s } else { [\"z\"] }\n    echo(y)\n    echo(s)\n}\n",
         "SFR-E0028",
     );
     assert_static(
-        "main {\n    s := \"x\"\n    y := match Option.Some(value: 1) {\n        Some(value: v) { s }\n        None { \"z\" }\n    }\n    echo(y)\n    echo(s)\n}\n",
+        "main {\n    s := [\"x\"]\n    y := match Option.Some(value: 1) {\n        Some(value: v) { s }\n        None { [\"z\"] }\n    }\n    echo(y)\n    echo(s)\n}\n",
         "SFR-E0028",
     );
 }
@@ -510,7 +510,7 @@ fn a_value_moved_into_an_arm_is_gone_afterwards() {
 #[test]
 fn a_move_in_the_else_arm_counts_too() {
     assert_static(
-        "main {\n    s := \"x\"\n    y := if false { \"z\" } else { s }\n    echo(y)\n    echo(s)\n}\n",
+        "main {\n    s := [\"x\"]\n    y := if false { [\"z\"] } else { s }\n    echo(y)\n    echo(s)\n}\n",
         "SFR-E0028",
     );
 }
@@ -518,7 +518,7 @@ fn a_move_in_the_else_arm_counts_too() {
 #[test]
 fn a_move_inside_an_arm_statement_counts() {
     assert_static(
-        "take(s: string) -> int {\n    return len(s)\n}\nmain {\n    s := \"x\"\n    n := if true {\n        k := take(s)\n        k\n    } else {\n        0\n    }\n    echo(n)\n    echo(s)\n}\n",
+        "take(s: [string]) -> int {\n    return len(s)\n}\nmain {\n    s := [\"x\"]\n    n := if true {\n        k := take(s)\n        k\n    } else {\n        0\n    }\n    echo(n)\n    echo(s)\n}\n",
         "SFR-E0028",
     );
 }
@@ -526,7 +526,7 @@ fn a_move_inside_an_arm_statement_counts() {
 #[test]
 fn moving_an_outer_value_from_an_arm_inside_a_loop_is_rejected() {
     assert_static(
-        "main {\n    s := \"x\"\n    repeat 2 {\n        y := if true { s } else { \"z\" }\n        echo(y)\n    }\n}\n",
+        "main {\n    s := [\"x\"]\n    repeat 2 {\n        y := if true { s } else { [\"z\"] }\n        echo(y)\n    }\n}\n",
         "SFR-E0030",
     );
 }
@@ -568,7 +568,7 @@ fn a_borrow_local_used_in_the_arm_keeps_its_loan() {
 #[test]
 fn a_returned_borrow_cannot_be_moved_out_by_an_arm() {
     assert_static(
-        "first(xs: &[string]) -> &string {\n    return &xs[0]\n}\nmain {\n    xs := [\"a\"]\n    s := if true { first(&xs) } else { \"z\" }\n    echo(s)\n}\n",
+        "first(xs: &[[string]]) -> &[string] {\n    return &xs[0]\n}\nmain {\n    xs := [[\"a\"]]\n    s := if true { first(&xs) } else { [\"z\"] }\n    echo(s)\n}\n",
         "SFR-E0034",
     );
 }
