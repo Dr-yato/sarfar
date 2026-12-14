@@ -1,0 +1,85 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+pad_num(n: int, width: int) -> string {
+    mut s := to_string(n)
+    while len(s) < width {
+        s = "0" + s
+    }
+    return s
+}
+
+parse_num(s: string, lo: int, hi: int, width: int) -> Result[int, string] {
+    for i in lo..=hi {
+        if pad_num(i, width) == s {
+            return Result.Ok(value: i)
+        }
+    }
+    return Result.Err(error: "invalid date")
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "invalid down payment percentage")
+    }
+    parts := split(start_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "invalid date")
+    }
+    year := parse_num(parts[0], 0, 9999, 4)?
+    month := parse_num(parts[1], 1, 12, 2)?
+    day := parse_num(parts[2], 1, 31, 2)?
+    if day > days_in_month(year, month) {
+        return Result.Err(error: "invalid date")
+    }
+
+    down := mul(total, down_payment_pct / 100d, Rounding.HalfUp)
+    remaining := total - down
+    shares := split(remaining, instalments, Leftover.First)
+    if shares[instalments - 1] < money(25d, "EUR") {
+        return Result.Err(error: "instalment below minimum")
+    }
+
+    mut out: [Payment] := []
+    if sign(down) > 0 {
+        push(&mut out, Payment(due_date: start_date, amount: down))
+    }
+    for i in 1..=instalments {
+        idx := month - 1 + i
+        y := year + idx / 12
+        m := idx % 12 + 1
+        dim := days_in_month(y, m)
+        d := if day < dim { day } else { dim }
+        ds := pad_num(y, 4) + "-" + pad_num(m, 2) + "-" + pad_num(d, 2)
+        push(&mut out, Payment(due_date: ds, amount: shares[i - 1]))
+    }
+    return Result.Ok(value: out)
+}

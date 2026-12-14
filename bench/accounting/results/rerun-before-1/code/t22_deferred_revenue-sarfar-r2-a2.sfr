@@ -1,0 +1,106 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+parse_part(s: string) -> int {
+    mut r := 0
+    match parse_decimal(s) {
+        Ok(value) { r = to_int(value) }
+        Err(error) { r = 0 }
+    }
+    return r
+}
+
+day_number(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+date_day(s: string) -> int {
+    parts := split(clone(s), "-")
+    return day_number(parse_part(clone(parts[0])), parse_part(clone(parts[1])), parse_part(clone(parts[2])))
+}
+
+date_key(s: string) -> int {
+    parts := split(clone(s), "-")
+    return parse_part(clone(parts[0])) * 12 + parse_part(clone(parts[1])) - 1
+}
+
+month_label(key: int) -> string {
+    y := key / 12
+    m := key % 12 + 1
+    if m < 10 {
+        return to_string(y) + "-0" + to_string(m)
+    }
+    return to_string(y) + "-" + to_string(m)
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur_code := currency(invoice)
+    inv := amount(invoice)
+    start_day := date_day(clone(period_start))
+    end_day := date_day(clone(period_end))
+    total_days := end_day - start_day + 1
+    start_key := date_key(clone(period_start))
+    end_key := date_key(clone(period_end))
+
+    mut stop_key := end_key
+    mut refund_dec := round_to(inv * to_decimal(0), 2)
+    if last_service_day != "" {
+        last_day := date_day(clone(last_service_day))
+        if last_day < end_day {
+            mut eff := last_day
+            if eff < start_day - 1 {
+                eff = start_day - 1
+            }
+            unused := end_day - eff
+            refund_dec = round_to(inv * to_decimal(unused) / to_decimal(total_days), 2)
+            stop_key = date_key(clone(last_service_day))
+        }
+    }
+    revenue_total := inv - refund_dec
+
+    mut months: [MonthRevenue] := []
+    mut sum := round_to(inv * to_decimal(0), 2)
+    mut k := start_key
+    while k <= stop_key {
+        y := k / 12
+        m := k % 12 + 1
+        first := day_number(y, m, 1)
+        ny := (k + 1) / 12
+        nm := (k + 1) % 12 + 1
+        last := day_number(ny, nm, 1) - 1
+        mut lo := first
+        if start_day > lo {
+            lo = start_day
+        }
+        mut hi := last
+        if end_day < hi {
+            hi = end_day
+        }
+        days := hi - lo + 1
+        mut share := round_to(inv * to_decimal(days) / to_decimal(total_days), 2)
+        if k == stop_key {
+            share = revenue_total - sum
+        }
+        sum = sum + share
+        push(&mut months, MonthRevenue(month: month_label(k), revenue: money(share, cur_code)))
+        k = k + 1
+    }
+
+    return Schedule(months: months, refund: money(refund_dec, cur_code))
+}

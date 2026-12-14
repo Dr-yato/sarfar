@@ -1,0 +1,116 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+parse_int(s: string) -> int {
+    return to_int(parse_decimal(s).expect("not a number"))
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep := split(departure, " ")
+    back := split(back_home, " ")
+    dep_time := split(dep[1], ":")
+    back_time := split(back[1], ":")
+    dep_min := parse_int(dep_time[0]) * 60 + parse_int(dep_time[1])
+    back_min := parse_int(back_time[0]) * 60 + parse_int(back_time[1])
+    same_day := dep[0] == back[0]
+
+    zero := full_day - full_day
+    // A same-day trip earns the reduced rate only if away for more than 8 hours (480 minutes).
+    short_rate := if (back_min - dep_min) > 480 { reduced } else { zero }
+
+    dp := split(dep[0], "-")
+    bp := split(back[0], "-")
+    mut y := parse_int(dp[0])
+    mut mo := parse_int(dp[1])
+    mut dd := parse_int(dp[2])
+    ey := parse_int(bp[0])
+    em := parse_int(bp[1])
+    ed := parse_int(bp[2])
+
+    mut days: [money] := []
+    mut total := zero
+    mut first := true
+    mut done := false
+
+    while done == false {
+        cur := fmt_date(y, mo, dd)
+        is_last := (y == ey) && (mo == em) && (dd == ed)
+
+        // Base allowance for the day before meal cuts.
+        mut base := full_day
+        if same_day {
+            base = short_rate
+        } else if first || is_last {
+            base = reduced
+        }
+
+        // Meal cuts are always taken from the full-day rate.
+        mut left := base
+        for meal in &meals {
+            if meal.date == cur {
+                if meal.kind == "breakfast" {
+                    left = left - mul(full_day, 0.20d, Rounding.HalfUp)
+                } else {
+                    left = left - mul(full_day, 0.40d, Rounding.HalfUp)
+                }
+            }
+        }
+
+        // An allowance cannot go below zero.
+        day := max(left, zero)
+        push(&mut days, day)
+        total = total + day
+        first = false
+
+        if is_last {
+            done = true
+        } else {
+            if dd < days_in_month(y, mo) {
+                dd = dd + 1
+            } else {
+                dd = 1
+                if mo == 12 {
+                    mo = 1
+                    y = y + 1
+                } else {
+                    mo = mo + 1
+                }
+            }
+        }
+    }
+
+    return Allowance(days: days, total: total)
+}

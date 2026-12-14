@@ -1,0 +1,71 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    zero := money(0d, "EUR")
+    mut bal: Map[int, money] := {}
+    for e in &entries {
+        if len(e.lines) > 0 {
+            cur := currency(e.lines[0].amount)
+            mut dsum := money(0d, cur)
+            mut csum := money(0d, cur)
+            mut deb := zero
+            mut cred := zero
+            for l in &e.lines {
+                acct := l.account
+                side := l.side
+                eur := money(amount(l.amount) * e.rate, "EUR", Rounding.HalfUp)
+                if side == "D" {
+                    dsum = dsum + l.amount
+                    deb = deb + eur
+                    c1 := bal.get(acct).unwrap_or(zero)
+                    bal.insert(acct, c1 + eur)
+                } else if side == "C" {
+                    csum = csum + l.amount
+                    cred = cred + eur
+                    c2 := bal.get(acct).unwrap_or(zero)
+                    bal.insert(acct, c2 - eur)
+                } else {
+                    return Result.Err(error: "bad side")
+                }
+            }
+            if dsum != csum {
+                return Result.Err(error: "entry out of balance")
+            }
+            if deb != cred {
+                c3 := bal.get(rounding_account).unwrap_or(zero)
+                bal.insert(rounding_account, c3 + (cred - deb))
+            }
+        }
+    }
+    mut keys := bal.keys()
+    sort(&mut keys)
+    mut out: [Balance] := []
+    for k in &keys {
+        acct := k
+        v := bal.get(acct).unwrap_or(zero)
+        s := sign(v)
+        if s > 0 {
+            push(&mut out, Balance(account: acct, side: "D", amount: v))
+        } else if s < 0 {
+            push(&mut out, Balance(account: acct, side: "C", amount: abs(v)))
+        }
+    }
+    return Result.Ok(value: out)
+}

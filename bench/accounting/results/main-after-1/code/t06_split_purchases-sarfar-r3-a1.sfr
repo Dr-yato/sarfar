@@ -1,0 +1,66 @@
+day_num(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := to_int(parse_decimal(parts[0])?)
+    m := to_int(parse_decimal(parts[1])?)
+    d := to_int(parse_decimal(parts[2])?)
+    mut y2 := y
+    if m <= 2 {
+        y2 = y - 1
+    }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return Result.Ok(value: era * 146097 + doe)
+}
+
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    mut eur: [money] := []
+    mut days: [int] := []
+    for r in &requests {
+        cur := currency(r.amount)
+        if cur == "EUR" {
+            push(&mut eur, r.amount)
+        } else {
+            match rates.get(cur) {
+                Some(value) {
+                    if value <= 0d {
+                        return Result.Err(error: "invalid rate for " + cur)
+                    }
+                    push(&mut eur, convert(r.amount, "EUR", value, Rounding.HalfUp))
+                }
+                None {
+                    return Result.Err(error: "missing rate for " + cur)
+                }
+            }
+        }
+        dn := day_num(r.date)?
+        push(&mut days, dn)
+    }
+    mut res: [[string]] := []
+    n := len(requests)
+    for i in 0..n {
+        mut total := eur[i]
+        for j in 0..i {
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id {
+                diff := days[i] - days[j]
+                if diff <= 30 && diff >= 0 {
+                    total = total + eur[j]
+                }
+            }
+        }
+        mut a := ["manager"]
+        if total > money(1000d, "EUR") {
+            push(&mut a, "finance")
+        }
+        if total > money(10000d, "EUR") {
+            push(&mut a, "cfo")
+        }
+        push(&mut res, a)
+    }
+    return Result.Ok(value: res)
+}

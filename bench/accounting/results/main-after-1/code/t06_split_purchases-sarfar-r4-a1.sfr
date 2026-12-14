@@ -1,0 +1,81 @@
+struct Request {
+    requester: string,
+    vendor_id: int,
+    date: string,   // "YYYY-MM-DD"
+    amount: money   // any currency
+}
+
+build_nums() -> Map[string, int] {
+    mut mp: Map[string, int] := {}
+    for i in 1900..=2300 {
+        mp.insert(to_string(i), i)
+    }
+    for i in 0..10 {
+        mp.insert("0" + to_string(i), i)
+    }
+    for i in 10..=31 {
+        mp.insert(to_string(i), i)
+    }
+    return mp
+}
+
+day_number(date: string, nums: &Map[string, int]) -> int {
+    parts := split(date, "-")
+    y0 := nums.get(parts[0]).unwrap_or(0)
+    m := nums.get(parts[1]).unwrap_or(1)
+    d := nums.get(parts[2]).unwrap_or(1)
+    mut y := y0
+    if m <= 2 {
+        y = y - 1
+    }
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    return 365 * y + y / 4 - y / 100 + y / 400 + doy
+}
+
+to_eur(m: money, rates: &Map[string, decimal]) -> Result[money, string] {
+    cur := currency(m)
+    if cur == "EUR" {
+        return Result.Ok(value: m)
+    }
+    match rates.get(cur) {
+        Some(value) {
+            return Result.Ok(value: convert(m, "EUR", value, Rounding.HalfUp))
+        }
+        None {
+            return Result.Err(error: "missing rate for " + cur)
+        }
+    }
+}
+
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    nums := build_nums()
+    mut eur: [money] := []
+    mut days: [int] := []
+    n := len(requests)
+    for i in 0..n {
+        e := to_eur(requests[i].amount, &rates)?
+        push(&mut eur, e)
+        push(&mut days, day_number(requests[i].date, &nums))
+    }
+    fin_limit := money(1000d, "EUR")
+    cfo_limit := money(10000d, "EUR")
+    mut out: [[string]] := []
+    for i in 0..n {
+        mut total := eur[i]
+        for j in 0..i {
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id && days[j] >= days[i] - 30 {
+                total = total + eur[j]
+            }
+        }
+        mut item := ["manager"]
+        if total > fin_limit {
+            push(&mut item, "finance")
+        }
+        if total > cfo_limit {
+            push(&mut item, "cfo")
+        }
+        push(&mut out, item)
+    }
+    return Result.Ok(value: out)
+}

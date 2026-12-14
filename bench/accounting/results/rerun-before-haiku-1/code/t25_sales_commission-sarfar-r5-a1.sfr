@@ -1,0 +1,76 @@
+// Commission on a quarter's net sales, in EUR as a decimal:
+// banded rates, rounded commercially to the cent, capped at 12,000.00.
+band_commission(s: decimal) -> decimal {
+    zero := 0.00d
+    t1 := min(s, 100000.00d)
+    t2 := min(max(s - 100000.00d, zero), 150000.00d)
+    t3 := max(s - 250000.00d, zero)
+    return t1 * 0.02d + t2 * 0.035d + t3 * 0.05d
+}
+
+commission_of(s: decimal) -> decimal {
+    base := max(s, 0.00d)
+    c := round_to(band_commission(base), 2)
+    return min(c, 12000.00d)
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    mut gross := 0.00d
+    for s in &sales {
+        gross = gross + amount(s)
+    }
+
+    mut returned_now := 0.00d
+    for r in &returns {
+        if r.sold_in == quarter {
+            returned_now = returned_now + amount(r.amount)
+        }
+    }
+
+    net := gross - returned_now
+    comm := commission_of(net)
+
+    mut clawback := 0.00d
+    for q, earlier in &earlier_sales {
+        mut ret := 0.00d
+        for r in &returns {
+            if r.sold_in == q {
+                ret = ret + amount(r.amount)
+            }
+        }
+        base := amount(earlier)
+        paid := commission_of(base)
+        recalculated := commission_of(base - ret)
+        clawback = clawback + (paid - recalculated)
+    }
+
+    deduct := clawback + amount(brought_forward)
+    payout_d := max(comm - deduct, 0.00d)
+    carried_d := max(deduct - comm, 0.00d)
+
+    return Statement(
+        net_sales: money(net, "EUR"),
+        commission: money(comm, "EUR"),
+        clawback: money(clawback, "EUR"),
+        payout: money(payout_d, "EUR"),
+        carried_forward: money(carried_d, "EUR")
+    )
+}
+
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}

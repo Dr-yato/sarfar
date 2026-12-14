@@ -1,0 +1,164 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+// Splits a payment reference into upper-case words. Punctuation that may follow
+// an invoice number is treated as a word separator. Invoice numbers keep their hyphen.
+normalize_words(reference: string) -> [string] {
+    mut text := upper(reference)
+    for sep in [",", ".", ";", ":", "(", ")", "/", "!", "?"] {
+        text = join(split(text, sep), " ")
+    }
+    parts := split(text, " ")
+    mut words: [string] := []
+    for w in &parts {
+        if len(w) > 0 {
+            push(&mut words, w)
+        }
+    }
+    return words
+}
+
+// Returns the distinct words of the reference that look like invoice numbers (contain "INV-").
+invoice_refs(reference: string) -> [string] {
+    words := normalize_words(reference)
+    mut refs: [string] := []
+    for w in &words {
+        if contains(w, "INV-") {
+            if contains(refs, w) == false {
+                push(&mut refs, w)
+            }
+        }
+    }
+    return refs
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    limit := money(15.00d, "EUR")
+
+    // For each invoice: -1 while open, otherwise the index of the payment that settles it.
+    mut invoice_line: [int] := []
+    for j in 0..len(invoices) {
+        push(&mut invoice_line, -1)
+    }
+
+    // For each payment: bank charges booked on it.
+    mut line_charge: [money] := []
+    for i in 0..len(payments) {
+        push(&mut line_charge, money(0d, "EUR"))
+    }
+
+    // Step 1: payments whose reference contains invoice numbers.
+    for i in 0..len(payments) {
+        refs := invoice_refs(payments[i].reference)
+        if len(refs) > 0 {
+            mut all_open := true
+            mut total := money(0d, "EUR")
+            mut idxs: [int] := []
+            for r in &refs {
+                mut found := -1
+                for j in 0..len(invoices) {
+                    if invoice_line[j] == -1 {
+                        if upper(invoices[j].number) == r {
+                            found = j
+                        }
+                    }
+                }
+                if found < 0 {
+                    all_open = false
+                } else {
+                    total = total + invoices[found].open_amount
+                    push(&mut idxs, found)
+                }
+            }
+
+            received := payments[i].received
+            mut settle := false
+            mut charge := money(0d, "EUR")
+            if all_open {
+                if received == total {
+                    settle = true
+                } else {
+                    if received < total {
+                        diff := total - received
+                        if diff <= limit {
+                            settle = true
+                            charge = diff
+                        }
+                    }
+                }
+            }
+
+            if settle {
+                for k in 0..len(idxs) {
+                    invoice_line[idxs[k]] = i
+                }
+                line_charge[i] = charge
+            }
+        }
+    }
+
+    // Step 2: payments with no invoice number in the reference, matched by amount.
+    for i in 0..len(payments) {
+        refs := invoice_refs(payments[i].reference)
+        if len(refs) == 0 {
+            mut count := 0
+            mut found := -1
+            for j in 0..len(invoices) {
+                if invoice_line[j] == -1 {
+                    if invoices[j].open_amount == payments[i].received {
+                        count = count + 1
+                        found = j
+                    }
+                }
+            }
+            if count == 1 {
+                invoice_line[found] = i
+            }
+        }
+    }
+
+    // Build the result, one line per payment in statement order.
+    mut lines: [LineMatch] := []
+    mut total_charges := money(0d, "EUR")
+    for i in 0..len(payments) {
+        mut ls: [string] := []
+        for j in 0..len(invoices) {
+            if invoice_line[j] == i {
+                push(&mut ls, invoices[j].number)
+            }
+        }
+        total_charges = total_charges + line_charge[i]
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: ls, charges: line_charge[i]))
+    }
+
+    mut still_open: [string] := []
+    for j in 0..len(invoices) {
+        if invoice_line[j] == -1 {
+            push(&mut still_open, invoices[j].number)
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_charges)
+}

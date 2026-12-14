@@ -1,0 +1,76 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+commission_of(net: decimal) -> decimal {
+    if net <= 0d {
+        return round_to(0d, 2)
+    }
+    tier1 := min(net, 100000d)
+    tier2 := max(min(net, 250000d) - 100000d, 0d)
+    tier3 := max(net - 250000d, 0d)
+    c := round_to(tier1 * 0.02d + tier2 * 0.035d + tier3 * 0.05d, 2)
+    return min(c, 12000.00d)
+}
+
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    mut total := 0d
+    for s in &sales {
+        total = total + amount(s)
+    }
+    mut earlier_returns: Map[string, decimal] := {}
+    for r in &returns {
+        a := amount(r.amount)
+        if r.sold_in == quarter {
+            total = total - a
+        } else {
+            key := clone(r.sold_in)
+            cur := earlier_returns.get(clone(key)).unwrap_or(0d)
+            earlier_returns.insert(key, cur + a)
+        }
+    }
+    commission := commission_of(total)
+
+    mut claw := 0d
+    keys := earlier_returns.keys()
+    for k in &keys {
+        ret := earlier_returns.get(clone(k)).unwrap_or(0d)
+        match earlier_sales.get(clone(k)) {
+            Some(value) {
+                base := amount(value)
+                paid := commission_of(base)
+                recalculated := commission_of(base - ret)
+                claw = claw + (paid - recalculated)
+            }
+            None {
+                panic("missing earlier sales for " + clone(k))
+            }
+        }
+    }
+
+    deduction := claw + amount(brought_forward)
+    mut payout := 0d
+    mut carried := 0d
+    if commission >= deduction {
+        payout = commission - deduction
+    } else {
+        carried = deduction - commission
+    }
+
+    return Statement(
+        net_sales: money(round_to(total, 2), "EUR"),
+        commission: money(round_to(commission, 2), "EUR"),
+        clawback: money(round_to(claw, 2), "EUR"),
+        payout: money(round_to(payout, 2), "EUR"),
+        carried_forward: money(round_to(carried, 2), "EUR")
+    )
+}

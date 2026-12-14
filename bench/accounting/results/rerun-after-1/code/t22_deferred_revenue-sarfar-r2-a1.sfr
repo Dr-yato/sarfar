@@ -1,0 +1,107 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+to_num(s: string) -> int {
+    mut n := 0
+    match parse_int(s) {
+        Ok(value) { n = value }
+        Err(error) { n = 0 }
+    }
+    return n
+}
+
+part_of(s: string, i: int) -> int {
+    parts := split(s, "-")
+    return to_num(parts[i])
+}
+
+day_number(y: int, m: int, d: int) -> int {
+    mut y2 := y
+    if m <= 2 {
+        y2 = y - 1
+    }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+date_number(s: string) -> int {
+    return day_number(part_of(s, 0), part_of(s, 1), part_of(s, 2))
+}
+
+month_index(s: string) -> int {
+    return part_of(s, 0) * 12 + (part_of(s, 1) - 1)
+}
+
+month_label(idx: int) -> string {
+    year := idx / 12
+    month := idx % 12 + 1
+    mut ms := to_string(month)
+    if month < 10 {
+        ms = "0" + ms
+    }
+    return to_string(year) + "-" + ms
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start_n := date_number(period_start)
+    end_n := date_number(period_end)
+    total := end_n - start_n + 1
+    si := month_index(period_start)
+    ei := month_index(period_end)
+
+    mut refund := invoice - invoice
+    mut limit_idx := ei
+    if len(last_service_day) > 0 {
+        ld := date_number(last_service_day)
+        unused := end_n - ld
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        limit_idx = month_index(last_service_day)
+    }
+    target := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut acc := invoice - invoice
+    mut i := si
+    while i <= limit_idx {
+        year := i / 12
+        month := i % 12 + 1
+        first := day_number(year, month, 1)
+        mut ny := year
+        mut nm := month + 1
+        if nm > 12 {
+            nm = 1
+            ny = year + 1
+        }
+        next := day_number(ny, nm, 1)
+        mut lo := first
+        if start_n > lo {
+            lo = start_n
+        }
+        mut hi := next
+        if end_n + 1 < hi {
+            hi = end_n + 1
+        }
+        days := hi - lo
+        mut rev := invoice - invoice
+        if i == limit_idx {
+            rev = target - acc
+        } else {
+            rev = prorate(invoice, days, total, Rounding.HalfUp)
+        }
+        acc = acc + rev
+        push(&mut months, MonthRevenue(month: month_label(i), revenue: rev))
+        i = i + 1
+    }
+    return Schedule(months: months, refund: refund)
+}

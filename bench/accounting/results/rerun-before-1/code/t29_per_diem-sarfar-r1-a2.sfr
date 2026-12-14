@@ -1,0 +1,89 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+to_num(s: string) -> int {
+    mut i := 0
+    while i <= 2200 {
+        t := to_string(i)
+        if t == s || ("0" + t) == s {
+            return i
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    mut y := to_num(clone(parts[0]))
+    m := to_num(clone(parts[1]))
+    d := to_num(clone(parts[2]))
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    shift := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * shift + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+minutes_of(stamp: string) -> int {
+    parts := split(stamp, " ")
+    hm := split(clone(parts[1]), ":")
+    return to_num(clone(hm[0])) * 60 + to_num(clone(hm[1]))
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dparts := split(clone(departure), " ")
+    bparts := split(clone(back_home), " ")
+    d0 := day_number(clone(dparts[0]))
+    d1 := day_number(clone(bparts[0]))
+    n := d1 - d0 + 1
+    zero := money(0d, "EUR")
+    mins := minutes_of(clone(back_home)) - minutes_of(clone(departure))
+
+    mut cuts: [decimal] := []
+    for i in 0..n {
+        push(&mut cuts, 0d)
+    }
+    for m in &meals {
+        idx := day_number(clone(m.date)) - d0
+        if idx >= 0 && idx < n {
+            pct := if m.kind == "breakfast" { 0.2d } else { 0.4d }
+            c := round_to(amount(full_day) * pct, 2)
+            cuts[idx] = cuts[idx] + c
+        }
+    }
+
+    mut days: [money] := []
+    mut total := zero
+    for i in 0..n {
+        mut base := zero
+        if n == 1 {
+            if mins > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == n - 1 {
+            base = reduced
+        } else {
+            base = full_day
+        }
+        cut := money(cuts[i], "EUR")
+        mut v := base - cut
+        if v < zero {
+            v = zero
+        }
+        push(&mut days, v)
+        total = total + v
+    }
+    return Allowance(days: days, total: total)
+}

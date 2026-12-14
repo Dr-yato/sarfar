@@ -1,0 +1,128 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+num(s: string, hi: int) -> int {
+    for i in 0..hi {
+        if pad2(i) == s {
+            return i
+        }
+    }
+    return 0
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+dim(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+minutes_of(t: string) -> int {
+    parts := split(t, ":")
+    h := num(parts[0], 100)
+    mi := num(parts[1], 100)
+    return h * 60 + mi
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dp := split(departure, " ")
+    bp := split(back_home, " ")
+    dep_date := dp[0]
+    back_date := bp[0]
+    zero := full_day - full_day
+
+    dparts := split(dep_date, "-")
+    mut y := num(dparts[0], 10000)
+    mut m := num(dparts[1], 100)
+    mut d := num(dparts[2], 100)
+
+    mut dates: [string] := [dep_date]
+    mut cur := dep_date
+    while cur != back_date {
+        if d >= dim(y, m) {
+            d = 1
+            if m == 12 {
+                m = 1
+                y = y + 1
+            } else {
+                m = m + 1
+            }
+        } else {
+            d = d + 1
+        }
+        cur = fmt_date(y, m, d)
+        push(&mut dates, cur)
+    }
+
+    n := len(dates)
+    mut days: [money] := []
+    mut total := zero
+
+    for i, date in &dates {
+        mut base := zero
+        if n == 1 {
+            mins := minutes_of(bp[1]) - minutes_of(dp[1])
+            if mins > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == n - 1 {
+            base = reduced
+        } else {
+            base = full_day
+        }
+
+        mut cuts := zero
+        for ml in &meals {
+            if ml.date == date {
+                mut pct := 0.4d
+                if ml.kind == "breakfast" {
+                    pct = 0.2d
+                }
+                cuts = cuts + mul(full_day, pct, Rounding.HalfUp)
+            }
+        }
+
+        mut amt := zero
+        if cuts < base {
+            amt = base - cuts
+        }
+        push(&mut days, amt)
+        total = total + amt
+    }
+
+    return Allowance(days: days, total: total)
+}

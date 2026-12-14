@@ -1,0 +1,95 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+to_i(s: string) -> int {
+    return to_int(parse_decimal(s).expect("bad number"))
+}
+
+days_from_civil(y: int, m: int, d: int) -> int {
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+date_days(s: string) -> int {
+    parts := split(s, "-")
+    return days_from_civil(to_i(parts[0]), to_i(parts[1]), to_i(parts[2]))
+}
+
+month_index(s: string) -> int {
+    parts := split(s, "-")
+    return to_i(parts[0]) * 12 + to_i(parts[1]) - 1
+}
+
+month_label(y: int, m: int) -> string {
+    ms := if m < 10 { "0" + to_string(m) } else { to_string(m) }
+    return to_string(y) + "-" + ms
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    inv := amount(invoice)
+    startd := date_days(period_start)
+    endd := date_days(period_end)
+    total := endd - startd + 1
+    base := month_index(period_start)
+    n := month_index(period_end) - base + 1
+
+    mut refund := money(0.00d, cur)
+    mut revenue := invoice
+    mut last_idx := n - 1
+    if len(last_service_day) > 0 {
+        lastd := date_days(last_service_day)
+        mut unused := endd - lastd
+        if unused < 0 {
+            unused = 0
+        }
+        refund = money(round_to(inv * to_decimal(unused) / to_decimal(total), 2), cur)
+        revenue = invoice - refund
+        li := month_index(last_service_day) - base
+        if li < n - 1 {
+            last_idx = li
+        }
+        if last_idx < 0 {
+            last_idx = 0
+        }
+    }
+
+    mut months: [MonthRevenue] := []
+    mut sum := money(0.00d, cur)
+    for i in 0..=last_idx {
+        idx := base + i
+        y := idx / 12
+        m := idx % 12 + 1
+        label := month_label(y, m)
+        r := if i == last_idx {
+            revenue - sum
+        } else {
+            ms := days_from_civil(y, m, 1)
+            ny := (idx + 1) / 12
+            nm := (idx + 1) % 12 + 1
+            me := days_from_civil(ny, nm, 1) - 1
+            lo := max(startd, ms)
+            hi := min(endd, me)
+            dd := hi - lo + 1
+            money(round_to(inv * to_decimal(dd) / to_decimal(total), 2), cur)
+        }
+        sum = sum + r
+        push(&mut months, MonthRevenue(month: label, revenue: r))
+    }
+    return Schedule(months: months, refund: refund)
+}

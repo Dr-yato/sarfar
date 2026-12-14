@@ -1,0 +1,123 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+find_num(s: string, lo: int, hi: int, width: int) -> int {
+    for i in lo..=hi {
+        mut t := to_string(i)
+        if width == 2 {
+            t = pad2(i)
+        }
+        if t == s {
+            return i
+        }
+    }
+    panic("bad number: " + s)
+}
+
+parse_date(s: string) -> [int] {
+    parts := split(s, "-")
+    y := find_num(parts[0], 1, 9999, 4)
+    m := find_num(parts[1], 1, 12, 2)
+    d := find_num(parts[2], 1, 31, 2)
+    return [y, m, d]
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+ordinal(y0: int, m0: int, d: int) -> int {
+    mut y := y0
+    mut m := m0
+    if m <= 2 {
+        y = y - 1
+        m = m + 12
+    }
+    return 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    sd := parse_date(period_start)
+    ed := parse_date(period_end)
+    so := ordinal(sd[0], sd[1], sd[2])
+    eo := ordinal(ed[0], ed[1], ed[2])
+    total := eo - so + 1
+    cancel := len(last_service_day) > 0
+    mut lo_ := 0
+    mut refund := invoice - invoice
+    if cancel {
+        ld := parse_date(last_service_day)
+        lo_ = ordinal(ld[0], ld[1], ld[2])
+        mut unused := eo - lo_
+        if unused < 0 {
+            unused = 0
+        }
+        if unused > total {
+            unused = total
+        }
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+    }
+    target := invoice - refund
+    endkey := ed[0] * 12 + ed[1]
+    mut y := sd[0]
+    mut m := sd[1]
+    mut sum := invoice - invoice
+    mut months: [MonthRevenue] := []
+    mut done := false
+    while !done && y * 12 + m <= endkey {
+        f := ordinal(y, m, 1)
+        l := f + days_in_month(y, m) - 1
+        lo := max(f, so)
+        hi := min(l, eo)
+        n := hi - lo + 1
+        is_last := y * 12 + m == endkey
+        mut is_fin := is_last
+        if cancel && lo_ <= l {
+            is_fin = true
+        }
+        mut rev := invoice - invoice
+        if is_fin {
+            rev = target - sum
+        } else {
+            rev = prorate(invoice, n, total, Rounding.HalfUp)
+        }
+        sum = sum + rev
+        push(&mut months, MonthRevenue(month: to_string(y) + "-" + pad2(m), revenue: rev))
+        if is_fin {
+            done = true
+        }
+        m = m + 1
+        if m > 12 {
+            m = 1
+            y = y + 1
+        }
+    }
+    return Schedule(months: months, refund: refund)
+}

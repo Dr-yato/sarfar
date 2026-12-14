@@ -1,0 +1,30 @@
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    if sign(expense) <= 0 {
+        return Result.Err(error: "amount must be positive")
+    }
+    cur := currency(expense)
+    base := amount(expense)
+    mut eur := base
+    if cur != "EUR" {
+        match rates.get(cur) {
+            Some(value) {
+                if value <= 0d {
+                    return Result.Err(error: "invalid rate")
+                }
+                eur = round_to(base * value, 2)
+            }
+            None {
+                return Result.Err(error: "missing rate")
+            }
+        }
+    }
+    mut out: [string] := []
+    push(&mut out, "manager")
+    if eur >= 500d {
+        push(&mut out, "finance")
+    }
+    if eur > 5000d {
+        push(&mut out, "cfo")
+    }
+    return Result.Ok(value: out)
+}

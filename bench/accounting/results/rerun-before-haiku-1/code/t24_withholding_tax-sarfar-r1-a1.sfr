@@ -1,0 +1,72 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// Parses one numeric part of a date string.
+part_int(s: string) -> int {
+    return to_int(parse_decimal(s).expect("invalid date part"))
+}
+
+// Turns "YYYY-MM-DD" into YYYYMMDD so that dates can be compared as integers.
+date_key(d: string) -> int {
+    parts := split(d, "-")
+    return part_int(clone(parts[0])) * 10000 + part_int(clone(parts[1])) * 100 + part_int(clone(parts[2]))
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400.00d, "EUR")
+    zero := money(0.00d, "EUR")
+    rate := 0.15d
+    mut totals: Map[string, money] := {}
+    mut out: [Payout] := []
+
+    for p in &payments {
+        day := date_key(clone(p.date))
+        year := day / 10000
+        key := clone(p.supplier) + "|" + to_string(year)
+
+        // Fees already paid to this supplier in this year, then add this payment's fee.
+        prior := totals.get(clone(key)).unwrap_or(zero)
+        new_total := prior + p.fee
+        totals.insert(key, new_total)
+
+        // Only the part of this fee that lies above the threshold is taxable.
+        above := new_total - threshold
+        taxable := max(zero, min(p.fee, above))
+
+        // Certificates are checked by inclusive date range.
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == p.supplier && day >= date_key(clone(c.valid_from)) && day <= date_key(clone(c.valid_until)) {
+                exempt = true
+            }
+        }
+
+        withheld := if exempt {
+            zero
+        } else {
+            money(round_to(amount(taxable) * rate, 2), "EUR")
+        }
+
+        transferred := p.fee + p.vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+
+    return out
+}

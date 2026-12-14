@@ -1,0 +1,69 @@
+// Converts "YYYY-MM-DD" to a YYYYMMDD integer so dates can be compared and grouped.
+date_key(s: string) -> int {
+    parts := split(s, "-")
+    y := to_int(parse_decimal(parts[0]).expect("bad year"))
+    m := to_int(parse_decimal(parts[1]).expect("bad month"))
+    d := to_int(parse_decimal(parts[2]).expect("bad day"))
+    return y * 10000 + m * 100 + d
+}
+
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400d, "EUR")
+    zero := money(0d, "EUR")
+    rate := 0.15d
+    mut cums: Map[string, money] := {}
+    mut out: [Payout] := []
+    for p in &payments {
+        day := date_key(p.date)
+        year := day / 10000
+        key := p.supplier + "|" + to_string(year)
+        before := cums.get(key).unwrap_or(zero)
+        fee := p.fee
+        after := before + fee
+        cums.insert(key, after)
+
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == p.supplier && day >= date_key(c.valid_from) && day <= date_key(c.valid_until) {
+                exempt = true
+            }
+        }
+
+        mut withheld := zero
+        if exempt == false {
+            mut base := zero
+            if after > threshold {
+                if before >= threshold {
+                    base = fee
+                } else {
+                    base = after - threshold
+                }
+            }
+            withheld = mul(base, rate, Rounding.HalfUp)
+        }
+
+        transferred := p.fee + p.vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+    return out
+}

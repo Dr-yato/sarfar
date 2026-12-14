@@ -1,0 +1,138 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+find_refs(reference: string) -> [string] {
+    cs := chars(upper(reference))
+    n := len(cs)
+    mut out: [string] := []
+    mut i := 0
+    while i < n {
+        if i + 4 < n && cs[i] == "I" && cs[i + 1] == "N" && cs[i + 2] == "V" && cs[i + 3] == "-" {
+            mut j := i + 4
+            mut digits := ""
+            while j < n && is_digit(cs[j]) {
+                digits = digits + cs[j]
+                j = j + 1
+            }
+            if j > i + 4 {
+                name := "INV-" + digits
+                if !contains(out, name) {
+                    push(&mut out, name)
+                }
+                i = j
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15.00d, "EUR")
+    np := len(payments)
+    ni := len(invoices)
+    mut owner: [int] := []
+    for j in 0..ni {
+        push(&mut owner, -1)
+    }
+    mut charges: [money] := []
+    mut has_ref: [bool] := []
+    for k in 0..np {
+        push(&mut charges, zero)
+        push(&mut has_ref, false)
+    }
+
+    // Step 1: by reference
+    for k in 0..np {
+        refs := find_refs(payments[k].reference)
+        if len(refs) > 0 {
+            has_ref[k] = true
+            received := payments[k].received
+            mut ok := true
+            mut total := zero
+            for ri in 0..len(refs) {
+                mut found := false
+                for j in 0..ni {
+                    if upper(invoices[j].number) == refs[ri] && owner[j] == -1 {
+                        found = true
+                        total = total + invoices[j].open_amount
+                    }
+                }
+                if !found {
+                    ok = false
+                }
+            }
+            if ok && received <= total && total - received <= limit {
+                for j in 0..ni {
+                    if contains(refs, upper(invoices[j].number)) {
+                        owner[j] = k
+                    }
+                }
+                charges[k] = total - received
+            }
+        }
+    }
+
+    // Step 2: by amount
+    for k in 0..np {
+        if !has_ref[k] {
+            received := payments[k].received
+            mut count := 0
+            mut idx := -1
+            for j in 0..ni {
+                if owner[j] == -1 && invoices[j].open_amount == received {
+                    count = count + 1
+                    idx = j
+                }
+            }
+            if count == 1 {
+                owner[idx] = k
+            }
+        }
+    }
+
+    mut lines: [LineMatch] := []
+    mut total_charges := zero
+    for k in 0..np {
+        mut names: [string] := []
+        for j in 0..ni {
+            if owner[j] == k {
+                push(&mut names, invoices[j].number)
+            }
+        }
+        c := charges[k]
+        total_charges = total_charges + c
+        push(&mut lines, LineMatch(id: payments[k].id, invoices: names, charges: c))
+    }
+    mut still_open: [string] := []
+    for j in 0..ni {
+        if owner[j] == -1 {
+            push(&mut still_open, invoices[j].number)
+        }
+    }
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_charges)
+}

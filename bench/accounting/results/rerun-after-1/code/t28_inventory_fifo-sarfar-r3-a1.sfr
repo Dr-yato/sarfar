@@ -1,0 +1,113 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    zero := money(0d, "EUR")
+    mut orig_u: [int] := []
+    mut orig_v: [money] := []
+    mut rem_u: [int] := []
+    mut rem_v: [money] := []
+    mut sale_refs: [string] := []
+    mut sale_units: [int] := []
+    mut sale_cost: [money] := []
+    mut sale_returned: [int] := []
+    mut total_sales := zero
+    mut total_returns := zero
+
+    for m in &movements {
+        if m.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if m.kind == "purchase" {
+            push(&mut orig_u, m.quantity)
+            push(&mut orig_v, m.invoice_amount)
+            push(&mut rem_u, m.quantity)
+            push(&mut rem_v, m.invoice_amount)
+        } else if m.kind == "sale" {
+            mut stock := 0
+            for r in &rem_u {
+                stock = stock + r
+            }
+            if m.quantity > stock {
+                return Result.Err(error: "sale exceeds stock: " + m.reference)
+            }
+            mut need := m.quantity
+            mut cost := zero
+            mut i := 0
+            while need > 0 && i < len(rem_u) {
+                if rem_u[i] > 0 {
+                    take := min(need, rem_u[i])
+                    mut c := zero
+                    if take == rem_u[i] {
+                        c = rem_v[i]
+                    } else {
+                        c = prorate(orig_v[i], take, orig_u[i], Rounding.HalfUp)
+                    }
+                    rem_u[i] = rem_u[i] - take
+                    rem_v[i] = rem_v[i] - c
+                    cost = cost + c
+                    need = need - take
+                }
+                i = i + 1
+            }
+            push(&mut sale_refs, m.reference)
+            push(&mut sale_units, m.quantity)
+            push(&mut sale_cost, cost)
+            push(&mut sale_returned, 0)
+            total_sales = total_sales + cost
+        } else if m.kind == "return" {
+            mut j := -1
+            mut k := 0
+            while k < len(sale_refs) {
+                if j < 0 && sale_refs[k] == m.reference {
+                    j = k
+                }
+                k = k + 1
+            }
+            if j < 0 {
+                return Result.Err(error: "return for unknown sale: " + m.reference)
+            }
+            if sale_returned[j] + m.quantity > sale_units[j] {
+                return Result.Err(error: "return exceeds units sold: " + m.reference)
+            }
+            sale_returned[j] = sale_returned[j] + m.quantity
+            v := prorate(sale_cost[j], m.quantity, sale_units[j], Rounding.HalfUp)
+            push(&mut orig_u, m.quantity)
+            push(&mut orig_v, v)
+            push(&mut rem_u, m.quantity)
+            push(&mut rem_v, v)
+            total_returns = total_returns + v
+        } else {
+            return Result.Err(error: "unknown movement kind: " + m.kind)
+        }
+    }
+
+    mut cq := 0
+    mut cv := zero
+    mut n := 0
+    while n < len(rem_u) {
+        cq = cq + rem_u[n]
+        cv = cv + rem_v[n]
+        n = n + 1
+    }
+
+    return Result.Ok(value: FifoMonth(
+        sale_costs: sale_cost,
+        cost_of_sales: total_sales - total_returns,
+        closing_quantity: cq,
+        closing_value: cv
+    ))
+}

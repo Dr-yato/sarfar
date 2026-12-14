@@ -1,0 +1,84 @@
+struct InvoiceLine {
+    quantity: int,     // units invoiced
+    unit_price: money, // EUR, net, before the invoice discount
+    vat_rate: int      // 19 or 7
+}
+
+struct CreditNote {
+    line_credits: [money], // net credited for each invoice line, in invoice order
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+credit_for(charged: money, qty: int, done_units: int, done_credit: money, u: int) -> money {
+    if u == 0 {
+        return money(0d, "EUR")
+    }
+    if done_units + u == qty {
+        return charged - done_credit
+    }
+    return prorate(charged, u, qty, Rounding.HalfUp)
+}
+
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    n := len(invoice_lines)
+    if len(returned) != n {
+        return Result.Err(error: "returned length mismatch")
+    }
+    zero := money(0d, "EUR")
+    mut charged: [money] := []
+    mut credited: [money] := []
+    mut units: [int] := []
+    for i in 0..n {
+        gross_line := invoice_lines[i].unit_price * invoice_lines[i].quantity
+        push(&mut charged, prorate(gross_line, 100d - discount_pct, 100d, Rounding.HalfUp))
+        push(&mut credited, zero)
+        push(&mut units, 0)
+    }
+    for k in 0..len(earlier_returns) {
+        if len(earlier_returns[k]) != n {
+            return Result.Err(error: "earlier return length mismatch")
+        }
+        for i in 0..n {
+            u := earlier_returns[k][i]
+            q := invoice_lines[i].quantity
+            if u < 0 || units[i] + u > q {
+                return Result.Err(error: "invalid earlier return")
+            }
+            c := credit_for(charged[i], q, units[i], credited[i], u)
+            credited[i] = credited[i] + c
+            units[i] = units[i] + u
+        }
+    }
+    mut line_credits: [money] := []
+    mut net19 := zero
+    mut net7 := zero
+    for i in 0..n {
+        u := returned[i]
+        q := invoice_lines[i].quantity
+        if u < 0 || units[i] + u > q {
+            return Result.Err(error: "returned more than outstanding")
+        }
+        c := credit_for(charged[i], q, units[i], credited[i], u)
+        push(&mut line_credits, c)
+        if invoice_lines[i].vat_rate == 19 {
+            net19 = net19 + c
+        } else {
+            net7 = net7 + c
+        }
+    }
+    vat19 := mul(net19, 0.19d, Rounding.HalfUp)
+    vat7 := mul(net7, 0.07d, Rounding.HalfUp)
+    total := net19 + vat19 + net7 + vat7
+    return Result.Ok(value: CreditNote(
+        line_credits: line_credits,
+        net_19: net19,
+        vat_19: vat19,
+        net_7: net7,
+        vat_7: vat7,
+        gross: total
+    ))
+}

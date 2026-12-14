@@ -1,0 +1,113 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+parse_num(s: string) -> int {
+    mut result := 0
+    match parse_decimal(s) {
+        Ok(value) { result = to_int(value) }
+        Err(error) { panic("bad number: " + error) }
+    }
+    return result
+}
+
+day_number(y: int, m: int, d: int) -> int {
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+parse_date(s: string) -> int {
+    parts := split(s, "-")
+    return day_number(parse_num(parts[0]), parse_num(parts[1]), parse_num(parts[2]))
+}
+
+year_of(s: string) -> int {
+    parts := split(s, "-")
+    return parse_num(parts[0])
+}
+
+month_of(s: string) -> int {
+    parts := split(s, "-")
+    return parse_num(parts[1])
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) { return 29 }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+month_label(idx: int) -> string {
+    y := idx / 12
+    m := idx % 12 + 1
+    ms := if m < 10 { "0" + to_string(m) } else { to_string(m) }
+    return to_string(y) + "-" + ms
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start := parse_date(period_start)
+    end := parse_date(period_end)
+    total := end - start + 1
+    zero := invoice - invoice
+
+    start_idx := year_of(period_start) * 12 + month_of(period_start) - 1
+    end_idx := year_of(period_end) * 12 + month_of(period_end) - 1
+
+    mut refund := zero
+    mut final_idx := end_idx
+    if last_service_day != "" {
+        last := parse_date(last_service_day)
+        mut unused := end - last
+        if unused < 0 { unused = 0 }
+        if unused > total { unused = total }
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        li := year_of(last_service_day) * 12 + month_of(last_service_day) - 1
+        if li < final_idx { final_idx = li }
+        if final_idx < start_idx { final_idx = start_idx }
+    }
+    target := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut sum := zero
+    mut idx := start_idx
+    while idx <= final_idx {
+        if idx == final_idx {
+            rev := target - sum
+            push(&mut months, MonthRevenue(month: month_label(idx), revenue: rev))
+            sum = sum + rev
+        } else {
+            y := idx / 12
+            m := idx % 12 + 1
+            first := day_number(y, m, 1)
+            lastd := day_number(y, m, days_in_month(y, m))
+            s := max(start, first)
+            e := min(end, lastd)
+            days := e - s + 1
+            share := prorate(invoice, days, total, Rounding.HalfUp)
+            push(&mut months, MonthRevenue(month: month_label(idx), revenue: share))
+            sum = sum + share
+        }
+        idx = idx + 1
+    }
+    return Schedule(months: months, refund: refund)
+}

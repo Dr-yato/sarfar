@@ -1,0 +1,110 @@
+parse_num(s: string) -> int {
+    r := parse_decimal(s)
+    d := r.expect("bad number")
+    return to_int(d)
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+dim(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+date_ord(s: string) -> int {
+    p := split(s, "-")
+    return civil(parse_num(clone(p[0])), parse_num(clone(p[1])), parse_num(clone(p[2])))
+}
+
+pad2(m: int) -> string {
+    if m < 10 {
+        return "0" + to_string(m)
+    }
+    return to_string(m)
+}
+
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    inv := amount(invoice)
+    sp := split(period_start, "-")
+    ep := split(period_end, "-")
+    sy := parse_num(clone(sp[0]))
+    sm := parse_num(clone(sp[1]))
+    ey := parse_num(clone(ep[0]))
+    em := parse_num(clone(ep[1]))
+    s_ord := date_ord(period_start)
+    e_ord := date_ord(period_end)
+    total := e_ord - s_ord + 1
+    start_key := sy * 12 + (sm - 1)
+    end_key := ey * 12 + (em - 1)
+
+    mut refund := money(0.00d, cur)
+    mut target := invoice
+    mut last_key := end_key
+    if len(last_service_day) > 0 {
+        lp := split(last_service_day, "-")
+        l_ord := date_ord(last_service_day)
+        unused := e_ord - l_ord
+        if unused > 0 {
+            rv := round_to(inv * to_decimal(unused) / to_decimal(total), 2)
+            refund = money(rv, cur)
+            target = invoice - refund
+            lk := parse_num(clone(lp[0])) * 12 + (parse_num(clone(lp[1])) - 1)
+            if lk < last_key {
+                last_key = lk
+            }
+        }
+    }
+
+    n := last_key - start_key + 1
+    mut months: [MonthRevenue] := []
+    mut acc := money(0.00d, cur)
+    for i in 0..n {
+        key := start_key + i
+        y := key / 12
+        m := key % 12 + 1
+        ms := civil(y, m, 1)
+        me := ms + dim(y, m) - 1
+        lo := max(s_ord, ms)
+        hi := min(e_ord, me)
+        cnt := hi - lo + 1
+        mut rev := target - acc
+        if i < n - 1 {
+            share := round_to(inv * to_decimal(cnt) / to_decimal(total), 2)
+            rev = money(share, cur)
+        }
+        acc = acc + rev
+        push(&mut months, MonthRevenue(month: to_string(y) + "-" + pad2(m), revenue: rev))
+    }
+    return Schedule(months: months, refund: refund)
+}

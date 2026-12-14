@@ -1,0 +1,75 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+plan_commission(net: money) -> money {
+    n := amount(net)
+    mut c := min(n, 100000d) * 0.02d
+    if n > 100000d {
+        c = c + (min(n, 250000d) - 100000d) * 0.035d
+    }
+    if n > 250000d {
+        c = c + (n - 250000d) * 0.05d
+    }
+    m := money(c, "EUR", Rounding.HalfUp)
+    cap := money(12000d, "EUR")
+    if m > cap {
+        return cap
+    }
+    return m
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    mut total := zero
+    for s in &sales {
+        total = total + s
+    }
+    mut own_returns := zero
+    for r in &returns {
+        if r.sold_in == quarter {
+            own_returns = own_returns + r.amount
+        }
+    }
+    net := total - own_returns
+    comm := plan_commission(net)
+
+    mut claw := zero
+    for k, v in &earlier_sales {
+        if k != quarter {
+            mut ret := zero
+            for r in &returns {
+                if r.sold_in == k {
+                    ret = ret + r.amount
+                }
+            }
+            paid := plan_commission(v)
+            recalculated := plan_commission(v - ret)
+            claw = claw + (paid - recalculated)
+        }
+    }
+
+    due := claw + brought_forward
+    mut payout := zero
+    mut carried := zero
+    if comm >= due {
+        payout = comm - due
+    } else {
+        carried = due - comm
+    }
+    return Statement(net_sales: net, commission: comm, clawback: claw, payout: payout, carried_forward: carried)
+}

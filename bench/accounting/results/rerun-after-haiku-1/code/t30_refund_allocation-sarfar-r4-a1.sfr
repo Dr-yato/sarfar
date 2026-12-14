@@ -1,0 +1,154 @@
+struct OrderLine {
+    unit_price: money,     // EUR, including VAT
+    quantity: int,         // units ordered
+    vat_rate: int,         // 19 or 7
+    returned_before: int,  // units of this line sent back on earlier returns of the order
+    returned_now: int      // units of this line coming back now (may be 0)
+}
+
+struct Payment {
+    method: string,          // "card", "gift_card" or "store_credit"; each at most once per order
+    paid: money,             // EUR paid with this method for the order
+    refunded_before: money   // EUR already refunded to this method for earlier returns
+}
+
+struct Refund {
+    to_payments: [money],    // refunded to each payment, in the order of `payments`
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+valid_amount(m: money) -> bool {
+    return currency(m) == "EUR" && sign(m) >= 0
+}
+
+// `shipping` is what the customer paid for shipping, in EUR including VAT (EUR 0.00 if free).
+// Return Result.Err with any message for an error.
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    if len(lines) == 0 {
+        return Result.Err(error: "order has no lines")
+    }
+    if valid_amount(shipping) == false {
+        return Result.Err(error: "invalid shipping amount")
+    }
+
+    mut gross_19 := money(0d, "EUR")
+    mut gross_7 := money(0d, "EUR")
+    mut all_after := true
+    mut all_before := true
+
+    for line in &lines {
+        if line.quantity < 0 {
+            return Result.Err(error: "negative quantity")
+        }
+        if line.returned_before < 0 {
+            return Result.Err(error: "negative returned_before")
+        }
+        if line.returned_now < 0 {
+            return Result.Err(error: "negative returned_now")
+        }
+        if line.returned_before + line.returned_now > line.quantity {
+            return Result.Err(error: "more units returned than ordered")
+        }
+        if line.vat_rate != 19 && line.vat_rate != 7 {
+            return Result.Err(error: "unsupported VAT rate")
+        }
+        if valid_amount(line.unit_price) == false {
+            return Result.Err(error: "invalid unit price")
+        }
+        if line.returned_before != line.quantity {
+            all_before = false
+        }
+        if line.returned_before + line.returned_now != line.quantity {
+            all_after = false
+        }
+        line_gross := line.unit_price * line.returned_now
+        if line.vat_rate == 19 {
+            gross_19 = gross_19 + line_gross
+        } else {
+            gross_7 = gross_7 + line_gross
+        }
+    }
+
+    // Shipping is refunded only by the return that completes the order.
+    if all_after == true && all_before == false {
+        gross_19 = gross_19 + shipping
+    }
+
+    mut card_cap := money(0d, "EUR")
+    mut gift_cap := money(0d, "EUR")
+    mut store_cap := money(0d, "EUR")
+    mut card_n := 0
+    mut gift_n := 0
+    mut store_n := 0
+
+    for p in &payments {
+        if valid_amount(p.paid) == false {
+            return Result.Err(error: "invalid payment amount")
+        }
+        if valid_amount(p.refunded_before) == false {
+            return Result.Err(error: "invalid refunded amount")
+        }
+        if p.refunded_before > p.paid {
+            return Result.Err(error: "refunded more than paid")
+        }
+        capacity := p.paid - p.refunded_before
+        if p.method == "card" {
+            card_n = card_n + 1
+            card_cap = capacity
+        } else if p.method == "gift_card" {
+            gift_n = gift_n + 1
+            gift_cap = capacity
+        } else if p.method == "store_credit" {
+            store_n = store_n + 1
+            store_cap = capacity
+        } else {
+            return Result.Err(error: "unknown payment method")
+        }
+    }
+    if card_n > 1 {
+        return Result.Err(error: "card listed more than once")
+    }
+    if gift_n > 1 {
+        return Result.Err(error: "gift_card listed more than once")
+    }
+    if store_n > 1 {
+        return Result.Err(error: "store_credit listed more than once")
+    }
+
+    // Card first, then gift card, then store credit.
+    total := gross_19 + gross_7
+    card_take := min(total, card_cap)
+    after_card := total - card_take
+    gift_take := min(after_card, gift_cap)
+    after_gift := after_card - gift_take
+    store_take := min(after_gift, store_cap)
+    unpaid := after_gift - store_take
+    if sign(unpaid) > 0 {
+        return Result.Err(error: "refund exceeds amounts paid")
+    }
+
+    mut to_payments: [money] := []
+    for p in &payments {
+        if p.method == "card" {
+            push(&mut to_payments, card_take)
+        } else if p.method == "gift_card" {
+            push(&mut to_payments, gift_take)
+        } else {
+            push(&mut to_payments, store_take)
+        }
+    }
+
+    vat_19 := prorate(gross_19, 19, 119, Rounding.HalfUp)
+    vat_7 := prorate(gross_7, 7, 107, Rounding.HalfUp)
+
+    return Result.Ok(value: Refund(
+        to_payments: to_payments,
+        gross_19: gross_19,
+        vat_19: vat_19,
+        gross_7: gross_7,
+        vat_7: vat_7
+    ))
+}

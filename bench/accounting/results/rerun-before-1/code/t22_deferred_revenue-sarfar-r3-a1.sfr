@@ -1,0 +1,124 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+parse_part(p: string) -> int {
+    for i in 0..=9999 {
+        if to_string(i) == p {
+            return i
+        }
+        if pad2(i) == p {
+            return i
+        }
+    }
+    return 0
+}
+
+day_number(y: int, m: int, d: int) -> int {
+    a := if m <= 2 { 1 } else { 0 }
+    y2 := y - a
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+date_part(s: string, idx: int) -> int {
+    parts := split(s, "-")
+    return parse_part(clone(parts[idx]))
+}
+
+date_num(s: string) -> int {
+    return day_number(date_part(clone(s), 0), date_part(clone(s), 1), date_part(clone(s), 2))
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    amt := amount(invoice)
+    zero := invoice - invoice
+    sy := date_part(clone(period_start), 0)
+    sm := date_part(clone(period_start), 1)
+    s := date_num(clone(period_start))
+    e := date_num(clone(period_end))
+    total := e - s + 1
+
+    mut lc := e
+    mut refund := zero
+    if len(last_service_day) > 0 {
+        l := date_num(clone(last_service_day))
+        if l < e {
+            lc = l
+            unused := e - l
+            refund = money(round_to(amt * to_decimal(unused) / to_decimal(total), 2), cur)
+        }
+    }
+    rev := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut sum := zero
+    mut y := sy
+    mut m := sm
+    mut done := false
+    while !done {
+        dim := days_in_month(y, m)
+        first := day_number(y, m, 1)
+        last := day_number(y, m, dim)
+        f := if s > first { s } else { first }
+        l := if e < last { e } else { last }
+        days := l - f + 1
+        label := to_string(y) + "-" + pad2(m)
+        if lc <= last {
+            push(&mut months, MonthRevenue(month: label, revenue: rev - sum))
+            done = true
+        } else {
+            share := money(round_to(amt * to_decimal(days) / to_decimal(total), 2), cur)
+            sum = sum + share
+            push(&mut months, MonthRevenue(month: label, revenue: share))
+            if m == 12 {
+                m = 1
+                y = y + 1
+            } else {
+                m = m + 1
+            }
+        }
+    }
+    return Schedule(months: months, refund: refund)
+}

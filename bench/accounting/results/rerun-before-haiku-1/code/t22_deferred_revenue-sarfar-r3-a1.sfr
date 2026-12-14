@@ -1,0 +1,105 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+imax(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+// Returns the i-th ("-"-separated) numeric part of a "YYYY-MM-DD" string.
+parse_date_part(s: string, i: int) -> int {
+    parts := split(s, "-")
+    return to_int(parse_decimal(parts[i]).expect("invalid date"))
+}
+
+// Days since 1970-01-01 (proleptic Gregorian), for y >= 1.
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+date_number(s: string) -> int {
+    y := parse_date_part(s, 0)
+    m := parse_date_part(s, 1)
+    d := parse_date_part(s, 2)
+    return days_from_civil(y, m, d)
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    ps := date_number(period_start)
+    pe := date_number(period_end)
+    total := pe - ps + 1
+    cancelled := last_service_day != ""
+    stop := if cancelled { date_number(last_service_day) } else { pe }
+    inv := amount(invoice)
+
+    mut refund := money(0.00d, "EUR")
+    if cancelled {
+        unused := pe - stop
+        refund = money(round_to(inv * to_decimal(unused) / to_decimal(total), 2), "EUR")
+    }
+
+    // Revenue the schedule must add up to.
+    target := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut sum := money(0.00d, "EUR")
+    mut y := parse_date_part(period_start, 0)
+    mut m := parse_date_part(period_start, 1)
+    mut ms := days_from_civil(y, m, 1)
+
+    while ms <= pe {
+        ny := if m == 12 { y + 1 } else { y }
+        nm := if m == 12 { 1 } else { m + 1 }
+        me := days_from_civil(ny, nm, 1) - 1
+
+        // Days of this month that fall in the service period.
+        days := me - imax(ms, ps) + 1
+
+        revenue := if ms > stop {
+            money(0.00d, "EUR")
+        } else if me >= stop {
+            target - sum
+        } else {
+            money(round_to(inv * to_decimal(days) / to_decimal(total), 2), "EUR")
+        }
+
+        key := to_string(y) + "-" + pad2(m)
+        push(&mut months, MonthRevenue(month: key, revenue: revenue))
+        sum = sum + revenue
+
+        ms = me + 1
+        if m == 12 {
+            m = 1
+            y = y + 1
+        } else {
+            m = m + 1
+        }
+    }
+
+    return Schedule(months: months, refund: refund)
+}

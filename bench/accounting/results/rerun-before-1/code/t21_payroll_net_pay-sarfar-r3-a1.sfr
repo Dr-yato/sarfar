@@ -1,0 +1,35 @@
+struct Payslip {
+    social: money,    // employee social contribution
+    taxable: money,   // taxable pay, in whole euros
+    tax: money,       // income tax
+    net: money        // what we transfer to the employee
+}
+
+// All amounts are in EUR and never negative (0 when there is none). `allowance` is the
+// monthly tax-free allowance from the employee's tax card.
+payslip(cash_pay: money, benefit_in_kind: money, expense_refunds: money, allowance: money) -> Payslip {
+    cash := amount(cash_pay)
+    gross := cash + amount(benefit_in_kind)
+    base := if gross > 6000d { 6000d } else { gross }
+    social := round_to(base * 0.093d, 2)
+
+    raw := gross - social - amount(allowance)
+    tx := if raw > 0d { to_int(raw) } else { 0 }
+
+    a := if tx > 2000 { 2000 } else { tx }
+    b := if tx > 5000 { 3000 } else if tx > 2000 { tx - 2000 } else { 0 }
+    c := if tx > 5000 { tx - 5000 } else { 0 }
+
+    t := to_decimal(a) * 0.125d + to_decimal(b) * 0.275d + to_decimal(c) * 0.4175d
+    cents := to_int(t * 100d)
+    tax := to_decimal(cents) / 100d
+
+    net := cash - social - tax + amount(expense_refunds)
+
+    return Payslip(
+        social: money(social, "EUR"),
+        taxable: money(to_decimal(tx), "EUR"),
+        tax: money(tax, "EUR"),
+        net: money(net, "EUR")
+    )
+}

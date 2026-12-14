@@ -1,0 +1,81 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+parse_num(s: string) -> int {
+    for n in 0..=9999 {
+        mut t := to_string(n)
+        if len(s) == 2 && n < 10 {
+            t = "0" + t
+        }
+        if t == s {
+            return n
+        }
+    }
+    return 0
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    y := parse_num(parts[0])
+    m := parse_num(parts[1])
+    d := parse_num(parts[2])
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+    for inv in &invoices {
+        due := day_number(inv.due_date)
+        mut last := due
+        mut md := 0d
+        for p in &inv.payments {
+            pd := day_number(p.date)
+            if pd > last {
+                last = pd
+            }
+            if pd > due {
+                md = md + amount(p.amount) * to_decimal(pd - due)
+            }
+        }
+        days_late := last - due
+        mut interest := money(0d, "EUR")
+        mut fee := money(0d, "EUR")
+        if days_late > 0 {
+            idec := md * rate_pct / 36500d
+            interest = money(idec, "EUR", Rounding.HalfUp)
+            fee = money(40d, "EUR")
+        }
+        total = total + interest + fee
+        push(&mut lines, LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+    }
+    return LateCharges(lines: lines, total: total)
+}

@@ -1,0 +1,84 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+parse_part(s: string) -> int {
+    match parse_decimal(s) {
+        Ok(value) { return to_int(value) }
+        Err(error) { panic("bad date: " + s) }
+    }
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    mut y := parse_part(parts[0])
+    m := parse_part(parts[1])
+    d := parse_part(parts[2])
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    zero := money(0d, "EUR")
+    mut avail := payment
+    mut inv: [OpenItem] := []
+    for it in &items {
+        if it.kind == "credit_note" {
+            avail = avail + it.amount
+        } else {
+            push(&mut inv, OpenItem(number: it.number, kind: it.kind, date: it.date, amount: it.amount, discount_pct: it.discount_pct, discount_days: it.discount_days))
+        }
+    }
+    sort_by(&mut inv, fn(a: OpenItem, b: OpenItem) -> bool {
+        da := day_number(a.date)
+        db := day_number(b.date)
+        if da != db {
+            return da < db
+        }
+        return a.number < b.number
+    })
+    pay_day := day_number(payment_date)
+    mut lines: [Applied] := []
+    for it in &inv {
+        if avail > zero {
+            mut net := it.amount
+            mut disc := zero
+            if it.discount_pct > 0d && pay_day - day_number(it.date) <= it.discount_days {
+                disc = prorate(it.amount, it.discount_pct, 100d, Rounding.HalfUp)
+                net = it.amount - disc
+            }
+            if avail >= net {
+                push(&mut lines, Applied(number: it.number, applied: net, discount: disc))
+                avail = avail - net
+            } else {
+                push(&mut lines, Applied(number: it.number, applied: avail, discount: zero))
+                avail = zero
+            }
+        }
+    }
+    return Application(lines: lines, left_on_account: avail)
+}

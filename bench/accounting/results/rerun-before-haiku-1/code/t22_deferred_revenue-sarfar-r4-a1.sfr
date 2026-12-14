@@ -1,0 +1,138 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+imax(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+imin(a: int, b: int) -> int {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+// Days since 1970-01-01 in the proleptic Gregorian calendar.
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Inverse of days_from_civil.
+civil_from_days(z0: int) -> Ymd {
+    z := z0 + 719468
+    era := z / 146097
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    y := yoe + era * 400
+    yr := if m <= 2 { y + 1 } else { y }
+    return Ymd(y: yr, m: m, d: d)
+}
+
+// Parses "YYYY-MM-DD" into a day number.
+day_number(text: string) -> int {
+    parts := split(text, "-")
+    y := to_int(parse_decimal(parts[0]).expect("bad year"))
+    m := to_int(parse_decimal(parts[1]).expect("bad month"))
+    d := to_int(parse_decimal(parts[2]).expect("bad day"))
+    return days_from_civil(y, m, d)
+}
+
+// Month index: year * 12 + (month - 1).
+ym_index(day: int) -> int {
+    c := civil_from_days(day)
+    return c.y * 12 + c.m - 1
+}
+
+month_first(mi: int) -> int {
+    y := mi / 12
+    m := mi % 12 + 1
+    return days_from_civil(y, m, 1)
+}
+
+month_last(mi: int) -> int {
+    return month_first(mi + 1) - 1
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+month_label(mi: int) -> string {
+    return to_string(mi / 12) + "-" + pad2(mi % 12 + 1)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    amt := amount(invoice)
+    s := day_number(period_start)
+    e := day_number(period_end)
+    total := e - s + 1
+    cancelled := len(last_service_day) > 0
+
+    mut last := e
+    mut refund := money(0.00d, cur)
+    mut revenue := invoice
+
+    if cancelled {
+        last = day_number(last_service_day)
+        unused := e - last
+        refund_amt := round_to(amt * to_decimal(unused) / to_decimal(total), 2)
+        refund = money(refund_amt, cur)
+        revenue = invoice - refund
+    }
+
+    first_mi := ym_index(s)
+    last_mi := if cancelled { ym_index(last) } else { ym_index(e) }
+
+    mut months: [MonthRevenue] := []
+    mut booked := money(0.00d, cur)
+    mut mi := first_mi
+
+    while mi <= last_mi {
+        ms := imax(month_first(mi), s)
+        me := imin(month_last(mi), e)
+        days := me - ms + 1
+        share := if mi == last_mi {
+            revenue - booked
+        } else {
+            money(round_to(amt * to_decimal(days) / to_decimal(total), 2), cur)
+        }
+        booked = booked + share
+        push(&mut months, MonthRevenue(month: month_label(mi), revenue: share))
+        mi = mi + 1
+    }
+
+    return Schedule(months: months, refund: refund)
+}

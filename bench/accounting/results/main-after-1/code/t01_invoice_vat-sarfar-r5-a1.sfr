@@ -1,0 +1,47 @@
+struct Line {
+    qty: int,
+    unit_price: money,
+    discount_pct: decimal,
+    vat_rate: int
+}
+
+struct Totals {
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// Every unit_price is in `currency`. Return all three totals in `currency`.
+invoice_totals(lines: [Line], currency: string) -> Totals {
+    zero := money(0d, currency)
+    mut net := zero
+    mut vat := zero
+    mut rates: [int] := []
+    mut sums: [money] := []
+    for l in &lines {
+        base := l.unit_price * l.qty
+        ln := prorate(base, 100d - l.discount_pct, 100d, Rounding.HalfUp)
+        net = net + ln
+        mut found := false
+        mut i := 0
+        while i < len(rates) {
+            if rates[i] == l.vat_rate {
+                sums[i] = sums[i] + ln
+                found = true
+            }
+            i = i + 1
+        }
+        if !found {
+            push(&mut rates, l.vat_rate)
+            push(&mut sums, ln)
+        }
+    }
+    mut j := 0
+    while j < len(rates) {
+        v := prorate(sums[j], rates[j], 100, Rounding.HalfUp)
+        vat = vat + v
+        j = j + 1
+    }
+    gross := net + vat
+    return Totals(net: net, vat: vat, gross: gross)
+}

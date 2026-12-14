@@ -1,0 +1,66 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    zero := money(0d, "EUR")
+    mut paid := zero
+    mut not_paid := zero
+    mut meals: Map[int, money] := {}
+    limit_meal := money(40d, "EUR")
+    limit_hotel := money(150d, "EUR")
+    small := money(10d, "EUR")
+    km_rate := money(0.30d, "EUR")
+
+    for l in &lines {
+        if l.category == "mileage" {
+            paid = paid + km_rate * l.quantity
+        } else {
+            amt := l.amount
+            mut e := amt
+            if currency(amt) != "EUR" {
+                e = convert(amt, "EUR", rate, Rounding.HalfUp)
+            }
+            if !l.has_receipt && e > small {
+                not_paid = not_paid + e
+            } else if l.category == "meal" {
+                cur := meals.get(l.day).unwrap_or(zero)
+                meals.insert(l.day, cur + e)
+            } else if l.category == "hotel" {
+                cap := limit_hotel * l.quantity
+                p := min(e, cap)
+                paid = paid + p
+                not_paid = not_paid + (e - p)
+            } else {
+                paid = paid + e
+            }
+        }
+    }
+
+    for d, tot in &meals {
+        p := min(tot, limit_meal)
+        paid = paid + p
+        not_paid = not_paid + (tot - p)
+    }
+
+    mut approvals: [string] := ["manager"]
+    if paid > money(500d, "EUR") {
+        push(&mut approvals, "department_head")
+    }
+    if paid > money(2500d, "EUR") {
+        push(&mut approvals, "finance_director")
+    }
+    return Payout(paid: paid, not_paid: not_paid, approvals: approvals)
+}

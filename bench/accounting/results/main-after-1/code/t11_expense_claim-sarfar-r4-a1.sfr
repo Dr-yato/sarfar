@@ -1,0 +1,72 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    zero := money(0d, "EUR")
+    ten := money(10d, "EUR")
+    meal_cap := money(40d, "EUR")
+    night_cap := money(150d, "EUR")
+    km_rate := money(0.30d, "EUR")
+
+    mut paid := money(0d, "EUR")
+    mut claimed := money(0d, "EUR")
+    mut mileage_paid := money(0d, "EUR")
+    mut meals: Map[int, money] := {}
+
+    for l in &lines {
+        if l.category == "mileage" {
+            mileage_paid = mileage_paid + km_rate * l.quantity
+        } else {
+            amt := l.amount
+            eur := if currency(amt) != "EUR" {
+                convert(amt, "EUR", rate, Rounding.HalfUp)
+            } else {
+                amt
+            }
+            claimed = claimed + eur
+            ok := l.has_receipt || eur <= ten
+            if ok {
+                if l.category == "meal" {
+                    cur := meals.get(l.day).unwrap_or(zero)
+                    meals.insert(l.day, cur + eur)
+                } else if l.category == "hotel" {
+                    cap := night_cap * l.quantity
+                    paid = paid + min(eur, cap)
+                } else {
+                    paid = paid + eur
+                }
+            }
+        }
+    }
+
+    for v in meals.values() {
+        paid = paid + min(v, meal_cap)
+    }
+
+    not_paid := claimed - paid
+    total := paid + mileage_paid
+
+    mut approvals: [string] := []
+    push(&mut approvals, "manager")
+    if total > money(500d, "EUR") {
+        push(&mut approvals, "department_head")
+    }
+    if total > money(2500d, "EUR") {
+        push(&mut approvals, "finance_director")
+    }
+
+    return Payout(paid: total, not_paid: not_paid, approvals: approvals)
+}

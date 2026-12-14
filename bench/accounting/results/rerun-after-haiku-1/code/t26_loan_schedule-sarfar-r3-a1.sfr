@@ -1,0 +1,74 @@
+struct ExtraRepayment {
+    month: int,      // paid together with this month's instalment; at most one per month
+    amount: money    // EUR, positive
+}
+
+struct MonthLine {
+    month: int,          // 1, 2, 3, ...
+    paid: money,         // the instalment plus any extra repayment
+    interest: money,
+    repayment: money,    // everything paid that is not interest
+    balance: money       // still owed after this month's payment
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    zero := money(0.00d, "EUR")
+    monthly_rate := annual_rate_pct / 1200d
+
+    first_interest := mul(principal, monthly_rate, Rounding.HalfUp)
+    if instalment <= first_interest {
+        return Result.Err(error: "instalment does not cover the first month's interest")
+    }
+
+    mut lines: [MonthLine] := []
+    mut balance := principal
+    mut total := zero
+    mut month := 1
+    mut matched := 0
+
+    while sign(balance) > 0 {
+        interest := mul(balance, monthly_rate, Rounding.HalfUp)
+        owed := balance + interest
+        pay := if owed <= instalment { owed } else { instalment }
+        after := owed - pay
+
+        mut extra := zero
+        for x in &extras {
+            if x.month == month {
+                extra = extra + x.amount
+                matched = matched + 1
+            }
+        }
+
+        if extra > after {
+            return Result.Err(error: "extra repayment in month " + to_string(month) + " is more than what is still owed")
+        }
+
+        balance = after - extra
+        paid := pay + extra
+        line := MonthLine(
+            month: month,
+            paid: paid,
+            interest: interest,
+            repayment: paid - interest,
+            balance: balance
+        )
+        push(&mut lines, line)
+        total = total + interest
+        month = month + 1
+    }
+
+    if matched != len(extras) {
+        return Result.Err(error: "extra repayment is planned for a month in which the loan is already paid off")
+    }
+
+    return Result.Ok(value: Schedule(lines: lines, total_interest: total))
+}

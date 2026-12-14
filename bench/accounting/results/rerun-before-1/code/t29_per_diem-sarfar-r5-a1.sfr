@@ -1,0 +1,122 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+pad_num(n: int, width: int) -> string {
+    mut s := to_string(n)
+    while len(s) < width {
+        s = "0" + s
+    }
+    return s
+}
+
+parse_num(s: string) -> int {
+    w := len(s)
+    for i in 0..=9999 {
+        if pad_num(i, w) == s {
+            return i
+        }
+    }
+    return 0
+}
+
+is_leap(y: int) -> bool {
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return pad_num(y, 4) + "-" + pad_num(m, 2) + "-" + pad_num(d, 2)
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dparts := split(departure, " ")
+    bparts := split(back_home, " ")
+    startdate := clone(dparts[0])
+    enddate := clone(bparts[0])
+    dd := split(clone(dparts[0]), "-")
+    mut y := parse_num(clone(dd[0]))
+    mut m := parse_num(clone(dd[1]))
+    mut d := parse_num(clone(dd[2]))
+    t1 := split(clone(dparts[1]), ":")
+    t2 := split(clone(bparts[1]), ":")
+    mins1 := parse_num(clone(t1[0])) * 60 + parse_num(clone(t1[1]))
+    mins2 := parse_num(clone(t2[0])) * 60 + parse_num(clone(t2[1]))
+
+    zero := money(0d, "EUR")
+    mut days: [money] := []
+    mut total := money(0d, "EUR")
+    mut cur := fmt_date(y, m, d)
+    mut first := true
+    mut done := false
+
+    while !done {
+        last := cur == enddate
+        mut base := money(0d, "EUR")
+        if first && last {
+            if mins2 - mins1 > 480 {
+                base = reduced
+            }
+        } else if first || last {
+            base = reduced
+        } else {
+            base = full_day
+        }
+
+        mut cuts := money(0d, "EUR")
+        for ml in &meals {
+            if ml.date == cur {
+                mut f := 0.4d
+                if ml.kind == "breakfast" {
+                    f = 0.2d
+                }
+                cuts = cuts + money(round_to(amount(full_day) * f, 2), "EUR")
+            }
+        }
+
+        mut result := base
+        if cuts > base {
+            result = zero
+        } else {
+            result = base - cuts
+        }
+        total = total + result
+        push(&mut days, result)
+
+        if last {
+            done = true
+        } else {
+            d = d + 1
+            if d > days_in_month(y, m) {
+                d = 1
+                m = m + 1
+                if m > 12 {
+                    m = 1
+                    y = y + 1
+                }
+            }
+            cur = fmt_date(y, m, d)
+        }
+        first = false
+    }
+
+    return Allowance(days: days, total: total)
+}

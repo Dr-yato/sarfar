@@ -26,6 +26,18 @@ This benchmark measures how safely an AI model writes money and accounting logic
 
 Results and the analysis are in `RESULTS.md`.
 
+## The rerun (after SARFAR 0.68 to 0.70)
+
+`RESULTS-RERUN.md` reports it. Tasks t21 to t30 (suite `holdout`) were written for it. To compare two
+SARFAR versions on the same tasks, give each run its binary and the card that goes with it:
+
+    SARFAR_BIN=/path/to/sarfar-0.67 python3 -I harness.py run --reps 5 --tasks t21_payroll_net_pay,... --out results/rerun-before-1
+    SARFAR_BIN=/path/to/sarfar-0.70 SARFAR_CARD=$PWD/cards/sarfar-0.70.md python3 -I harness.py run --reps 5 --langs sarfar --tasks ... --out results/rerun-after-1
+
+`replay_first.py results/<run>` re-runs the saved first attempts of a run on the binary in `SARFAR_BIN`
+without calling a model. `cards/sarfar-0.70-text.md` is the 0.70 card plus the text functions; it was
+used only for the side check on t23.
+
 Metrics:
 - first-try pass;
 - the number of model calls;

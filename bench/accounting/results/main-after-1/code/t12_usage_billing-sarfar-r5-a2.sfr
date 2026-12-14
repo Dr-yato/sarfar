@@ -1,0 +1,73 @@
+struct Tier {
+    up_to: int,            // last billable unit of this tier; 0 on the last tier, which has no upper limit
+    unit_price: decimal    // EUR per unit, up to four decimal places
+}
+
+struct Plan {
+    kind: string,          // "graduated" or "volume"
+    included_units: int,   // free units per month
+    tiers: [Tier],         // in ascending order; at least one
+    minimum_charge: money  // EUR per month, net
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// `units_used` is the month's metered usage (0 or more). Every amount in the result is in EUR.
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    mut b := units_used - plan.included_units
+    if b < 0 {
+        b = 0
+    }
+    mut charge := 0d
+    if plan.kind == "volume" {
+        mut price := 0d
+        mut found := false
+        for i in 0..len(plan.tiers) {
+            up := plan.tiers[i].up_to
+            if !found && (up == 0 || b <= up) {
+                price = plan.tiers[i].unit_price
+                found = true
+            }
+        }
+        charge = to_decimal(b) * price
+    } else {
+        mut prev := 0
+        for i in 0..len(plan.tiers) {
+            up := plan.tiers[i].up_to
+            up_price := plan.tiers[i].unit_price
+            mut upper := b
+            if up != 0 && up < b {
+                upper = up
+            }
+            if upper > prev {
+                charge = charge + to_decimal(upper - prev) * up_price
+                prev = upper
+            }
+        }
+    }
+    usage := money(charge, "EUR", Rounding.HalfUp)
+    zero := money(0d, "EUR")
+    minimum := plan.minimum_charge
+    mut top := zero
+    if usage < minimum {
+        top = minimum - usage
+    }
+    net := usage + top
+    vat := mul(net, 0.19d, Rounding.HalfUp)
+    gross := net + vat
+    return UsageInvoice(
+        billable_units: b,
+        usage_charge: usage,
+        top_up: top,
+        net: net,
+        vat: vat,
+        gross: gross
+    )
+}

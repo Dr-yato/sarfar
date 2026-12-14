@@ -1,0 +1,83 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// Calendar year of a "YYYY-MM-DD" date.
+year_of(date: string) -> int {
+    parts := split(date, "-")
+    return to_int(parse_decimal(parts[0]).expect("bad date"))
+}
+
+// One integer per day, so dates can be compared with < and >.
+date_key(date: string) -> int {
+    parts := split(date, "-")
+    year := to_int(parse_decimal(parts[0]).expect("bad date"))
+    month := to_int(parse_decimal(parts[1]).expect("bad date"))
+    day := to_int(parse_decimal(parts[2]).expect("bad date"))
+    return year * 10000 + month * 100 + day
+}
+
+// The part of a running fee total that lies above the threshold.
+above(total: money, threshold: money) -> money {
+    if total > threshold {
+        return total - threshold
+    }
+    return money(0.00d, "EUR")
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400.00d, "EUR")
+    mut out: [Payout] := []
+    for i in 0..len(payments) {
+        supplier := payments[i].supplier
+        year := year_of(payments[i].date)
+        key := date_key(payments[i].date)
+
+        // Fees already paid to this supplier earlier in the same calendar year.
+        mut prior := money(0.00d, "EUR")
+        for j in 0..i {
+            if payments[j].supplier == supplier && year_of(payments[j].date) == year {
+                prior = prior + payments[j].fee
+            }
+        }
+
+        // Only the part of this fee that takes the year's total above 2,400.00 is taxable.
+        total := prior + payments[i].fee
+        taxable := above(total, threshold) - above(prior, threshold)
+
+        // A certificate covers both its first and last day.
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == supplier && key >= date_key(c.valid_from) && key <= date_key(c.valid_until) {
+                exempt = true
+            }
+        }
+
+        withheld := if exempt {
+            money(0.00d, "EUR")
+        } else {
+            mul(taxable, 0.15d, Rounding.HalfUp)
+        }
+
+        // VAT is never withheld and is always paid in full.
+        transferred := payments[i].fee + payments[i].vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+    return out
+}

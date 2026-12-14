@@ -1,0 +1,79 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+// Commission under the plan for a net sales amount in EUR: banded rates, rounded
+// commercially to the cent, then capped at 12,000.00.
+commission_eur(net: decimal) -> money {
+    mut a := net
+    if a < 0.00d {
+        a = 0.00d
+    }
+    low := min(a, 100000.00d)
+    mid := max(0.00d, min(a, 250000.00d) - 100000.00d)
+    high := max(0.00d, a - 250000.00d)
+    raw := low * 0.02d + mid * 0.035d + high * 0.05d
+    rounded := round_to(raw, 2, Rounding.HalfUp)
+    capped := min(rounded, 12000.00d)
+    return money(capped, "EUR")
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    mut sales_total := money(0.00d, "EUR")
+    for s in &sales {
+        sales_total = sales_total + s
+    }
+
+    mut returned_this := money(0.00d, "EUR")
+    mut by_quarter: Map[string, money] := {}
+    for r in &returns {
+        if r.sold_in == quarter {
+            returned_this = returned_this + r.amount
+        } else {
+            prev := by_quarter.get(r.sold_in).unwrap_or(money(0.00d, "EUR"))
+            by_quarter.insert(r.sold_in, prev + r.amount)
+        }
+    }
+
+    mut clawback := money(0.00d, "EUR")
+    for k, v in &by_quarter {
+        base := earlier_sales.get(k).expect("missing earlier sales for quarter")
+        paid := commission_eur(amount(base))
+        recalc := commission_eur(amount(base) - amount(v))
+        clawback = clawback + (paid - recalc)
+    }
+
+    net := sales_total - returned_this
+    comm := commission_eur(amount(net))
+
+    deduction := clawback + brought_forward
+    mut payout := money(0.00d, "EUR")
+    mut carried := money(0.00d, "EUR")
+    if comm >= deduction {
+        payout = comm - deduction
+    } else {
+        carried = deduction - comm
+    }
+
+    return Statement(
+        net_sales: net,
+        commission: comm,
+        clawback: clawback,
+        payout: payout,
+        carried_forward: carried
+    )
+}

@@ -1,0 +1,96 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+parse_int(s: string) -> Result[int, string] {
+    match parse_decimal(trim(s)) {
+        Ok(value) { return Result.Ok(value: to_int(value)) }
+        Err(error) { return Result.Err(error: "bad number: " + s) }
+    }
+}
+
+is_leap(y: int) -> bool {
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+pad(n: int, w: int) -> string {
+    mut s := to_string(n)
+    while len(s) < w {
+        s = "0" + s
+    }
+    return s
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "currency must be EUR")
+    }
+    if sign(total) <= 0 {
+        return Result.Err(error: "total must be positive")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be 1 to 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "bad down payment percentage")
+    }
+
+    pieces := split(start_date, "-")
+    if len(pieces) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    year := parse_int(pieces[0])?
+    month := parse_int(pieces[1])?
+    day := parse_int(pieces[2])?
+    if month < 1 || month > 12 || year < 1 || day < 1 || day > days_in_month(year, month) {
+        return Result.Err(error: "bad date")
+    }
+
+    down := prorate(total, down_payment_pct, 100d, Rounding.HalfUp)
+    remaining := total - down
+    if sign(remaining) <= 0 {
+        return Result.Err(error: "nothing left to pay in instalments")
+    }
+    parts := split(remaining, instalments, Leftover.Spread)
+    minimum := money(25.00d, "EUR")
+    for p in &parts {
+        if p < minimum {
+            return Result.Err(error: "instalment below 25.00")
+        }
+    }
+    // Leftover goes on the first instalment only
+    parts2 := split(remaining, instalments, Leftover.First)
+
+    mut result: [Payment] := []
+    if sign(down) > 0 {
+        push(&mut result, Payment(due_date: start_date, amount: down))
+    }
+    for i, p in &parts2 {
+        k := i + 1
+        m0 := (month - 1) + k
+        y := year + m0 / 12
+        mo := m0 % 12 + 1
+        dim := days_in_month(y, mo)
+        mut d := day
+        if d > dim {
+            d = dim
+        }
+        ds := pad(y, 4) + "-" + pad(mo, 2) + "-" + pad(d, 2)
+        push(&mut result, Payment(due_date: ds, amount: p))
+    }
+    return Result.Ok(value: result)
+}

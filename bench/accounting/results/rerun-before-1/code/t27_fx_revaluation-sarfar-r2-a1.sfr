@@ -1,0 +1,77 @@
+parse_year(s: string) -> int {
+    match parse_decimal(s) {
+        Ok(value) { return to_int(value) }
+        Err(error) { return 0 }
+    }
+}
+
+within_year(closing: string, due: string) -> bool {
+    cp := split(closing, "-")
+    dp := split(due, "-")
+    cy := parse_year(cp[0])
+    dy := parse_year(dp[0])
+    mut cmd := cp[1] + "-" + cp[2]
+    if cmd == "02-29" {
+        cmd = "02-28"
+    }
+    dmd := dp[1] + "-" + dp[2]
+    if dy <= cy {
+        return true
+    }
+    if dy == cy + 1 {
+        return dmd <= cmd
+    }
+    return false
+}
+
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    zero := money(0d, "EUR")
+    mut results: [ItemResult] := []
+    mut codes: [string] := []
+    mut gains: Map[string, money] := {}
+    mut losses: Map[string, money] := {}
+    mut total_gains := zero
+    mut total_losses := zero
+    for it in &items {
+        c := currency(it.amount)
+        rate: decimal := match closing_rates.get(c) {
+            Some(value) { value }
+            None { 0d }
+        }
+        if rate <= 0d {
+            return Result.Err(error: "no closing rate for " + c)
+        }
+        mut value := money(round_to(amount(it.amount) / rate, 2), "EUR")
+        mut diff := zero
+        if it.kind == "receivable" {
+            diff = value - it.booked_eur
+        } else {
+            diff = it.booked_eur - value
+        }
+        if diff > zero && !within_year(closing_date, it.due) {
+            value = it.booked_eur
+            diff = zero
+        }
+        if !gains.has(c) {
+            push(&mut codes, c)
+            gains.insert(c, zero)
+            losses.insert(c, zero)
+        }
+        if diff > zero {
+            g := gains.get(c).unwrap_or(zero)
+            gains.insert(c, g + diff)
+            total_gains = total_gains + diff
+        } else if diff < zero {
+            l := losses.get(c).unwrap_or(zero)
+            losses.insert(c, l + diff)
+            total_losses = total_losses + diff
+        }
+        push(&mut results, ItemResult(number: it.number, value_eur: value, difference: diff))
+    }
+    sort(&mut codes)
+    mut curs: [CurrencyResult] := []
+    for c in &codes {
+        push(&mut curs, CurrencyResult(currency: c, gains: gains.get(c).unwrap_or(zero), losses: losses.get(c).unwrap_or(zero)))
+    }
+    return Result.Ok(value: Revaluation(items: results, currencies: curs, total_gains: total_gains, total_losses: total_losses))
+}

@@ -1,0 +1,92 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Days since a fixed epoch for a civil date (proleptic Gregorian).
+days_from_civil(y0: int, m: int, d: int) -> int {
+    mut y := y0
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+parse_int(s: string) -> int {
+    return to_int(parse_decimal(s).expect("not a number"))
+}
+
+// Day number of a "YYYY-MM-DD" string.
+date_days(s: string) -> int {
+    p := split(s, "-")
+    return days_from_civil(parse_int(p[0]), parse_int(p[1]), parse_int(p[2]))
+}
+
+month_label(y: int, mo: int) -> string {
+    mm := if mo < 10 { "0" + to_string(mo) } else { to_string(mo) }
+    return to_string(y) + "-" + mm
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cancelled := last_service_day != ""
+
+    sp := split(period_start, "-")
+    s_y := parse_int(sp[0])
+    s_m := parse_int(sp[1])
+    start_day := date_days(period_start)
+    end_day := date_days(period_end)
+    total := end_day - start_day + 1
+
+    stop_day := if cancelled { date_days(last_service_day) } else { end_day }
+    zero := invoice - invoice
+
+    mut refund := zero
+    if cancelled {
+        refund = prorate(invoice, end_day - stop_day, total, Rounding.HalfUp)
+    }
+    net := invoice - refund
+
+    // The month in which the schedule ends: the month of the last service day if cancelled,
+    // otherwise the month of the period end.
+    stop_str := if cancelled { last_service_day } else { period_end }
+    ep := split(stop_str, "-")
+    first_idx := s_y * 12 + s_m - 1
+    last_idx := parse_int(ep[0]) * 12 + parse_int(ep[1]) - 1
+
+    mut months: [MonthRevenue] := []
+    mut booked := zero
+    for i in first_idx..=last_idx {
+        y := i / 12
+        mo := i % 12 + 1
+        m_first := days_from_civil(y, mo, 1)
+        m_next := days_from_civil((i + 1) / 12, (i + 1) % 12 + 1, 1)
+        m_last := m_next - 1
+        lo := if m_first > start_day { m_first } else { start_day }
+        hi := if m_last < end_day { m_last } else { end_day }
+        days_in_month := hi - lo + 1
+
+        // The final month takes whatever is left of the revenue after the earlier months.
+        rev := if i == last_idx {
+            net - booked
+        } else {
+            prorate(invoice, days_in_month, total, Rounding.HalfUp)
+        }
+        booked = booked + rev
+        push(&mut months, MonthRevenue(month: month_label(y, mo), revenue: rev))
+    }
+
+    return Schedule(months: months, refund: refund)
+}

@@ -1,0 +1,164 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+// Splits a payment reference into upper-case words, breaking on spaces and common punctuation.
+tokens_of(text: string) -> [string] {
+    mut parts: [string] := [upper(text)]
+    seps := [" ", ",", ";", ".", "(", ")", ":", "/"]
+    for s in 0..len(seps) {
+        sep := clone(seps[s])
+        mut next: [string] := []
+        for k in 0..len(parts) {
+            for q in split(clone(parts[k]), clone(sep)) {
+                push(&mut next, q)
+            }
+        }
+        parts = next
+    }
+    return parts
+}
+
+// True when the reference contains an invoice-style token (INV-...).
+has_invoice_ref(text: string) -> bool {
+    for t in tokens_of(text) {
+        if contains(clone(t), "INV-") {
+            return true
+        }
+    }
+    return false
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    n := len(invoices)
+    np := len(payments)
+
+    // Upper-cased invoice numbers, for matching references.
+    mut nums: [string] := []
+    for j in 0..n {
+        push(&mut nums, upper(clone(invoices[j].number)))
+    }
+
+    // owner[j] is the payment index settling invoice j, or -1 while it is still open.
+    mut owner: [int] := []
+    for j in 0..n {
+        push(&mut owner, -1)
+    }
+
+    // Bank charges booked on each payment.
+    mut charge_of: [money] := []
+    for i in 0..np {
+        push(&mut charge_of, money(0.00d, "EUR"))
+    }
+
+    // Step 1: payments whose reference contains invoice numbers, in statement order.
+    for i in 0..np {
+        if has_invoice_ref(clone(payments[i].reference)) {
+            toks := tokens_of(clone(payments[i].reference))
+            mut ok := true
+            mut picked: [bool] := []
+            for j in 0..n {
+                push(&mut picked, false)
+            }
+            for t in toks {
+                if contains(clone(t), "INV-") {
+                    mut found := -1
+                    for j in 0..n {
+                        if nums[j] == clone(t) {
+                            found = j
+                        }
+                    }
+                    if found < 0 {
+                        ok = false
+                    } else {
+                        picked[found] = true
+                    }
+                }
+            }
+
+            mut total := money(0.00d, "EUR")
+            for j in 0..n {
+                if picked[j] {
+                    if owner[j] != -1 {
+                        ok = false
+                    }
+                    total = total + invoices[j].open_amount
+                }
+            }
+
+            if ok {
+                diff := total - payments[i].received
+                if diff >= money(0.00d, "EUR") && diff <= money(15.00d, "EUR") {
+                    for j in 0..n {
+                        if picked[j] {
+                            owner[j] = i
+                        }
+                    }
+                    charge_of[i] = diff
+                }
+            }
+        }
+    }
+
+    // Step 2: payments with no invoice number, matched by exact amount to a unique open invoice.
+    for i in 0..np {
+        if has_invoice_ref(clone(payments[i].reference)) == false {
+            mut count := 0
+            mut found := -1
+            for j in 0..n {
+                if owner[j] == -1 && invoices[j].open_amount == payments[i].received {
+                    count = count + 1
+                    found = j
+                }
+            }
+            if count == 1 {
+                owner[found] = i
+            }
+        }
+    }
+
+    // Build the result in statement order.
+    mut lines: [LineMatch] := []
+    mut total_charges := money(0.00d, "EUR")
+    for i in 0..np {
+        mut chosen: [string] := []
+        for j in 0..n {
+            if owner[j] == i {
+                push(&mut chosen, clone(invoices[j].number))
+            }
+        }
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: chosen, charges: charge_of[i]))
+        total_charges = total_charges + charge_of[i]
+    }
+
+    // Invoices still open, in open-items order.
+    mut still: [string] := []
+    for j in 0..n {
+        if owner[j] == -1 {
+            push(&mut still, clone(invoices[j].number))
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

@@ -1,0 +1,27 @@
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    if sign(expense) <= 0 {
+        return Result.Err(error: "amount must be positive")
+    }
+    code := currency(expense)
+    mut eur := expense
+    if code != "EUR" {
+        mut rate := 0d
+        match rates.get(code) {
+            Some(value) { rate = value }
+            None { return Result.Err(error: "no rate for currency") }
+        }
+        if rate <= 0d {
+            return Result.Err(error: "invalid rate")
+        }
+        eur = convert(expense, "EUR", rate, Rounding.HalfUp)
+    }
+    low := money(500.00d, "EUR")
+    high := money(5000.00d, "EUR")
+    if eur < low {
+        return Result.Ok(value: ["manager"])
+    }
+    if eur <= high {
+        return Result.Ok(value: ["manager", "finance"])
+    }
+    return Result.Ok(value: ["manager", "finance", "cfo"])
+}

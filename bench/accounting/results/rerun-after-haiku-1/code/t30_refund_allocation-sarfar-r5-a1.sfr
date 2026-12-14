@@ -1,0 +1,114 @@
+// Refund calculation for one return of an order paid with several methods (CS-466).
+
+eur_zero() -> money {
+    return money(0d, "EUR")
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    mut gross_19 := eur_zero()
+    mut gross_7 := eur_zero()
+    mut all_done_before := true
+    mut all_done_after := true
+
+    // Check each line and add up the gross per VAT rate.
+    for l in &lines {
+        if l.quantity < 0 {
+            return Result.Err(error: "negative quantity")
+        }
+        if l.returned_before < 0 {
+            return Result.Err(error: "negative returned_before")
+        }
+        if l.returned_now < 0 {
+            return Result.Err(error: "negative returned_now")
+        }
+        if l.returned_before + l.returned_now > l.quantity {
+            return Result.Err(error: "more units returned than still owed")
+        }
+        if l.vat_rate == 19 {
+            gross_19 = gross_19 + l.unit_price * l.returned_now
+        } else if l.vat_rate == 7 {
+            gross_7 = gross_7 + l.unit_price * l.returned_now
+        } else {
+            return Result.Err(error: "unsupported VAT rate")
+        }
+        if l.returned_before < l.quantity {
+            all_done_before = false
+        }
+        if l.returned_before + l.returned_now < l.quantity {
+            all_done_after = false
+        }
+    }
+
+    // Shipping is refunded (at 19%) only when this return completes the order.
+    if all_done_after {
+        if all_done_before == false {
+            gross_19 = gross_19 + shipping
+        }
+    }
+
+    // Capacity still available on each payment method.
+    mut card_cap := eur_zero()
+    mut gift_cap := eur_zero()
+    mut credit_cap := eur_zero()
+    mut card_n := 0
+    mut gift_n := 0
+    mut credit_n := 0
+    for p in &payments {
+        left := p.paid - p.refunded_before
+        if left < eur_zero() {
+            return Result.Err(error: "more refunded than paid")
+        }
+        if p.method == "card" {
+            card_n = card_n + 1
+            card_cap = left
+        } else if p.method == "gift_card" {
+            gift_n = gift_n + 1
+            gift_cap = left
+        } else if p.method == "store_credit" {
+            credit_n = credit_n + 1
+            credit_cap = left
+        } else {
+            return Result.Err(error: "unknown payment method")
+        }
+    }
+    if card_n > 1 || gift_n > 1 || credit_n > 1 {
+        return Result.Err(error: "payment method listed more than once")
+    }
+
+    // Allocate the total: card first, then gift card, then store credit.
+    total := gross_19 + gross_7
+    mut rest := total
+    card_ref := min(rest, card_cap)
+    rest = rest - card_ref
+    gift_ref := min(rest, gift_cap)
+    rest = rest - gift_ref
+    credit_ref := min(rest, credit_cap)
+    rest = rest - credit_ref
+    if rest > eur_zero() {
+        return Result.Err(error: "refund exceeds amount paid")
+    }
+
+    // Refunds in the order the payments are listed.
+    mut to_payments: [money] := []
+    for p in &payments {
+        if p.method == "card" {
+            push(&mut to_payments, card_ref)
+        } else if p.method == "gift_card" {
+            push(&mut to_payments, gift_ref)
+        } else {
+            push(&mut to_payments, credit_ref)
+        }
+    }
+
+    // VAT contained in the gross amounts: gross × rate / (100 + rate).
+    vat_19 := prorate(gross_19, 19, 119, Rounding.HalfUp)
+    vat_7 := prorate(gross_7, 7, 107, Rounding.HalfUp)
+
+    return Result.Ok(value: Refund(
+        to_payments: to_payments,
+        gross_19: gross_19,
+        vat_19: vat_19,
+        gross_7: gross_7,
+        vat_7: vat_7
+    ))
+}

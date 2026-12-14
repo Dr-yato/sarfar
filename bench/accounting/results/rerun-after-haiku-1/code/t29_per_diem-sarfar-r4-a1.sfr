@@ -1,0 +1,111 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+// Parses a non-negative integer from text such as "05".
+parse_int(s: string) -> int {
+    return to_int(parse_decimal(s).expect("not a number"))
+}
+
+// Day count of a "YYYY-MM-DD" date (days since a fixed epoch; differences give calendar days).
+date_number(date: string) -> int {
+    parts := split(date, "-")
+    y := parse_int(parts[0])
+    mo := parse_int(parts[1])
+    d := parse_int(parts[2])
+    mut yy := y
+    if mo <= 2 {
+        yy = yy - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if mo > 2 { mo - 3 } else { mo + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Minutes since midnight of an "HH:MM" time.
+minutes_of(t: string) -> int {
+    parts := split(t, ":")
+    return parse_int(parts[0]) * 60 + parse_int(parts[1])
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep_parts := split(departure, " ")
+    ret_parts := split(back_home, " ")
+    start_day := date_number(dep_parts[0])
+    end_day := date_number(ret_parts[0])
+    span := end_day - start_day
+    away := span * 1440 + minutes_of(ret_parts[1]) - minutes_of(dep_parts[1])
+
+    zero := full_day - full_day
+    // Cuts are rounded commercially to the cent, each on its own.
+    cut_b := mul(full_day, 0.20d, Rounding.HalfUp)
+    cut_l := mul(full_day, 0.40d, Rounding.HalfUp)
+    cut_d := mul(full_day, 0.40d, Rounding.HalfUp)
+
+    mut days: [money] := []
+    mut total := zero
+
+    for i in 0..=span {
+        day_no := start_day + i
+
+        // Base allowance for this day.
+        mut base := full_day
+        if span == 0 {
+            // Same-day trip: reduced rate only if away for more than 8 hours.
+            base = zero
+            if away > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == span {
+            // Departure and return days earn the reduced rate.
+            base = reduced
+        }
+
+        // Each kind of meal is cut once per day, even if listed twice.
+        mut has_b := false
+        mut has_l := false
+        mut has_d := false
+        for m in &meals {
+            if date_number(m.date) == day_no {
+                if m.kind == "breakfast" {
+                    has_b = true
+                }
+                if m.kind == "lunch" {
+                    has_l = true
+                }
+                if m.kind == "dinner" {
+                    has_d = true
+                }
+            }
+        }
+
+        mut cut := zero
+        if has_b {
+            cut = cut + cut_b
+        }
+        if has_l {
+            cut = cut + cut_l
+        }
+        if has_d {
+            cut = cut + cut_d
+        }
+
+        // Allowance cannot go below zero.
+        amount := max(base - cut, zero)
+        push(&mut days, amount)
+        total = total + amount
+    }
+
+    return Allowance(days: days, total: total)
+}
