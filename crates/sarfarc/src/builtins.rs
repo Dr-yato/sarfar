@@ -22,7 +22,9 @@ pub enum Builtin {
     /// `to_string(x)`: any value, printed as `echo` prints it (v0.15).
     ToString,
     /// `split(s, sep) -> [string]`; `sep` must not be empty (v0.15).
-    /// `split(m: money, n: int) -> [money]`: `n` equal parts (v0.46).
+    /// `split(m: money, n: int, leftover: Leftover) -> [money]`: `n` parts
+    /// that add up to `m` (v0.46); since v0.70 the call names where the
+    /// left-over minor units go.
     Split,
     /// `join(parts: [string], sep) -> string` (v0.15).
     Join,
@@ -85,13 +87,17 @@ pub enum Builtin {
     /// `to_decimal(n: int) -> decimal` (v0.30).
     ToDecimal,
     /// `round_to(d: decimal, places: int) -> decimal`: half away from zero,
-    /// or padded with zeros (v0.30).
+    /// or padded with zeros (v0.30). Since v0.70 also
+    /// `round_to(d, places, r: Rounding)`, and
+    /// `round_to(m: money, places, r: Rounding) -> money` for a coarser
+    /// unit than the currency's.
     RoundTo,
     /// `parse_decimal(s) -> Result[decimal, string]` (v0.30).
     ParseDecimal,
     /// `money(amount: decimal, code: string) -> money` (v0.46): an unknown
     /// code, or an amount finer than the currency's minor unit, is
-    /// `SFR-E0071`.
+    /// `SFR-E0071`. `money(amount, code, r: Rounding)` (v0.70) rounds the
+    /// amount to the minor unit instead.
     Money,
     /// `parse_money(s) -> Result[money, string]`: the printed form,
     /// `USD 19.99`.
@@ -101,11 +107,33 @@ pub enum Builtin {
     Amount,
     Currency,
     /// `allocate(m, ratios: [int]) -> [money]`: parts that add up to `m`.
-    /// `split(m, n)` is [`Builtin::Split`] on `money`.
+    /// Since v0.70 the weights may be `[decimal]` or `[money]` too.
+    /// `split(m, n, leftover)` is [`Builtin::Split`] on `money`.
     Allocate,
-    /// `convert(m, to: string, rate: decimal) -> money`, rounded half to
-    /// even.
+    /// `convert(m, to: string, rate: decimal, r: Rounding) -> money`: the
+    /// rounding is named since v0.70.
     Convert,
+    /// `convert_div(m, to: string, rate: decimal, r: Rounding) -> money`
+    /// (v0.70): `m` divided by `rate`, in the currency `to`. The rate is
+    /// how many units of `m`'s currency one unit of `to` costs, the other
+    /// way round from `convert`'s.
+    ConvertDiv,
+    /// Money arithmetic that says how it rounds (v0.70).
+    /// `mul(m: money, by: decimal or int, r: Rounding) -> money`: the exact
+    /// product, rounded once to the currency's minor unit.
+    Mul,
+    /// `div(m: money, by: decimal or int, r: Rounding) -> money`: the exact
+    /// quotient, rounded once. A zero `by` is `SFR-E0019`.
+    Div,
+    /// `prorate(m: money, part: T, whole: T, r: Rounding) -> money`:
+    /// `m * part / whole`, exact and rounded once, for two `int`s, two
+    /// `decimal`s, or two `money` values in one currency.
+    Prorate,
+    /// `ratio(a: money, b: money) -> decimal`: `a / b` within one
+    /// currency, rounded as `/` rounds decimals.
+    Ratio,
+    /// `sign(x) -> int`: -1, 0, or 1 for an `int`, a `decimal`, or `money`.
+    Sign,
     /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
     /// trailing `\r` on each line or an empty line after a final `\n`.
     Lines,
@@ -182,7 +210,8 @@ pub enum Builtin {
     SetDifference,
 }
 
-/// Name, arity, and whether the built-in only reads its arguments.
+/// Name, number of arguments, and whether the built-in only reads its
+/// arguments. A built-in with a longer form (v0.70) has it in [`EXTRA`].
 const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Len, "len", 1, true),
     (Builtin::Push, "push", 2, false),
@@ -229,7 +258,13 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Amount, "amount", 1, true),
     (Builtin::Currency, "currency", 1, true),
     (Builtin::Allocate, "allocate", 2, true),
-    (Builtin::Convert, "convert", 3, true),
+    (Builtin::Convert, "convert", 4, true),
+    (Builtin::ConvertDiv, "convert_div", 4, true),
+    (Builtin::Mul, "mul", 3, true),
+    (Builtin::Div, "div", 3, true),
+    (Builtin::Prorate, "prorate", 4, true),
+    (Builtin::Ratio, "ratio", 2, true),
+    (Builtin::Sign, "sign", 1, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
     (Builtin::PadStart, "pad_start", 3, true),
@@ -271,6 +306,11 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::SetDifference, "Set.difference", 2, true),
 ];
 
+/// The built-ins that take one more argument in a second form (v0.70), a
+/// `Rounding` or a `Leftover` at the end: `split(m, n, leftover)`,
+/// `round_to(x, places, r)`, and `money(d, code, r)`.
+const EXTRA: &[Builtin] = &[Builtin::Split, Builtin::RoundTo, Builtin::Money];
+
 impl Builtin {
     /// Every built-in, in table order (v0.39: editor completion).
     pub fn all() -> impl Iterator<Item = Builtin> {
@@ -292,8 +332,24 @@ impl Builtin {
         self.row().1
     }
 
+    /// The number of arguments of the built-in, or of its first form.
     pub fn arity(self) -> usize {
         self.row().2
+    }
+
+    /// The most arguments a call takes: one more than [`Builtin::arity`]
+    /// for a built-in with a second form (v0.70).
+    pub fn max_arity(self) -> usize {
+        self.arity() + usize::from(EXTRA.contains(&self))
+    }
+
+    /// The built-ins of v0.70 whose last argument names a rounding or a
+    /// left-over rule. A call that leaves it out is `SFR-E0098`.
+    pub fn names_its_rounding(self) -> bool {
+        matches!(
+            self,
+            Builtin::Mul | Builtin::Div | Builtin::Prorate | Builtin::Convert | Builtin::ConvertDiv
+        )
     }
 
     /// Built-ins that only read their arguments. The others take `&mut` first,
@@ -323,5 +379,36 @@ mod tests {
             assert_eq!(Builtin::from_name(row.1), Some(row.0));
             assert_eq!(TABLE.iter().filter(|other| other.1 == row.1).count(), 1);
         }
+    }
+
+    #[test]
+    fn the_longer_forms_of_v0_70_take_one_more_argument() {
+        for (name, fewest, most) in [
+            ("split", 2, 3),
+            ("round_to", 2, 3),
+            ("money", 2, 3),
+            ("convert", 4, 4),
+            ("convert_div", 4, 4),
+            ("mul", 3, 3),
+            ("div", 3, 3),
+            ("prorate", 4, 4),
+            ("ratio", 2, 2),
+            ("sign", 1, 1),
+            ("allocate", 2, 2),
+            ("len", 1, 1),
+        ] {
+            let builtin = Builtin::from_name(name).unwrap();
+            assert_eq!(
+                (builtin.arity(), builtin.max_arity()),
+                (fewest, most),
+                "{name}"
+            );
+            assert!(builtin.reads_only(), "{name}");
+        }
+        let named: Vec<&str> = Builtin::all()
+            .filter(|b| b.names_its_rounding())
+            .map(Builtin::name)
+            .collect();
+        assert_eq!(named, ["convert", "convert_div", "mul", "div", "prorate"]);
     }
 }

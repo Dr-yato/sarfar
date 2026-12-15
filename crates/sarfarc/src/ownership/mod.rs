@@ -1,8 +1,9 @@
 //! Move and borrow checker for SARFAR v0.25.
 //!
-//! Runs after a clean typecheck and before the interpreter. `int` and `bool`
-//! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
-//! copy. See `docs/memory-safety.md`.
+//! Runs after a clean typecheck and before the interpreter. Scalars, `string`
+//! (v0.68), ranges, and function values are copied (`Type::is_copy`). `[T]`,
+//! maps, sets, tuples, structs, enums, and `dyn` values are moved.
+//! `clone(expr)` is an explicit deep copy. See `docs/memory-safety.md`.
 //!
 //! Borrows are second-class. The type checker only lets `&x` / `&mut x` appear
 //! as a call argument or a `for` source, and `&T` only as a parameter type. So a
@@ -18,6 +19,11 @@
 //! made, and must be written straight as an argument for a parameter that
 //! only calls it (`escapes.rs`, `SFR-E0088`), so that loan, too, lasts one
 //! call; two such closures changing one local in a call are `SFR-E0089`.
+//!
+//! Moves are followed path by path (v0.69): a path ends at `return`,
+//! `panic`, `break`, or `continue`, and an ended path adds nothing where
+//! branches meet. A move of an outer value inside a loop waits on its path
+//! and is `SFR-E0030` only if the path reaches the next iteration.
 
 use std::collections::{HashMap, HashSet};
 
@@ -98,6 +104,43 @@ struct CallCx {
     mentions: Vec<Mention>,
 }
 
+/// A move of a binding declared outside the innermost loop (v0.69). It is
+/// `SFR-E0030` only if the path it is on reaches that loop's next
+/// iteration, so it waits until the path ends: a `return` or a `panic`
+/// drops it, the end of the body or a `continue` reports it, and a `break`
+/// carries it to the loops further out.
+#[derive(Clone)]
+struct LoopMove {
+    name: String,
+    ty: Type,
+    span: Span,
+    /// `loop_depth` of the binding.
+    intro: u32,
+    /// The innermost loop level it would cross. A `break` lowers it.
+    depth: u32,
+    /// Where it goes among the diagnostics, so they stay in source order.
+    order: usize,
+}
+
+/// The state of one path through a function body (v0.69): which bindings
+/// are live, the moves in loops still waiting, and whether the path has
+/// ended (`return`, `panic`, `break`, `continue`) before the point checked.
+#[derive(Clone)]
+struct PathState {
+    live: Vec<HashMap<String, bool>>,
+    pending: Vec<LoopMove>,
+    ended: bool,
+}
+
+/// One loop being checked: the states of the paths that leave it by
+/// `break`, or go round again by `continue` or the end of the body, which
+/// meet after the loop.
+struct LoopCx {
+    exits: Vec<PathState>,
+    /// Number of scopes open outside the loop.
+    floor: usize,
+}
+
 struct Slot {
     ty: Type,
     live: bool,
@@ -140,10 +183,16 @@ pub fn check_moves(
             })
             .collect(),
         closure_loan: false,
+        pending: Vec::new(),
+        ended: false,
+        loops: Vec::new(),
+        order: 0,
+        reported: HashSet::new(),
     };
     for item in &program.items {
         match item {
             Item::Function(func) => {
+                cx.ended = false;
                 cx.scopes.push(HashMap::new());
                 for param in &func.params {
                     cx.define(&param.name, param.ty.clone());
@@ -152,8 +201,14 @@ pub fn check_moves(
                 cx.scopes.pop();
             }
             Item::Const(_) => {}
-            Item::Main(main) => cx.block(&main.body),
-            Item::Test(test) => cx.block(&test.body),
+            Item::Main(main) => {
+                cx.ended = false;
+                cx.block(&main.body)
+            }
+            Item::Test(test) => {
+                cx.ended = false;
+                cx.block(&test.body)
+            }
             // `impl` blocks were rewritten into functions by the type checker.
             Item::Struct(_)
             | Item::Enum(_)
@@ -163,14 +218,23 @@ pub fn check_moves(
             | Item::Allow(_) => {}
         }
     }
-    cx.diagnostics
+    // A move in a loop is reported when its path is known, but in the
+    // place it has among the others.
+    let mut diagnostics = cx.diagnostics;
+    diagnostics.sort_by_key(|(order, _)| *order);
+    diagnostics
+        .into_iter()
+        .take(MAX_DIAGNOSTICS)
+        .map(|(_, d)| d)
+        .collect()
 }
 
 struct Checker<'a> {
     file: String,
     source: String,
     types: &'a HashMap<Span, Type>,
-    diagnostics: Vec<Diagnostic>,
+    /// Each with its place in source order (v0.69).
+    diagnostics: Vec<(usize, Diagnostic)>,
     scopes: Vec<HashMap<String, Slot>>,
     loop_depth: u32,
     /// One entry per call whose arguments are being checked, innermost last.
@@ -191,6 +255,19 @@ struct Checker<'a> {
     /// Set while a closure takes its `&mut` loans of the captures it
     /// changes, so the mentions say who holds them (v0.62).
     closure_loan: bool,
+    /// Moves in loops on the current path, not yet known to reach the next
+    /// iteration (v0.69).
+    pending: Vec<LoopMove>,
+    /// The current path has ended: it left the function, or the loop's
+    /// iteration (v0.69).
+    ended: bool,
+    /// The loops around the code being checked, innermost last (v0.69).
+    loops: Vec<LoopCx>,
+    /// The next diagnostic's place in source order.
+    order: usize,
+    /// The `order` of each move in a loop already reported as `SFR-E0030`,
+    /// so a move that goes round by several paths is reported once.
+    reported: HashSet<usize>,
 }
 
 impl Checker<'_> {
@@ -219,6 +296,13 @@ impl Checker<'_> {
                     self.expr(expr, mode)
                 }
                 _ => self.stmt(stmt),
+            }
+            // `panic(...)` never returns (v0.35): its path ends here, as
+            // after `return` (v0.69), also as the value of a branch.
+            if let Stmt::Expr { expr, .. } = stmt {
+                if self.is_panic(expr) {
+                    self.leave_function();
+                }
             }
             if let Stmt::Let { name, .. } = stmt {
                 let until = last_use(stmts, i, name, &self.borrow_fns);
@@ -321,7 +405,11 @@ impl Checker<'_> {
                 self.forbid_loop_borrowed(name, *name_span, "assign into");
             }
             Stmt::Echo { value, .. } => self.expr(value, Mode::Read),
-            Stmt::Return { value, .. } => self.expr(value, Mode::Move),
+            // The value moves out, and the path ends (v0.69).
+            Stmt::Return { value, .. } => {
+                self.expr(value, Mode::Move);
+                self.leave_function();
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -339,13 +427,13 @@ impl Checker<'_> {
                     Some(ElseBranch::If(inner)) => self.stmt(inner),
                 }
                 let else_state = self.snapshot();
-                self.merge(&then_state, &else_state);
+                self.restore(&join(then_state, else_state));
             }
             Stmt::Repeat { count, body, .. } => {
                 self.expr(count, Mode::Read);
-                self.loop_depth += 1;
+                let before = self.enter_loop();
                 self.block(body);
-                self.loop_depth -= 1;
+                self.leave_loop(before);
             }
             Stmt::For {
                 name,
@@ -405,7 +493,7 @@ impl Checker<'_> {
                 if let Some(entry) = lent {
                     self.loop_borrows.push(entry);
                 }
-                self.loop_depth += 1;
+                let before = self.enter_loop();
                 self.scopes.push(HashMap::new());
                 if let Some((index, index_span)) = index {
                     let ty = self.ty(*index_span);
@@ -422,7 +510,7 @@ impl Checker<'_> {
                 }
                 self.stmts(&body.stmts);
                 self.pop_scope();
-                self.loop_depth -= 1;
+                self.leave_loop(before);
                 if pushed {
                     self.loop_borrows.pop();
                 }
@@ -432,16 +520,38 @@ impl Checker<'_> {
             Stmt::Expr { expr, .. } => self.expr(expr, Mode::Move),
             Stmt::Block { body, .. } => self.block(body),
             // The condition runs on every iteration, so it is inside the loop
-            // for the move rules: moving an outer value there is SFR-E0030.
+            // for the move rules: moving an outer value there is SFR-E0030,
+            // whatever the body does after it. The loop is left after the
+            // condition, so the state after the loop starts from there.
             Stmt::While { cond, body, .. } => {
                 self.loop_depth += 1;
                 self.expr(cond, Mode::Read);
-                self.block(body);
+                self.report_loop_moves();
                 self.loop_depth -= 1;
+                let before = self.enter_loop();
+                self.block(body);
+                self.leave_loop(before);
             }
-            // Moves cannot cross a loop boundary (SFR-E0030) and loans end with
-            // their block, so leaving a loop early needs no extra checking.
-            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            // Loans end with their block, so leaving a loop early needs no
+            // loan checking. A move before `break` leaves the loop with it
+            // and is moved after the loop; one before `continue` reaches
+            // the next iteration (v0.69).
+            Stmt::Break { .. } => {
+                let depth = self.loop_depth;
+                let mut state = self.snapshot();
+                state.pending.retain_mut(|pending| {
+                    if pending.depth >= depth {
+                        pending.depth = depth - 1;
+                    }
+                    pending.depth > pending.intro
+                });
+                self.loop_exit(state);
+            }
+            Stmt::Continue { .. } => {
+                self.report_loop_moves();
+                let state = self.snapshot();
+                self.loop_exit(state);
+            }
             Stmt::Match {
                 subject,
                 arms,
@@ -478,7 +588,7 @@ impl Checker<'_> {
             self.value_branch(block, mode);
         }
         let else_state = self.snapshot();
-        self.merge(&then_state, &else_state);
+        self.restore(&join(then_state, else_state));
     }
 
     /// A `match` subject: read, and a tuple written in place read part by
@@ -512,7 +622,7 @@ impl Checker<'_> {
     ) {
         self.read_subject(subject);
         let before = self.snapshot();
-        let mut merged: Option<Vec<HashMap<String, bool>>> = None;
+        let mut merged: Option<PathState> = None;
         let branches = arms
             .iter()
             .map(Some)
@@ -545,7 +655,7 @@ impl Checker<'_> {
             let state = self.snapshot();
             merged = Some(match merged {
                 None => state,
-                Some(prev) => both_live(&prev, &state),
+                Some(prev) => join(prev, state),
             });
         }
         if let Some(state) = merged {
@@ -621,11 +731,24 @@ impl Checker<'_> {
                 self.expr(start, Mode::Read);
                 self.expr(end, Mode::Read);
             }
-            Expr::Binary { left, right, .. } => {
+            Expr::Binary {
+                op, left, right, ..
+            } => {
                 // Both sides, including `&&` and `||`. Execution may skip the
                 // right side; rejecting that move is conservative.
                 self.expr(left, Mode::Read);
-                self.expr(right, Mode::Read);
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    // The right side may be skipped, so a path that ends in
+                    // it (`a || (if c { return 1 } else { panic(..) })`)
+                    // does not end the code after it (v0.69): join the
+                    // state after the left side with the state after both.
+                    let skipped = self.snapshot();
+                    self.expr(right, Mode::Read);
+                    let ran = self.snapshot();
+                    self.restore(&join(skipped, ran));
+                } else {
+                    self.expr(right, Mode::Read);
+                }
             }
             // Reading built-ins (`len`, `contains`, `slice`) read every argument.
             // `push` and `pop` take `&mut` and are checked like any call.
@@ -755,6 +878,11 @@ impl Checker<'_> {
         let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let calls = std::mem::take(&mut self.calls);
         let loans = std::mem::take(&mut self.loop_borrows);
+        // A `return` in the body ends the closure's paths, not the ones
+        // around it (v0.69).
+        let pending = std::mem::take(&mut self.pending);
+        let ended = std::mem::replace(&mut self.ended, false);
+        let loops = std::mem::take(&mut self.loops);
         self.scopes.push(HashMap::new());
         for capture in captures {
             let ty = if capture.changed {
@@ -776,6 +904,9 @@ impl Checker<'_> {
         self.loop_depth = loop_depth;
         self.calls = calls;
         self.loop_borrows = loans;
+        self.pending = pending;
+        self.ended = ended;
+        self.loops = loops;
     }
 
     /// `SFR-E0088` unless a closure that changes `name` is written where it
@@ -847,9 +978,9 @@ impl Checker<'_> {
                     whole.span(),
                     format!("cannot move a value of type `{elem}` out of `{root}`"),
                     Some(format!(
-                        "Copy it with `clone({text})`. Only `int` and `bool` parts of a stored array or struct are copied out implicitly."
+                        "Copy it with `clone({text})`. Only parts of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
                     )),
-                    Some("int or bool".into()),
+                    Some("a copied type".into()),
                     Some(elem.to_string()),
                 );
             }
@@ -951,17 +1082,18 @@ impl Checker<'_> {
             );
             return;
         }
+        // SFR-E0030 once the path is known to reach the next iteration
+        // (v0.69).
         if intro < depth {
-            self.emit(
-                ErrorId::MoveInLoop,
+            let order = self.next_order();
+            self.pending.push(LoopMove {
+                name: name.to_string(),
+                ty,
                 span,
-                format!("cannot move `{name}` inside a loop; it was declared outside the loop"),
-                Some(format!(
-                    "Clone it on each use with `clone({name})`, borrow it with `&{name}`, or move it once before the loop."
-                )),
-                Some(ty.to_string()),
-                Some("moved inside a loop".into()),
-            );
+                intro,
+                depth,
+                order,
+            });
         }
         self.mark_moved(name);
     }
@@ -1018,44 +1150,127 @@ impl Checker<'_> {
         self.types.get(&span).cloned().unwrap_or(Type::Error)
     }
 
-    fn snapshot(&self) -> Vec<HashMap<String, bool>> {
-        self.scopes
-            .iter()
-            .map(|scope| {
-                scope
-                    .iter()
-                    .map(|(name, slot)| (name.clone(), slot.live))
-                    .collect()
-            })
-            .collect()
+    fn snapshot(&self) -> PathState {
+        PathState {
+            live: self
+                .scopes
+                .iter()
+                .map(|scope| {
+                    scope
+                        .iter()
+                        .map(|(name, slot)| (name.clone(), slot.live))
+                        .collect()
+                })
+                .collect(),
+            pending: self.pending.clone(),
+            ended: self.ended,
+        }
     }
 
-    fn restore(&mut self, snap: &[HashMap<String, bool>]) {
-        for (scope, saved) in self.scopes.iter_mut().zip(snap) {
+    /// Go back to `snap`. Scopes opened since keep their state; scopes it
+    /// has and the checker no longer has are ignored.
+    fn restore(&mut self, snap: &PathState) {
+        for (scope, saved) in self.scopes.iter_mut().zip(&snap.live) {
             for (name, live) in saved {
                 if let Some(slot) = scope.get_mut(name) {
                     slot.live = *live;
                 }
             }
         }
+        self.pending = snap.pending.clone();
+        self.ended = snap.ended;
     }
 
-    fn merge(
-        &mut self,
-        then_state: &[HashMap<String, bool>],
-        else_state: &[HashMap<String, bool>],
-    ) {
-        for (scope, (then_scope, else_scope)) in self
-            .scopes
-            .iter_mut()
-            .zip(then_state.iter().zip(else_state))
-        {
-            for (name, slot) in scope.iter_mut() {
-                let then_live = then_scope.get(name).copied().unwrap_or(false);
-                let else_live = else_scope.get(name).copied().unwrap_or(false);
-                slot.live = then_live && else_live;
-            }
+    /// The path leaves the function, by `return` or `panic` (v0.69): its
+    /// moves in loops never reach another iteration, and it adds nothing
+    /// to the state after the `if`, `match`, or loop it is in.
+    fn leave_function(&mut self) {
+        self.pending.clear();
+        self.ended = true;
+    }
+
+    /// A `panic(...)` call of the built-in, not a function or local of
+    /// that name.
+    fn is_panic(&self, expr: &Expr) -> bool {
+        let Expr::Call { callee, .. } = expr else {
+            return false;
+        };
+        builtin_target(callee, &self.user_fns) == Some(Builtin::Panic)
+            && self.resolve("panic").is_none()
+    }
+
+    /// Start a loop body: returns the state before it, which is also the
+    /// state after a loop that runs zero times.
+    fn enter_loop(&mut self) -> PathState {
+        let before = self.snapshot();
+        self.loops.push(LoopCx {
+            exits: Vec::new(),
+            floor: self.scopes.len(),
+        });
+        self.loop_depth += 1;
+        before
+    }
+
+    /// End a loop body. The end of the body goes round again, so its moves
+    /// of outer values are `SFR-E0030`. After the loop, a binding is live
+    /// only if it is live before the loop and on every path that leaves
+    /// it, by `break`, by `continue` or the end of the body and then the
+    /// loop's end (v0.69).
+    fn leave_loop(&mut self, before: PathState) {
+        if !self.ended {
+            self.report_loop_moves();
+            let state = self.snapshot();
+            self.loop_exit(state);
         }
+        self.loop_depth -= 1;
+        let cx = self.loops.pop();
+        let mut after = before;
+        for exit in cx.map(|cx| cx.exits).unwrap_or_default() {
+            after = join(after, exit);
+        }
+        self.restore(&after);
+    }
+
+    /// Record the current path as leaving the innermost loop's body with
+    /// `state`, and end it.
+    fn loop_exit(&mut self, mut state: PathState) {
+        if let Some(cx) = self.loops.last_mut() {
+            state.live.truncate(cx.floor);
+            cx.exits.push(state);
+        }
+        self.ended = true;
+    }
+
+    /// The current path goes round the innermost loop again: its waiting
+    /// moves at that level are `SFR-E0030`.
+    fn report_loop_moves(&mut self) {
+        let depth = self.loop_depth;
+        let (now, later): (Vec<LoopMove>, Vec<LoopMove>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|pending| pending.depth >= depth);
+        self.pending = later;
+        for pending in now {
+            if !self.reported.insert(pending.order) {
+                continue;
+            }
+            let name = &pending.name;
+            self.emit_at(
+                pending.order,
+                ErrorId::MoveInLoop,
+                pending.span,
+                format!("cannot move `{name}` inside a loop; it was declared outside the loop"),
+                Some(format!(
+                    "Clone it on each use with `clone({name})`, borrow it with `&{name}`, move it once before the loop, or `return` right after the move."
+                )),
+                Some(pending.ty.to_string()),
+                Some("moved inside a loop".into()),
+            );
+        }
+    }
+
+    fn next_order(&mut self) -> usize {
+        self.order += 1;
+        self.order
     }
 
     fn emit(
@@ -1067,23 +1282,48 @@ impl Checker<'_> {
         expected: Option<String>,
         actual: Option<String>,
     ) {
-        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+        let order = self.next_order();
+        self.emit_at(order, id, span, message, suggestion, expected, actual);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_at(
+        &mut self,
+        order: usize,
+        id: ErrorId,
+        span: Span,
+        message: impl Into<String>,
+        suggestion: Option<String>,
+        expected: Option<String>,
+        actual: Option<String>,
+    ) {
+        // A diagnostic that waited may sort ahead of others, so keep a
+        // few more than the cap until they are sorted.
+        if self.diagnostics.len() >= 2 * MAX_DIAGNOSTICS {
             return;
         }
-        self.diagnostics.push(
+        self.diagnostics.push((
+            order,
             Diagnostic::new(&self.file, &self.source, id, span, message, suggestion)
                 .with_types(expected, actual),
-        );
+        ));
     }
 }
 
-/// Liveness after two branches: live only where both are live.
-fn both_live(
-    a: &[HashMap<String, bool>],
-    b: &[HashMap<String, bool>],
-) -> Vec<HashMap<String, bool>> {
-    a.iter()
-        .zip(b)
+/// The state where two paths meet. A path that has ended adds nothing
+/// (v0.69); otherwise a binding is live only where both are live, and the
+/// moves in loops of both still wait. Where both have ended, so has the
+/// result.
+fn join(a: PathState, b: PathState) -> PathState {
+    match (a.ended, b.ended) {
+        (true, false) => return b,
+        (false, true) => return a,
+        _ => {}
+    }
+    let live = a
+        .live
+        .iter()
+        .zip(&b.live)
         .map(|(sa, sb)| {
             sa.iter()
                 .map(|(name, live)| {
@@ -1094,7 +1334,18 @@ fn both_live(
                 })
                 .collect()
         })
-        .collect()
+        .collect();
+    let mut pending = a.pending;
+    for other in b.pending {
+        if !pending.iter().any(|p| p.order == other.order) {
+            pending.push(other);
+        }
+    }
+    PathState {
+        live,
+        pending,
+        ended: a.ended,
+    }
 }
 
 fn is_place(expr: &Expr) -> bool {

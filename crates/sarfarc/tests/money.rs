@@ -3,6 +3,11 @@
 //! only within one currency, multiplied with half-even rounding to the
 //! currency's minor units, and divided with `split` and `allocate`, whose
 //! parts always add up to the whole.
+//!
+//! Since v0.70 the calls name their rounding (`tests/rounding.rs`), so the
+//! tests here write what v0.46 did silently: `mul(m, d, Rounding.HalfEven)`
+//! for `m * d`, `convert(m, to, rate, Rounding.HalfEven)`, and
+//! `split(m, n, Leftover.Spread)`. Their expected values are unchanged.
 
 use sarfarc::{
     check_source, format_source, render_human, run_source, run_source_with, test_source, type_at,
@@ -115,7 +120,7 @@ fn an_unknown_currency_is_sfr_e0071() {
         d.suggested_fix
     );
     assert_runtime(
-        &main_of("echo(convert(money(1d, \"USD\"), \"XYZ\", 1d))"),
+        &main_of("echo(convert(money(1d, \"USD\"), \"XYZ\", 1d, Rounding.HalfEven))"),
         "SFR-E0071",
     );
 }
@@ -128,10 +133,12 @@ fn an_amount_finer_than_the_currency_allows_is_sfr_e0071_not_rounded() {
         "{}",
         d.message
     );
+    // v0.70: the fix names the form of `money` that rounds, where v0.46
+    // pointed at `round_to` and a hard-coded number of places.
     assert!(
         d.suggested_fix
             .as_deref()
-            .is_some_and(|f| f.contains("round_to")),
+            .is_some_and(|f| f.contains("`money(x, \"USD\", Rounding.HalfUp)`")),
         "{:?}",
         d.suggested_fix
     );
@@ -174,24 +181,26 @@ echo(total)",
 
 #[test]
 fn multiplying_by_a_decimal_rounds_half_to_even() {
+    // v0.70: the same products and results as `m * d` had, with the
+    // rounding it used written out.
     assert_run(
         &main_of(
             "\
-echo(money(0.05d, \"USD\") * 0.5d)
-echo(money(0.15d, \"USD\") * 0.5d)
-echo(money(0.03d, \"USD\") * 0.5d)
-echo(money(0.01d, \"USD\") * 0.5d)
-echo(money(-0.05d, \"USD\") * 0.5d)
-echo(money(-0.15d, \"USD\") * 0.5d)
-echo(money(1d, \"USD\") * 0.125d)
-echo(money(1d, \"USD\") * 0.135d)
-echo(money(1d, \"USD\") * 0.1251d)
-echo(money(1d, \"USD\") * 0.1249d)
-echo(money(19.99d, \"USD\") * 1.5d)
-echo(0.5d * money(5d, \"JPY\"))
-echo(money(15d, \"JPY\") * 0.5d)
-echo(money(0.005d, \"KWD\") * 0.5d)
-echo(money(2d, \"USD\") * 1.000d)
+echo(mul(money(0.05d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(0.15d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(0.03d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(0.01d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(-0.05d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(-0.15d, \"USD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(1d, \"USD\"), 0.125d, Rounding.HalfEven))
+echo(mul(money(1d, \"USD\"), 0.135d, Rounding.HalfEven))
+echo(mul(money(1d, \"USD\"), 0.1251d, Rounding.HalfEven))
+echo(mul(money(1d, \"USD\"), 0.1249d, Rounding.HalfEven))
+echo(mul(money(19.99d, \"USD\"), 1.5d, Rounding.HalfEven))
+echo(mul(money(5d, \"JPY\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(15d, \"JPY\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(0.005d, \"KWD\"), 0.5d, Rounding.HalfEven))
+echo(mul(money(2d, \"USD\"), 1.000d, Rounding.HalfEven))
 echo(round_to(amount(money(0.05d, \"USD\")) * 0.5d, 2))",
         ),
         "USD 0.02\nUSD 0.08\nUSD 0.02\nUSD 0.00\nUSD -0.02\nUSD -0.08\nUSD 0.12\nUSD 0.14\nUSD 0.13\nUSD 0.12\nUSD 29.98\nJPY 2\nJPY 8\nKWD 0.002\nUSD 2.00\n0.03\n",
@@ -307,11 +316,11 @@ fn split_makes_equal_parts_and_the_first_parts_get_the_extra_units() {
     assert_run(
         &main_of(
             "\
-echo(split(money(100d, \"USD\"), 3))
-echo(split(money(0.01d, \"USD\"), 3))
-echo(split(money(-0.05d, \"USD\"), 3))
-echo(split(money(7d, \"JPY\"), 2))
-echo(split(money(10d, \"EUR\"), 1))
+echo(split(money(100d, \"USD\"), 3, Leftover.Spread))
+echo(split(money(0.01d, \"USD\"), 3, Leftover.Spread))
+echo(split(money(-0.05d, \"USD\"), 3, Leftover.Spread))
+echo(split(money(7d, \"JPY\"), 2, Leftover.Spread))
+echo(split(money(10d, \"EUR\"), 1, Leftover.Spread))
 echo(split(\"a,b\", \",\"))",
         ),
         "[USD 33.34, USD 33.33, USD 33.33]\n[USD 0.01, USD 0.00, USD 0.00]\n[USD -0.02, USD -0.02, USD -0.01]\n[JPY 4, JPY 3]\n[EUR 10.00]\n[\"a\", \"b\"]\n",
@@ -336,7 +345,7 @@ main {
         m := money(to_decimal(cents) / 100d, \"USD\")
         zero := money(0d, \"USD\")
         for n in 1..8 {
-            parts := split(m, n)
+            parts := split(m, n, Leftover.Spread)
             assert(len(parts) == n)
             assert(max(parts[0], parts[n - 1]) - min(parts[0], parts[n - 1]) <= money(0.01d, \"USD\"))
             assert(sum_of(parts, zero) == m)
@@ -362,11 +371,11 @@ fn bad_ratios_or_part_counts_are_sfr_e0047() {
         "echo(allocate(m, []))",
         "echo(allocate(m, [0, 0]))",
         "echo(allocate(m, [1, -1]))",
-        "echo(split(m, 0))",
-        "echo(split(m, -2))",
-        "echo(split(m, 1000001))",
-        "echo(convert(m, \"EUR\", 0d))",
-        "echo(convert(m, \"EUR\", -0.9d))",
+        "echo(split(m, 0, Leftover.Spread))",
+        "echo(split(m, -2, Leftover.Spread))",
+        "echo(split(m, 1000001, Leftover.Spread))",
+        "echo(convert(m, \"EUR\", 0d, Rounding.HalfEven))",
+        "echo(convert(m, \"EUR\", -0.9d, Rounding.HalfEven))",
     ] {
         assert_runtime(&main_of(&format!("{m}{body}")), "SFR-E0047");
     }
@@ -380,13 +389,13 @@ fn convert_rounds_half_to_even_in_the_target_currency() {
         &main_of(
             "\
 usd := money(100d, \"USD\")
-echo(convert(usd, \"EUR\", 0.9234d))
-echo(convert(usd, \"JPY\", 151.235d))
-echo(convert(money(1d, \"USD\"), \"KWD\", 0.30745d))
-echo(convert(money(500d, \"JPY\"), \"USD\", 0.0065d))
-echo(convert(money(0.01d, \"USD\"), \"EUR\", 0.5d))
-echo(convert(money(0.03d, \"USD\"), \"EUR\", 0.5d))
-echo(currency(convert(usd, \"GBP\", 0.79d)))
+echo(convert(usd, \"EUR\", 0.9234d, Rounding.HalfEven))
+echo(convert(usd, \"JPY\", 151.235d, Rounding.HalfEven))
+echo(convert(money(1d, \"USD\"), \"KWD\", 0.30745d, Rounding.HalfEven))
+echo(convert(money(500d, \"JPY\"), \"USD\", 0.0065d, Rounding.HalfEven))
+echo(convert(money(0.01d, \"USD\"), \"EUR\", 0.5d, Rounding.HalfEven))
+echo(convert(money(0.03d, \"USD\"), \"EUR\", 0.5d, Rounding.HalfEven))
+echo(currency(convert(usd, \"GBP\", 0.79d, Rounding.HalfEven)))
 echo(usd)",
         ),
         "EUR 92.34\nJPY 15124\nKWD 0.307\nUSD 3.25\nEUR 0.00\nEUR 0.02\nGBP\nUSD 100.00\n",
@@ -437,7 +446,7 @@ main {
     n := m
     echo(times(m, 2))
     echo(m + n)
-    parts := split(m, 2)
+    parts := split(m, 2, Leftover.Spread)
     first := parts[0]
     echo(first)
     echo(parts)
@@ -475,7 +484,7 @@ echo(len(xs))",
         "test.sfr",
         "\
 test \"thirds\" {
-    assert_eq(split(money(1d, \"USD\"), 3), [money(0.34d, \"USD\"), money(0.33d, \"USD\"), money(0.33d, \"USD\")])
+    assert_eq(split(money(1d, \"USD\"), 3, Leftover.Spread), [money(0.34d, \"USD\"), money(0.33d, \"USD\"), money(0.33d, \"USD\")])
 }
 
 test \"wrong\" {
@@ -504,7 +513,7 @@ fn money_in_a_constant_is_sfr_e0062_but_a_rate_may_be_one() {
         "SFR-E0062",
     );
     assert_run(
-        "const RATE := 0.5d\n\nmain {\n    echo(convert(money(3d, \"USD\"), \"EUR\", RATE))\n}\n",
+        "const RATE := 0.5d\n\nmain {\n    echo(convert(money(3d, \"USD\"), \"EUR\", RATE, Rounding.HalfEven))\n}\n",
         "EUR 1.50\n",
     );
 }
@@ -652,7 +661,7 @@ fn the_formatter_keeps_money_types_and_calls() {
     let src = "\
 main {
     a: money := money(19.99d,\"USD\")
-    xs: [money] := split(a,2)
+    xs: [money] := split(a,2,Leftover.Spread)
     echo(a*2+xs[0])
 }
 ";
@@ -662,7 +671,7 @@ main {
         "\
 main {
     a: money := money(19.99d, \"USD\")
-    xs: [money] := split(a, 2)
+    xs: [money] := split(a, 2, Leftover.Spread)
     echo(a * 2 + xs[0])
 }
 "
@@ -689,7 +698,7 @@ fn split_and_allocate_count_their_parts_under_a_step_limit() {
 m := money(10000.00d, \"USD\")
 mut i := 0
 while i < 3 {
-    parts := split(m, 1000000)
+    parts := split(m, 1000000, Leftover.Spread)
     shares := allocate(m, [1, 1, 1])
     i = i + len(parts) / 1000000 + len(shares) - 3
 }

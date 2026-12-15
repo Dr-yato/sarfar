@@ -234,6 +234,43 @@ fn hover_shows_the_type_under_the_cursor() {
 }
 
 #[test]
+fn a_string_passed_on_publishes_no_error_and_hovers_as_string() {
+    // v0.68: strings are copied, so using one after passing it on is not
+    // SFR-E0028, and a string read out of a borrowed array hovers as
+    // `string`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/strings.sfr";
+    open(
+        &mut client,
+        uri,
+        "keep(s: string) -> string {\n    return s\n}\n\nmain {\n    words := [\"a\"]\n    w := words[0]\n    echo(keep(w))\n    echo(w)\n}\n",
+    );
+    assert!(client.diagnostics_for(uri).is_empty());
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 8, "character": 9}}),
+    );
+    let text = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        text.contains("string") && !text.contains("[string]"),
+        "{reply}"
+    );
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "main {\n    words := [\"a\"]\n    other := words\n    echo(words)\n}\n"}]
+        }),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0028");
+    client.finish();
+}
+
+#[test]
 fn hover_and_formatting_understand_if_and_match_expressions() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/expr.sfr";
@@ -413,6 +450,28 @@ fn an_unsatisfied_bound_is_published_as_a_diagnostic() {
     let diags = client.diagnostics_for(uri);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0]["code"], "SFR-E0057", "{diags:?}");
+    client.finish();
+}
+
+#[test]
+fn a_value_returned_inside_an_if_is_not_reported_as_moved() {
+    // v0.69: the editor shows what `sarfar check` reports, path by path.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/return_paths.sfr";
+    let text = "f(flag: bool) -> [int] {\n    out: [int] := [1]\n    if flag {\n        return out\n    }\n    return out\n}\n\nmain {\n    echo(f(true))\n}\n";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Without the `return`, the move reaches the second `return`.
+    let moved = text.replace("return out\n    }", "kept := out\n    }");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": moved}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0028");
+    assert_eq!(diags[0]["range"]["start"]["line"], 5);
     client.finish();
 }
 
@@ -3352,5 +3411,113 @@ fn env_declarations_and_calls_hover_complete_and_report_like_check() {
     let diags = client.diagnostics_for(uri);
     let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
     assert_eq!(codes, ["SFR-E0075", "SFR-E0075", "SFR-E0075"], "{diags:?}");
+    client.finish();
+}
+
+#[test]
+fn money_rounding_hovers_completes_helps_and_reports_like_check() {
+    // v0.70: `mul`, `split` with a `Leftover`, and the prelude's enums in
+    // the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/rounding.sfr";
+    let text = "main {\n    net := money(100d, \"EUR\")\n    vat := mul(net, 0.19d, Rounding.HalfUp)\n    parts := split(net, 3, Leftover.First)\n    echo(vat)\n    echo(parts)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(hover("mul(", 1).contains("money"));
+    assert!(hover("vat)", 1).contains("money"));
+    assert!(hover("parts)", 1).contains("[money]"));
+    assert!(hover("HalfUp", 1).contains("Rounding"));
+    assert!(hover("First)", 1).contains("Leftover"));
+    // After `Rounding.` and `Leftover.`, the variants; by name, the new
+    // built-ins and the enums.
+    let mut complete = |line: &str| {
+        let partial = text.replace("    vat := mul(net, 0.19d, Rounding.HalfUp)", line);
+        assert!(partial != text);
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+        );
+        let _ = client.diagnostics_for(uri);
+        let position = json!({"line": 2, "character": line.encode_utf16().count()});
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let labels: Vec<String> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect();
+        let help = client.request(
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        (labels, help["result"].clone())
+    };
+    let (labels, help) = complete("    vat := mul(net, 0.19d, Rounding.");
+    assert_eq!(
+        labels,
+        ["HalfUp", "HalfEven", "HalfDown", "Up", "Down", "Floor", "Ceiling"]
+    );
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "mul(m: money, by: decimal, r: Rounding) -> money"
+    );
+    assert_eq!(help["activeParameter"], 2);
+    let (labels, help) = complete("    vat := split(net, 3, Leftover.");
+    assert_eq!(labels, ["Spread", "First", "Last"]);
+    assert_eq!(
+        help["signatures"][help["activeSignature"].as_u64().unwrap() as usize]["label"],
+        "split(m: money, parts: int, leftover: Leftover) -> [money]"
+    );
+    let (labels, _) = complete("    vat := ");
+    for name in [
+        "mul",
+        "div",
+        "prorate",
+        "ratio",
+        "sign",
+        "convert_div",
+        "Rounding",
+        "Leftover",
+    ] {
+        assert!(labels.iter().any(|l| l == name), "{name}: {labels:?}");
+    }
+    // `round_to(d, places, ` is the form that ends in a `Rounding`.
+    let (_, help) = complete("    vat := round_to(1.5d, 0, ");
+    assert_eq!(
+        help["signatures"][help["activeSignature"].as_u64().unwrap() as usize]["label"],
+        "round_to(d: decimal, places: int, r: Rounding) -> decimal"
+    );
+    assert_eq!(help["signatures"].as_array().map(Vec::len), Some(3));
+    // The old forms are published as `check` reports them.
+    let old = text
+        .replace("mul(net, 0.19d, Rounding.HalfUp)", "net * 0.19d")
+        .replace("split(net, 3, Leftover.First)", "split(net, 3)");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": old}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0097", "SFR-E0098"], "{diags:?}");
+    assert!(
+        diags[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("mul(net, 0.19d, Rounding.HalfUp)"),
+        "{diags:?}"
+    );
     client.finish();
 }

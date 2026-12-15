@@ -34,7 +34,7 @@ main {
     }
     echo(rule)
     rate := 0.0825d
-    tax := sum * rate
+    tax := mul(sum, rate, Rounding.HalfUp)
     echo(row("subtotal", "", "", group_digits(sum, ",")))
     echo(row("tax {to_fixed(rate * 100d, 2)}%", "", "", group_digits(tax, ",")))
     echo(row("total", "", "", group_digits(sum + tax, ",")))

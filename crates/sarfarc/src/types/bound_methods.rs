@@ -200,9 +200,13 @@ impl Checker {
         };
         let text = crate::pretty::expr_text(recv);
         let Some(root) = place_root(recv) else {
-            // An element is copied out, never moved out of its array.
+            // An element is copied out, never moved out of its array; an
+            // element of a copied type, a `string` since v0.68, is copied
+            // without `clone`.
             let lent = match recv {
-                Expr::Index { .. } => format!("r := clone({text})"),
+                Expr::Index { .. } if !recv_ty.referent().is_copy() => {
+                    format!("r := clone({text})")
+                }
                 _ => format!("r := {text}"),
             };
             self.emit(

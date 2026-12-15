@@ -494,6 +494,24 @@ fn check_reports_what_sarfar_check_reports() {
 }
 
 #[test]
+fn check_follows_a_return_to_the_end_of_its_path() {
+    // v0.69: a value returned inside a loop is not moved for the paths that
+    // go on, and a move that reaches the next iteration is still SFR-E0030.
+    let mut server = Server::ready();
+    let accepted = "f(xs: [int], flag: bool) -> [int] {\n    mut out: [int] := []\n    for x in &xs {\n        if flag {\n            return out\n        }\n        push(&mut out, x)\n    }\n    return out\n}\n\nmain {\n    echo(f([1, 2], false))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": accepted}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": accepted}));
+    assert_eq!(structured(&result)["stdout"], "[1, 2]\n");
+    let refused = "f(xs: [int]) -> [int] {\n    mut out: [int] := []\n    mut kept: [int] := []\n    for x in &xs {\n        kept = out\n        continue\n    }\n    return kept\n}\n\nmain {\n    echo(f([1]))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": refused}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0030");
+    assert_eq!(first_diagnostic(&result)["span"]["start"]["line"], 5);
+    server.finish();
+}
+
+#[test]
 fn check_reports_closures_that_change_captures() {
     // v0.62: SFR-E0088 and SFR-E0089 come back from `sarfar_check`, and
     // `sarfar_explain` knows them.
@@ -548,6 +566,34 @@ fn check_reports_refutable_struct_patterns() {
         "a pattern in `for` or `:=` that does not match every value",
         "{result}"
     );
+    server.finish();
+}
+
+#[test]
+fn check_treats_strings_as_copied_values() {
+    // v0.68: a string passed on and read out of a borrowed struct is copied,
+    // so `sarfar_check` reports nothing; an array moved the same way is
+    // still SFR-E0028, and a `[string]` field still SFR-E0029.
+    let mut server = Server::ready();
+    let types = "struct Invoice {\n    due: string,\n    lines: [string]\n}\n\nkeep(s: string) -> string {\n    return s\n}\n\n";
+    let fine = format!("{types}main {{\n    cur := \"EUR\"\n    k := keep(cur)\n    inv := Invoice(due: cur, lines: [])\n    d := inv.due\n    echo(\"{{k}} {{d}} {{cur}}\")\n}}\n");
+    let result = server.call("sarfar_check", json!({"source": fine}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fine}));
+    assert_eq!(structured(&result)["stdout"], "EUR EUR EUR\n", "{result}");
+    let moved = "main {\n    xs := [\"a\"]\n    ys := xs\n    echo(xs)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": moved}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0028", "{result}");
+    assert_eq!(d["expected_type"], "[string]");
+    let field = format!(
+        "{types}main {{\n    inv := Invoice(due: \"x\", lines: [])\n    ls := inv.lines\n}}\n"
+    );
+    let result = server.call("sarfar_check", json!({"source": field}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0029", "{result}");
+    assert_eq!(d["expected_type"], "a copied type");
     server.finish();
 }
 
@@ -1487,6 +1533,78 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
     let src = "main {\n    echo(money(1.999d, \"USD\"))\n}\n";
     let result = server.call("sarfar_run", json!({"source": src}));
     assert_eq!(first_diagnostic(&result)["id"], "SFR-E0071");
+    server.finish();
+}
+
+#[test]
+fn check_and_explain_know_the_rounding_ids_of_v0_70() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0097", "money times a decimal without a rounding"),
+        (
+            "SFR-E0098",
+            "a money built-in without its rounding or left-over rule",
+        ),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert!(out["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Rounding.HalfUp"));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports, with
+    // the call to write in each fix.
+    let src = "main {\n    net := money(100d, \"EUR\")\n    echo(net * 0.19d)\n    echo(split(net, 3))\n    echo(convert(net, \"USD\", 1.08d))\n    echo(convert_div(net, \"USD\", 0.8d))\n}\n";
+    let dir = temp_dir("rounding");
+    let file = dir.join("old.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0097", "SFR-E0098", "SFR-E0098", "SFR-E0098"]);
+    for (d, call) in diags.iter().zip([
+        "`mul(net, 0.19d, Rounding.HalfUp)`",
+        "`split(net, 3, Leftover.Spread)`",
+        "`convert(net, \"USD\", 1.08d, Rounding.HalfUp)`",
+        "`convert_div(net, \"USD\", 0.8d, Rounding.HalfUp)`",
+    ]) {
+        assert!(d["suggested_fix"].as_str().unwrap().contains(call), "{d}");
+        assert_eq!(d["category"], "type");
+    }
+    // With the fixes pasted in, it checks and runs.
+    let fixed = src
+        .replace("net * 0.19d", "mul(net, 0.19d, Rounding.HalfUp)")
+        .replace("split(net, 3)", "split(net, 3, Leftover.Spread)")
+        .replace(
+            "convert(net, \"USD\", 1.08d)",
+            "convert(net, \"USD\", 1.08d, Rounding.HalfUp)",
+        )
+        .replace(
+            "convert_div(net, \"USD\", 0.8d)",
+            "convert_div(net, \"USD\", 0.8d, Rounding.HalfUp)",
+        );
+    let result = server.call("sarfar_check", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        structured(&result)["stdout"],
+        "EUR 19.00\n[EUR 33.34, EUR 33.33, EUR 33.33]\nUSD 108.00\nUSD 125.00\n"
+    );
+    // A zero divisor stops the run with the id of any division by zero.
+    let src = "main {\n    echo(div(money(1d, \"EUR\"), 0, Rounding.HalfUp))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0019");
     server.finish();
 }
 

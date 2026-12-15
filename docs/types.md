@@ -13,11 +13,11 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `int` | Signed 64-bit integer |
 | `float` | 64-bit binary floating point, always finite (v0.26). Copied |
 | `decimal` | Exact base 10, up to 18 places (v0.30). Copied |
-| `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type |
-| `string` | Unicode scalars |
+| `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type. Arithmetic that rounds names its `Rounding` (v0.70) |
+| `string` | Unicode scalars. Copied (v0.68; moved before), like `int`: each copy is a separate value, so changing one never changes another |
 | `bool` | `true` or `false` |
 | `range` | The `int`s of `a..b` or `a..=b`, counted by a step (v0.58). Copied. Read-only fields `start`, `end`, and `step`, all `int` |
-| `[T]` | Homogeneous array of `T`, including `[[int]]` |
+| `[T]` | Homogeneous array of `T`, including `[[int]]`. Moved, whatever `T` is, so `[string]` moves |
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
 | `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
 | `Set[T]` | A set of `int` or `string` values, kept in order (v0.38). Moved, never copied |
@@ -36,7 +36,7 @@ A call to a function returning `&T` has type `T` where it is read, and `&T` wher
 
 Arithmetic (`+ - * / %`), unary `-`, and ordered comparison take two operands of one numeric type, `int`, `float` (v0.26), or `decimal` (v0.30); the left operand decides, and the right is checked against it. `abs`, `min`, `max`, and `pow` take arguments of one numeric type and return it. There is no implicit conversion between `int`, `float`, and `decimal`; `to_decimal` goes from `int` to `decimal`, and `to_float` and `to_int` also take a `decimal`. Between `int` and `float`: `to_float` and `to_int` are the only way across, and a mismatch between the two is `SFR-E0008` with that conversion as the suggested fix.
 
-`money` (v0.46) has its own operator rules: `+` and `-` take two `money` values, `*` takes `money` and an `int` or a `decimal` in either order, unary `-` and ordered comparison take `money`, and `abs`, `min`, `max`, and `sort` accept it. `money * money`, a number added to or compared with money, `/`, and `%` are `SFR-E0008`. Which currency a value has is only known at run time, so two currencies meeting is the run-time error `SFR-E0070`, not a type error. `money` is written as a name, like `Map`, and resolves to the built-in type; declaring a struct, enum, trait, or constant named `money` is `SFR-E0007`, and `money[...]` is `SFR-E0048`. See "Money (v0.46)" in `grammar.md`.
+`money` (v0.46) has its own operator rules: `+` and `-` take two `money` values, `*` takes `money` and an `int` in either order, unary `-` and ordered comparison take `money`, and `abs`, `min`, `max`, and `sort` accept it. `money * money`, a number added to or compared with money, `/`, and `%` are `SFR-E0008`. Since v0.70 `money * decimal` is `SFR-E0097`, since it would round without saying how: see "Money arithmetic that says how it rounds" below. Which currency a value has is only known at run time, so two currencies meeting is the run-time error `SFR-E0070`, not a type error. `money` is written as a name, like `Map`, and resolves to the built-in type; declaring a struct, enum, trait, or constant named `money` is `SFR-E0007`, and `money[...]` is `SFR-E0048`. See "Money" in `grammar.md`.
 
 `range` (v0.58) is the type of `a..b` and `a..=b`, whose bounds must be `int`s (`SFR-E0008`). `..` binds looser than `+` and `-` and tighter than comparisons. Two ranges compare with `==` and `!=`; ordered comparison, arithmetic, `min`, `max`, and `sort` do not take them (`SFR-E0008`). `len(r)` and `contains(r, n)` take a range as they take an array, and `step(r: range, n: int) -> range` and `to_array(r: range) -> [int]` take only ranges; a literal `0` step is `SFR-E0082`, and so is an open range, `..5` or `10..`, where a value goes. `r.start`, `r.end`, and `r.step` are `int`s that cannot be assigned (`SFR-E0012`) or lent (`SFR-E0032`); another field, or any method call, is `SFR-E0040`. `range` is written as a name, like `money`; declaring a struct, enum, trait, or constant named `range` is `SFR-E0007`, `range[...]` is `SFR-E0048`, and `impl ... for range` is `SFR-E0039`. A range is not a map key, a set value, or a `match` subject. See "Ranges as values and steps (v0.58)" in `grammar.md`.
 
@@ -198,6 +198,49 @@ The rewritten program the later passes read carries every inferred type, so the 
 ### The environment (v0.67)
 
 `env(name: string) -> Option[string]` is a built-in of the prelude's kind, like `read_file`: always in scope, typed like any function, and shadowed by a function of your own named `env`. Its result is an ordinary `Option[string]`, so `?`, `match`, `unwrap_or`, and the combinators work on it: `port := env("PORT").unwrap_or("8080")`. A name that is not a `string` is `SFR-E0008`, and a call with another number of arguments `SFR-E0009`. The name is read, not moved, as for every built-in that only reads its arguments. Whether the call may read the variable is decided when it runs, by the grant (`SFR-E0094`), and, once a program declares capabilities, by `@allow(env...)` (`SFR-E0075`, `SFR-E0076`); this pass only types it. See `security.md`.
+
+### Money arithmetic that says how it rounds (v0.70)
+
+Money never has to be taken apart to calculate with it, every rounding and every left-over minor unit is chosen in the source text, and nothing rounds silently. `Rounding` and `Leftover` are enums of the prelude, without fields: `Rounding.HalfUp` (a tie away from zero, the commercial rule), `Rounding.HalfEven` (banker's), `Rounding.HalfDown`, `Rounding.Up`, `Rounding.Down`, `Rounding.Floor`, `Rounding.Ceiling`, with the meanings of Python's `decimal` module, and `Leftover.Spread`, `Leftover.First`, `Leftover.Last`. In the table, `r` is a `Rounding`, `m`, `a`, and `b` are `money`, and `d` is a `decimal`.
+
+| What you want | What to write | Result |
+| --- | --- | --- |
+| Money times a rate or a percentage as a decimal (VAT, a discount, interest) | `mul(m, 0.19d, Rounding.HalfUp)` | `money`: the exact product, rounded once to the currency's minor unit |
+| Money times a quantity | `m * 3`, `3 * m` | `money`, exact |
+| Money divided by a number (a net price from a gross one, a unit price) | `div(m, 1.19d, Rounding.HalfUp)`, `div(m, 12, Rounding.HalfUp)` | `money`: the exact quotient, rounded once. A divisor of zero stops the program (`SFR-E0019`) |
+| A share of an amount: days of a month, a percentage, one amount's part of another | `prorate(m, 15, 31, r)`, `prorate(m, 19, 100, r)`, `prorate(m, paid, invoiced, r)` | `money`: `m * part / whole`, exact and rounded once. `part` and `whole` are two `int`s, two `decimal`s, or two `money` values in one currency. A `whole` of zero stops the program (`SFR-E0019`) |
+| How many times one amount goes into another, or a percentage of it | `ratio(a, b)`, `ratio(a, b) * 100d` | `decimal`, to 18 places. One currency (`SFR-E0070`); a `b` of zero stops the program (`SFR-E0019`) |
+| Equal parts that add up to the whole (instalments, a bill split) | `split(m, 12, Leftover.First)` | `[money]`. Each part is `m / n` rounded toward zero; the left-over minor units go one each to the first parts (`Leftover.Spread`), all to the first part (`Leftover.First`), or all to the last (`Leftover.Last`) |
+| Parts in given proportions that add up to the whole (a cost key, shares) | `allocate(m, [70, 30])`, `allocate(m, [0.7d, 0.3d])`, `allocate(m, [net_a, net_b])` | `[money]`, by the largest-remainder method. Weights are `[int]`, `[decimal]`, or `[money]` in one currency |
+| Another currency, the rate says how much of the **target** one unit of `m` buys (1 EUR = 1.0850 USD, and `m` is euros) | `convert(m, "USD", 1.0850d, Rounding.HalfUp)` | `money` in the target currency: `m` times the rate, exact and rounded once to the target's minor unit |
+| Another currency, the rate says how much of **`m`'s currency** one unit of the target costs (1 EUR = 1.0850 USD, and `m` is dollars) | `convert_div(m, "EUR", 1.0850d, Rounding.HalfUp)` | `money` in the target currency: `m` divided by the rate, exact and rounded once. It is not `m` times a rounded `1d / rate` |
+| A coarser unit: whole euros, tenths | `round_to(m, 0, Rounding.HalfUp)`, `round_to(m, 1, r)` | `money`, still written with every place of its currency (`EUR 13.00`) |
+| Money from a computed decimal | `money(d, "EUR", Rounding.HalfUp)` | `money`. `money(d, "EUR")` without a rounding stays strict: a `d` finer than the minor unit stops the program (`SFR-E0071`) |
+| Several products added up exactly and rounded once at the end (tax bands, a formula) | `money(amount(a) * 0.125d + amount(b) * 0.275d, currency(a), Rounding.Down)` | `money`. `+`, `-`, and `*` on decimals are exact, so the one rounding is the named one. This is the case that still reads `amount`; keep `currency(a)` instead of writing the code again |
+| A decimal rounded another way than half away from zero | `round_to(d, 2, Rounding.HalfEven)` | `decimal`. `round_to(d, 2)` is unchanged: half away from zero |
+| Is it negative, zero, or positive | `sign(m) < 0`, `sign(m) == 0`, `sign(d)`, `sign(n)` | `int`: `-1`, `0`, or `1` |
+| Sum, difference, comparison, smallest, largest, absolute value | `a + b`, `a - b`, `-a`, `a < b`, `a == b`, `min(a, b)`, `max(a, b)`, `abs(a)` | Exact. One currency (`SFR-E0070`) |
+| The number or the code, to print or store | `amount(m)`, `currency(m)` | `decimal`, `string`. Not needed for arithmetic |
+
+Which conversion a quoted rate needs: read the quote as "1 X = rate Y". An amount in X becomes Y with `convert` (multiply), and an amount in Y becomes X with `convert_div` (divide), with the same rate both times; the ECB's reference rates are quoted as 1 EUR = rate of the other currency, so euros leave with `convert` and come back with `convert_div`. Both take a rate above zero (`SFR-E0047`) and a currency code of the table (`SFR-E0071`).
+
+What no longer compiles, and what the diagnostic tells you to write:
+
+| Written | Diagnostic | Its fix |
+| --- | --- | --- |
+| `m * 0.19d`, `0.19d * m` | `SFR-E0097` | `mul(m, 0.19d, Rounding.HalfUp)`; `Rounding.HalfEven` is what `*` did before v0.70 |
+| `split(m, 3)` | `SFR-E0098` | `split(m, 3, Leftover.Spread)`, which is what it did before v0.70, or `Leftover.First` or `Leftover.Last` |
+| `convert(m, "USD", rate)` | `SFR-E0098` | `convert(m, "USD", rate, Rounding.HalfUp)`; `Rounding.HalfEven` is what it did before v0.70 |
+| `mul(m, d)`, `div(m, d)`, `prorate(m, part, whole)`, `convert_div(m, "EUR", rate)`, `round_to(m, 0)` | `SFR-E0098` | The same call with `Rounding.HalfUp` added |
+| `m / 3`, `m / 1.19d` | `SFR-E0008` | `div(m, 3, Rounding.HalfUp)` |
+| `a / b` for two amounts | `SFR-E0008` | `ratio(a, b)` |
+| `m % 3`, `m * m` | `SFR-E0008` | `split`, `allocate`, `div`, `prorate`, or `ratio`, as the fix says |
+
+Typing. `mul` and `div` take `money`, then a `decimal` or an `int`, then a `Rounding`. `prorate` takes `money`, then two values of one of `int`, `decimal`, or `money`, then a `Rounding`. `round_to` takes a `decimal` and an `int` with or without a `Rounding`, or `money`, an `int`, and a `Rounding`. `money` takes a `decimal`, a `string`, and optionally a `Rounding`. `convert` and `convert_div` take `money`, a `string`, a `decimal`, and a `Rounding`. `split` takes a `string` and a `string`, or `money`, an `int`, and a `Leftover`. `allocate` takes `money` and an `[int]`, `[decimal]`, or `[money]`; an empty literal `[]` there is an `[int]`. A `float` is never accepted: it is not exact. An `int` beside a `decimal` as the part and whole of `prorate` is `SFR-E0008`, whose fix writes the `int` one as a `decimal` (`15d`, `to_decimal(days)`). A value of another type where the `Rounding` or `Leftover` goes is `SFR-E0008`, and a variant written without its enum, `HalfUp`, is `SFR-E0006` with `Rounding.HalfUp` as its fix. A call with another number of arguments is `SFR-E0009`; only the call that leaves out just the `Rounding` or `Leftover` is `SFR-E0098`, and the checker still types it as `money`, so the rest of the expression is checked in the same run.
+
+Which currency a value has, whether a divisor is zero, and whether a result fits are known only when the program runs: `SFR-E0070`, `SFR-E0019`, and `SFR-E0020` stop it there. The exact product that `mul`, `div`, `prorate`, `convert`, and `convert_div` round must fit in about 38 digits, like the result; a larger one is `SFR-E0020`, never a wrapped amount.
+
+`Rounding` and `Leftover` are ordinary enum types: a parameter, a field, a constant, a map value, or a `match` subject may be one, `==` compares them, and `impl Rounding { ... }` adds methods. They are reserved like `Option` (`SFR-E0007`), and unlike every other enum their values are copied, not moved, because they hold nothing: `r := Rounding.HalfUp` can be passed to any number of calls, and read out of a borrowed struct. So that a copied type is always the type its name says, a type parameter cannot be named `money`, `Rounding`, or `Leftover` (`SFR-E0007`). The built-ins read their arguments, as every built-in that does not change one. `mul`, `div`, `prorate`, `ratio`, `sign`, and `convert_div` are built-ins like `len`: a function, local, parameter, field, or method of your own may have the name, and the function is then called instead.
 
 ## What this pass does not do
 

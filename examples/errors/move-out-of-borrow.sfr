@@ -1,12 +1,12 @@
-keep(s: string) -> string {
-    return s
+keep(xs: [string]) -> [string] {
+    return xs
 }
 
-relay(s: &string) -> string {
-    return keep(s)
+relay(xs: &[string]) -> [string] {
+    return keep(xs)
 }
 
 main {
-    word := "x"
-    echo(relay(&word))
+    words := ["x"]
+    echo(relay(&words))
 }

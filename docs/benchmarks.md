@@ -19,9 +19,11 @@ Each program is `bench/<name>.sfr` with a Rust counterpart, `bench/rust/<name>.r
 | `maps` | `Map[int, int]`, `Map[string, int]`, and `Set[int]`: `get`, `insert`, `has`, and loops in key order | `BTreeMap` and `BTreeSet`, since SARFAR keeps keys in order |
 | `match` | `match` over an enum with guards, a nested field pattern, or-patterns, and range patterns | The same `enum` and `match` |
 | `closures` | Closures that capture a value, through the prelude's `map`, `filter`, `fold`, and `count` | Iterator chains, collected where SARFAR builds an array |
-| `money` | `decimal` and `money`: `money * int`, `round_to` (half away from zero), `money * decimal` (half to even), sums, `allocate`, `split` | Whole cents in `i64`, with the same rounding written out, since Rust's standard library has no decimal type |
+| `money` | `decimal` and `money`: `money * int`, `round_to` (half away from zero), money times a `decimal` (half to even), sums, `allocate`, `split` | Whole cents in `i64`, with the same rounding written out, since Rust's standard library has no decimal type |
 
 Each Rust program is written the ordinary way for Rust and computes the same result. It is not a line-by-line translation.
+
+Since v0.70 `bench/money.sfr` writes its tax as `mul(net, rate, Rounding.HalfEven)` and its split as `split(total, 7, Leftover.Spread)`, because `net * rate` and `split(total, 7)` no longer compile. The arithmetic and both checksums are the same, and the Rust counterpart is unchanged, but the results below were measured with the earlier text of that program: they are not a measurement of `mul`.
 
 ## How it was run
 

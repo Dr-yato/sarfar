@@ -327,14 +327,28 @@ impl Callee {
                 head,
                 forms,
                 active,
-            } => help_of(
-                forms
-                    .iter()
-                    .map(|(params, tail)| signature(head, params.clone(), tail))
-                    .collect(),
-                *active,
-                call.commas,
-            ),
+            } => {
+                // Past the last parameter of the form in use, the next
+                // form is the one being written when it starts with the
+                // same parameter: `round_to(d, places, ` is the form with
+                // a `Rounding` (v0.70).
+                let mut active = *active;
+                while call.commas >= forms[active].0.len()
+                    && forms
+                        .get(active + 1)
+                        .is_some_and(|next| next.0.first() == forms[active].0.first())
+                {
+                    active += 1;
+                }
+                help_of(
+                    forms
+                        .iter()
+                        .map(|(params, tail)| signature(head, params.clone(), tail))
+                        .collect(),
+                    active,
+                    call.commas,
+                )
+            }
         }
     }
 }
@@ -490,12 +504,22 @@ fn type_params_text(type_params: &[(String, Span)], bounds: &[Bound]) -> String 
 /// built-in with a form for each type of its first argument shows them all
 /// (v0.63), the one in use with the argument's types.
 fn builtin_callee(cx: &Analysis, builtin: Builtin, at: Pos) -> Callee {
-    let first = call_with_callee_at(cx, at)
-        .and_then(|args| args.first())
-        .and_then(|arg| cx.types.get(&arg.span()))
-        .filter(|ty| !ty.contains_error());
-    let shown = |first: Option<&Type>| {
-        let (params, ret) = crate::types::builtin_signature(builtin, first);
+    // The types of the arguments written so far, as far as they are known.
+    let args: Vec<Option<Type>> = call_with_callee_at(cx, at)
+        .map(|args| {
+            args.iter()
+                .map(|arg| {
+                    cx.types
+                        .get(&arg.span())
+                        .filter(|ty| !ty.contains_error())
+                        .cloned()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let first = args.first().and_then(|ty| ty.as_ref());
+    let shown = |args: &[Option<Type>], longer: bool| {
+        let (params, ret) = crate::types::builtin_signature(builtin, args, longer);
         let params: Vec<String> = params
             .iter()
             .map(|(name, ty)| format!("{name}: {ty}"))
@@ -504,7 +528,7 @@ fn builtin_callee(cx: &Analysis, builtin: Builtin, at: Pos) -> Callee {
     };
     let forms = crate::types::builtin_forms(builtin);
     if forms.is_empty() {
-        let (params, tail) = shown(first);
+        let (params, tail) = shown(&args, false);
         return Callee::Function {
             head: builtin.name().to_string(),
             params,
@@ -512,13 +536,20 @@ fn builtin_callee(cx: &Analysis, builtin: Builtin, at: Pos) -> Callee {
             self_from_value: false,
         };
     }
-    // The form whose kind of type the first argument has.
+    // The form whose kind of type the first argument has: the first of
+    // them, when a longer form shares that type (v0.70).
     let kind = |ty: &Type| std::mem::discriminant(ty.referent());
-    let active = first.and_then(|ty| forms.iter().position(|form| kind(form) == kind(ty)));
+    let fits = |form: &Type| first.is_some_and(|ty| kind(form) == kind(ty));
+    let active = forms.iter().position(|(form, _)| fits(form));
     let forms = forms
         .iter()
-        .enumerate()
-        .map(|(i, form)| shown(if Some(i) == active { first } else { Some(form) }))
+        .map(|(form, longer)| {
+            if fits(form) {
+                shown(&args, *longer)
+            } else {
+                shown(&[Some(form.clone())], *longer)
+            }
+        })
         .collect();
     Callee::Forms {
         head: builtin.name().to_string(),

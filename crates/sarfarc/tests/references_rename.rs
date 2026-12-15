@@ -978,7 +978,7 @@ impl Label for money {
 
 main {
     total := money(100.00d, \"USD\")
-    parts := split(total, 3)
+    parts := split(total, 3, Leftover.Spread)
     echo(total.label())
     for part in &parts {
         echo(part.label())
@@ -1006,7 +1006,10 @@ fn a_trait_method_of_money_is_found_and_renamed_at_its_calls() {
     assert!(out.contains("tag(self: &Self) -> string"), "{out}");
     // `total` itself is a local like any other.
     let out = renamed(MONEY, "total := money", 0, 0, "sum");
-    assert!(out.contains("parts := split(sum, 3)"), "{out}");
+    assert!(
+        out.contains("parts := split(sum, 3, Leftover.Spread)"),
+        "{out}"
+    );
 }
 
 // ---------------------------------------------------------------- consistency

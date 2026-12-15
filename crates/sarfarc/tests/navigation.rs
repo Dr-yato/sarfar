@@ -1568,7 +1568,7 @@ impl Label for money {
 
 main {
     total := money(100.00d, \"USD\")
-    parts := split(total, 3)
+    parts := split(total, 3, Leftover.Spread)
     shares := allocate(total, [1, 2])
     echo(total.label())
     echo(\"{parts} {shares} {amount(total)} {currency(total)}\")
@@ -1603,7 +1603,10 @@ fn money_built_ins_complete_and_hover_and_its_trait_methods_navigate() {
         type_at("main.sfr", MONEY, line, column).map(|(_, ty)| ty)
     };
     assert_eq!(at("money(100.00d", 0).as_deref(), Some("money"));
-    assert_eq!(at("split(total, 3)", 0).as_deref(), Some("[money]"));
+    assert_eq!(
+        at("split(total, 3, Leftover.Spread)", 0).as_deref(),
+        Some("[money]")
+    );
     assert_eq!(at("allocate(total", 0).as_deref(), Some("[money]"));
     assert_eq!(at("amount(total)", 0).as_deref(), Some("decimal"));
     assert_eq!(at("currency(total)", 0).as_deref(), Some("string"));

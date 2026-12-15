@@ -1,0 +1,70 @@
+// Money arithmetic that says how it rounds (v0.70). Nothing here rounds
+// silently, and nothing takes the number out of a `money` value to
+// calculate: `mul`, `div`, and `prorate` name their rounding, `split` says
+// where left-over cents go, and `ratio` and `sign` read amounts as they are.
+
+struct Line {
+    item: string,
+    net: money,
+    vat_rate: decimal
+}
+
+impl Line {
+    // Rounded once to the cent; a tie goes away from zero, the commercial
+    // rule. `self.net * self.vat_rate` does not compile (SFR-E0097).
+    vat(self: &Line) -> money {
+        return mul(self.net, self.vat_rate, Rounding.HalfUp)
+    }
+}
+
+main {
+    lines := [Line(item: "desk", net: money(249.95d, "EUR"), vat_rate: 0.19d), Line(item: "books", net: money(33.50d, "EUR"), vat_rate: 0.07d)]
+    mut net := money(0d, "EUR")
+    mut vat := money(0d, "EUR")
+    for line in &lines {
+        echo("{line.item}: {line.net} + {line.vat()}")
+        net = net + line.net
+        vat = vat + line.vat()
+    }
+    gross := net + vat
+    echo("net {net}, vat {vat}, gross {gross}")
+
+    // The books' VAT is 2.345: a tie. Half to even would give 2.34.
+    echo(mul(lines[1].net, lines[1].vat_rate, Rounding.HalfEven))
+
+    // A share of an amount, exact until the one rounding: 2 % discount,
+    // and rent for 17 of 31 days.
+    echo(prorate(gross, 2, 100, Rounding.HalfUp))
+    echo(prorate(money(1200d, "EUR"), 17, 31, Rounding.HalfUp))
+
+    // The net price inside a gross price.
+    echo(div(money(59.99d, "EUR"), 1.19d, Rounding.HalfUp))
+
+    // Six instalments. The parts always add up; the call says who gets
+    // the five cents left over.
+    echo(split(gross, 6, Leftover.First))
+    echo(split(gross, 6, Leftover.Last))
+    echo(split(gross, 6, Leftover.Spread))
+
+    // Shipping shared in proportion to the lines' amounts.
+    echo(allocate(money(100d, "EUR"), [lines[0].net, lines[1].net]))
+
+    // Two amounts as a number, and the sign of a balance.
+    echo(round_to(ratio(vat, net) * 100d, 2, Rounding.HalfUp))
+    balance := money(300d, "EUR") - gross
+    if sign(balance) < 0 {
+        echo("still due: {-balance}")
+    }
+
+    // Another currency, at 1 EUR = 1.0842 USD: euros to dollars multiplies
+    // by the rate, and dollars back to euros divides by the same rate.
+    usd := convert(gross, "USD", 1.0842d, Rounding.HalfUp)
+    echo(usd)
+    echo(convert_div(usd, "EUR", 1.0842d, Rounding.HalfUp))
+    echo(convert_div(money(250d, "USD"), "EUR", 1.0842d, Rounding.HalfUp))
+    echo(convert(gross, "JPY", 163.25d, Rounding.Down))
+
+    // Whole euros, and a decimal into money: each names its rounding.
+    echo(round_to(gross, 0, Rounding.HalfUp))
+    echo(money(37.5d * 12.345d, "EUR", Rounding.HalfUp))
+}

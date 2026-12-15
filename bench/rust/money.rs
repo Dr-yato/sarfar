@@ -1,8 +1,8 @@
 //! Rust counterpart of `bench/money.sfr`: n invoice lines in USD. Rust has no
 //! decimal or money type in its standard library, so this keeps whole cents
 //! in an `i64` and writes out the rounding SARFAR does: half away from zero
-//! for `round_to`, half to even for `money * decimal`, and largest remainder
-//! for `allocate`.
+//! for `round_to`, half to even for `mul(m, d, Rounding.HalfEven)` (written
+//! `m * d` before v0.70), and largest remainder for `allocate`.
 
 /// `units * numerator / denominator`, rounded half away from zero, for
 /// amounts of zero or more.
