@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.71.0"
+        "sarfar 0.72.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.71"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.72"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1391,6 +1391,82 @@ fn run_return_paths_example() {
         String::from_utf8_lossy(&output.stdout),
         "posted [1250, 300], total 1550\nposted [5, 7], total 12\n200\n-1\n[1, 2]\n[1, 2]\n"
     );
+}
+
+#[test]
+fn run_friction_example() {
+    // v0.72: before, `sarfar check` refused this file six ways: SFR-E0005
+    // (a function without `->`), SFR-E0008 (a place where `&T` is wanted),
+    // SFR-E0017 (a final `return`), SFR-E0032 (`len(&key)`), SFR-E0034
+    // (`for p in payments` over a borrow), SFR-E0035 (an argument reading
+    // the map `insert` changes), and SFR-E0040 (`codes.push(...)`).
+    let file = workspace().join("examples").join("friction.sfr");
+    let check = sarfar().arg("check").arg(&file).output().unwrap();
+    assert!(
+        check.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[EUR 12.08, EUR 2.93]\n{\"ada\": EUR 1200.00, \"bob\": EUR 100.00}\n4\nADA large\nBOB small\nADA small\nBOB small\n4\n11\n"
+    );
+    // The formatter keeps every shape as it is written.
+    let fmt = sarfar()
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(fmt.status.success());
+}
+
+#[test]
+fn check_json_reports_the_value_of_a_function_that_returns_nothing() {
+    // v0.72: SFR-E0101 and SFR-E0102, in both views of one diagnostic.
+    let dir = temp_dir("nothing");
+    let file = dir.join("log.sfr");
+    fs::write(
+        &file,
+        "log(n: int) {\n    echo(n)\n    return n\n}\n\nmain {\n    x := log(1)\n    echo(x)\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diags = report["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0102", "SFR-E0101"]);
+    assert_eq!(diags[0]["span"]["start"]["line"], 3);
+    assert_eq!(diags[1]["span"]["start"]["line"], 7);
+    assert_eq!(diags[1]["category"], "type");
+    assert_eq!(diags[1]["actual_type"], "nothing");
+    for d in diags {
+        assert!(
+            d["suggested_fix"]
+                .as_str()
+                .unwrap()
+                .contains("`log(n: int) -> int { ... }`"),
+            "{d}"
+        );
+    }
+    let human = sarfar().arg("check").arg(&file).output().unwrap();
+    let text = String::from_utf8_lossy(&human.stderr);
+    assert!(text.contains("error[SFR-E0101]: `log` returns nothing, so this call has no value"));
+    assert!(text.contains("docs/diagnostics.md#sfr-e0102"));
+    let run = sarfar().arg("run").arg(&file).output().unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert!(run.stdout.is_empty());
 }
 
 #[test]

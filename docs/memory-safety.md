@@ -75,11 +75,11 @@ Struct fields (v0.12) work the same way. `echo(u.tags)` and `u.age + 1` read. `n
 
 ## Method receivers (v0.14)
 
-A method call is checked and run as the plain call it stands for: `p.shift(1)` is `Point.shift(&mut p, 1)`, so the receiver follows the rules for a call argument. `self: &T` lends the receiver, `self: &mut T` lends it exclusively (no other argument may mention it), and `self: T` moves it. Arguments run left to right after the receiver is lent. A method may return a borrow of `self`, which is a borrowed parameter, and the caller may keep it in a borrow local. There are no two-phase borrows: `xs.add(xs.total())` is a conflict, as it would be written `T.add(&mut xs, T.total(&xs))`.
+A method call is checked and run as the plain call it stands for: `p.shift(1)` is `Point.shift(&mut p, 1)`, so the receiver follows the rules for a call argument. `self: &T` lends the receiver, `self: &mut T` lends it exclusively (no other argument may mention it), and `self: T` moves it. Arguments run left to right after the receiver is lent. A method may return a borrow of `self`, which is a borrowed parameter, and the caller may keep it in a borrow local. Since v0.72 an argument may read the receiver a method takes as `&mut`: `xs.add(xs.total())`, which is `T.add(&mut xs, T.total(&xs))`, is accepted, because `total` has returned an owned value before `add` runs (see "Arguments are evaluated first (v0.72)"); `xs.merge(&xs)` is still a conflict.
 
 ## Maps (v0.19)
 
-A map is moved like an array. Its methods are calls with the map lent first: `m.insert(k, v)` lends `m` as `&mut`, so `m.insert(m.len(), v)` is the existing `SFR-E0035`, and `m.get(k)` lends it as `&` and returns a copy. No method hands out a borrow into a map, so a map can be changed while values read from it are still in use. Only a loop lends its values: `for key, value in &m` (v0.33) and `for key, value in &mut m` (v0.51, rule 17), and only while the loop freezes the map.
+A map is moved like an array. Its methods are calls with the map lent first: `m.insert(k, v)` lends `m` as `&mut`, and `m.get(k)` lends it as `&` and returns a copy. Since v0.72 `m.insert(m.len(), v)` and `m.insert(k, m.get(k).unwrap_or(zero) + v)` are accepted: the arguments are owned values before `insert` runs (`SFR-E0035` until v0.71). No method hands out a borrow into a map, so a map can be changed while values read from it are still in use. Only a loop lends its values: `for key, value in &m` (v0.33) and `for key, value in &mut m` (v0.51, rule 17), and only while the loop freezes the map.
 
 ## `?` and temporaries (v0.17)
 
@@ -112,7 +112,7 @@ The checker follows each path through a function body to where it ends. A path e
 
 After a loop, a binding is live only if it is live before the loop (a loop may run zero times) and on every path that leaves it: `break`, and `continue` or the end of the body followed by the loop's end. Before v0.69 the state after a loop was the state at the end of its body, so `y := x` then `for i in 0..n { x = [3] }` then `echo(x)` was accepted and, with `n` 0, stopped the interpreter with `SFR-E0025`; it is now `SFR-E0028`. A `while true` loop is treated the same way, so a value moved before it and assigned in it is still moved after it.
 
-The type checker already refuses a statement after `return`, `panic`, `break`, or `continue` in the same block (`SFR-E0017`), and an `if` or `match` whose every branch returns ends its block the same way, so the move checker never has to check code after a path ends, with one exception: an `if` whose branches all `break` or `continue`. The statements after it never run; the checker reports no `SFR-E0030` there, and any use-after-move it reports there is in code that cannot run.
+The type checker already refuses a statement after `return`, `panic`, `break`, or `continue` in the same block (`SFR-E0017`), and an `if` or `match` whose every branch returns ends its block the same way, so the move checker never has to check code after a path ends, with two exceptions. One is an `if` whose branches all `break` or `continue`: the statements after it never run; the checker reports no `SFR-E0030` there, and any use-after-move it reports there is in code that cannot run. The other, since v0.72, is a `return ...` or a `panic(...)` written after every path has already returned, which the type checker accepts (a final `return 0` after an `if` / `else` that returns in both branches): the move checker skips such a statement when the path it is on has ended, so `return out` after two branches that each returned `out` is not a use of a moved value. It never runs, so there is nothing to protect.
 
 `SFR-E0030` is decided when the path is known, but it is reported in its place among the other diagnostics, in source order, and once per move, however many paths from it go round.
 
@@ -133,7 +133,7 @@ An `if` or `match` used as a value is checked exactly like the statement form, w
 
 ### Traits (v0.23)
 
-Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.bump(x.value())` is `SFR-E0035`. The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
+Traits add no rule. A method called through a bound is the plain call `Trait.method(receiver, args)`, where the receiver is lent as the trait's `self` type says, so every move and borrow rule applies to it as it does to any call: a `self: &mut Self` method needs a `&mut T` (`SFR-E0033` for a `&T` or an immutable binding), a `self: Self` method moves the value, and `x.absorb(&x)` is `SFR-E0035` (`x.bump(x.value())`, which only reads `x` for an argument, is accepted since v0.72). The move checker reads the generic function once, as written, with each trait method as a function that has a signature and no body; an error inside it is reported once, however many types the function is used with, and also when it is never used. References stay second-class: a type argument is never a borrow (`SFR-E0031`), a trait signature may use `&Self` and `&mut Self` only as a whole parameter or result type, and a returned borrow must be rooted in a parameter of the impl method (`SFR-E0036`) and is frozen like any other returned borrow.
 
 ### Trait objects (v0.56)
 
@@ -262,7 +262,8 @@ main {
 A borrow is never a value you can keep. That is the whole design, and it is why there are no lifetime annotations:
 
 - `&T` and `&mut T` are only legal as the **whole type** of a function parameter, a return type, or (v0.7) a local binding (`SFR-E0031` inside other types: `[&int]`, `-> [&int]`).
-- `&x` and `&mut x` are only legal **directly as a call argument**, as the **source of a `for` loop**, as the **initializer of a local** (v0.7), or as the value of `return` in a function that returns a borrow, and only on a **place**: a name, or a name followed by indexes (`xs[i]`, `grid[r][c]`). Anything else is `SFR-E0032`: `y := &x`, `echo(&x)`, `&(1 + 2)`, `&f()`.
+- `&x` and `&mut x` are only legal **directly as a call argument**, as the **source of a `for` loop**, as the **initializer of a local** (v0.7), or as the value of `return` in a function that returns a borrow, and only on a **place**: a name, or a name followed by indexes (`xs[i]`, `grid[r][c]`). Anything else is `SFR-E0032`: `[&x]`, `echo(&x)`, `&(1 + 2)`, `&f()`. A call argument is one wherever the call is written, also for a built-in that only reads it (v0.72: `for i in 0..len(&key)`), where `&x` is simply the read of `x`.
+- Since v0.72 two shared borrows need not be written, and are the same loans as the written ones: a place passed where a parameter is `&T` (`total(xs)` is `total(&xs)`), and the source of a `for` loop that is a borrow or a place inside one (`for x in xs` is `for x in &xs`). The type checker writes the `&` into the program the move checker and the interpreter read, so every rule below applies to them unchanged. `&mut` is never implicit, except for the receiver of a built-in written as a method that changes it (`xs.push(v)`), which is how a `self: &mut T` method already takes its receiver.
 
 SARFAR has no global variables, so a function can only reach a caller's value through a parameter. A loan made for a call therefore ends when the call returns (or, for a returned borrow, when the enclosing expression finishes), and a loan made for a loop ends when the loop ends. Nothing can outlive its owner, and the checker never has to reason about lifetimes. A closure that changes a capture (v0.62) holds a loan too, and is held to the same place, straight as a call argument (rule 19), so its loan also ends when the call returns.
 
@@ -271,11 +272,29 @@ Inside the callee, a borrowed parameter reads like the value it points at: `p + 
 ### Rules the checker enforces
 
 1. **`&mut` needs a mutable owner.** `&mut x` needs `mut x`, or `x` must itself be a `&mut` parameter. Assigning through a `&T` parameter is also rejected (`SFR-E0033`).
-2. **Nothing moves out of a borrow.** A borrowed array, struct, or other non-copy value cannot be passed by value, bound with `:=`, returned, or looped over with `for v in p` (`SFR-E0034`). Use `clone(p)`, pass `&p`, or loop over `&p`. Borrowed values of a copied type, `int`, `bool`, and `string` (v0.68) among them, are copied as usual.
-3. **`&mut` is exclusive within a call.** If one argument is `&mut x`, no other argument of that call may mention `x` at all, not even to read it (`SFR-E0035`). Two `&x` loans in one call are fine.
+2. **Nothing moves out of a borrow.** A borrowed array, struct, or other non-copy value cannot be passed by value, bound with `:=`, or returned (`SFR-E0034`). Use `clone(p)`, or pass `&p`. A loop `for v in p` over a borrow does not move it: since v0.72 it loops over the borrow, as `for v in &p` does (`SFR-E0034` until v0.71), and `v` is a borrow of each element. Borrowed values of a copied type, `int`, `bool`, and `string` (v0.68) among them, are copied as usual.
+3. **`&mut` is exclusive within a call.** If one argument is `&mut x`, no other argument of that call may move `x`, lend it again, or hold a borrow of it (`SFR-E0035`), and when the `&mut` loan is not the first argument, no other argument may mention `x` at all. Since v0.72 an argument after a `&mut` first argument may read `x` into a value of its own (see "Arguments are evaluated first (v0.72)"). Two `&x` loans in one call are fine.
 4. **A shared loan is not moved in the same call.** `f(&s, take(s))` is rejected (`SFR-E0035`). Arguments run left to right, so `f(take(s), &s)` is a use after move (`SFR-E0028`).
 5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. An element of a copied type is kept with a plain copy, `w := v`, so a `string` element needs no `clone` since v0.68. With a tuple pattern, `for (a, b) in &xs` (v0.37), or a struct pattern, `for Point(x, y) in &xs` (v0.66), the names are owned copies of the element's parts instead, which the body may move; `xs` is still frozen. A name that shadows `xs` inside the body is a different binding and is not frozen.
 6. **A moved value cannot be borrowed** (`SFR-E0028`), and borrowing is not a move, so borrowing an outer value inside a loop is fine (no `SFR-E0030`).
+
+### Arguments are evaluated first (v0.72)
+
+```sfr
+mut totals := {"a": 1}
+totals.insert("a", totals.get("a").unwrap_or(0) + 4)    (* {"a": 5} *)
+mut xs := [10, 20]
+xs.push(xs.len())                                         (* [10, 20, 2] *)
+```
+
+24. **A read after a `&mut` first argument does not overlap it.** When the first argument of a call, or the receiver of its method, lends `x` as `&mut`, a later argument may *read* `x`. A read is one of two things: a plain read, which copies the value or the part read (`xs[0]`, `len(xs)`, `acct.balance`, a closure's or a bound `&self` method's copy of a capture); or a shared loan of `x` made inside a call nested in that argument, when a call around the loan and inside the argument returns an owned value (`totals.get("a")`, `peek(&totals, "a") + 1`). Everything else next to the `&mut` loan is `SFR-E0035`: a move of `x`, a second `&mut` loan, a closure that changes `x`, a borrow of `x` passed to the call itself (`f(&mut x, &x)`), a borrow that a nested call returns, read or passed on (`push(&mut xs, first(&xs))`: conservative, see below), an assignment (rule 25), and any mention at all when the `&mut` loan is not the first argument (`swap(len(xs), &mut xs)`). A built-in that only reads its arguments is a call like any other for this rule: `xs.contains(xs.pop())`, `contains(xs, pop(&mut xs))`, and `xs.slice(0, xs.push(7))` are `SFR-E0035`, because the array is read into the first argument before the later one changes it, and the built-in would then work on the array as it was; `max(xs.pop(), xs.len())` is accepted, since the change is in the first argument and is done before the second is read. From v0.10 to v0.71 the arguments of a reading built-in were not checked against each other, so `contains(xs, pop(&mut xs))` was accepted and answered for the array before the `pop`. The fix of this `SFR-E0035` takes one argument out of the call, as it is written: `changed := xs.pop()`, then `xs.contains(changed)`.
+25. **An assignment inside an argument conflicts with a loan of the same call.** A statement in an argument, in a branch of an `if` or `match` used as a value, that assigns `x` (`xs = [1]`) or assigns into it (`p.items = []`, `xs[0] = 1`) is `SFR-E0035` when another argument of the call holds a `&mut` loan of `x`, or a `&` loan that is still alive when the call begins.
+
+**Why rule 24 is sound.** The interpreter evaluates the arguments left to right and starts the callee only when all of them are values. A loan is the owner's name and a path into it, made when its argument is evaluated; making it checks its indexes and changes nothing. So between the `&mut` loan of the first argument and the callee's first step, the only code that runs is the later arguments, and rule 24 lets them do two things with `x`. A plain read copies: the argument's value shares nothing with `x`. A shared loan inside a nested call that returns an owned value is over when that call returns, because nothing owned can hold a borrow: references are second-class, a type argument is never a borrow (`SFR-E0031`), and a closure never captures one (`SFR-E0060`). Neither changes `x`, so the path the `&mut` loan was checked against (rule 8) is still valid when the callee uses it, and when the callee runs, its `&mut` loan is the only way to `x`: the other arguments are values that own what they hold. What would break this is exactly what stays refused: a move empties the slot the loan names (`SFR-E0025` at run time otherwise), a second `&mut` or an assignment could resize what the first loan points into, and a borrow passed to the callee would alias its `&mut`.
+
+**What is conservative.** A borrow returned by a nested call is treated as alive in the enclosing call (rule 12) even when the enclosing parameter takes a copy of it, so `push(&mut xs, first(&xs))` is refused though the value is copied before `push` runs. Only the first argument is taken last: `swap(len(xs), &mut xs)` is refused though `len(xs)` is evaluated even earlier. Both could be accepted later.
+
+**The hole rule 25 closes.** Until v0.71 an assignment was not a mention, so `inc(&mut xs[5], if c { xs = [1] 0 } else { 1 })` was accepted: the loan of `xs[5]` was made and checked, `xs` was then replaced by a shorter array, and `inc` wrote through a path that no longer existed. The interpreter stopped with `SFR-E0025` ("loan of `n` outlived its owner"); no wrong value was produced, but the checker's promise is that this cannot be reached. The tests in `crates/sarfarc/tests/friction.rs` try it with `&mut` and `&`, and through a field.
 
 ### Element borrows and `&mut` loops (v0.5)
 
@@ -331,7 +350,13 @@ main {
 
 Reading an element of a returned borrow is a read: `echo(row(&grid, 0)[1])` works, and so does `clone(row(&grid, 0)[1])`. A call statement that discards a returned borrow (`first(&names)` on its own line) moves nothing.
 
-Why this is sound without lifetimes: a returned borrow can only exist as a temporary inside one expression of the caller, which is still running, and it points at a value the caller lent (or that the caller's caller lent). No statement runs while it exists, and rule 12 stops the rest of the expression from touching the owner.
+Why this is sound without lifetimes: a returned borrow points at a value the caller lent (or that the caller's caller lent), the caller is still running, and the borrow is in one of three places.
+
+- *Read where it is written*: an operand, an index, an interpolation, an `echo`, the subject of a `match`, an argument a parameter takes by value. The interpreter copies the value the borrow points at as soon as the call returns, so the loan is over there, and whatever runs later in the same expression works on that copy. A statement can run later in the same expression, in a branch of an `if` or `match` used as a value: `first(&nums) + if c { nums = [1] 0 } else { 0 }` is accepted, and adds the element read before the assignment.
+- *Passed on as an argument*, to a `&` parameter or to a built-in: the loan lasts for the enclosing call. Rule 12 counts it against every other argument of that call, and rule 25 (v0.72) against an assignment inside one, so `contains(row(&grid, 1), if c { grid = [] 3 } else { 0 })` is `SFR-E0035`.
+- *Kept in a borrow local* (rule 13): the owner is frozen until the local's last use (rule 15).
+
+Until v0.71 this paragraph said that no statement runs while a returned borrow exists. That was not true of the first two cases; the first is safe because of the copy, and the second needed rule 25.
 
 ### Borrows stored in locals (v0.7)
 
@@ -400,6 +425,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - References are second-class. A borrow local keeps a loan at most until the end of its block, and a reference cannot be stored in an array or a struct field (`SFR-E0031`) or outlive its block. Regions are later work.
 - Loans of different fields of one struct are not split: `&mut p.x` and `&p.y` in one call conflict.
 - Last use is measured in whole statements of the declaring block. `xs[0] = r` still conflicts when `r` borrows `xs`, even though `r` is read before the write, and `if r > 0 { xs = [9] }` keeps the loan through the whole `if` because its condition uses `r`.
+- Implicit loans are shared and for places only (v0.72): `&mut` is always written, and a value without a name is not lent to a `&T` parameter; bind it first.
 - A borrow local cannot be returned, even when it borrows a parameter; return `&param[...]` directly.
 - A returned borrow must root in a parameter directly; it cannot come from a `for` loop variable, even one that borrows a parameter.
 - Only a place (a name and indexes) can be borrowed. `&(expr)` and `&f()` are rejected; bind a local first.
@@ -421,13 +447,13 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 | Id | Meaning |
 | --- | --- |
 | `SFR-E0028` | Use of a moved value: an array, map, set, tuple, struct, enum value, or `dyn` value (a `string` until v0.67). `expected_type` is the binding's type. `actual_type` is `moved`. |
-| `SFR-E0029` | Move of a non-copy element or field out of a stored array or struct. `expected_type` is `a copied type` (`int or bool` until v0.67). `actual_type` is the element type. |
+| `SFR-E0029` | Move of a non-copy element or field out of a stored array or struct. `expected_type` is `a copied type` (`int or bool` until v0.67). `actual_type` is the element type. Since v0.72 the fix offers `name := &place` or `for x in &place` where a borrow compiles, and always the `clone`. |
 | `SFR-E0030` | Move, inside `repeat`, `for`, or `while`, of a non-copy binding declared outside that loop, on a path that reaches the loop's next iteration (v0.69: not one that ends in `return` or `panic` first). `actual_type` is `moved inside a loop`. |
 | `SFR-E0031` | `&T` or `&mut T` inside another type, or a `mut` borrow local. |
 | `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument, a `for` source, a local's initializer, or a returned value, or on something that is not a place. |
 | `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |
-| `SFR-E0034` | Move of a non-copy value (an array, struct, ...; a `string` until v0.67) out of a borrow. |
-| `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, a write to an array or map a `for` loop is borrowing, or any mention of a map a `for key, value in &mut m` loop is lending (v0.51). |
+| `SFR-E0034` | Move of a non-copy value (an array, struct, ...; a `string` until v0.67) out of a borrow. Not `for v in p` over a borrow, which borrows since v0.72. |
+| `SFR-E0035` | A loan overlaps another use: a mention next to `&mut x` other than a read after a `&mut` first argument (rule 24, v0.72), a move next to `&x`, an assignment inside an argument next to a loan (rule 25, v0.72), a write to an array or map a `for` loop is borrowing, or any mention of a map a `for key, value in &mut m` loop is lending (v0.51). |
 | `SFR-E0036` | A returned borrow that does not point into a borrowed parameter. |
 | `SFR-E0060` | A closure that uses a borrow from outside it (v0.25). |
 

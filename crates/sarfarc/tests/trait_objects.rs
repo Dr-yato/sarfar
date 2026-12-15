@@ -661,14 +661,30 @@ show(s: &dyn Shape) -> int {
 }
 
 main {
-    c := Circle(r: 1)
-    echo(show(c))
+    echo(show(Circle(r: 1)))
 }
 ",
         ),
         "SFR-E0008",
     );
-    assert!(fix(&d).contains("&c"), "{}", fix(&d));
+    assert!(fix(&d).contains("`&name`"), "{}", fix(&d));
+    // A named value is lent since v0.72, as `&c` is: `c` stays usable.
+    let lent = with_shapes(
+        "\
+show(s: &dyn Shape) -> int {
+    return s.area()
+}
+
+main {
+    c := Circle(r: 1)
+    echo(show(c) == show(&c))
+    echo(c.area() == show(c))
+}
+",
+    );
+    let report = run_source("test.sfr", &lent);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert_eq!(report.stdout, "true\ntrue\n");
 }
 
 #[test]

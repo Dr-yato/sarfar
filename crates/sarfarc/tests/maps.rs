@@ -103,9 +103,16 @@ fn maps_move_and_borrow_like_arrays() {
         "main {\n    m := {1: 2}\n    m.insert(3, 4)\n}\n",
         "SFR-E0033",
     );
+    // The map is lent as `&mut` to `insert`: a second loan of it in the
+    // same call is a conflict. Reading it for an argument is fine since
+    // v0.72: the read is done before `insert` runs.
     assert_static(
-        "main {\n    mut m := {1: 2}\n    m.insert(m.len(), 4)\n}\n",
+        "fill(m: &mut Map[int, int], from: &Map[int, int]) -> int {\n    m.insert(from.len(), 4)\n    return m.len()\n}\n\nmain {\n    mut m := {1: 2}\n    echo(fill(&mut m, &m))\n}\n",
         "SFR-E0035",
+    );
+    assert_run(
+        "main {\n    mut m := {1: 2}\n    m.insert(m.len(), 4)\n    echo(m)\n}\n",
+        "{1: 4}\n",
     );
     assert_run(
         "\

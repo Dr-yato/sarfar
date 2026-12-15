@@ -216,6 +216,7 @@ main {
         "\
 f() -> int {
     panic(\"stop\")
+    echo(1)
     return 1
 }
 

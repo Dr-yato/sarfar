@@ -339,8 +339,12 @@ impl Checker {
         subst: &mut Subst,
     ) -> bool {
         let wanted = substitute(pattern, subst);
+        // Set for a call argument (v0.72): a place is lent where the
+        // parameter is a shared borrow.
+        let lend_arg = std::mem::take(&mut self.lend_arg);
         // Every parameter known: an ordinary check, with its usual hints.
         if vars_of(pattern).iter().all(|v| subst.contains_key(v)) {
+            self.lend_arg = lend_arg;
             let actual = self.check_expr(value, Some(&wanted));
             return actual != Type::Error || wanted == Type::Error;
         }
@@ -365,6 +369,16 @@ impl Checker {
         let before: HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {
             return self.no_borrow_arguments(value, subst, &before);
+        }
+        // `first(xs)` for `first[T](xs: &[T])` (v0.72): the place is lent,
+        // and `T` is learned from what it holds.
+        if let (true, Type::Ref(inner)) = (lend_arg && !actual.is_ref(), pattern) {
+            let mut trial = subst.clone();
+            if self.is_lendable(value) && unify(inner, &actual, &mut trial) {
+                *subst = trial;
+                self.lends.insert(value.span());
+                return self.no_borrow_arguments(value, subst, &before);
+            }
         }
         let shown = substitute(pattern, subst);
         self.emit(

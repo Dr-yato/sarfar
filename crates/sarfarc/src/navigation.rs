@@ -1738,8 +1738,58 @@ impl Analysis {
         }
     }
 
-    /// The fields and methods of a value of type `ty` at `pos`.
+    /// The fields and methods of a value of type `ty` at `pos`. For an
+    /// array, a string, a number, or `money`, which have no fields, then
+    /// the built-ins that can be written as its methods (v0.72),
+    /// `xs.push(v)`, each with the call it stands for. A declared method
+    /// of the same name comes first and is the one kept.
     fn members_of(&self, ty: &Type, pos: Pos) -> Vec<Completion> {
+        let mut out = self.declared_members_of(ty, pos);
+        if !matches!(
+            ty.referent(),
+            Type::Array(_) | Type::String | Type::Int | Type::Float | Type::Decimal | Type::Money
+        ) {
+            return out;
+        }
+        let declared: Vec<&str> = self
+            .program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(f) => Some(f.name.as_str()),
+                Item::Struct(s) => Some(s.name.as_str()),
+                Item::Enum(e) => Some(e.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let value = ty.referent();
+        for builtin in Builtin::all() {
+            let name = builtin.name();
+            if !crate::types::builtin_is_method_of(builtin, value) || declared.contains(&name) {
+                continue;
+            }
+            // The receiver as the built-in takes it.
+            let first = if builtin.reads_only() {
+                value.clone()
+            } else {
+                Type::RefMut(Box::new(value.clone()))
+            };
+            let (params, ret) = crate::types::builtin_signature(builtin, &[Some(first)], false);
+            let params: Vec<String> = params
+                .iter()
+                .map(|(name, ty)| format!("{name}: {ty}"))
+                .collect();
+            out.push(completion(
+                name,
+                CompletionKind::Method,
+                format!("{name}({}) -> {ret}", params.join(", ")),
+            ));
+        }
+        out
+    }
+
+    /// The fields and declared methods of a value of type `ty` at `pos`.
+    fn declared_members_of(&self, ty: &Type, pos: Pos) -> Vec<Completion> {
         match ty.referent() {
             Type::Map(..) => Builtin::all()
                 .filter_map(|b| b.name().strip_prefix("Map."))
@@ -1900,7 +1950,7 @@ fn signature(
         .iter()
         .map(|p| format!("{}: {}", p.name, p.ty))
         .collect();
-    out.push_str(&format!("({}) -> {ret}", params.join(", ")));
+    out.push_str(&format!("({}){}", params.join(", "), ret.arrow()));
     out
 }
 

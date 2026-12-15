@@ -169,9 +169,15 @@ fn builtin_arguments_are_type_checked() {
 
 #[test]
 fn push_follows_the_borrow_rules() {
+    // A second `&mut` loan in the pushed value. (Reading `xs[0]` there is
+    // fine since v0.72: it is copied before `push` runs.)
     assert_static(
-        "main {\n    mut xs := [1]\n    push(&mut xs, xs[0])\n}\n",
+        "main {\n    mut xs := [1]\n    push(&mut xs, pop(&mut xs))\n}\n",
         "SFR-E0035",
+    );
+    assert_run(
+        "main {\n    mut xs := [1]\n    push(&mut xs, xs[0])\n    echo(xs)\n}\n",
+        "[1, 1]\n",
     );
     assert_static(
         "main {\n    mut xs := [1]\n    for x in &xs {\n        push(&mut xs, x)\n    }\n}\n",

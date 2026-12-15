@@ -183,7 +183,8 @@ impl Checker {
     /// The closure a bound method stands for, with the receiver's capture,
     /// where `want` is expected (an unknown part of it `Error`). `None`
     /// when `field` is no method that can be bound; `Some(Err(()))` after
-    /// reporting `SFR-E0091`.
+    /// reporting `SFR-E0091`, or `SFR-E0101` for a method that returns
+    /// nothing (v0.72).
     #[allow(clippy::type_complexity)]
     fn bound_lambda(
         &mut self,
@@ -199,6 +200,20 @@ impl Checker {
             return None;
         };
         let text = crate::pretty::expr_text(recv);
+        // A method that returns nothing (v0.72) is not a value: every
+        // function value has a result (`SFR-E0101`).
+        if ret.is_nothing() {
+            let fix = self.returns_nothing_fix(Some(&found.key));
+            self.emit(
+                ErrorId::NoValue,
+                span,
+                format!("`{text}.{field}` returns nothing, so it cannot be used as a value"),
+                Some(format!("A function value always has a result, so only a method with a `-> type` can be bound. Call it where it is needed, `{text}.{field}(...)`. {fix}")),
+                Some("a method with a result".into()),
+                Some("nothing".into()),
+            );
+            return Some(Err(()));
+        }
         let Some(root) = place_root(recv) else {
             // An element is copied out, never moved out of its array; an
             // element of a copied type, a `string` since v0.68, is copied

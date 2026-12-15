@@ -97,6 +97,10 @@ impl Checker {
         span: Span,
     ) -> Result<Expr, Type> {
         let Some(&(_, mutable, arity)) = METHODS.iter().find(|m| m.0 == field) else {
+            // A built-in written as a method (v0.72), `m.to_string()`.
+            if let Some(ty) = self.builtin_method(recv, &recv_ty, field, field_span, args, span) {
+                return Err(ty);
+            }
             let names: Vec<&str> = METHODS.iter().map(|m| m.0).collect();
             self.emit(
                 ErrorId::NoSuchField,

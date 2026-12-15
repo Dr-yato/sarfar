@@ -1,0 +1,92 @@
+// Less friction where it protects nothing (v0.72). Each shape below was
+// refused before v0.72, and none of the rules that refused it prevented a
+// mistake. What can go wrong is still refused: see the end of the file.
+
+struct Payment {
+    payee: string,
+    amount: money
+}
+
+struct Ledger {
+    balances: Map[string, money],
+    exempt: [string]
+}
+
+// A place is lent where a parameter wants `&T`, and a built-in may be
+// written as a method: `certs.contains(...)` is `contains(certs, ...)`.
+is_exempt(p: &Payment, certs: &[string]) -> bool {
+    return certs.contains(p.payee)
+}
+
+// A function without `-> type` returns nothing. Its call is a statement,
+// and a bare `return` leaves it early.
+post(balances: &mut Map[string, money], p: &Payment) {
+    if sign(p.amount) == 0 {
+        return
+    }
+    zero := money(0.00d, p.amount.currency())
+    // The arguments are values of their own before `insert` runs, so one
+    // of them may read the map that `insert` changes.
+    balances.insert(p.payee, balances.get(p.payee).unwrap_or(zero) + p.amount)
+}
+
+// `for p in payments` over a borrow loops over the borrow, and `p`, a
+// borrow of each payment, is lent on to `is_exempt` and `post`.
+withhold(ledger: &mut Ledger, payments: &[Payment], rate: decimal) -> [money] {
+    mut withheld: [money] := []
+    for p in payments {
+        post(&mut ledger.balances, p)
+        if is_exempt(p, ledger.exempt) {
+            continue
+        }
+        withheld.push(p.amount.mul(rate, Rounding.HalfUp))
+    }
+    return withheld
+}
+
+// A final `return` after every path has already returned is accepted.
+band(amount: money) -> string {
+    if amount.amount() >= 1000d {
+        return "large"
+    } else {
+        return "small"
+    }
+    return "none"
+}
+
+// `&key` as an argument of a built-in that only reads it.
+weigh(key: &[int]) -> int {
+    mut total := 0
+    for i in 0..len(&key) {
+        total = total + key[i] * (i + 1)
+    }
+    return total
+}
+
+main {
+    mut payments: [Payment] := []
+    payments.push(Payment(payee: "ada", amount: money(1200.00d, "EUR")))
+    payments.push(Payment(payee: "bob", amount: money(80.50d, "EUR")))
+    payments.push(Payment(payee: "ada", amount: money(0.00d, "EUR")))
+    payments.push(Payment(payee: "bob", amount: money(19.50d, "EUR")))
+    mut ledger := Ledger(balances: {}, exempt: ["ada"])
+    withheld := withhold(&mut ledger, payments, 0.15d)
+    echo(withheld)
+    echo(ledger.balances)
+    echo(payments.len())
+    for p in &payments {
+        echo("{p.payee.upper()} {band(p.amount)}")
+    }
+    mut codes := "  eur, usd ,gbp ".trim().split(",")
+    codes.push("chf")
+    codes.sort()
+    echo(codes.len())
+    key := [3, 1, 2]
+    echo(weigh(key))
+
+    // Still refused, because these can go wrong:
+    //   total := post(&mut ledger.balances, payments[0])  SFR-E0101: no value
+    //   withhold(ledger, payments, 0.15d)                 SFR-E0008: write `&mut ledger`
+    //   p := payments[0]                                  SFR-E0029: `&payments[0]` or a clone
+    //   codes.push(codes)                                 SFR-E0008, and a move next to the loan
+}

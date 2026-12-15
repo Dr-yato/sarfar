@@ -277,6 +277,12 @@ impl Callee {
                 if let Some(found) = collection_method(ty.referent(), &word.text) {
                     return Some(found);
                 }
+                // A built-in written as a method (v0.72), `xs.push(`: the
+                // built-in's own parameters, the first of which is the
+                // value before the dot.
+                if let Some(found) = builtin_method(ty.referent(), &word.text) {
+                    return Some(found);
+                }
             }
         }
         if !after_dot {
@@ -402,7 +408,7 @@ fn declaration(cx: &Analysis, decl: Span, on_value: bool) -> Option<Callee> {
                 .iter()
                 .map(|p| format!("{}: {}", p.name, p.ty))
                 .collect(),
-            tail: format!(" -> {ret}"),
+            tail: ret.arrow(),
             self_from_value: on_value && takes_self,
         }
     };
@@ -556,6 +562,30 @@ fn builtin_callee(cx: &Analysis, builtin: Builtin, at: Pos) -> Callee {
         forms,
         active: active.unwrap_or(0),
     }
+}
+
+/// A built-in that can be written as a method of a value of type `ty`
+/// (v0.72), in the form that type calls for.
+fn builtin_method(ty: &Type, method: &str) -> Option<Callee> {
+    let builtin = Builtin::from_name(method)?;
+    if !crate::types::builtin_is_method_of(builtin, ty) {
+        return None;
+    }
+    let first = if builtin.reads_only() {
+        ty.clone()
+    } else {
+        Type::RefMut(Box::new(ty.clone()))
+    };
+    let (params, ret) = crate::types::builtin_signature(builtin, &[Some(first)], false);
+    Some(Callee::Function {
+        head: method.to_string(),
+        params: params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect(),
+        tail: format!(" -> {ret}"),
+        self_from_value: true,
+    })
 }
 
 /// A method of a map or a set (v0.19, v0.38), with the receiver's key,

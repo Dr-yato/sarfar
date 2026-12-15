@@ -12,28 +12,7 @@ impl Checker {
     /// returning a borrow whose borrowed arguments are all rooted that way.
     pub(super) fn rooted_in_param(&self, expr: &Expr, want_mut: bool) -> bool {
         match expr {
-            Expr::Borrow { expr, .. } => {
-                let Some((name, _, _)) = place_parts(expr) else {
-                    return false;
-                };
-                let Some(param_scope) = self.param_scope else {
-                    return false;
-                };
-                let Some(depth) = (0..self.scopes.len())
-                    .rev()
-                    .find(|&i| self.scopes[i].contains_key(name))
-                else {
-                    return false;
-                };
-                if depth != param_scope {
-                    return false;
-                }
-                match &self.scopes[depth][name].ty {
-                    Type::RefMut(_) => true,
-                    Type::Ref(_) => !want_mut,
-                    _ => false,
-                }
-            }
+            Expr::Borrow { expr, .. } => self.place_in_param(expr, want_mut),
             Expr::Call { .. } => {
                 // A method call counts as the plain call it was rewritten to.
                 let Expr::Call { callee, args, .. } = self.plain(expr) else {
@@ -50,9 +29,37 @@ impl Checker {
                     Expr::Call { .. } => {
                         !self.returns_borrow(arg) || self.rooted_in_param(arg, false)
                     }
+                    // A place lent without a written `&` (v0.72) is a
+                    // shared loan like any other.
+                    _ if self.lends.contains(&arg.span()) => self.place_in_param(arg, false),
                     _ => true,
                 })
             }
+            _ => false,
+        }
+    }
+
+    /// True when the place `place` starts from a borrowed parameter of the
+    /// function being checked: `&mut T`, or `&T` unless `want_mut`.
+    fn place_in_param(&self, place: &Expr, want_mut: bool) -> bool {
+        let Some((name, _, _)) = place_parts(place) else {
+            return false;
+        };
+        let Some(param_scope) = self.param_scope else {
+            return false;
+        };
+        let Some(depth) = (0..self.scopes.len())
+            .rev()
+            .find(|&i| self.scopes[i].contains_key(name))
+        else {
+            return false;
+        };
+        if depth != param_scope {
+            return false;
+        }
+        match &self.scopes[depth][name].ty {
+            Type::RefMut(_) => true,
+            Type::Ref(_) => !want_mut,
             _ => false,
         }
     }
@@ -126,11 +133,17 @@ impl Checker {
             return Type::Error;
         }
         let Some((name, _, _)) = place_parts(inner) else {
+            // A `&mut` borrow needs a `mut` local to point at.
+            let fix = if mutable {
+                "Bind the value first, for example `mut tmp := ...`, then pass `&mut tmp`."
+            } else {
+                "Bind the value first, for example `tmp := ...`, then pass `&tmp`."
+            };
             self.emit(
                 ErrorId::BorrowPosition,
                 span,
                 "only a named value, or an element of one, can be borrowed",
-                Some("Bind the value first, for example `tmp := ...`, then pass `&tmp`.".into()),
+                Some(fix.into()),
                 Some("name".into()),
                 None,
             );
@@ -196,17 +209,25 @@ impl Checker {
         if let Some(binding) = self.lookup(name) {
             match binding.ty {
                 Type::RefMut(_) => {}
-                Type::Ref(_) => self.emit(
-                    ErrorId::BorrowMutability,
-                    span,
-                    format!("cannot borrow `{name}` as mutable because it is a shared borrow"),
-                    Some(
-                        "Change that parameter to `&mut ...` so it can be passed on as `&mut`."
-                            .into(),
-                    ),
-                    Some("&mut".into()),
-                    Some("&".into()),
-                ),
+                // The variable of a loop over `&xs` says which loop to
+                // write instead (v0.72), as an assignment to it does.
+                Type::Ref(_) => {
+                    let fix = self
+                        .loop_borrow_fix(name, binding.span)
+                        .or_else(|| self.loop_copy_fix(name, binding.span))
+                        .unwrap_or_else(|| {
+                            "Change that parameter to `&mut ...` so it can be passed on as `&mut`."
+                                .into()
+                        });
+                    self.emit(
+                        ErrorId::BorrowMutability,
+                        span,
+                        format!("cannot borrow `{name}` as mutable because it is a shared borrow"),
+                        Some(fix),
+                        Some("&mut".into()),
+                        Some("&".into()),
+                    )
+                }
                 // A closure may lend a `mut` local around it (v0.62).
                 _ if !binding.mutable && self.change_capture(name) => {}
                 _ if !binding.mutable && self.is_capture(name) => self.emit(
@@ -217,14 +238,24 @@ impl Checker {
                     Some("mut binding".into()),
                     Some("captured value".into()),
                 ),
-                _ if !binding.mutable => self.emit(
-                    ErrorId::BorrowMutability,
-                    span,
-                    format!("cannot borrow `{name}` as mutable because it is not declared `mut`"),
-                    Some(format!("Declare it with `mut {name} := ...`.")),
-                    Some("mut binding".into()),
-                    Some("immutable binding".into()),
-                ),
+                // A loop variable cannot be declared `mut` (v0.72: the
+                // fix of `SFR-E0012` for it, v0.54).
+                _ if !binding.mutable => {
+                    let fix = match self.loop_var_fix(name, binding.span) {
+                        Some(fix) if !fix.is_empty() => fix,
+                        _ => format!("Declare it with `mut {name} := ...`."),
+                    };
+                    self.emit(
+                        ErrorId::BorrowMutability,
+                        span,
+                        format!(
+                            "cannot borrow `{name}` as mutable because it is not declared `mut`"
+                        ),
+                        Some(fix),
+                        Some("mut binding".into()),
+                        Some("immutable binding".into()),
+                    )
+                }
                 _ => {}
             }
         }
@@ -376,7 +407,10 @@ impl Checker {
                 if self.lambda_waits(arg, param, &subst) {
                     waiting.push((arg, param.clone()));
                 } else {
+                    // A place is lent where `&T` is wanted (v0.72).
+                    self.lend_arg = true;
                     let _ = self.check_against(arg, param, &mut subst);
+                    self.lend_arg = false;
                 }
             } else {
                 let _ = self.check_loose(arg);

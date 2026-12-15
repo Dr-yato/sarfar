@@ -150,6 +150,13 @@ pub enum ErrorId {
     /// A `decimal` result whose exact value needs more than 18 places
     /// (v0.71).
     PlacesLost,
+    /// The value of a call of a function declared without `-> type`,
+    /// which returns nothing, or such a function named as a value (v0.72).
+    NoValue,
+    /// A `return` that disagrees with its function about having a value:
+    /// `return value` in a function that returns nothing, or a bare
+    /// `return` in one that returns a value (v0.72).
+    ReturnValue,
 }
 
 impl ErrorId {
@@ -243,6 +250,8 @@ impl ErrorId {
         ErrorId::RoundingNotNamed,
         ErrorId::InexactDivision,
         ErrorId::PlacesLost,
+        ErrorId::NoValue,
+        ErrorId::ReturnValue,
     ];
 
     pub fn code(self) -> &'static str {
@@ -336,6 +345,8 @@ impl ErrorId {
             ErrorId::RoundingNotNamed => "SFR-E0098",
             ErrorId::InexactDivision => "SFR-E0099",
             ErrorId::PlacesLost => "SFR-E0100",
+            ErrorId::NoValue => "SFR-E0101",
+            ErrorId::ReturnValue => "SFR-E0102",
         }
     }
 
@@ -430,6 +441,8 @@ impl ErrorId {
             ErrorId::RoundingNotNamed => "sfr-e0098",
             ErrorId::InexactDivision => "sfr-e0099",
             ErrorId::PlacesLost => "sfr-e0100",
+            ErrorId::NoValue => "sfr-e0101",
+            ErrorId::ReturnValue => "sfr-e0102",
         }
     }
 
@@ -468,6 +481,8 @@ impl ErrorId {
             | ErrorId::UnroundedMoney
             | ErrorId::RoundingNotNamed
             | ErrorId::InexactDivision
+            | ErrorId::NoValue
+            | ErrorId::ReturnValue
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -785,7 +800,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 89);
+        assert_eq!(seen.len(), 91);
     }
 
     #[test]

@@ -726,12 +726,20 @@ fn moves_out_of_places_and_borrows_are_caught() {
         &team("ms := [Member(name: \"a\", tags: [])]\nfor m in &ms {\n    Member(name) := m\n    echo(name)\n}"),
         "SFR-E0034",
     );
-    // A loop over a borrowed parameter without `&`.
+    // A loop over a borrowed parameter without `&` borrows it since
+    // v0.72, and binds copies of each element's fields, as with `&`.
     let src = format!(
         "{TEAM}count(ms: &[Member]) -> int {{\n    mut n := 0\n    for Member(name) in ms {{\n        n = n + len(name)\n    }}\n    return n\n}}\n\nmain {{\n    xs := [Member(name: \"a\", tags: [])]\n    echo(count(&xs))\n}}\n"
     );
-    assert_static(&src, "SFR-E0034");
+    assert_run(&src, "1\n");
     assert_run(&src.replace("in ms {", "in &ms {"), "1\n");
+    // A borrowed parameter itself is still not taken apart.
+    assert_static(
+        &format!(
+            "{TEAM}size(m: &Member) -> int {{\n    Member(name) := m\n    return len(name)\n}}\n\nmain {{\n    x := Member(name: \"a\", tags: [])\n    echo(size(&x))\n}}\n"
+        ),
+        "SFR-E0034",
+    );
     // What a function returns as a borrow.
     assert_static(
         &team("ms := [Member(name: \"a\", tags: [])]\nMember(name) := first(&ms)\necho(name)"),

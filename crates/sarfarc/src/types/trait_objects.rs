@@ -153,7 +153,12 @@ fn written(method: &TraitMethod) -> String {
         .iter()
         .map(|p| format!("{}: {}", p.name, p.ty))
         .collect();
-    format!("{}({}) -> {}", method.name, params.join(", "), method.ret)
+    format!(
+        "{}({}){}",
+        method.name,
+        params.join(", "),
+        method.ret.arrow()
+    )
 }
 
 impl Checker {

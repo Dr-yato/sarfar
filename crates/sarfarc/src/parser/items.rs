@@ -668,7 +668,7 @@ impl Parser<'_> {
         let (name, name_span) = self.expect_ident();
         let (type_params, bounds) = self.parse_bounded_type_params();
         let params = self.parse_params();
-        let ret = self.parse_return_type();
+        let ret = self.parse_return_type(false);
         let body = self.parse_block();
         let span = Span::new(start, self.prev_span.end);
         Function {
@@ -742,7 +742,7 @@ impl Parser<'_> {
             }
         }
         let params = self.parse_params();
-        let ret = self.parse_return_type();
+        let ret = self.parse_return_type(true);
         // A body makes it a default method (v0.29).
         let body = self.at(Tk::LBrace).then(|| self.parse_block());
         TraitMethod {
@@ -793,14 +793,21 @@ impl Parser<'_> {
         params
     }
 
-    /// `-> type`.
-    pub(super) fn parse_return_type(&mut self) -> Type {
-        if !self.eat(Tk::Arrow) {
-            self.error_here(
-                "expected `->` and a return type",
-                Some("Every function declares its return type: `-> int`.".into()),
-            );
+    /// `-> type`, or nothing at all for a function that returns nothing
+    /// (v0.72): then the body's `{` follows the parameters, or for a
+    /// trait's method without a body (`signature`) the end of its line.
+    pub(super) fn parse_return_type(&mut self, signature: bool) -> Type {
+        if self.eat(Tk::Arrow) {
+            return self.parse_type();
         }
+        let ends = signature && (self.at(Tk::Newline) || self.at(Tk::RBrace) || self.at(Tk::Eof));
+        if self.at(Tk::LBrace) || ends {
+            return Type::nothing();
+        }
+        self.error_here(
+            "expected `->` and a return type, or `{`",
+            Some("Write the type the function returns after `->`, as in `name(n: int) -> int { ... }`. A function that returns nothing has no `->`: `name(n: int) { ... }`.".into()),
+        );
         self.parse_type()
     }
 

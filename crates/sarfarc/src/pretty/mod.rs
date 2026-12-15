@@ -108,12 +108,12 @@ impl Printer {
             Item::Trait(decl) => self.print_trait(decl),
             Item::Function(func) => {
                 let header = format!(
-                    "{}{}{}({}) -> {}",
+                    "{}{}{}({}){}",
                     pub_prefix(func.public),
                     func.name,
                     bounded_type_params(&func.type_params, &func.bounds),
                     param_list(&func.params),
-                    func.ret
+                    func.ret.arrow()
                 );
                 self.hoist_between(func.span.start.line, func.body.span.start.line);
                 if func.span.start.line != func.body.span.start.line {
@@ -141,10 +141,10 @@ impl Printer {
         for method in &decl.methods {
             self.emit_gap(prev, method.span.start.line);
             let header = format!(
-                "{}({}) -> {}",
+                "{}({}){}",
                 method.name,
                 param_list(&method.params),
-                method.ret
+                method.ret.arrow()
             );
             match &method.body {
                 // A default method (v0.29).
@@ -367,6 +367,7 @@ impl Printer {
             Stmt::Echo { value, span } => {
                 self.simple(*span, &format!("echo({})", self.fmt(value)));
             }
+            Stmt::Return { value, span } if value.is_nothing() => self.simple(*span, "return"),
             Stmt::Return { value, span } => {
                 self.simple(*span, &format!("return {}", self.fmt(value)));
             }
@@ -694,7 +695,7 @@ fn type_params(params: &[(String, Span)]) -> String {
 }
 
 /// `[A: Trait + Other, B]`, or nothing for a function without type parameters.
-fn bounded_type_params(params: &[(String, Span)], bounds: &[Bound]) -> String {
+pub(crate) fn bounded_type_params(params: &[(String, Span)], bounds: &[Bound]) -> String {
     if params.is_empty() {
         return String::new();
     }

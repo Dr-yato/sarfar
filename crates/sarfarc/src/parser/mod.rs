@@ -446,7 +446,14 @@ impl Parser<'_> {
                 }
             }
             self.expect(Tk::RParen, "`)`");
-            let ret = self.parse_return_type();
+            // A function value always has a result, so its type names one.
+            if !self.eat(Tk::Arrow) {
+                self.error_here(
+                    "expected `->` and a return type",
+                    Some("A function type names its result: `fn(int) -> int`.".into()),
+                );
+            }
+            let ret = self.parse_type();
             return Type::Fn(params, Box::new(ret));
         }
         // `dyn Shape` and `dyn Shape + Named` (v0.56). `dyn` is a keyword

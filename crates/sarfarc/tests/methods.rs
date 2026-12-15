@@ -150,10 +150,16 @@ main {
 
 #[test]
 fn the_borrow_rules_apply_to_receivers() {
-    // `p.shift(p.x)` lends `p` as `&mut` and reads it in the same call.
+    // `p.shift(len(p.into_pair()))` lends `p` as `&mut` and moves it in
+    // the same call. Reading it, `p.shift(p.x)`, is fine since v0.72: the
+    // argument is evaluated before `shift` runs.
     assert_static(
-        &with_point("main {\n    mut p := Point.origin()\n    p.shift(p.x)\n}\n"),
+        &with_point("main {\n    mut p := Point.origin()\n    p.shift(len(p.into_pair()))\n}\n"),
         "SFR-E0035",
+    );
+    assert_run(
+        &with_point("main {\n    mut p := Point.at(3, 4)\n    p.shift(p.x)\n    echo(p)\n}\n"),
+        "Point(x: 6, y: 4)\n",
     );
     assert_static(
         &with_point("main {\n    p := Point.origin()\n    p.shift(1)\n}\n"),

@@ -375,6 +375,8 @@ pub struct Function {
     /// `first[T: Trait](...)` (v0.23): the traits a type parameter must implement.
     pub bounds: Vec<Bound>,
     pub params: Vec<Param>,
+    /// The type after `->`, or [`Type::nothing`] for a function declared
+    /// without one (v0.72).
     pub ret: Type,
     pub body: Block,
     pub span: Span,
@@ -512,6 +514,31 @@ impl Type {
 }
 
 impl Type {
+    /// What a function declared without `-> type` returns (v0.72):
+    /// nothing. It is held as the tuple of no elements, which no program
+    /// can write as a type or as a value, so a tuple a program names
+    /// always has two elements or more. The type checker refuses every use
+    /// of such a call's value (`SFR-E0101`), so no binding, element, or
+    /// type argument ever has this type.
+    pub fn nothing() -> Type {
+        Type::Tuple(Vec::new())
+    }
+
+    /// Whether this is [`Type::nothing`].
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Type::Tuple(elems) if elems.is_empty())
+    }
+
+    /// How a function's result is written after its parameters:
+    /// ` -> type`, or nothing for a function that returns nothing (v0.72).
+    pub fn arrow(&self) -> String {
+        if self.is_nothing() {
+            String::new()
+        } else {
+            format!(" -> {self}")
+        }
+    }
+
     /// True when the poison type `Error` appears anywhere inside this type.
     pub fn contains_error(&self) -> bool {
         match self {
@@ -568,6 +595,9 @@ impl std::fmt::Display for Type {
                 let shown: Vec<String> = params.iter().map(Type::to_string).collect();
                 write!(f, "fn({}) -> {ret}", shown.join(", "))
             }
+            // What a function without `-> type` returns (v0.72), which has
+            // no written form: an editor's hover on its call shows this.
+            Type::Tuple(elems) if elems.is_empty() => write!(f, "nothing"),
             Type::Tuple(elems) => {
                 let shown: Vec<String> = elems.iter().map(Type::to_string).collect();
                 write!(f, "({})", shown.join(", "))
@@ -614,6 +644,8 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// `return value`, or since v0.72 a bare `return` in a function that
+    /// returns nothing, whose `value` is [`Expr::nothing`].
     Return {
         value: Expr,
         span: Span,
@@ -1080,6 +1112,21 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// The value of a `return` written without one (v0.72): the tuple of
+    /// no elements, of type [`Type::nothing`]. Only the parser creates it,
+    /// at the end of the `return` keyword.
+    pub fn nothing(span: Span) -> Expr {
+        Expr::Tuple {
+            elems: Vec::new(),
+            span,
+        }
+    }
+
+    /// Whether this is [`Expr::nothing`].
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Expr::Tuple { elems, .. } if elems.is_empty())
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Expr::Int { span, .. }

@@ -502,9 +502,9 @@ impl Checker {
             })
             .collect();
         format!(
-            "{method}({}) -> {}",
+            "{method}({}){}",
             params.join(", "),
-            substitute(&want.ret, subst)
+            substitute(&want.ret, subst).arrow()
         )
     }
 
@@ -750,9 +750,17 @@ fn forwarder(trait_name: &str, method: &TraitMethod, line: u32) -> Function {
         params: method.params.clone(),
         ret: method.ret.clone(),
         body: Block {
-            stmts: vec![Stmt::Return {
-                value: call,
-                span: ret_span,
+            // A method that returns nothing (v0.72) is forwarded by a call.
+            stmts: vec![if method.ret.is_nothing() {
+                Stmt::Expr {
+                    expr: call,
+                    span: ret_span,
+                }
+            } else {
+                Stmt::Return {
+                    value: call,
+                    span: ret_span,
+                }
             }],
             span: body_span,
         },
