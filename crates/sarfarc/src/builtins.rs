@@ -141,6 +141,43 @@ pub enum Builtin {
     Ratio,
     /// `sign(x) -> int`: -1, 0, or 1 for an `int`, a `decimal`, or `money`.
     Sign,
+    /// Dates (v0.73). `date(year, month, day) -> date`: a day the
+    /// calendar does not have stops the program (`SFR-E0103`).
+    Date,
+    /// `parse_date(s) -> Result[date, string]`: strict `YYYY-MM-DD`.
+    ParseDate,
+    /// `year(d)`, `month(d)`, `day(d) -> int`.
+    Year,
+    Month,
+    Day,
+    /// `weekday(d) -> int`: 1 for Monday to 7 for Sunday (ISO 8601).
+    Weekday,
+    /// `day_of_year(d) -> int`: 1 for 1 January.
+    DayOfYear,
+    /// `days_in_month(d) -> int`: 28 to 31.
+    DaysInMonth,
+    /// `is_leap_year(y: int) -> bool`.
+    IsLeapYear,
+    /// `start_of_month(d)` / `end_of_month(d) -> date`.
+    StartOfMonth,
+    EndOfMonth,
+    /// `days_between(a, b) -> int`: the calendar days from `a` to `b`,
+    /// negative when `b` is earlier.
+    DaysBetween,
+    /// `add_days(d, n: int) -> date`.
+    AddDays,
+    /// `add_months(d, n: int, rule: MonthEnd) -> date` and
+    /// `add_years(d, n, rule)`: the rule says what happens to a day the
+    /// month does not have.
+    AddMonths,
+    AddYears,
+    /// `months_between(a, b, rule: MonthEnd) -> int`: whole months from
+    /// `a` to `b`, with `Clamp` the most `n` with `add_months(a, n, Clamp)`
+    /// not after `b`, with `Reject` by the day of the month.
+    MonthsBetween,
+    /// `day_count(a, b, convention: DayCount) -> int`: the days of an
+    /// interest period, `b` not before `a`.
+    DayCount,
     /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
     /// trailing `\r` on each line or an empty line after a final `\n`.
     Lines,
@@ -272,6 +309,23 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Prorate, "prorate", 4, true),
     (Builtin::Ratio, "ratio", 4, true),
     (Builtin::Sign, "sign", 1, true),
+    (Builtin::Date, "date", 3, true),
+    (Builtin::ParseDate, "parse_date", 1, true),
+    (Builtin::Year, "year", 1, true),
+    (Builtin::Month, "month", 1, true),
+    (Builtin::Day, "day", 1, true),
+    (Builtin::Weekday, "weekday", 1, true),
+    (Builtin::DayOfYear, "day_of_year", 1, true),
+    (Builtin::DaysInMonth, "days_in_month", 1, true),
+    (Builtin::IsLeapYear, "is_leap_year", 1, true),
+    (Builtin::StartOfMonth, "start_of_month", 1, true),
+    (Builtin::EndOfMonth, "end_of_month", 1, true),
+    (Builtin::DaysBetween, "days_between", 2, true),
+    (Builtin::AddDays, "add_days", 2, true),
+    (Builtin::AddMonths, "add_months", 3, true),
+    (Builtin::AddYears, "add_years", 3, true),
+    (Builtin::MonthsBetween, "months_between", 3, true),
+    (Builtin::DayCount, "day_count", 3, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
     (Builtin::PadStart, "pad_start", 3, true),
@@ -378,13 +432,28 @@ impl Builtin {
 
     /// The fewest arguments a call may have and still be checked as this
     /// built-in, the rest reported as `SFR-E0098`: one less than
-    /// [`Builtin::arity`] for a built-in that names its rounding, and for
+    /// [`Builtin::arity`] for a built-in that names its rounding or (v0.73)
+    /// its calendar rule, and for
     /// `ratio(a, b)` (v0.71) two less, its places and its rounding.
     pub fn fewest_args(self) -> usize {
         match self {
             Builtin::Ratio => 2,
-            _ => self.arity() - usize::from(self.names_its_rounding()),
+            _ => {
+                self.arity()
+                    - usize::from(self.names_its_rounding() || self.names_its_calendar_rule())
+            }
         }
+    }
+
+    /// The date built-ins of v0.73 whose last argument names a calendar
+    /// rule: a `MonthEnd` for `add_months`, `add_years`, and
+    /// `months_between`, a `DayCount` for `day_count`. A call that leaves it out is `SFR-E0098`, like a
+    /// money built-in without its rounding.
+    pub fn names_its_calendar_rule(self) -> bool {
+        matches!(
+            self,
+            Builtin::AddMonths | Builtin::AddYears | Builtin::MonthsBetween | Builtin::DayCount
+        )
     }
 
     /// Built-ins that only read their arguments. The others take `&mut` first,
@@ -456,5 +525,34 @@ mod tests {
         assert_eq!(Builtin::Div.fewest_args(), 2);
         assert_eq!(Builtin::Mul.fewest_args(), 2);
         assert_eq!(Builtin::Len.fewest_args(), 1);
+    }
+
+    #[test]
+    fn the_date_built_ins_of_v0_73_name_their_calendar_rule() {
+        let named: Vec<&str> = Builtin::all()
+            .filter(|b| b.names_its_calendar_rule())
+            .map(Builtin::name)
+            .collect();
+        assert_eq!(
+            named,
+            ["add_months", "add_years", "months_between", "day_count"]
+        );
+        for (name, arity) in [
+            ("date", 3),
+            ("parse_date", 1),
+            ("year", 1),
+            ("weekday", 1),
+            ("is_leap_year", 1),
+            ("days_between", 2),
+            ("add_days", 2),
+            ("add_months", 3),
+            ("months_between", 3),
+            ("day_count", 3),
+        ] {
+            let builtin = Builtin::from_name(name).unwrap();
+            assert_eq!((builtin.arity(), builtin.max_arity()), (arity, arity));
+            assert!(builtin.reads_only(), "{name}");
+            assert!(!builtin.names_its_rounding(), "{name}");
+        }
     }
 }

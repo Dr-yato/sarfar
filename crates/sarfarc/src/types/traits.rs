@@ -600,6 +600,8 @@ pub(super) fn builtin_impl_type(name: &str) -> Option<Type> {
         "bool" => Some(Type::Bool),
         // v0.46: written as a name, like a struct.
         "money" => Some(Type::Money),
+        // v0.73.
+        "date" => Some(Type::Date),
         _ => None,
     }
 }
@@ -612,6 +614,7 @@ pub(super) fn builtin_impl_name(ty: &Type) -> Option<&'static str> {
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
         Type::Money => Some("money"),
+        Type::Date => Some("date"),
         _ => None,
     }
 }

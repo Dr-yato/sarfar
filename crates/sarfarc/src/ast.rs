@@ -408,6 +408,10 @@ pub enum Type {
     /// An exact amount in one currency of a fixed table (v0.46). Written
     /// `money`, a built-in type name that is not a reserved word.
     Money,
+    /// A calendar day, 0001-01-01 to 9999-12-31 (v0.73). Written `date`, a
+    /// built-in type name that is not a reserved word. Copied, like an
+    /// `int`.
+    Date,
     String,
     Bool,
     Array(Box<Type>),
@@ -455,7 +459,8 @@ pub const RANGE_FIELDS: [&str; 3] = ["start", "end", "step"];
 
 impl Type {
     /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`,
-    /// `string` (v0.68), `range` (v0.58), and function values (v0.25) are
+    /// `string` (v0.68), `range` (v0.58), `date` (v0.73), and function
+    /// values (v0.25) are
     /// copied. `[T]`, maps, sets, tuples, structs, enums, and `dyn` values
     /// are moved, whatever they hold. The prelude's `Rounding` and
     /// `Leftover` (v0.70) are the exception among enums: each value is one of
@@ -467,17 +472,19 @@ impl Type {
             | Type::Float
             | Type::Decimal
             | Type::Money
+            | Type::Date
             | Type::Bool
             | Type::Range
             | Type::Fn(..) => true,
             Type::Enum(name, args) => args.is_empty() && is_rounding_enum(name),
             // `money` as written, before the type checker resolves it: no
-            // declared type can have that name (v0.46). The same for
-            // `Rounding` and `Leftover`: a program cannot declare them, and
-            // a file reached through an import alias that does has its own
-            // named `alias.Rounding`.
+            // declared type can have that name (v0.46), nor `date` (v0.73).
+            // The same for `Rounding`, `Leftover`, `MonthEnd`, and
+            // `DayCount`: a program cannot declare them, and a file reached
+            // through an import alias that does has its own named
+            // `alias.Rounding`.
             Type::Named(name, args) => {
-                args.is_empty() && (name == "money" || is_rounding_enum(name))
+                args.is_empty() && (name == "money" || name == "date" || is_rounding_enum(name))
             }
             _ => false,
         }
@@ -558,6 +565,7 @@ impl Type {
             | Type::Float
             | Type::Decimal
             | Type::Money
+            | Type::Date
             | Type::String
             | Type::Bool
             | Type::Range
@@ -574,6 +582,7 @@ impl std::fmt::Display for Type {
             Type::Float => write!(f, "float"),
             Type::Decimal => write!(f, "decimal"),
             Type::Money => write!(f, "money"),
+            Type::Date => write!(f, "date"),
             Type::Range => write!(f, "range"),
             Type::String => write!(f, "string"),
             Type::Bool => write!(f, "bool"),
@@ -1250,10 +1259,11 @@ pub fn variant_key(enum_name: &str, variant: &str) -> String {
     format!("{enum_name}.{variant}")
 }
 
-/// The prelude's `Rounding` and `Leftover` enums (v0.70), by the name they
-/// have in every file: the two enums whose values are copied.
+/// The prelude's `Rounding` and `Leftover` enums (v0.70), and `MonthEnd`
+/// and `DayCount` (v0.73), by the name they have in every file: the enums
+/// whose values are copied, and that name a rule a built-in follows.
 pub fn is_rounding_enum(name: &str) -> bool {
-    matches!(name, "Rounding" | "Leftover")
+    matches!(name, "Rounding" | "Leftover" | "MonthEnd" | "DayCount")
 }
 
 /// The name an item was declared with. An item of a file reached only

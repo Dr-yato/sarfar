@@ -1083,7 +1083,7 @@ impl Checker<'_> {
                     whole.span(),
                     format!("cannot move a value of type `{elem}` out of `{root}`"),
                     Some(format!(
-                        "{how} Only parts of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
+                        "{how} Only parts of a copied type (`int`, `float`, `decimal`, `money`, `date`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
                     )),
                     Some("a copied type".into()),
                     Some(elem.to_string()),

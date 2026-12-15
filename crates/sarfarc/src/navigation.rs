@@ -725,7 +725,10 @@ impl Analysis {
             return None;
         };
         let shadowed = self.bindings_at(span.start).iter().any(|b| b.name == *name);
-        let builtin = matches!(name.as_str(), "int" | "float" | "string" | "bool" | "money");
+        let builtin = matches!(
+            name.as_str(),
+            "int" | "float" | "string" | "bool" | "money" | "date"
+        );
         (!shadowed && (builtin || self.is_type(name))).then_some(name.as_str())
     }
 
@@ -1364,6 +1367,7 @@ fn builtin_name(ty: &Type) -> Option<&'static str> {
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
         Type::Money => Some("money"),
+        Type::Date => Some("date"),
         _ => None,
     }
 }

@@ -45,6 +45,10 @@ greeting: hello
 
 A grant of a variable gives its value to the program, and so to anything the program does with it: its output, the files it may write, and, under `sarfar mcp`, the tool result the agent reads. Grant secrets by name, and only to programs you would hand them to yourself.
 
+## No clock (v0.73)
+
+SARFAR has a `date` type (v0.73) but no `today()`, `now()`, or other way to read the clock, and no time of day. Reading the time would be a capability like reading a file: it makes the same program give different output on different days, so a test that passed yesterday can fail today, and an agent cannot reproduce a result it was shown. A program that needs the current date takes it as input, an argument (`args()`), a line of input, or a value the person running it grants, and parses it with `parse_date(s)`, which accepts only `YYYY-MM-DD`. `date`, `parse_date`, and the date arithmetic read nothing outside the program and need no grant. If a clock is added later, it will be a capability that is denied by default, like files and environment variables.
+
 ## Declared capabilities (v0.52)
 
 A program can say in its source what file access it needs. The declarations sit at the top level of a file, one capability each:

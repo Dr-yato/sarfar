@@ -1,6 +1,7 @@
 // The SARFAR prelude (v0.17): declared before every program. These names are
 // taken; a program cannot declare its own `Option` or `Result`, or, since
-// v0.70, its own `Rounding` or `Leftover`.
+// v0.70, its own `Rounding` or `Leftover`, or, since v0.73, its own
+// `MonthEnd` or `DayCount`.
 
 enum Option[T] {
     Some(value: T),
@@ -200,6 +201,33 @@ enum Leftover {
     Spread,
     First,
     Last
+}
+
+// What `add_months` and `add_years` do when the day they land on does not
+// exist, as 31 January plus one month (v0.73). The two readings give
+// different due dates, so every call names one.
+enum MonthEnd {
+    // Move to the last day of the month: 2026-01-31 plus one month is
+    // 2026-02-28.
+    Clamp,
+    // Stop the program.
+    Reject
+}
+
+// How `day_count(a, b, convention)` counts the days of an interest period
+// (v0.73).
+enum DayCount {
+    // The calendar days, as `days_between(a, b)`.
+    Actual,
+    // 30E/360 (ISDA 2006, 4.16(g)): a day 31 counts as 30 at either end.
+    Thirty360European,
+    // 30/360, Bond Basis (ISDA 2006, 4.16(f)): a first day 31 counts as
+    // 30, and a last day 31 counts as 30 when the first day is 30 or 31.
+    Thirty360BondBasis,
+    // 30/360 US (SIA, Standard Securities Calculation Methods, 1993): as
+    // Bond Basis, and a first day that is the last day of February counts
+    // as 30, as does a last day of February when the first day was one.
+    Thirty360US
 }
 
 // Functions over arrays (v0.25). Each borrows the array and calls `f` on a

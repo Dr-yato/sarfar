@@ -262,6 +262,10 @@ impl Checker {
                 return Some(Err(Type::Error));
             }
             Type::Struct(name, _) | Type::Enum(name, _) => name.clone(),
+            // `d.year()` and `d.add_days(3)` (v0.73 with v0.72): a date
+            // built-in written as a method is the call `year(d)`, unless an
+            // `impl` gives `date` a method of that name; both are found
+            // below, through the trait-impl name `date`.
             // Trait methods of a built-in type (v0.29): `int.show`.
             other if super::traits::builtin_impl_name(other).is_some() => {
                 super::traits::builtin_impl_name(other)

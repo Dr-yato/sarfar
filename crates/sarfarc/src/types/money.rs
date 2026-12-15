@@ -12,10 +12,17 @@ use super::Checker;
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::pretty::{expr_text, operand_text};
+use crate::span::Span;
 
 impl Checker {
     /// `left op right` where `left` is `money`.
-    pub(super) fn money_operand(&mut self, op: BinOp, left: &Expr, right: &Expr) -> Type {
+    pub(super) fn money_operand(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+    ) -> Type {
         let r = self.check_expr(right, None);
         if r == Type::Error {
             return Type::Error;
@@ -29,7 +36,7 @@ impl Checker {
             return Type::Money;
         }
         if op == BinOp::Mul && r == Type::Decimal {
-            return self.unrounded_product(left, right, left, right);
+            return self.unrounded_product(left, left, right, span);
         }
         let symbol = op.symbol();
         let (m, x) = (operand_arg(left), operand_arg(right));
@@ -79,7 +86,7 @@ impl Checker {
         };
         self.emit(
             ErrorId::TypeMismatch,
-            left.span().merge(right.span()),
+            span,
             message,
             Some(fix),
             (!expected.is_empty()).then(|| expected.to_string()),
@@ -93,9 +100,9 @@ impl Checker {
     pub(super) fn unrounded_product(
         &mut self,
         left: &Expr,
-        right: &Expr,
         money: &Expr,
         factor: &Expr,
+        span: Span,
     ) -> Type {
         let (mut m, mut d) = (operand_arg(money), operand_arg(factor));
         let actual = if std::ptr::eq(left, money) {
@@ -103,7 +110,9 @@ impl Checker {
         } else {
             "decimal and money"
         };
-        let span = left.span().merge(right.span());
+        // The span of the whole product, with the parentheses of its
+        // operands (v0.73): an inner product of a chain is looked up by
+        // the span of the operand that holds it.
         // A chain, `m * 0.5d * 2d` (v0.71): the money side is itself an
         // unrounded product, reported already. That diagnostic becomes the
         // one for the whole chain, with the factors multiplied first.

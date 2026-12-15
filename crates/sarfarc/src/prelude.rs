@@ -1,8 +1,9 @@
 //! The prelude (v0.17): `Option` and `Result` with their methods, since
 //! v0.25 `map`, `filter`, `fold`, `any`, and `all`, since v0.33 `count`,
 //! `position`, and `sort_by`, since v0.35 combinator methods on
-//! `Option` and `Result`, since v0.61 `hex`, `oct`, and `bin`, and since
-//! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, written
+//! `Option` and `Result`, since v0.61 `hex`, `oct`, and `bin`, since
+//! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, and since
+//! v0.73 the `MonthEnd` and `DayCount` enums of date arithmetic, written
 //! in SARFAR (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
@@ -23,8 +24,8 @@ const SOURCE: &str = include_str!("prelude.sfr");
 /// `program` with the prelude's items in front. A prelude function whose
 /// name the program declares itself, as a function, type, or trait, is left
 /// out, so adding one to the prelude never breaks a program (v0.25). The
-/// prelude's types, `Option`, `Result`, `Rounding`, and `Leftover`, are
-/// always there.
+/// prelude's types, `Option`, `Result`, `Rounding`, `Leftover`, `MonthEnd`,
+/// and `DayCount`, are always there.
 pub fn with_prelude(program: Program) -> Program {
     let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
     let parsed = parse("<prelude>", SOURCE, lexed.tokens);
@@ -136,6 +137,28 @@ mod tests {
             assert!(!generic, "`{name}` takes a type parameter");
         }
         assert!(!crate::ast::is_rounding_enum("Option"));
+    }
+
+    #[test]
+    fn month_end_and_day_count_are_the_enums_the_date_built_ins_read() {
+        // v0.73: read by variant name at run time, and copied because they
+        // hold nothing.
+        let month_end: Vec<&str> = crate::date::MonthEnd::ALL
+            .iter()
+            .map(|r| r.name())
+            .collect();
+        assert_eq!(variants("MonthEnd"), month_end);
+        let day_count: Vec<&str> = crate::date::DayCount::ALL
+            .iter()
+            .map(|c| c.name())
+            .collect();
+        assert_eq!(variants("DayCount"), day_count);
+        for name in ["MonthEnd", "DayCount"] {
+            assert!(crate::ast::is_rounding_enum(name));
+            assert!(crate::ast::Type::Enum(name.into(), Vec::new()).is_copy());
+        }
+        assert!(crate::ast::Type::Named("date".into(), Vec::new()).is_copy());
+        assert!(crate::ast::Type::Date.is_copy());
     }
 
     #[test]

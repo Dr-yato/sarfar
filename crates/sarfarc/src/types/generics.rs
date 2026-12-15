@@ -146,6 +146,25 @@ impl Checker {
             }
             return Type::Money;
         }
+        // v0.73: `date` is a built-in type, written like `money`.
+        if name == "date" {
+            if !args.is_empty() {
+                if report {
+                    self.emit(
+                        ErrorId::GenericArgs,
+                        span,
+                        format!("`date` takes 0 type arguments, found {}", args.len()),
+                        Some(
+                            "Write `date` without `[...]`: a date is a day of the calendar.".into(),
+                        ),
+                        None,
+                        None,
+                    );
+                }
+                return Type::Error;
+            }
+            return Type::Date;
+        }
         let is_struct = self.structs.contains_key(name);
         if !is_struct && !self.enums.contains_key(name) {
             if report {
@@ -268,14 +287,14 @@ impl Checker {
 
     /// Report a repeated type parameter (`SFR-E0007`) and return the names.
     /// A type parameter cannot be named `money`, `Rounding`, or `Leftover`
-    /// (v0.70): values of those types are copied, and the passes after
+    /// (v0.70), or `date`, `MonthEnd`, or `DayCount` (v0.73): values of those types are copied, and the passes after
     /// this one know them by name, so a parameter with such a name, which
     /// may stand for a `string`, would be copied where it must be moved.
     pub(super) fn declare_type_params(&mut self, params: &[(String, Span)]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for (name, span) in params {
-            if name == "money" || crate::ast::is_rounding_enum(name) {
-                let what = if name == "money" {
+            if name == "money" || name == "date" || crate::ast::is_rounding_enum(name) {
+                let what = if name == "money" || name == "date" {
                     "a built-in type"
                 } else {
                     "an enum of the prelude"
@@ -535,9 +554,12 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
 }
 
 /// The built-in types written like declared ones, which no program may
-/// declare again: `Map` (v0.19), `Set` (v0.38), `money` (v0.46), and
-/// `range` (v0.58). A declaration is judged by its declared name, so a file
+/// declare again: `Map` (v0.19), `Set` (v0.38), `money` (v0.46),
+/// `range` (v0.58), and `date` (v0.73). A declaration is judged by its declared name, so a file
 /// reached through an import alias (v0.53) cannot declare them either.
 pub(super) fn is_builtin_type_name(name: &str) -> bool {
-    matches!(declared_name(name), "Map" | "Set" | "money" | "range")
+    matches!(
+        declared_name(name),
+        "Map" | "Set" | "money" | "range" | "date"
+    )
 }

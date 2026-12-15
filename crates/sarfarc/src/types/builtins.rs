@@ -194,11 +194,13 @@ impl Checker {
                     // v0.30: `abs`, `min`, and `max`, but no `pow`; the same
                     // for `money` (v0.46).
                     Type::Decimal | Type::Money if which != Builtin::Pow => first,
+                    // v0.73: the earlier or the later of two dates.
+                    Type::Date if matches!(which, Builtin::Min | Builtin::Max) => first,
                     other => {
-                        let expected = if which == Builtin::Pow {
-                            "`int` or `float`"
-                        } else {
-                            "`int`, `float`, `decimal`, or `money`"
+                        let expected = match which {
+                            Builtin::Pow => "`int` or `float`",
+                            Builtin::Abs => "`int`, `float`, `decimal`, or `money`",
+                            _ => "`int`, `float`, `decimal`, `money`, or `date`",
                         };
                         self.builtin_mismatch(&args[0], name, expected, &other);
                         Type::Error
@@ -537,13 +539,14 @@ impl Checker {
                                     | Type::Float
                                     | Type::Decimal
                                     | Type::Money
+                                    | Type::Date
                                     | Type::String
                             )
                         }) {
                             self.builtin_mismatch(
                                 &args[0],
                                 name,
-                                "an array of `int`, `float`, `decimal`, `money`, or `string`",
+                                "an array of `int`, `float`, `decimal`, `money`, `date`, or `string`",
                                 &Type::RefMut(Box::new(Type::Array(Box::new(elem)))),
                             );
                         }
@@ -552,6 +555,24 @@ impl Checker {
                     _ => Type::Int,
                 }
             }
+            // Dates (v0.73).
+            Builtin::Date
+            | Builtin::ParseDate
+            | Builtin::Year
+            | Builtin::Month
+            | Builtin::Day
+            | Builtin::Weekday
+            | Builtin::DayOfYear
+            | Builtin::DaysInMonth
+            | Builtin::IsLeapYear
+            | Builtin::StartOfMonth
+            | Builtin::EndOfMonth
+            | Builtin::DaysBetween
+            | Builtin::AddDays
+            | Builtin::AddMonths
+            | Builtin::AddYears
+            | Builtin::MonthsBetween
+            | Builtin::DayCount => self.synth_date_builtin(which, args, span),
             simple => {
                 let (params, ret) = simple_signature(simple);
                 for (arg, param) in args.iter().zip(&params) {
@@ -614,26 +635,44 @@ impl Checker {
     }
 
     /// The last argument of a money built-in (v0.70): a `Rounding`, or for
-    /// `split` a `Leftover`, at `args[index]`. A call without it is
-    /// `SFR-E0098`, whose fix is the call as written with the argument
-    /// added; any other type is `SFR-E0008`, with the variants to choose
-    /// from.
-    fn named_arg(&mut self, which: Builtin, args: &[Expr], index: usize, span: Span, kind: &str) {
+    /// `split` a `Leftover`, at `args[index]`; since v0.73 the `MonthEnd`
+    /// of `add_months` and `add_years` and the `DayCount` of `day_count`. A
+    /// call without it is `SFR-E0098`, whose fix is the call as written
+    /// with the argument added; any other type is `SFR-E0008`, with the
+    /// variants to choose from.
+    pub(super) fn named_arg(
+        &mut self,
+        which: Builtin,
+        args: &[Expr],
+        index: usize,
+        span: Span,
+        kind: &str,
+    ) {
         let name = which.name();
-        let rounding = kind == "Rounding";
-        let choices = if rounding {
-            ROUNDING_CHOICES
-        } else {
-            "`Leftover.Spread` gives the left-over minor units one each to the first parts, `Leftover.First` gives them all to the first part, and `Leftover.Last` all to the last part."
+        let (choices, default) = match kind {
+            "Rounding" => (ROUNDING_CHOICES, "Rounding.HalfUp"),
+            "Leftover" => ("`Leftover.Spread` gives the left-over minor units one each to the first parts, `Leftover.First` gives them all to the first part, and `Leftover.Last` all to the last part.", "Leftover.Spread"),
+            "MonthEnd" if which == Builtin::MonthsBetween => ("`MonthEnd.Clamp` counts the most months `n` for which `add_months(a, n, MonthEnd.Clamp)` is not after `b`, so 2026-01-31 to 2026-02-28 is one month; `MonthEnd.Reject` counts a month only when the day of the month is reached, so that is 0.", "MonthEnd.Clamp"),
+            "MonthEnd" => ("`MonthEnd.Clamp` moves a day the month does not have to the month's last day, so 2026-01-31 plus one month is 2026-02-28; `MonthEnd.Reject` stops the program there instead.", "MonthEnd.Clamp"),
+            _ => ("`DayCount.Actual` counts the calendar days; `DayCount.Thirty360European` is 30E/360 (ISDA 2006, 4.16(g)), which counts a day 31 as 30 at either end; `DayCount.Thirty360BondBasis` is 30/360, Bond Basis (ISDA 2006, 4.16(f)), which counts a last day 31 as 30 only when the first day is 30 or 31; `DayCount.Thirty360US` is 30/360 US (SIA), which also counts the last day of February as 30.", "DayCount.Actual"),
         };
+        let written: Vec<String> = args.iter().take(index).map(expr_text).collect();
+        let call = format!("{name}({}, {default})", written.join(", "));
+        // In a module with its own enum of this name, `MonthEnd.Clamp`
+        // names that enum's variant: the fix says to rename it first.
+        let hidden = self.rule_enums.iter().any(|(hider, file)| {
+            hider == kind && *file == crate::sources::file_index(span.start.line)
+        });
+        let hides = format!(
+            "This file's enum `{kind}` hides the built-in `{kind}`, so `{default}` here is the file's own variant. Rename the file's enum, e.g. `{}`, and write `{call}`. ",
+            match kind {
+                "Rounding" => "RoundingMode",
+                "Leftover" => "LeftoverRule",
+                "MonthEnd" => "MonthEndRule",
+                _ => "DayCountBasis",
+            }
+        );
         let Some(arg) = args.get(index) else {
-            let written: Vec<String> = args.iter().map(expr_text).collect();
-            let default = if rounding {
-                "Rounding.HalfUp"
-            } else {
-                "Leftover.Spread"
-            };
-            let call = format!("{name}({}, {default})", written.join(", "));
             let (message, was) = match which {
                 Builtin::Split => (
                     "`split` of `money` must say where the left-over minor units go".to_string(),
@@ -647,13 +686,29 @@ impl Checker {
                     "`round_to` of `money` must say how it rounds".to_string(),
                     "",
                 ),
+                Builtin::AddMonths | Builtin::AddYears => (
+                    format!("`{name}` must say what happens when the day does not exist in the month it lands on"),
+                    "",
+                ),
+                Builtin::MonthsBetween => (
+                    "`months_between` must say how a month that ends early counts as a whole month".to_string(),
+                    "",
+                ),
+                Builtin::DayCount => (
+                    "`day_count` must name its day-count convention".to_string(),
+                    "",
+                ),
                 _ => (format!("`{name}` must say how it rounds"), ""),
             };
             self.emit(
                 ErrorId::RoundingNotNamed,
                 span,
                 message,
-                Some(format!("Write `{call}`. {choices}{was}")),
+                Some(if hidden {
+                    format!("{hides}{choices}")
+                } else {
+                    format!("Write `{call}`. {choices}{was}")
+                }),
                 Some(kind.to_string()),
                 None,
             );
@@ -666,10 +721,11 @@ impl Checker {
             span: at,
         } = arg
         {
-            let is_variant = if rounding {
-                crate::decimal::Rounding::from_name(variant).is_some()
-            } else {
-                crate::money::Leftover::from_name(variant).is_some()
+            let is_variant = match kind {
+                "Rounding" => crate::decimal::Rounding::from_name(variant).is_some(),
+                "Leftover" => crate::money::Leftover::from_name(variant).is_some(),
+                "MonthEnd" => crate::date::MonthEnd::from_name(variant).is_some(),
+                _ => crate::date::DayCount::from_name(variant).is_some(),
             };
             if is_variant && !self.names_a_value(variant) {
                 self.emit(
@@ -696,7 +752,9 @@ impl Checker {
                     ErrorId::TypeMismatch,
                     arg.span(),
                     format!("`{name}` expects the prelude's `{kind}`, found `{found}`: this file's own enum `{kind}` hides the prelude's `{kind}`"),
-                    Some(format!("Rename this file's enum `{kind}`, for example to `{kind}Mode`, and its uses: while the file declares a type named `{kind}`, `{kind}.` names its own variants, and `{name}` cannot be called with a `{kind}` of the prelude.")),
+                    // v0.73: the same fix as for a call without the
+                    // argument, with the rename that fits the enum.
+                    Some(format!("{hides}{choices}")),
                     Some(kind.to_string()),
                     Some(found.clone()),
                 );
@@ -704,6 +762,7 @@ impl Checker {
             }
         }
         if !fits && ty != Type::Error {
+            // A file's own enum of this name was reported above.
             self.emit(
                 ErrorId::TypeMismatch,
                 arg.span(),
@@ -1010,7 +1069,9 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         | ParseInt | ParseFloat | ParseDecimal | ParseMoney | ParseIntBase | Find | LastFind
         | Lines | Words | PadStart | PadEnd | PadCenter | Repeated | StripPrefix | StripSuffix
         | CharCode | IsDigit | IsAlpha | IsSpace => *ty == Type::String,
-        Abs | Min | Max => number,
+        Abs => number,
+        // v0.73: `min` and `max` of two dates.
+        Min | Max => number || *ty == Type::Date,
         Pow => matches!(ty, Type::Int | Type::Float),
         Sign | GroupDigits => exact,
         ToFloat => matches!(ty, Type::Int | Type::Decimal),
@@ -1023,6 +1084,17 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         // v0.71: `mul` and `div` of two decimals, with places.
         Mul | Div => matches!(ty, Type::Money | Type::Decimal),
         Step | ToArray => *ty == Type::Range,
+        // v0.73: the date built-ins that take a date first, `d.year()`,
+        // `d.add_days(3)`, `a.days_between(b)`. `date(y, m, d)` builds a
+        // date and has no method form; `parse_date` reads a string and
+        // `is_leap_year` a year.
+        Year | Month | Day | Weekday | DayOfYear | DaysInMonth | StartOfMonth | EndOfMonth
+        | DaysBetween | AddDays | AddMonths | AddYears | MonthsBetween | DayCount => {
+            *ty == Type::Date
+        }
+        ParseDate => *ty == Type::String,
+        IsLeapYear => *ty == Type::Int,
+        Date => false,
         Print | Panic | Assert | AssertEq | Args | ReadLine | ReadFile | WriteFile | Env => false,
         MapInsert | MapRemove | MapGet | MapHas | MapLen | MapKeys | MapValues | SetInsert
         | SetRemove | SetHas | SetLen | SetValues | SetUnion | SetIntersection | SetDifference => {
@@ -1171,6 +1243,46 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         ),
         // The environment (v0.67).
         Builtin::Env => (vec![string()], Type::Enum("Option".into(), vec![string()])),
+        // Dates (v0.73), typed apart; these are their signatures.
+        Builtin::Date => (vec![Type::Int, Type::Int, Type::Int], Type::Date),
+        Builtin::ParseDate => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Date, string()]),
+        ),
+        Builtin::Year
+        | Builtin::Month
+        | Builtin::Day
+        | Builtin::Weekday
+        | Builtin::DayOfYear
+        | Builtin::DaysInMonth => (vec![Type::Date], Type::Int),
+        Builtin::IsLeapYear => (vec![Type::Int], Type::Bool),
+        Builtin::StartOfMonth | Builtin::EndOfMonth => (vec![Type::Date], Type::Date),
+        Builtin::DaysBetween => (vec![Type::Date, Type::Date], Type::Int),
+        Builtin::MonthsBetween => (
+            vec![
+                Type::Date,
+                Type::Date,
+                Type::Enum("MonthEnd".into(), Vec::new()),
+            ],
+            Type::Int,
+        ),
+        Builtin::AddDays => (vec![Type::Date, Type::Int], Type::Date),
+        Builtin::AddMonths | Builtin::AddYears => (
+            vec![
+                Type::Date,
+                Type::Int,
+                Type::Enum("MonthEnd".into(), Vec::new()),
+            ],
+            Type::Date,
+        ),
+        Builtin::DayCount => (
+            vec![
+                Type::Date,
+                Type::Date,
+                Type::Enum("DayCount".into(), Vec::new()),
+            ],
+            Type::Int,
+        ),
         _ => (Vec::new(), Type::Error),
     }
 }
@@ -1241,9 +1353,14 @@ pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
     match which {
         Builtin::Len | Builtin::Contains => short(vec![Type::String, array(), Type::Range]),
         Builtin::Slice => short(vec![Type::String, array()]),
-        Builtin::Abs | Builtin::Min | Builtin::Max => {
-            short(vec![Type::Int, Type::Float, Type::Decimal, Type::Money])
-        }
+        Builtin::Abs => short(vec![Type::Int, Type::Float, Type::Decimal, Type::Money]),
+        Builtin::Min | Builtin::Max => short(vec![
+            Type::Int,
+            Type::Float,
+            Type::Decimal,
+            Type::Money,
+            Type::Date,
+        ]),
         Builtin::Pow => short(vec![Type::Int, Type::Float]),
         Builtin::ToFloat => short(vec![Type::Int, Type::Decimal]),
         // v0.71: `to_int(d, r)`, `to_fixed(d, places, r)`, and `div` of two
@@ -1281,6 +1398,7 @@ fn name_for(ty: &Type) -> &'static str {
         Type::Float => "x",
         Type::Decimal => "d",
         Type::Money => "m",
+        Type::Date => "d",
         Type::Range => "r",
         Type::String => "s",
         Type::Bool => "b",
@@ -1361,6 +1479,7 @@ fn value_signature(
             let numeric = match first_ref {
                 Some(ty @ (Type::Int | Type::Float)) => ty,
                 Some(ty @ (Type::Decimal | Type::Money)) if which != Builtin::Pow => ty,
+                Some(Type::Date) if matches!(which, Builtin::Min | Builtin::Max) => Type::Date,
                 _ => int,
             };
             let names: &[&'static str] = match which {
@@ -1533,7 +1652,12 @@ fn value_signature(
             let sortable = |e: &Type| {
                 matches!(
                     e,
-                    Type::Int | Type::Float | Type::Decimal | Type::Money | Type::String
+                    Type::Int
+                        | Type::Float
+                        | Type::Decimal
+                        | Type::Money
+                        | Type::Date
+                        | Type::String
                 )
             };
             let elem = elem
@@ -1568,6 +1692,15 @@ fn value_signature(
                 Builtin::ReadFile => &["path"],
                 Builtin::WriteFile => &["path", "text"],
                 Builtin::Env => &["name"],
+                Builtin::Date => &["year", "month", "day"],
+                Builtin::ParseDate => &["s"],
+                Builtin::IsLeapYear => &["year"],
+                Builtin::DaysBetween => &["a", "b"],
+                Builtin::MonthsBetween => &["a", "b", "rule"],
+                Builtin::AddDays => &["d", "days"],
+                Builtin::AddMonths => &["d", "months", "rule"],
+                Builtin::AddYears => &["d", "years", "rule"],
+                Builtin::DayCount => &["start", "end", "convention"],
                 _ => &[],
             };
             let params = types

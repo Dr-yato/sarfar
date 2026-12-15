@@ -1669,6 +1669,75 @@ fn check_run_and_explain_know_the_division_ids_of_v0_71() {
 }
 
 #[test]
+fn check_run_and_explain_know_the_date_ids_of_v0_73() {
+    let mut server = Server::ready();
+    for (id, title, needle) in [
+        ("SFR-E0103", "not a date", "MonthEnd.Reject"),
+        (
+            "SFR-E0104",
+            "arithmetic on a date with an operator",
+            "days_between(due, paid)",
+        ),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["title"], title);
+        let markdown = out["markdown"].as_str().unwrap();
+        assert!(markdown.starts_with(&format!("### {id} — {title}")));
+        assert!(markdown.contains(needle), "{markdown}");
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports, with
+    // the call to write in each fix.
+    let src = "main {\n    due := date(2026, 1, 31)\n    paid := date(2026, 3, 2)\n    echo(paid - due)\n    echo(due + 30)\n    echo(add_months(due, 1))\n    echo(day_count(due, paid))\n}\n";
+    let dir = temp_dir("dates");
+    let file = dir.join("old.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0104", "SFR-E0104", "SFR-E0098", "SFR-E0098"]);
+    let calls = [
+        "days_between(due, paid)",
+        "add_days(due, 30)",
+        "add_months(due, 1, MonthEnd.Clamp)",
+        "day_count(due, paid, DayCount.Actual)",
+    ];
+    for (d, call) in diags.iter().zip(calls) {
+        assert!(
+            d["suggested_fix"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("`{call}`")),
+            "{d}"
+        );
+        assert_eq!(d["category"], "type");
+    }
+    // With the fixes pasted in, it checks and runs.
+    let fixed = src
+        .replace("paid - due", calls[0])
+        .replace("due + 30", calls[1])
+        .replace("add_months(due, 1)", calls[2])
+        .replace("day_count(due, paid)", calls[3]);
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        structured(&result)["stdout"],
+        "30\n2026-03-02\n2026-02-28\n30\n"
+    );
+    // An impossible date stops the run with SFR-E0103.
+    let src = "main {\n    m := 2\n    echo(date(2026, m, 30))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": src}));
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0103");
+    assert_eq!(first_diagnostic(&result)["category"], "runtime");
+    server.finish();
+}
+
+#[test]
 fn check_and_explain_know_the_trait_object_ids_of_v0_56() {
     let shapes = "trait Same {\n    same(self: &Self, other: &Self) -> bool\n}\n\ntrait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Square {\n    side: int\n}\n\nimpl Shape for Square {\n    area(self: &Square) -> int {\n        return self.side * self.side\n    }\n}\n\n";
     let mut server = Server::ready();

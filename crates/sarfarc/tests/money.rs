@@ -748,11 +748,11 @@ echo(i)"
 
 #[test]
 fn money_is_not_a_set_value_or_a_match_scrutinee() {
-    // v0.38: sets hold `int` or `string`.
+    // v0.38: sets hold `int` or `string` (and `date` since v0.73).
     let d = only_static(&main_of("s: Set[money] := {}\necho(s)"), "SFR-E0008");
     assert_eq!(
         d.message,
-        "set values must be `int` or `string`, found `money`"
+        "set values must be `int`, `string`, or `date`, found `money`"
     );
     let d = only_static(
         &main_of("s := {money(1.00d, \"USD\"), money(2.00d, \"USD\")}\necho(s)"),
@@ -760,7 +760,7 @@ fn money_is_not_a_set_value_or_a_match_scrutinee() {
     );
     assert_eq!(
         d.message,
-        "set values must be `int` or `string`, found `money`"
+        "set values must be `int`, `string`, or `date`, found `money`"
     );
     // v0.42: a `match` on money, with or-, range, and `@` patterns, is one
     // clean error; inside a tuple, money may only be bound.

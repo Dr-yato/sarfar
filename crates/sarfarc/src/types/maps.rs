@@ -21,18 +21,19 @@ const METHODS: &[(&str, bool, usize)] = &[
 ];
 
 impl Checker {
-    /// `int` and `string` keys only: they have an order, so a map can keep
-    /// its entries sorted and print the same way every time.
+    /// `int` and `string` keys, and `date` keys since v0.73: they have an
+    /// order, so a map can keep its entries sorted and print the same way
+    /// every time.
     pub(super) fn check_map_key(&mut self, key: &Type, span: Span) -> bool {
         match key {
-            Type::Int | Type::String | Type::Error => true,
+            Type::Int | Type::String | Type::Date | Type::Error => true,
             other => {
                 self.emit(
                     ErrorId::TypeMismatch,
                     span,
-                    format!("map keys must be `int` or `string`, found `{other}`"),
-                    Some("Use an `int` or `string` key, for example an id or a name.".into()),
-                    Some("int or string".into()),
+                    format!("map keys must be `int`, `string`, or `date`, found `{other}`"),
+                    Some("Use an `int`, `string`, or `date` key, for example an id, a name, or a day.".into()),
+                    Some("int, string, or date".into()),
                     Some(other.to_string()),
                 );
                 false

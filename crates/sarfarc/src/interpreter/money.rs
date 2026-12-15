@@ -251,7 +251,7 @@ impl Vm<'_> {
 
     /// The variant name of the value on top of the stack, when it is a
     /// value of the prelude's enum `owner` (v0.70).
-    fn pop_variant(&mut self, owner: &str, span: Span) -> Rt<String> {
+    pub(super) fn pop_variant(&mut self, owner: &str, span: Span) -> Rt<String> {
         match self.pop(span)? {
             Value::Struct { shape, .. } => match shape.name.split_once('.') {
                 Some((found, variant)) if found == owner => Ok(variant.to_string()),

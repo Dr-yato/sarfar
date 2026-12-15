@@ -312,7 +312,14 @@ impl Checker {
                 ErrorId::NotAFunction,
                 *name_span,
                 format!("`{name}` is not a function"),
-                Some("Remove the call parentheses, or call a function instead.".into()),
+                // v0.73: a local named like a built-in or a function hides
+                // it; say so, so `date(2020, 1, 1)` is not a mystery.
+                Some(if Builtin::from_name(name).is_some() || self.functions.contains_key(name) {
+                    let what = if self.functions.contains_key(name) { "function" } else { "built-in" };
+                    format!("The local `{name}` hides the {what} `{name}`, so `{name}(...)` calls the local, a `{}`. Rename the local, e.g. `{name}_value`, to call the {what}.", binding.ty)
+                } else {
+                    "Remove the call parentheses, or call a function instead.".into()
+                }),
                 None,
                 Some(binding.ty.to_string()),
             );

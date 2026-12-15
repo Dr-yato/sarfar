@@ -208,6 +208,31 @@ impl Vm<'_> {
                 let value = self.money_numeric(which, span)?;
                 self.stack.push(value);
             }
+            // Dates (v0.73).
+            Builtin::Date
+            | Builtin::ParseDate
+            | Builtin::Year
+            | Builtin::Month
+            | Builtin::Day
+            | Builtin::Weekday
+            | Builtin::DayOfYear
+            | Builtin::DaysInMonth
+            | Builtin::IsLeapYear
+            | Builtin::StartOfMonth
+            | Builtin::EndOfMonth
+            | Builtin::DaysBetween
+            | Builtin::AddDays
+            | Builtin::AddMonths
+            | Builtin::AddYears
+            | Builtin::MonthsBetween
+            | Builtin::DayCount => {
+                let value = self.date_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            Builtin::Min | Builtin::Max if matches!(self.stack.last(), Some(Value::Date(_))) => {
+                let value = self.date_min_max(which, span)?;
+                self.stack.push(value);
+            }
             // Formatting (v0.61); `to_fixed` of a float stays with the
             // floats.
             Builtin::GroupDigits | Builtin::ToBase | Builtin::ParseIntBase => {
@@ -328,6 +353,12 @@ impl Vm<'_> {
                 (Value::Money(a), Value::Money(b)) => {
                     a.compare(*b).unwrap_or(std::cmp::Ordering::Equal)
                 }
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else if items.iter().all(|v| matches!(v, Value::Date(_))) {
+            // Calendar order (v0.73).
+            items.sort_by(|a, b| match (a, b) {
+                (Value::Date(a), Value::Date(b)) => a.cmp(b),
                 _ => std::cmp::Ordering::Equal,
             });
         } else if items.iter().all(|v| matches!(v, Value::Str(_))) {

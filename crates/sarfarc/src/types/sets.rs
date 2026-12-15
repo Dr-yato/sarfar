@@ -21,17 +21,21 @@ const METHODS: &[(&str, bool, usize)] = &[
 ];
 
 impl Checker {
-    /// `int` and `string` values only: they have an order.
+    /// `int` and `string` values, and `date` values since v0.73: they have
+    /// an order.
     pub(super) fn check_set_elem(&mut self, elem: &Type, span: Span) -> bool {
         match elem {
-            Type::Int | Type::String | Type::Error => true,
+            Type::Int | Type::String | Type::Date | Type::Error => true,
             other => {
                 self.emit(
                     ErrorId::TypeMismatch,
                     span,
-                    format!("set values must be `int` or `string`, found `{other}`"),
-                    Some("Use `int` or `string` values, for example ids or names.".into()),
-                    Some("int or string".into()),
+                    format!("set values must be `int`, `string`, or `date`, found `{other}`"),
+                    Some(
+                        "Use `int`, `string`, or `date` values, for example ids, names, or days."
+                            .into(),
+                    ),
+                    Some("int, string, or date".into()),
                     Some(other.to_string()),
                 );
                 false
