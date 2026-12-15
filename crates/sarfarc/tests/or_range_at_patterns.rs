@@ -623,16 +623,16 @@ fn an_or_pattern_binding_moves_like_any_binding() {
     assert_static(
         "\
 enum Msg {
-    Info(text: string),
-    Warn(text: string)
+    Info(text: [string]),
+    Warn(text: [string])
 }
 
-take(s: string) -> int {
+take(s: [string]) -> int {
     return len(s)
 }
 
 main {
-    m := Msg.Info(text: \"hi\")
+    m := Msg.Info(text: [\"hi\"])
     match m {
         Info(text) | Warn(text) {
             echo(take(text))
@@ -1477,16 +1477,17 @@ main {
 ",
         "ada\n1\nbob\n1\nada\ncy\n(\"cy\", 2)\ncy\n",
     );
+    // A string is copied (v0.68), so the binding that moves is a tuple.
     assert_static(
         "\
-take(s: string) -> string {
-    return s
+take(p: (string, int)) -> (string, int) {
+    return p
 }
 
 main {
     name := \"ada\"
-    match (name, 1) {
-        (whole @ \"ada\" | \"bob\", _) {
+    match ((name, 1), 2) {
+        (whole @ (\"ada\" | \"bob\", _), _) {
             echo(take(whole))
             echo(take(whole))
         }

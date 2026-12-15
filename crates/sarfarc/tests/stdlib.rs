@@ -182,7 +182,7 @@ fn push_follows_the_borrow_rules() {
         "SFR-E0035",
     );
     assert_static(
-        "main {\n    mut words := [\"a\"]\n    w := \"b\"\n    push(&mut words, w)\n    echo(w)\n}\n",
+        "main {\n    mut rows := [[\"a\"]]\n    w := [\"b\"]\n    push(&mut rows, w)\n    echo(w)\n}\n",
         "SFR-E0028",
     );
 }

@@ -173,9 +173,9 @@ fn capturing_a_value_that_is_not_copied_moves_it() {
     assert_static(
         "\
 main {
-    name := \"ada\"
-    f := fn() -> string { name }
-    echo(name)
+    names := [\"ada\"]
+    f := fn() -> [string] { names }
+    echo(names)
     echo(f())
 }
 ",
@@ -184,14 +184,14 @@ main {
     assert_run(
         "\
 main {
-    name := \"ada\"
-    copy := clone(name)
-    f := fn() -> string { copy }
-    echo(name)
+    names := [\"ada\"]
+    copy := clone(names)
+    f := fn() -> [string] { copy }
+    echo(names)
     echo(f())
 }
 ",
-        "ada\nada\n",
+        "[\"ada\"]\n[\"ada\"]\n",
     );
 }
 
@@ -218,9 +218,9 @@ fn capturing_an_outer_value_inside_a_loop_is_sfr_e0030() {
     assert_static(
         "\
 main {
-    s := \"x\"
+    s := [\"x\"]
     repeat 2 {
-        f := fn() -> string { s }
+        f := fn() -> [string] { s }
         echo(f())
     }
 }

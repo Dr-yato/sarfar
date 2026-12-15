@@ -1,4 +1,5 @@
-// Strings and arrays move. clone copies. echo reads.
+// Arrays, maps, and structs move. Numbers, money, and strings are copied
+// (strings since v0.68). clone makes an explicit copy. echo reads.
 
 take(s: string) -> string {
     return s
@@ -7,8 +8,7 @@ take(s: string) -> string {
 main {
     title := "SARFAR"
     echo(title)
-    owned := clone(title)
-    echo(take(owned))
+    echo(take(title)) // title is copied in, so it stays
     echo(title)
     nums := [2, 4, 6]
     view := clone(nums)

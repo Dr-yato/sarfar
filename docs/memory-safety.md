@@ -8,18 +8,18 @@ The pass is `crates/sarfarc/src/ownership/` (`mod.rs`, with loan conflicts in `l
 
 | Type | Semantics |
 | --- | --- |
-| `int`, `bool`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `range` (v0.58) | Copy. Passing, assigning, or reading one leaves the original usable. A range's fields cannot be assigned or lent (`SFR-E0012`, `SFR-E0032`): a range does not change in place, so a new one is assigned to a `mut` binding instead, and `for i in &mut r` is `SFR-E0011`. |
-| `string` | Move. The source binding is empty after the move. |
-| `[T]`, including `[int]` and `[[int]]` | Move. The array value moves as a whole. An `int` or `bool` element read with `a[i]` is still a copy, and the array stays. |
+| `int`, `bool`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `string` (v0.68), `range` (v0.58) | Copy. Passing, assigning, or reading one leaves the original usable. A range's fields cannot be assigned or lent (`SFR-E0012`, `SFR-E0032`): a range does not change in place, so a new one is assigned to a `mut` binding instead, and `for i in &mut r` is `SFR-E0011`. |
+| `string` (v0.68; moved from v0.3 to v0.67) | Copy, like `int`: passing, assigning, returning, capturing, or binding one in a pattern leaves the original usable, and one can be read out of a stored or borrowed array, map, struct, tuple, `Option`, or enum payload (`s := xs[i]`, `d := inv.due_date`, `for name in &names { f(name) }`). Each copy is a separate value: changing one `mut` string never changes another. See "Strings are values (v0.68)" below for what a copy costs. |
+| `[T]`, including `[int]`, `[string]`, and `[[int]]` | Move. The array value moves as a whole. An element of a copied type (`int`, `bool`, `string`, ...) read with `a[i]` is still a copy, and the array stays. |
 | An enum value (v0.13) | Move, like a struct, even for a variant without fields. |
 | A trait object, `dyn Trait` (v0.56) | Move, whatever the value behind it: a `dyn Label` holding an `int` moves too. |
-| A struct (v0.12) | Move, even when every field is `int`. A field read with `p.f` follows the same rules as an element read: a read copies, and moving a `string`, array, or struct field out of a stored value is `SFR-E0029`. |
+| A struct (v0.12) | Move, even when every field is `int`. A field read with `p.f` follows the same rules as an element read: a read copies, a field of a copied type (a `string` since v0.68) is copied out, and moving an array, map, struct, or other non-copy field out of a stored value is `SFR-E0029`. |
 
 There is no garbage collector. A value is dropped when its binding ends, when it is moved into a new owner and the previous owner is overwritten, or when an expression statement discards it. The interpreter stores a moved slot as empty. A later use of that slot is a bug in the checker (`SFR-E0025`), not a second user-facing error: the checker is supposed to reject it first.
 
 ## Where a move happens
 
-These contexts move a `string` or an array. `int` and `bool` are copied in the same positions.
+These contexts move an array, a map, a set, a tuple, a struct, an enum value, or a `dyn` value. `int`, `bool`, `string` (v0.68), and the other copied types are copied in the same positions.
 
 - The initializer of `:=`
 - The right-hand side of `=`
@@ -33,7 +33,7 @@ These contexts move a `string` or an array. `int` and `bool` are copied in the s
 
 ## Reads that do not move
 
-`echo`, string interpolation, comparisons, arithmetic, unary operators, `if` conditions, and `repeat` counts read a value. A read of a `string` or an array deep-copies it for that use and leaves the binding in place. A read is not a borrow and cannot be stored.
+`echo`, string interpolation, comparisons, arithmetic, unary operators, `if` conditions, and `repeat` counts read a value. A read of an array or a struct deep-copies it for that use and leaves the binding in place. A read is not a borrow and cannot be stored.
 
 `clone(expr)` is the explicit deep copy. `clone` is a keyword, not a method, because SARFAR has no methods yet. `clone(s)` has the same type as `s`. The operand is read, not moved.
 
@@ -42,6 +42,12 @@ title := "SARFAR"
 echo(title)            (* read; title is still usable *)
 owned := clone(title)  (* second owner *)
 ```
+
+## Strings are values (v0.68)
+
+Until v0.67 a `string` moved like an array, which stopped many correct programs and protected nothing: a string cannot be changed in place, so a second owner can never see a change made through the first. In the accounting benchmark, a third of the first attempts that did not compile failed only on string moves (`SFR-E0028`, `SFR-E0029`, `SFR-E0034`), mostly in date parsing. Since v0.68 `string` is a copied type (`Type::is_copy`), so the checker treats it exactly as it treats an `int` in every rule of this document: calls, `:=`, `=`, `return`, closure captures, pattern bindings, loops (no `SFR-E0030`), guards, loop borrows, borrow locals, returned borrows, and generic code called with a `string`, where a `T` is still moved. Containers of strings are not copied: `[string]`, `Map[string, V]`, `Set[string]`, `(string, int)`, `Option[string]`, structs, and enums move as a whole, as before. `clone(s)` still works and is the same as `s`.
+
+**What a copy costs.** The interpreter stores a string as its own buffer of bytes (`Value::Str(String)`); strings share nothing. Every use of a string copies all of its bytes: a read did already (an `echo` or a comparison copies the value for that use), and since v0.68 so does every use that moved it before (an argument, a `:=`, a `return`, a capture, an element read out of an array). So passing a string of n bytes costs O(n) time and memory, where a move cost nothing. Under a step limit a copy counts as one step for every 1,024 bytes (v0.40), the same charge as any other copy. For the short strings of accounting code (codes, dates, names) this is negligible; a program that passes a megabyte of text around in a loop pays for each copy, and can pass `&text` instead to lend it without a copy.
 
 ## Indexing
 
@@ -52,19 +58,20 @@ echo([[1, 2]][0][1])
 echo(["a"][0])
 ```
 
-Indexing a stored array may copy an `int` or `bool` element. Since v0.4, *reading* any element is also fine, because a read copies: `echo(words[0])`, `"{words[0]}"`, and `words[0] == "a"` leave `words` whole.
+Indexing a stored array may copy an element of a copied type: an `int`, a `bool`, or, since v0.68, a `string`, so `first := words[0]` and `f(words[0])` leave `words` whole. Since v0.4, *reading* any element is also fine, because a read copies: `echo(rows[0])`, `"{rows[0]}"`, and `rows[0] == ["a"]` leave `rows` whole.
 
-Moving a `string` or `[T]` element out of a stored array is still `SFR-E0029`: binding it with `:=`, passing it by value, or returning it. Copy that element with `clone`:
+Moving a `[T]`, struct, or other non-copy element out of a stored array is still `SFR-E0029`: binding it with `:=`, passing it by value, or returning it. Copy that element with `clone`:
 
 ```sfr
-words := ["a", "b"]
-echo(words[0])          (* read: fine *)
-first := clone(words[0]) (* owned copy *)
+rows := [["a"], ["b"]]
+echo(rows[0])           (* read: fine *)
+first := clone(rows[0]) (* owned copy *)
+word := rows[0][0]      (* a string: copied, v0.68 *)
 ```
 
 Partial moves (a hole left inside an array) are not implemented. The whole array moves, or an element is copied with `clone`.
 
-Struct fields (v0.12) work the same way. `echo(u.name)` and `u.age + 1` read. `n := u.name` is `SFR-E0029`; write `n := clone(u.name)`. A field of a temporary may be moved out: `make().name`. A struct literal moves each field value into the new struct, left to right in the order written.
+Struct fields (v0.12) work the same way. `echo(u.tags)` and `u.age + 1` read. `n := u.name` copies the `string` field (v0.68; `SFR-E0029` before), and `t := u.tags` for a `[string]` field is `SFR-E0029`; write `t := clone(u.tags)`. A field of a temporary may be moved out: `make().name`. A struct literal moves each field value into the new struct, left to right in the order written.
 
 ## Method receivers (v0.14)
 
@@ -90,7 +97,7 @@ Inside a generic item a value of type `T` is treated as non-copy: it moves, and 
 
 After `if` / `else`, a binding is still live only when it is live on both paths. A move on one side only makes the name moved after the `if`, including when there is no `else`. That rejects some programs a run would have survived. It does not accept a use that might be a use after move.
 
-Inside `repeat`, `for`, or `while` (including the `while` condition, which runs every iteration), moving a `string` or array that was declared outside that loop is `SFR-E0030`. The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
+Inside `repeat`, `for`, or `while` (including the `while` condition, which runs every iteration), moving an array, struct, or other non-copy value that was declared outside that loop is `SFR-E0030`; a `string` is copied, so passing one on inside a loop is fine (v0.68). The next iteration would see a moved value. A binding declared inside the loop, and the `for` variable, may be moved: each iteration starts fresh. Updating a copied `int` with `n = n + 1` is unchanged.
 
 `for x in nums` moves `nums` once, before the body. The loop variable owns each element for that iteration. To keep `nums`, loop over a borrow instead (see below):
 
@@ -127,7 +134,7 @@ These add no rule either. A file of a dependency, `import "geo:shapes.sfr" as sh
 
 ### Guards (v0.27)
 
-A `match` guard runs before its arm is chosen, and a failed guard moves on to the next arm, so a move inside a guard would happen even when its arm is not taken. Guards therefore only read: moving a value in one is `SFR-E0034`. A name arm on an `int`, `string`, or `bool` binds an owned copy of the value, which the arm's body may move.
+A `match` guard runs before its arm is chosen, and a failed guard moves on to the next arm, so a move inside a guard would happen even when its arm is not taken. Guards therefore only read: moving a value in one is `SFR-E0034`. A name arm on an `int`, `string`, or `bool` binds an owned copy of the value, which the arm's body may use freely: all three are copied.
 
 ### Or-patterns and `@` bindings (v0.42)
 
@@ -139,7 +146,7 @@ These add no rule: struct and variant patterns follow the rules of tuple pattern
 
 ### Closures (v0.25)
 
-A closure owns copies of what it captures. When the closure is made, each capture is used like an argument moved into a call: an `int`, `bool`, or function value is copied, and anything else is moved, so `name` is gone after `f := fn() -> string { name }` (`SFR-E0028` on a later use), and making such a closure inside a loop from a value declared outside it is `SFR-E0030`. In a call, a closure argument that captures `xs` next to `&xs` is `SFR-E0035`, as a move next to a loan always is.
+A closure owns copies of what it captures. When the closure is made, each capture is used like an argument moved into a call: a value of a copied type (`int`, `bool`, `string` since v0.68, a function value, ...) is copied, and anything else is moved, so `names` is gone after `f := fn() -> [string] { names }` (`SFR-E0028` on a later use), and making such a closure inside a loop from a value declared outside it is `SFR-E0030`. In a call, a closure argument that captures `xs` next to `&xs` is `SFR-E0035`, as a move next to a loan always is.
 
 The body is checked like a separate function, whose locals are the captures and the parameters. Every call binds a fresh deep copy of the captured values, so the body may move a capture out (return it, pass it on) and the next call has it again. A capture that the body assigns, or lends as `&mut`, is not copied: since v0.62 the closure holds a loan of it instead, under the rules of the next section. A capture that is not `mut` cannot be changed at all (`SFR-E0012`, `SFR-E0033`).
 
@@ -247,10 +254,10 @@ Inside the callee, a borrowed parameter reads like the value it points at: `p + 
 ### Rules the checker enforces
 
 1. **`&mut` needs a mutable owner.** `&mut x` needs `mut x`, or `x` must itself be a `&mut` parameter. Assigning through a `&T` parameter is also rejected (`SFR-E0033`).
-2. **Nothing moves out of a borrow.** A borrowed `string` or array cannot be passed by value, bound with `:=`, returned, or looped over with `for v in p` (`SFR-E0034`). Use `clone(p)`, pass `&p`, or loop over `&p`. Borrowed `int` and `bool` values are copied as usual.
+2. **Nothing moves out of a borrow.** A borrowed array, struct, or other non-copy value cannot be passed by value, bound with `:=`, returned, or looped over with `for v in p` (`SFR-E0034`). Use `clone(p)`, pass `&p`, or loop over `&p`. Borrowed values of a copied type, `int`, `bool`, and `string` (v0.68) among them, are copied as usual.
 3. **`&mut` is exclusive within a call.** If one argument is `&mut x`, no other argument of that call may mention `x` at all, not even to read it (`SFR-E0035`). Two `&x` loans in one call are fine.
 4. **A shared loan is not moved in the same call.** `f(&s, take(s))` is rejected (`SFR-E0035`). Arguments run left to right, so `f(take(s), &s)` is a use after move (`SFR-E0028`).
-5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. With a tuple pattern, `for (a, b) in &xs` (v0.37), or a struct pattern, `for Point(x, y) in &xs` (v0.66), the names are owned copies of the element's parts instead, which the body may move; `xs` is still frozen. A name that shadows `xs` inside the body is a different binding and is not frozen.
+5. **A loop borrow freezes the array.** Inside `for v in &xs`, the body cannot assign `xs`, assign `xs[i]`, or pass `&mut xs` (`SFR-E0035`). The loop variable `v` is itself a borrow: read it, or `clone(v)` to keep it. An element of a copied type is kept with a plain copy, `w := v`, so a `string` element needs no `clone` since v0.68. With a tuple pattern, `for (a, b) in &xs` (v0.37), or a struct pattern, `for Point(x, y) in &xs` (v0.66), the names are owned copies of the element's parts instead, which the body may move; `xs` is still frozen. A name that shadows `xs` inside the body is a different binding and is not frozen.
 6. **A moved value cannot be borrowed** (`SFR-E0028`), and borrowing is not a move, so borrowing an outer value inside a loop is fine (no `SFR-E0030`).
 
 ### Element borrows and `&mut` loops (v0.5)
@@ -302,7 +309,7 @@ main {
 ```
 
 10. **A returned borrow points into a borrowed parameter.** In a function returning `&T` or `&mut T`, every `return` is `&param`, `&param[i]...`, or a call to another borrow-returning function whose borrowed arguments are themselves rooted in parameters. `return &local` is `SFR-E0036`: the local is dropped when the function returns. A `&mut` result needs a `&mut` parameter (`SFR-E0033`). A bare `return param` is `SFR-E0008`, with `&param` as the suggested fix.
-11. **The caller reads it or passes it on, and nothing else.** `echo(first(&xs))`, `first(&xs) == "a"`, `"{first(&xs)}"`, and `show(first(&xs))` (to a `&` parameter) are fine, and so is copying an `int` or `bool` out of it with an annotation (`n: int := slot(&mut xs, 0)`). Since v0.7, `n := slot(&mut xs, 0)` without an annotation keeps the loan in a borrow local instead (rule 13). Putting the result in an array literal, passing it by value, or looping over it is `SFR-E0034`; wrap the call in `clone(...)` instead.
+11. **The caller reads it or passes it on, and nothing else.** `echo(first(&xs))`, `first(&xs) == "a"`, `"{first(&xs)}"`, and `show(first(&xs))` (to a `&` parameter) are fine, and so is copying a value of a copied type out of it: with an annotation (`n: int := slot(&mut xs, 0)`), or, for a `string` since v0.68, by passing it by value (`keep(first(&xs))`) or putting it in an array literal. Since v0.7, `n := slot(&mut xs, 0)` without an annotation keeps the loan in a borrow local instead (rule 13). Putting a non-copy result (a `&[string]`, a `&Point`) in an array literal, passing it by value, or looping over it is `SFR-E0034`; wrap the call in `clone(...)` instead.
 12. **It extends the original loan to the enclosing call.** The borrowed arguments of the inner call count as mentions in the outer call, so `peek(slot(&mut xs, 0), &xs)` is `SFR-E0035`.
 
 Reading an element of a returned borrow is a read: `echo(row(&grid, 0)[1])` works, and so does `clone(row(&grid, 0)[1])`. A call statement that discards a returned borrow (`first(&names)` on its own line) moves nothing.
@@ -362,12 +369,12 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 ## Guarantees
 
-- A `string` or array is not usable after it has been moved. That is a compile-time error (`SFR-E0028`).
+- An array, map, set, tuple, struct, enum value, or `dyn` value is not usable after it has been moved. That is a compile-time error (`SFR-E0028`).
 - A loan never outlives its owner: a loan lives in a parameter, a loop, a returned temporary, or a borrow local whose block the owner encloses, and there are no globals.
 - While a `&mut` loan exists, nothing else in the program can name the owner: not another argument of the call, and not the caller (which is suspended). While a `&` loan exists, the owner is not moved or written.
-- The interpreter takes the moved value out of its slot, so two bindings do not observe one heap string or one heap array after a move.
+- The interpreter takes the moved value out of its slot, so two bindings do not observe one heap array after a move. A `string` is never taken out of its slot (v0.68): every use that is not a read copies it, so no two bindings share one string. The test `changing_one_string_never_changes_another` checks that.
 - `clone` is a deep copy. Writing through one owner does not change the other. The test `clone_deep_copies_and_later_mutation_does_not_alias` checks that.
-- `int` and `bool` may be copied freely, including elements read from an array.
+- `int`, `bool`, `string` (v0.68), and the other copied types may be copied freely, including elements read from an array.
 - There is no garbage collector and no `unsafe` in the compiler (`#![forbid(unsafe_code)]`) or in the language.
 - There are no user-written lifetime annotations.
 
@@ -394,13 +401,13 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 
 | Id | Meaning |
 | --- | --- |
-| `SFR-E0028` | Use of a moved `string` or array. `expected_type` is the binding's type. `actual_type` is `moved`. |
-| `SFR-E0029` | Move of a non-copy element out of a stored array. `expected_type` is `int or bool`. `actual_type` is the element type. |
+| `SFR-E0028` | Use of a moved value: an array, map, set, tuple, struct, enum value, or `dyn` value (a `string` until v0.67). `expected_type` is the binding's type. `actual_type` is `moved`. |
+| `SFR-E0029` | Move of a non-copy element or field out of a stored array or struct. `expected_type` is `a copied type` (`int or bool` until v0.67). `actual_type` is the element type. |
 | `SFR-E0030` | Move, inside `repeat` or `for`, of a non-copy binding declared outside that loop. `actual_type` is `moved inside a loop`. |
 | `SFR-E0031` | `&T` or `&mut T` inside another type, or a `mut` borrow local. |
 | `SFR-E0032` | `&x` or `&mut x` used anywhere but as a call argument, a `for` source, a local's initializer, or a returned value, or on something that is not a place. |
 | `SFR-E0033` | `&mut` of a binding that is not `mut`, or a write through a `&T`. |
-| `SFR-E0034` | Move of a `string` or array out of a borrow. |
+| `SFR-E0034` | Move of a non-copy value (an array, struct, ...; a `string` until v0.67) out of a borrow. |
 | `SFR-E0035` | A loan overlaps another use: a second mention next to `&mut x`, a move next to `&x`, a write to an array or map a `for` loop is borrowing, or any mention of a map a `for key, value in &mut m` loop is lending (v0.51). |
 | `SFR-E0036` | A returned borrow that does not point into a borrowed parameter. |
 | `SFR-E0060` | A closure that uses a borrow from outside it (v0.25). |

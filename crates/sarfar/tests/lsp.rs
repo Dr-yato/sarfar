@@ -234,6 +234,43 @@ fn hover_shows_the_type_under_the_cursor() {
 }
 
 #[test]
+fn a_string_passed_on_publishes_no_error_and_hovers_as_string() {
+    // v0.68: strings are copied, so using one after passing it on is not
+    // SFR-E0028, and a string read out of a borrowed array hovers as
+    // `string`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/strings.sfr";
+    open(
+        &mut client,
+        uri,
+        "keep(s: string) -> string {\n    return s\n}\n\nmain {\n    words := [\"a\"]\n    w := words[0]\n    echo(keep(w))\n    echo(w)\n}\n",
+    );
+    assert!(client.diagnostics_for(uri).is_empty());
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 8, "character": 9}}),
+    );
+    let text = reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        text.contains("string") && !text.contains("[string]"),
+        "{reply}"
+    );
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "main {\n    words := [\"a\"]\n    other := words\n    echo(words)\n}\n"}]
+        }),
+    );
+    let diags = client.diagnostics_for(uri);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0028");
+    client.finish();
+}
+
+#[test]
 fn hover_and_formatting_understand_if_and_match_expressions() {
     let mut client = initialized();
     let uri = "file:///tmp/sarfar-lsp-demo/expr.sfr";

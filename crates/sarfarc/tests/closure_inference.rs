@@ -828,10 +828,10 @@ fn captures_of_inferred_closures_move_as_before() {
     only(
         "\
 main {
-    name := \"ada\"
-    f: fn(int) -> string := fn(n) { name }
+    names := [\"ada\"]
+    f: fn(int) -> [string] := fn(n) { names }
     echo(f(1))
-    echo(name)
+    echo(names)
 }
 ",
         "SFR-E0028",

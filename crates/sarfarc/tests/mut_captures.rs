@@ -775,15 +775,15 @@ main {
 fn a_changed_capture_cannot_be_moved_out_of_the_closure() {
     only(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return len(s)
 }
 
 main {
-    mut s := \"ab\"
+    mut s := [\"ab\"]
     ones := [1]
     n := count(&ones, fn(x) {
-        s = s + \"c\"
+        push(&mut s, \"c\")
         take(s) > 0
     })
     echo(s)

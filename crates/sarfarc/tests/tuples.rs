@@ -165,12 +165,12 @@ fn tuples_move_like_structs() {
     );
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return len(s)
 }
 
 main {
-    t := (\"a\", 1)
+    t := ([\"a\"], 1)
     echo(take(t.0))
 }
 ",

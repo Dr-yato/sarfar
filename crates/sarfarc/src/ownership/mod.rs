@@ -1,8 +1,9 @@
 //! Move and borrow checker for SARFAR v0.25.
 //!
-//! Runs after a clean typecheck and before the interpreter. `int` and `bool`
-//! are copied. `string`, `[T]`, and structs are moved. `clone(expr)` is an explicit deep
-//! copy. See `docs/memory-safety.md`.
+//! Runs after a clean typecheck and before the interpreter. Scalars, `string`
+//! (v0.68), ranges, and function values are copied (`Type::is_copy`). `[T]`,
+//! maps, sets, tuples, structs, enums, and `dyn` values are moved.
+//! `clone(expr)` is an explicit deep copy. See `docs/memory-safety.md`.
 //!
 //! Borrows are second-class. The type checker only lets `&x` / `&mut x` appear
 //! as a call argument or a `for` source, and `&T` only as a parameter type. So a
@@ -847,9 +848,9 @@ impl Checker<'_> {
                     whole.span(),
                     format!("cannot move a value of type `{elem}` out of `{root}`"),
                     Some(format!(
-                        "Copy it with `clone({text})`. Only `int` and `bool` parts of a stored array or struct are copied out implicitly."
+                        "Copy it with `clone({text})`. Only parts of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
                     )),
-                    Some("int or bool".into()),
+                    Some("a copied type".into()),
                     Some(elem.to_string()),
                 );
             }
