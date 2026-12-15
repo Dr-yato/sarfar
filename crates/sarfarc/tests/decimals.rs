@@ -92,14 +92,17 @@ echo(to_string(0.000d))",
 
 #[test]
 fn division_rounds_to_eighteen_places_and_drops_trailing_zeros() {
+    // v0.71: `/` is exact, and only for a divisor whose quotients end;
+    // the rounded quotient names its places and its rounding, here the 18
+    // places, half away from zero, that `/` kept before.
     assert_run(
         &main_of(
             "\
 echo(1d / 4d)
-echo(10d / 3d)
-echo(2d / 3d)
+echo(div(10d, 3d, 18, Rounding.HalfUp))
+echo(div(2d, 3d, 18, Rounding.HalfUp))
 echo(100.00d / 8d)
-echo(-1d / 3d)",
+echo(div(-1d, 3d, 18, Rounding.HalfUp))",
         ),
         "0.25\n3.333333333333333333\n0.666666666666666667\n12.5\n-0.333333333333333333\n",
     );
@@ -167,7 +170,7 @@ echo(to_decimal(-3) / 4d)
 echo(to_int(9.99d))
 echo(to_int(-9.99d))
 echo(to_float(2.5d))
-echo(to_float(1d / 3d) > 0.33)",
+echo(to_float(div(1d, 3d, 18, Rounding.HalfUp)) > 0.33)",
         ),
         "42\n-0.75\n9\n-9\n2.5\ntrue\n",
     );
@@ -212,7 +215,13 @@ echo(x * 2d)",
 
 #[test]
 fn dividing_a_decimal_by_zero_is_sfr_e0019() {
-    assert_runtime(&main_of("zero := 0.00d\necho(1d / zero)"), "SFR-E0019");
+    // v0.71: `/` by a decimal known only at run time does not compile;
+    // `div` meets the zero when the program runs.
+    assert_runtime(
+        &main_of("zero := 0.00d\necho(div(1d, zero, 2, Rounding.HalfUp))"),
+        "SFR-E0019",
+    );
+    assert_static(&main_of("zero := 0.00d\necho(1d / zero)"), "SFR-E0099");
     assert_runtime(&main_of("echo(1d % 0d)"), "SFR-E0019");
 }
 
@@ -230,8 +239,12 @@ fn a_decimal_too_large_is_sfr_e0020() {
 
 #[test]
 fn round_to_needs_zero_to_eighteen_places() {
-    assert_runtime(&main_of("echo(round_to(1d, -1))"), "SFR-E0047");
-    assert_runtime(&main_of("echo(round_to(1d, 19))"), "SFR-E0047");
+    // v0.71: a literal out of range is reported before the run, as for
+    // `to_fixed`; a value known only at run time stops it.
+    assert_static(&main_of("echo(round_to(1d, -1))"), "SFR-E0087");
+    assert_static(&main_of("echo(round_to(1d, 19))"), "SFR-E0087");
+    assert_runtime(&main_of("p := -1\necho(round_to(1d, p))"), "SFR-E0047");
+    assert_runtime(&main_of("p := 19\necho(round_to(1d, p))"), "SFR-E0047");
 }
 
 #[test]

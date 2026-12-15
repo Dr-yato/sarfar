@@ -42,7 +42,7 @@ main {
     echo("total:    {invoice.total()}")
 
     // Split three ways: the rounding remainder goes to the first share.
-    share := round_to(invoice.total() / 3d, 2)
+    share := div(invoice.total(), 3d, 2, Rounding.HalfUp)
     first := invoice.total() - share * 2d
     echo("shares: {first}, {share}, {share}")
     echo(0.1d + 0.2d == 0.3d)

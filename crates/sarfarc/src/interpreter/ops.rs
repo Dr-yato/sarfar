@@ -21,6 +21,14 @@ pub(super) enum Op {
         name: String,
         mutable: bool,
     },
+    /// `*` or `/` of two decimals (v0.71), with the operands as written,
+    /// for the fix of a result that would need more than 18 places
+    /// (`SFR-E0100`).
+    DecimalArith {
+        op: BinOp,
+        span: Span,
+        operands: std::rc::Rc<(String, String)>,
+    },
     /// Run a built-in on its `argc` arguments, which are on the stack. The
     /// count tells the forms of a built-in apart (v0.70):
     /// `round_to(d, places)` and `round_to(d, places, r)`.
@@ -236,6 +244,7 @@ impl Op {
             | Op::Neg { span }
             | Op::Not { span }
             | Op::Binary { span, .. }
+            | Op::DecimalArith { span, .. }
             | Op::JumpIfFalse { span, .. }
             | Op::JumpIfTrue { span, .. }
             | Op::Untuple { span, .. }

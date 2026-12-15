@@ -38,6 +38,50 @@ impl Vm<'_> {
                 format!("decimal overflow evaluating `{what}`: the result does not fit in a `decimal`"),
                 Some("A `decimal` holds about 38 digits in all, with at most 18 after the point. Use smaller amounts, or round with `round_to` first.".into()),
             ),
+            // Only `*` and `/` can need more places, and they go through
+            // `exact_decimal_arith`, which words this with their operands.
+            DecError::Inexact => self.diag(
+                ErrorId::PlacesLost,
+                span,
+                format!("the exact result of `{what}` needs more than 18 places after the point"),
+                Some("A `decimal` keeps at most 18 places, and SARFAR never drops one on its own. Round with `round_to(x, places, Rounding.HalfUp)` first.".into()),
+            ),
+        }
+    }
+
+    /// `*` and `/` of two decimals (v0.71), whose exact result must fit in
+    /// 18 places: one that does not stops the program with `SFR-E0100`,
+    /// whose fix is written with the operands as the source has them.
+    pub(super) fn exact_decimal_arith(
+        &self,
+        op: BinOp,
+        left: Dec,
+        right: Dec,
+        operands: &(String, String),
+        span: Span,
+    ) -> Rt<Dec> {
+        let result = if op == BinOp::Mul {
+            left.checked_mul(right)
+        } else {
+            left.checked_div(right)
+        };
+        match result {
+            Err(DecError::Inexact) => {
+                let (a, b) = operands;
+                let (message, fix) = if op == BinOp::Mul {
+                    (
+                        "the exact product of `*` needs more than 18 places after the point",
+                        format!("A `decimal` keeps at most 18 places, and SARFAR never drops one on its own. Say how the product rounds: `mul({a}, {b}, 18, Rounding.HalfUp)` is the exact product rounded once, to 18 places or fewer. For an amount of money times a rate, `mul(m, rate, Rounding.HalfUp)` rounds the exact product once, to the minor unit; for several products added up, round each with `mul(a, b, 18, r)` or use `prorate`."),
+                    )
+                } else {
+                    (
+                        "the exact quotient of `/` needs more than 18 places after the point",
+                        format!("A `decimal` keeps at most 18 places, and SARFAR never drops one on its own. Say how the quotient rounds: `div({a}, {b}, 18, Rounding.HalfUp)`, or with fewer places."),
+                    )
+                };
+                Err(self.diag(ErrorId::PlacesLost, span, message, Some(fix)))
+            }
+            other => other.map_err(|e| self.decimal_error(e, op.symbol(), false, span)),
         }
     }
 
@@ -79,9 +123,49 @@ impl Vm<'_> {
                     )?,
                 }
             }
+            // `mul(a, b, places, r)` and `div(a, b, places, r)` (v0.71):
+            // the exact product or quotient, rounded once.
+            Builtin::Mul | Builtin::Div => {
+                let rounding = self.pop_rounding(span)?;
+                let places = self.pop_int(span)?;
+                let b = self.pop_decimal(span)?;
+                let a = self.pop_decimal(span)?;
+                if !(0..=i64::from(MAX_SCALE)).contains(&places) {
+                    return Err(self.diag(
+                        ErrorId::InvalidArgument,
+                        span,
+                        format!(
+                            "`{}` keeps 0 to {MAX_SCALE} places, found {places}",
+                            which.name()
+                        ),
+                        Some(format!("Pass a number of places from 0 to {MAX_SCALE}.")),
+                    ));
+                }
+                let result = if which == Builtin::Mul {
+                    a.mul_rounded(b, places as u32, rounding)
+                } else {
+                    a.div_rounded(b, places as u32, rounding)
+                };
+                let result =
+                    result.map_err(|e| self.decimal_error(e, which.name(), false, span))?;
+                Value::Decimal(result)
+            }
             Builtin::ToFloat => Value::Float(self.pop_decimal(span)?.to_f64()),
             Builtin::ToInt => {
+                // `to_int(d)` drops the fraction (v0.30); `to_int(d, r)`
+                // rounds it as `r` says (v0.71).
+                let rounding = if argc == 2 {
+                    Some(self.pop_rounding(span)?)
+                } else {
+                    None
+                };
                 let d = self.pop_decimal(span)?;
+                let d = match rounding {
+                    Some(rounding) => d
+                        .round_to_with(0, rounding)
+                        .map_err(|e| self.decimal_error(e, "to_int", false, span))?,
+                    None => d,
+                };
                 match i64::try_from(d.trunc()) {
                     Ok(n) => Value::Int(n),
                     Err(_) => {

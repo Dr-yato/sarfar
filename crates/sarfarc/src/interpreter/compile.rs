@@ -991,6 +991,23 @@ impl Compiler<'_> {
                     let end = self.code.len();
                     self.patch_jump_if_true(jump, end);
                 }
+                // `*` and `/` of two decimals stop rather than round
+                // (v0.71); the fix names the operands as written.
+                BinOp::Mul | BinOp::Div
+                    if matches!(self.types.get(&left.span()), Some(Type::Decimal)) =>
+                {
+                    self.expr(left, Use::Read);
+                    self.expr(right, Use::Read);
+                    let operands = (
+                        crate::pretty::expr_text(left),
+                        crate::pretty::expr_text(right),
+                    );
+                    self.code.push(Op::DecimalArith {
+                        op: *op,
+                        span: *span,
+                        operands: std::rc::Rc::new(operands),
+                    });
+                }
                 other => {
                     self.expr(left, Use::Read);
                     self.expr(right, Use::Read);

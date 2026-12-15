@@ -15,7 +15,7 @@
 
 use std::cmp::Ordering;
 
-use crate::decimal::{Dec, DecError, Rounding};
+use crate::decimal::{rounded_quotient, Dec, DecError, Rounding, U256};
 
 /// A currency of the table: its ISO 4217 code and its number of minor-unit
 /// places (`2` for cents).
@@ -172,6 +172,11 @@ fn div_rounded(n: i128, d: i128, rounding: Rounding) -> MoneyResult<i128> {
     rounding.div(n, d).ok_or(MoneyError::Overflow)
 }
 
+/// `n / d` with a sign, rounded once, in 256 bits (v0.71).
+fn wide_quotient(negative: bool, n: U256, d: U256, rounding: Rounding) -> MoneyResult<i128> {
+    rounded_quotient(negative, n, d, rounding).map_err(dec_overflow)
+}
+
 fn gcd(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -181,7 +186,8 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
 
 fn dec_overflow(error: DecError) -> MoneyError {
     match error {
-        DecError::Overflow => MoneyError::Overflow,
+        // `ratio` rounds, so it never needs more places than it keeps.
+        DecError::Overflow | DecError::Inexact => MoneyError::Overflow,
         DecError::DivByZero => MoneyError::DivByZero,
     }
 }
@@ -325,12 +331,13 @@ impl Money {
 
     /// `self * part / whole`: the exact product, divided and rounded once
     /// to the minor unit. A zero `whole` is [`MoneyError::DivByZero`].
+    /// Since v0.71 the product is formed in 256 bits: only a result that
+    /// does not fit is an overflow.
     fn scaled(self, part: i128, whole: i128, rounding: Rounding) -> MoneyResult<Money> {
-        if whole == 0 {
-            return Err(MoneyError::DivByZero);
-        }
-        let product = self.units.checked_mul(part).ok_or(MoneyError::Overflow)?;
-        self.with_units(Some(div_rounded(product, whole, rounding)?))
+        let negative = (self.units < 0) ^ (part < 0) ^ (whole < 0);
+        let n = U256::product(self.units.unsigned_abs(), part.unsigned_abs());
+        let d = U256::from(whole.unsigned_abs());
+        self.with_units(Some(wide_quotient(negative, n, d, rounding)?))
     }
 
     /// The exact product, rounded once to the minor unit: `mul(m, d, r)`.
@@ -351,8 +358,21 @@ impl Money {
 
     /// [`Money::prorate`] for two `decimal`s.
     pub fn prorate_decimal(self, part: Dec, whole: Dec, rounding: Rounding) -> MoneyResult<Money> {
-        let (part, whole) = part.aligned_coeffs(whole).map_err(dec_overflow)?;
-        self.scaled(part, whole, rounding)
+        // units * (p / 10^ps) / (w / 10^ws), in 256 bits (v0.71): the
+        // power of ten goes to the side with fewer places.
+        let negative = (self.units < 0) ^ (part.coeff < 0) ^ (whole.coeff < 0);
+        let mut n = U256::product(self.units.unsigned_abs(), part.coeff.unsigned_abs());
+        let mut d = U256::from(whole.coeff.unsigned_abs());
+        if part.scale >= whole.scale {
+            d = d
+                .checked_mul(10u128.pow(part.scale - whole.scale))
+                .ok_or(MoneyError::Overflow)?;
+        } else {
+            n = n
+                .checked_mul(10u128.pow(whole.scale - part.scale))
+                .ok_or(MoneyError::Overflow)?;
+        }
+        self.with_units(Some(wide_quotient(negative, n, d, rounding)?))
     }
 
     /// [`Money::prorate`] for two amounts in one currency, which need not
@@ -367,12 +387,19 @@ impl Money {
         self.scaled(part.units, whole.units, rounding)
     }
 
-    /// `self / other` as a `decimal`, rounded as `/` rounds decimals
-    /// (v0.70): `ratio(a, b)`. One currency.
-    pub fn ratio(self, other: Money) -> MoneyResult<Dec> {
+    /// `self / other` as a `decimal` (v0.70), one currency. Since v0.71
+    /// `ratio(a, b, places, r)`: the exact quotient rounded once to
+    /// `places` places, 0 to 18, as `rounding` says.
+    pub fn ratio(self, other: Money, places: i64, rounding: Rounding) -> MoneyResult<Dec> {
         self.same_currency(other)?;
+        let most = crate::decimal::MAX_SCALE;
+        let Some(places) = u32::try_from(places).ok().filter(|p| *p <= most) else {
+            return Err(MoneyError::Invalid(format!(
+                "`ratio` keeps 0 to {most} places, found {places}"
+            )));
+        };
         self.amount()
-            .checked_div(other.amount())
+            .div_rounded(other.amount(), places, rounding)
             .map_err(dec_overflow)
     }
 
@@ -409,20 +436,20 @@ impl Money {
                 rate.to_text()
             )));
         }
-        let product = self
-            .units
-            .checked_mul(rate.coeff)
-            .ok_or(MoneyError::Overflow)?;
-        // The product is in units of 10^-(from + rate places) of the amount;
-        // the target wants 10^-(target places).
+        // The product, in 256 bits (v0.71), is in units of 10^-(from +
+        // rate places) of the amount; the target wants 10^-(target places).
+        let negative = self.units < 0;
+        let product = U256::product(self.units.unsigned_abs(), rate.coeff.unsigned_abs());
         let from = self.currency.places + rate.scale;
-        let units = if target.places >= from {
-            product
-                .checked_mul(pow10(target.places - from)?)
-                .ok_or(MoneyError::Overflow)?
+        let (n, d) = if target.places >= from {
+            let n = product
+                .checked_mul(10u128.pow(target.places - from))
+                .ok_or(MoneyError::Overflow)?;
+            (n, U256::from(1))
         } else {
-            div_rounded(product, pow10(from - target.places)?, rounding)?
+            (product, U256::from(10u128.pow(from - target.places)))
         };
+        let units = wide_quotient(negative, n, d, rounding)?;
         Ok(Money {
             units,
             currency: target,
@@ -446,17 +473,23 @@ impl Money {
         // units / 10^from, divided by coeff / 10^scale, in units of
         // 10^-target: units * 10^(target + scale) / (coeff * 10^from),
         // with the powers of ten that both sides share taken out.
+        // In 256 bits (v0.71).
         let up = target.places + rate.scale;
         let from = self.currency.places;
-        let (numerator, denominator) = if up >= from {
-            (self.units.checked_mul(pow10(up - from)?), Some(rate.coeff))
+        let (units, coeff) = (self.units.unsigned_abs(), rate.coeff.unsigned_abs());
+        let (n, d) = if up >= from {
+            (
+                U256::product(units, 10u128.pow(up - from)),
+                U256::from(coeff),
+            )
         } else {
-            (Some(self.units), rate.coeff.checked_mul(pow10(from - up)?))
+            (
+                U256::from(units),
+                U256::product(coeff, 10u128.pow(from - up)),
+            )
         };
-        let numerator = numerator.ok_or(MoneyError::Overflow)?;
-        let denominator = denominator.ok_or(MoneyError::Overflow)?;
         Ok(Money {
-            units: div_rounded(numerator, denominator, rounding)?,
+            units: wide_quotient(self.units < 0, n, d, rounding)?,
             currency: target,
         })
     }
@@ -525,15 +558,22 @@ impl Money {
         for r in &ratios {
             total = total.checked_add(*r).ok_or(MoneyError::Overflow)?;
         }
-        let whole = self.units.checked_abs().ok_or(MoneyError::Overflow)?;
-        let mut parts = Vec::with_capacity(ratios.len());
+        // In `u128`, so that the smallest amount, whose size is one more
+        // than the largest, is shared too (v0.71). The ratios and their
+        // total are zero or more.
+        let whole = self.units.unsigned_abs();
+        let total = total.unsigned_abs();
+        let mut parts: Vec<u128> = Vec::with_capacity(ratios.len());
         let mut remainders = Vec::with_capacity(ratios.len());
         for r in &ratios {
-            let share = whole.checked_mul(*r).ok_or(MoneyError::Overflow)?;
-            parts.push(share / total);
-            remainders.push(share % total);
+            // In 256 bits: each part is at most `whole`, but its product
+            // with the ratio need not fit in 128.
+            let share = U256::product(whole, r.unsigned_abs());
+            let (part, rest) = share.div_rem(U256::from(total));
+            parts.push(part.to_u128().ok_or(MoneyError::Overflow)?);
+            remainders.push(rest);
         }
-        let given: i128 = parts.iter().sum();
+        let given: u128 = parts.iter().sum();
         // Less than the number of parts, since each remainder is below one unit.
         let left = usize::try_from(whole - given).map_err(|_| MoneyError::Overflow)?;
         let mut order: Vec<usize> = (0..ratios.len()).collect();
@@ -541,14 +581,23 @@ impl Money {
         for i in order.into_iter().take(left) {
             parts[i] += 1;
         }
-        let sign = if self.units < 0 { -1 } else { 1 };
-        Ok(parts
+        let negative = self.units < 0;
+        parts
             .into_iter()
-            .map(|units| Money {
-                units: units * sign,
-                currency: self.currency,
+            .map(|units| {
+                // A part is at most `whole`, so it fits with the sign of
+                // `self`: `2^127` only when `self` is the smallest amount.
+                let units = if negative {
+                    0i128.checked_sub_unsigned(units)
+                } else {
+                    i128::try_from(units).ok()
+                };
+                units.ok_or(MoneyError::Overflow).map(|units| Money {
+                    units,
+                    currency: self.currency,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// `n` parts that add up exactly to `self`. Every part starts as
@@ -829,6 +878,24 @@ mod tests {
     }
 
     #[test]
+    fn the_smallest_amount_allocates_without_overflow() {
+        // A review of v0.70: `checked_abs` of the smallest amount was
+        // SFR-E0020.
+        let currency = Money::new(Dec::from_int(1), "USD").unwrap().currency;
+        for units in [i128::MIN, i128::MIN + 1, i128::MAX] {
+            let whole = Money { units, currency };
+            for ratios in [vec![1, 1], vec![1], vec![3, 1, 2], vec![0, 5], vec![70, 1]] {
+                let parts = whole.allocate(&ratios).unwrap();
+                let mut sum = 0i128;
+                for p in &parts {
+                    sum = sum.checked_add(p.units).unwrap();
+                }
+                assert_eq!(sum, units, "{ratios:?}");
+            }
+        }
+    }
+
+    #[test]
     fn decimal_and_money_weights_allocate_like_whole_numbers() {
         let d = |t: &str| Dec::parse(t).unwrap();
         let currency = find_currency("EUR").unwrap();
@@ -860,10 +927,11 @@ mod tests {
             texts(&whole.allocate(&[huge, huge, huge]).unwrap()),
             texts(&whole.allocate(&[1, 1, 1]).unwrap())
         );
-        assert_eq!(
-            whole.allocate(&[i64::MAX, i64::MAX - 1]),
-            Err(MoneyError::Overflow)
-        );
+        // v0.71: the shares are formed in 256 bits, so weights that do not
+        // reduce no longer overflow; the parts add up exactly.
+        let parts = whole.allocate(&[i64::MAX, i64::MAX - 1]).unwrap();
+        assert_eq!(parts[0].units + parts[1].units, whole.units);
+        assert!(parts[0].units > parts[1].units);
         assert_eq!(
             m("EUR 1").allocate_money(&[m("EUR 1"), m("USD 1")]),
             Err(MoneyError::Mismatch("EUR", "USD"))
@@ -919,15 +987,28 @@ mod tests {
                 .to_text(),
             "EUR 483.87"
         );
+        let half_up = Rounding::HalfUp;
         assert_eq!(
-            m("EUR 1").ratio(m("EUR 3")).unwrap().to_text(),
+            m("EUR 1").ratio(m("EUR 3"), 18, half_up).unwrap().to_text(),
             "0.333333333333333333"
         );
         assert_eq!(
-            m("EUR 1").ratio(m("USD 3")),
+            m("EUR 2")
+                .ratio(m("EUR 3"), 2, Rounding::Down)
+                .unwrap()
+                .to_text(),
+            "0.66"
+        );
+        assert_eq!(
+            m("EUR 1").ratio(m("USD 3"), 2, half_up),
             Err(MoneyError::Mismatch("EUR", "USD"))
         );
-        assert_eq!(m("EUR 1").ratio(m("EUR 0")), Err(MoneyError::DivByZero));
+        assert_eq!(
+            m("EUR 1").ratio(m("EUR 0"), 2, half_up),
+            Err(MoneyError::DivByZero)
+        );
+        assert!(m("EUR 1").ratio(m("EUR 3"), 19, half_up).is_err());
+        assert!(m("EUR 1").ratio(m("EUR 3"), -1, half_up).is_err());
         assert_eq!(m("EUR -0.01").signum(), -1);
         assert_eq!(m("JPY 0").signum(), 0);
         // An exact product that does not fit is an error, never a wrapped

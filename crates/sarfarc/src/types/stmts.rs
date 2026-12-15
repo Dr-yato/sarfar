@@ -176,6 +176,7 @@ impl Checker {
                     ann
                 } else {
                     self.allow_borrow = borrow_init;
+                    self.division.let_init = None;
                     self.let_name = Some(name.clone());
                     let ty = self.check_expr(init, None);
                     self.let_name = None;
@@ -193,6 +194,7 @@ impl Checker {
                     );
                 }
                 self.define(name, bound, *mutable, *name_span);
+                self.bound_quotient(name, *name_span, *mutable);
                 false
             }
             // `(a, b) := t` (v0.32), `(a, (b, _)) := t` (v0.37).

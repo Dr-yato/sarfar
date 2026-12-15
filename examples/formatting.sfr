@@ -38,5 +38,5 @@ main {
     echo(row("subtotal", "", "", group_digits(sum, ",")))
     echo(row("tax {to_fixed(rate * 100d, 2)}%", "", "", group_digits(tax, ",")))
     echo(row("total", "", "", group_digits(sum + tax, ",")))
-    echo(trim_end(row("per unit", "", to_fixed(amount(sum) / 1542d, 4), "")))
+    echo(trim_end(row("per unit", "", to_string(div(amount(sum), 1542d, 4, Rounding.HalfUp)), "")))
 }

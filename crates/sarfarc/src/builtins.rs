@@ -72,6 +72,7 @@ pub enum Builtin {
     /// `to_float(n: int) -> float` (v0.26).
     ToFloat,
     /// `to_int(x: float) -> int`: toward zero; outside `int` is `SFR-E0020`.
+    /// Since v0.71 also `to_int(d: decimal, r: Rounding)`.
     ToInt,
     /// `floor`, `ceil`, `round` (half away from zero), and `sqrt` on `float`.
     Floor,
@@ -82,7 +83,7 @@ pub enum Builtin {
     ParseFloat,
     /// `to_fixed(x: float, places: int) -> string`: `places` decimals.
     /// Since v0.61 also of a `decimal`, rounded half away from zero like
-    /// `round_to`.
+    /// `round_to`; since v0.71 `to_fixed(d, places, r)` names the rounding.
     ToFixed,
     /// `to_decimal(n: int) -> decimal` (v0.30).
     ToDecimal,
@@ -120,17 +121,23 @@ pub enum Builtin {
     ConvertDiv,
     /// Money arithmetic that says how it rounds (v0.70).
     /// `mul(m: money, by: decimal or int, r: Rounding) -> money`: the exact
-    /// product, rounded once to the currency's minor unit.
+    /// product, rounded once to the currency's minor unit. Since v0.71
+    /// also `mul(a: decimal, b: decimal, places: int, r: Rounding) ->
+    /// decimal`, the exact product of two decimals rounded once.
     Mul,
     /// `div(m: money, by: decimal or int, r: Rounding) -> money`: the exact
-    /// quotient, rounded once. A zero `by` is `SFR-E0019`.
+    /// quotient, rounded once. A zero `by` is `SFR-E0019`. Since v0.71
+    /// also `div(a: decimal, b: decimal, places: int, r: Rounding) ->
+    /// decimal`, the exact quotient of two decimals rounded once.
     Div,
     /// `prorate(m: money, part: T, whole: T, r: Rounding) -> money`:
     /// `m * part / whole`, exact and rounded once, for two `int`s, two
     /// `decimal`s, or two `money` values in one currency.
     Prorate,
-    /// `ratio(a: money, b: money) -> decimal`: `a / b` within one
-    /// currency, rounded as `/` rounds decimals.
+    /// `ratio(a: money, b: money, places: int, r: Rounding) -> decimal`:
+    /// `a / b` within one currency, the exact quotient rounded once to
+    /// `places` (v0.71; v0.70's `ratio(a, b)` rounded to 18 places
+    /// without saying so).
     Ratio,
     /// `sign(x) -> int`: -1, 0, or 1 for an `int`, a `decimal`, or `money`.
     Sign,
@@ -263,7 +270,7 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Mul, "mul", 3, true),
     (Builtin::Div, "div", 3, true),
     (Builtin::Prorate, "prorate", 4, true),
-    (Builtin::Ratio, "ratio", 2, true),
+    (Builtin::Ratio, "ratio", 4, true),
     (Builtin::Sign, "sign", 1, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
@@ -308,8 +315,19 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
 
 /// The built-ins that take one more argument in a second form (v0.70), a
 /// `Rounding` or a `Leftover` at the end: `split(m, n, leftover)`,
-/// `round_to(x, places, r)`, and `money(d, code, r)`.
-const EXTRA: &[Builtin] = &[Builtin::Split, Builtin::RoundTo, Builtin::Money];
+/// `round_to(x, places, r)`, and `money(d, code, r)`. Since v0.71 also
+/// `mul(a, b, places, r)` and `div(a, b, places, r)` of two decimals
+/// beside `mul(m, by, r)` and `div(m, by, r)`,
+/// `to_int(d, r)`, and `to_fixed(d, places, r)`.
+const EXTRA: &[Builtin] = &[
+    Builtin::Split,
+    Builtin::RoundTo,
+    Builtin::Money,
+    Builtin::Mul,
+    Builtin::Div,
+    Builtin::ToInt,
+    Builtin::ToFixed,
+];
 
 impl Builtin {
     /// Every built-in, in table order (v0.39: editor completion).
@@ -344,12 +362,29 @@ impl Builtin {
     }
 
     /// The built-ins of v0.70 whose last argument names a rounding or a
-    /// left-over rule. A call that leaves it out is `SFR-E0098`.
+    /// left-over rule. A call that leaves it out is `SFR-E0098`. Since
+    /// v0.71 also `ratio(a, b, places, r)`.
     pub fn names_its_rounding(self) -> bool {
         matches!(
             self,
-            Builtin::Mul | Builtin::Div | Builtin::Prorate | Builtin::Convert | Builtin::ConvertDiv
+            Builtin::Mul
+                | Builtin::Div
+                | Builtin::Prorate
+                | Builtin::Convert
+                | Builtin::ConvertDiv
+                | Builtin::Ratio
         )
+    }
+
+    /// The fewest arguments a call may have and still be checked as this
+    /// built-in, the rest reported as `SFR-E0098`: one less than
+    /// [`Builtin::arity`] for a built-in that names its rounding, and for
+    /// `ratio(a, b)` (v0.71) two less, its places and its rounding.
+    pub fn fewest_args(self) -> usize {
+        match self {
+            Builtin::Ratio => 2,
+            _ => self.arity() - usize::from(self.names_its_rounding()),
+        }
     }
 
     /// Built-ins that only read their arguments. The others take `&mut` first,
@@ -389,10 +424,12 @@ mod tests {
             ("money", 2, 3),
             ("convert", 4, 4),
             ("convert_div", 4, 4),
-            ("mul", 3, 3),
-            ("div", 3, 3),
+            ("mul", 3, 4),
+            ("div", 3, 4),
             ("prorate", 4, 4),
-            ("ratio", 2, 2),
+            ("ratio", 4, 4),
+            ("to_int", 1, 2),
+            ("to_fixed", 2, 3),
             ("sign", 1, 1),
             ("allocate", 2, 2),
             ("len", 1, 1),
@@ -409,6 +446,15 @@ mod tests {
             .filter(|b| b.names_its_rounding())
             .map(Builtin::name)
             .collect();
-        assert_eq!(named, ["convert", "convert_div", "mul", "div", "prorate"]);
+        assert_eq!(
+            named,
+            ["convert", "convert_div", "mul", "div", "prorate", "ratio"]
+        );
+        // v0.71: `ratio(a, b)` and `div(a, b)` are checked as far as they
+        // go, then reported as `SFR-E0098`.
+        assert_eq!(Builtin::Ratio.fewest_args(), 2);
+        assert_eq!(Builtin::Div.fewest_args(), 2);
+        assert_eq!(Builtin::Mul.fewest_args(), 2);
+        assert_eq!(Builtin::Len.fewest_args(), 1);
     }
 }
