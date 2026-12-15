@@ -49,7 +49,7 @@ main {
 }
 
 #[test]
-fn assignment_and_calls_move_strings_and_arrays() {
+fn assignment_and_calls_move_arrays_and_copy_strings() {
     assert_run(
         "\
 take(s: string) -> int {
@@ -71,7 +71,7 @@ main {
     let moved = assert_static(
         "\
 main {
-    a := \"hi\"
+    a := [\"hi\"]
     b := a
     echo(a)
 }
@@ -80,7 +80,7 @@ main {
     );
     assert_eq!(
         moved.diagnostics[0].expected_type.as_deref(),
-        Some("string")
+        Some("[string]")
     );
     assert_eq!(moved.diagnostics[0].actual_type.as_deref(), Some("moved"));
     assert!(moved.diagnostics[0]
@@ -88,6 +88,17 @@ main {
         .as_deref()
         .unwrap()
         .contains("clone"));
+    // v0.68: a string is copied, so the same program with a string runs.
+    assert_run(
+        "\
+main {
+    a := \"hi\"
+    b := a
+    echo(a)
+}
+",
+        "hi\n",
+    );
     assert_static(
         "\
 take(xs: [int]) -> int {
@@ -120,13 +131,13 @@ main {
     );
     assert_static(
         "\
-give(s: string) -> string {
+give(s: [string]) -> [string] {
     t := s
     return s
 }
 
 main {
-    echo(give(\"ok\"))
+    echo(give([\"ok\"]))
 }
 ",
         "SFR-E0028",
@@ -134,7 +145,7 @@ main {
     assert_static(
         "\
 main {
-    s := \"a\"
+    s := [1]
     xs := [s]
     echo(s)
 }
@@ -143,12 +154,12 @@ main {
     );
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [int]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [1]
     take(s)
     echo(s)
 }
@@ -237,12 +248,12 @@ main {
     );
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [int]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [1]
     if true {
         take(s)
     }
@@ -253,12 +264,12 @@ main {
     );
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [int]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [1]
     if true {
         take(s)
     } else {
@@ -278,7 +289,7 @@ fn indexing_a_stored_non_copy_element_needs_clone() {
     let moved = assert_static(
         "\
 main {
-    words := [\"a\", \"b\"]
+    words := [[\"a\"], [\"b\"]]
     first := words[0]
     echo(first)
 }
@@ -287,9 +298,12 @@ main {
     );
     assert_eq!(
         moved.diagnostics[0].expected_type.as_deref(),
-        Some("int or bool")
+        Some("a copied type")
     );
-    assert_eq!(moved.diagnostics[0].actual_type.as_deref(), Some("string"));
+    assert_eq!(
+        moved.diagnostics[0].actual_type.as_deref(),
+        Some("[string]")
+    );
     assert!(moved.diagnostics[0]
         .suggested_fix
         .as_deref()
@@ -304,6 +318,18 @@ main {
 }
 ",
         "SFR-E0029",
+    );
+    // v0.68: a `string` element is copied out, like an `int`.
+    assert_run(
+        "\
+main {
+    words := [\"a\", \"b\"]
+    first := words[0]
+    echo(first)
+    echo(words)
+}
+",
+        "a\n[\"a\", \"b\"]\n",
     );
     assert_run(
         "\
@@ -365,12 +391,12 @@ main {
 fn moving_an_outer_value_inside_a_loop_is_rejected() {
     let report = assert_static(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     repeat 1 {
         take(s)
     }
@@ -380,7 +406,7 @@ main {
     );
     assert_eq!(
         report.diagnostics[0].expected_type.as_deref(),
-        Some("string")
+        Some("[string]")
     );
     assert_eq!(
         report.diagnostics[0].actual_type.as_deref(),
@@ -404,14 +430,14 @@ main {
     );
     assert_run(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return 1
 }
 
 main {
     mut n := 0
     repeat 2 {
-        s := \"a\"
+        s := [\"a\"]
         take(s)
         n = n + 1
     }
@@ -450,12 +476,12 @@ main {
 fn arguments_move_left_to_right() {
     assert_static(
         "\
-pair(a: string, b: string) -> int {
+pair(a: [string], b: [string]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     echo(pair(s, s))
 }
 ",
@@ -463,12 +489,12 @@ main {
     );
     assert_run(
         "\
-pair(a: string, b: string) -> int {
+pair(a: [string], b: [string]) -> int {
     return 1
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     echo(pair(clone(s), s))
 }
 ",
@@ -480,12 +506,12 @@ main {
 fn short_circuit_still_counts_as_a_move() {
     assert_static(
         "\
-moved(s: string) -> bool {
+moved(s: [string]) -> bool {
     return true
 }
 
 main {
-    s := \"a\"
+    s := [\"a\"]
     echo(false && moved(s))
     echo(s)
 }

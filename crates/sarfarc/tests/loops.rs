@@ -193,12 +193,12 @@ fn while_checks_its_condition_and_loop_rules() {
     );
     assert_static(
         "\
-take(s: string) -> bool {
+take(s: [string]) -> bool {
     return true
 }
 
 main {
-    s := \"x\"
+    s := [\"x\"]
     while take(s) {
         break
     }

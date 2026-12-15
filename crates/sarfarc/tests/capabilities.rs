@@ -346,7 +346,7 @@ fn type_and_move_errors_come_before_capability_errors() {
     // over it; their errors stop the pipeline first, as for every phase.
     let typed = "@allow(write)\n\nmain {\n    x: int := \"no\"\n    echo(read_file(\"a\"))\n}\n";
     assert_eq!(ids(&check_source("t.sfr", typed)), ["SFR-E0008"]);
-    let moved = "@allow(write)\n\nmain {\n    s := \"a\"\n    t := s\n    echo(s)\n    echo(read_file(t))\n}\n";
+    let moved = "@allow(write)\n\nmain {\n    s := [\"a\"]\n    t := s\n    echo(s)\n    echo(read_file(t[0]))\n}\n";
     assert_eq!(ids(&check_source("m.sfr", moved)), ["SFR-E0028"]);
     // Hover still knows the types around a declaration.
     let fine = "@allow(read)\n\nmain {\n    text := read_file(\"a\")\n    echo(text)\n}\n";

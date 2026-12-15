@@ -1,0 +1,12 @@
+count(xs: [int]) -> int {
+    return len(xs)
+}
+
+main {
+    seen := [1, 2]
+    if len(seen) > 1 {
+        n := count(seen)
+        echo(n)
+    }
+    echo(seen)
+}

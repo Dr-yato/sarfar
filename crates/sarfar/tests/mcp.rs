@@ -494,6 +494,24 @@ fn check_reports_what_sarfar_check_reports() {
 }
 
 #[test]
+fn check_follows_a_return_to_the_end_of_its_path() {
+    // v0.69: a value returned inside a loop is not moved for the paths that
+    // go on, and a move that reaches the next iteration is still SFR-E0030.
+    let mut server = Server::ready();
+    let accepted = "f(xs: [int], flag: bool) -> [int] {\n    mut out: [int] := []\n    for x in &xs {\n        if flag {\n            return out\n        }\n        push(&mut out, x)\n    }\n    return out\n}\n\nmain {\n    echo(f([1, 2], false))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": accepted}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": accepted}));
+    assert_eq!(structured(&result)["stdout"], "[1, 2]\n");
+    let refused = "f(xs: [int]) -> [int] {\n    mut out: [int] := []\n    mut kept: [int] := []\n    for x in &xs {\n        kept = out\n        continue\n    }\n    return kept\n}\n\nmain {\n    echo(f([1]))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": refused}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0030");
+    assert_eq!(first_diagnostic(&result)["span"]["start"]["line"], 5);
+    server.finish();
+}
+
+#[test]
 fn check_reports_closures_that_change_captures() {
     // v0.62: SFR-E0088 and SFR-E0089 come back from `sarfar_check`, and
     // `sarfar_explain` knows them.
@@ -548,6 +566,34 @@ fn check_reports_refutable_struct_patterns() {
         "a pattern in `for` or `:=` that does not match every value",
         "{result}"
     );
+    server.finish();
+}
+
+#[test]
+fn check_treats_strings_as_copied_values() {
+    // v0.68: a string passed on and read out of a borrowed struct is copied,
+    // so `sarfar_check` reports nothing; an array moved the same way is
+    // still SFR-E0028, and a `[string]` field still SFR-E0029.
+    let mut server = Server::ready();
+    let types = "struct Invoice {\n    due: string,\n    lines: [string]\n}\n\nkeep(s: string) -> string {\n    return s\n}\n\n";
+    let fine = format!("{types}main {{\n    cur := \"EUR\"\n    k := keep(cur)\n    inv := Invoice(due: cur, lines: [])\n    d := inv.due\n    echo(\"{{k}} {{d}} {{cur}}\")\n}}\n");
+    let result = server.call("sarfar_check", json!({"source": fine}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fine}));
+    assert_eq!(structured(&result)["stdout"], "EUR EUR EUR\n", "{result}");
+    let moved = "main {\n    xs := [\"a\"]\n    ys := xs\n    echo(xs)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": moved}));
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0028", "{result}");
+    assert_eq!(d["expected_type"], "[string]");
+    let field = format!(
+        "{types}main {{\n    inv := Invoice(due: \"x\", lines: [])\n    ls := inv.lines\n}}\n"
+    );
+    let result = server.call("sarfar_check", json!({"source": field}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0029", "{result}");
+    assert_eq!(d["expected_type"], "a copied type");
     server.finish();
 }
 

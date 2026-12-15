@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.67.0"
+        "sarfar 0.69.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.67"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.69"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -409,6 +409,46 @@ fn run_invoice_example_with_decimals() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "3 x coffee @ 3.40 = 10.20\n2 x croissant @ 2.15 = 4.30\n1 x juice @ 5.00 = 5.00\nsubtotal: 19.50\ntax:      1.66\ntotal:    21.16\nshares: 7.06, 7.05, 7.05\ntrue\n"
+    );
+}
+
+#[test]
+fn run_dates_example_with_strings_as_plain_values() {
+    // v0.68: the example passes and reads strings out of borrowed structs
+    // and arrays, which needed `clone` before.
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples").join("dates.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "invoice 1: 30 days late\ninvoice 2: 2 days late\nfirst due 2026-01-31, paid 2026-03-02, in EUR\n"
+    );
+    // The array that holds the strings still moves (v0.68 changes strings
+    // only): the error example moves a `[string]`.
+    let output = sarfar()
+        .arg("check")
+        .arg(
+            workspace()
+                .join("examples")
+                .join("errors")
+                .join("use-after-move.sfr"),
+        )
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.diagnostics[0].id, "SFR-E0028");
+    assert_eq!(
+        report.diagnostics[0].expected_type.as_deref(),
+        Some("[string]")
     );
 }
 
@@ -1327,6 +1367,29 @@ fn run_struct_patterns_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "the origin\non the y axis at 4\non the x axis at 3\nat (1, 2)\nfarthest squared: 16\n1. rush: tea\n2. rush, bulk: cups\n3. 3 x pots\n3 pots\n21 C\nhurry: tea\nhurry: cups\n"
+    );
+}
+
+#[test]
+fn run_return_paths_example() {
+    // v0.69: before, `sarfar check` refused this file with SFR-E0030 and
+    // SFR-E0028 for values returned inside an `if` or a loop.
+    let file = workspace().join("examples").join("return_paths.sfr");
+    let check = sarfar().arg("check").arg(&file).output().unwrap();
+    assert!(
+        check.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "posted [1250, 300], total 1550\nposted [5, 7], total 12\n200\n-1\n[1, 2]\n[1, 2]\n"
     );
 }
 
