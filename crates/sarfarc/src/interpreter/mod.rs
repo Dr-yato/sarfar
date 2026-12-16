@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.73.
+//! Interpreter for SARFAR v0.74.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -40,8 +40,8 @@ mod sets;
 mod text;
 mod value;
 
-use compile::{compile_block, compile_constants, compile_function};
-use ops::{Loop, Op};
+use compile::{compile_block, compile_constants, compile_function, compile_invariants};
+use ops::{Clause, Loop, Op};
 use ranges::RangeVal;
 use value::{
     debug_value, display_value, keys_weight, values_equal, weight, Closure, Fields, MapKey,
@@ -142,11 +142,48 @@ struct Prepared {
     lambda_base: usize,
     /// Index in `funcs` of the code that computes the constants (v0.36).
     constants: Option<usize>,
+    /// The structs that have invariants (v0.74), by shape name.
+    invariants: HashMap<String, Invariant>,
+}
+
+/// How the invariants of a struct are checked (v0.74): the hidden function
+/// at `func`, with each of `fields`, the fields its clauses name, bound to
+/// a loan of that field of the value checked.
+struct Invariant {
+    func: usize,
+    fields: Vec<String>,
+}
+
+/// How the `ensures` clauses of a function are checked (v0.74): when it
+/// returns, the hidden function at `checker` gets the returned value as
+/// `result` and the copy of each parameter in `kept` made on entry.
+struct Ensures {
+    checker: usize,
+    kept: Vec<String>,
+    /// The function returns a `Result`: only the value inside `Ok` is
+    /// checked, and an `Err` is returned as it is.
+    of_result: bool,
+}
+
+/// What a frame is running (v0.74).
+enum FrameKind {
+    /// A function, a closure, `main`, a test, or the constants.
+    Code,
+    /// The `ensures` clauses of a function that has just returned. With a
+    /// shape, the value checked came out of `Result.Ok` and goes back in.
+    Ensures(Option<Rc<Shape>>),
+    /// The invariants of a struct value that was just built, which the
+    /// frame hands back.
+    Built,
+    /// The invariants of a struct after a field in it was assigned, with
+    /// what to write instead when the struct is a variable.
+    Assigned(Option<String>),
 }
 
 impl Prepared {
     fn new(program: &Program, types: &HashMap<Span, Type>) -> Prepared {
-        let mut funcs = Vec::new();
+        let mut funcs: Vec<CompiledFn> = Vec::new();
+        let mut invariants: HashMap<String, Invariant> = HashMap::new();
         let mut main = None;
         let mut tests = Vec::new();
         let user_fns = user_functions(program);
@@ -162,7 +199,31 @@ impl Prepared {
         for item in &program.items {
             match item {
                 Item::Function(func) => {
-                    funcs.push(compile_function(func, types, &user_fns, &lambdas));
+                    let (mut body, checker) = compile_function(func, types, &user_fns, &lambdas);
+                    // The hidden function that checks the `ensures`
+                    // clauses (v0.74) follows the function it belongs to.
+                    if let Some(checker) = &checker {
+                        body.ensures = Some(Ensures {
+                            checker: funcs.len() + 1,
+                            kept: checker.params[1..].to_vec(),
+                            of_result: matches!(
+                                &func.ret,
+                                Type::Named(name, args) | Type::Enum(name, args)
+                                    if name == "Result" && args.len() == 2
+                            ),
+                        });
+                    }
+                    funcs.push(body);
+                    funcs.extend(checker);
+                }
+                // A struct's invariants (v0.74) are one hidden function.
+                Item::Struct(decl) if !decl.invariants.is_empty() => {
+                    let (code, fields) = compile_invariants(decl, types, &user_fns, &lambdas);
+                    invariants.entry(decl.name.clone()).or_insert(Invariant {
+                        func: funcs.len(),
+                        fields,
+                    });
+                    funcs.push(code);
                 }
                 Item::Main(body) => {
                     main = Some(funcs.len());
@@ -170,6 +231,7 @@ impl Prepared {
                         name: "<main>".to_string(),
                         params: Vec::new(),
                         code: compile_block(&body.body, types, &user_fns, true, &lambdas),
+                        ensures: None,
                     });
                 }
                 // A test runs like `main`: `?` stops it, `return` is not allowed.
@@ -179,6 +241,7 @@ impl Prepared {
                         name: format!("<test {}>", test.name),
                         params: Vec::new(),
                         code: compile_block(&test.body, types, &user_fns, true, &lambdas),
+                        ensures: None,
                     });
                 }
                 // `impl` blocks were rewritten into functions by the type checker.
@@ -191,11 +254,14 @@ impl Prepared {
                 | Item::Allow(_) => {}
             }
         }
+        // What the invariants checked while a constant is built read.
+        let needs = crate::contracts::constant_needs(program);
         let constants = (!consts.is_empty()).then(|| {
             funcs.push(CompiledFn {
                 name: "<constants>".to_string(),
                 params: Vec::new(),
-                code: compile_constants(&consts, types, &user_fns, &lambdas),
+                code: compile_constants(&consts, &needs, types, &user_fns, &lambdas),
+                ensures: None,
             });
             funcs.len() - 1
         });
@@ -231,6 +297,7 @@ impl Prepared {
             tests,
             lambda_base,
             constants,
+            invariants,
         }
     }
 
@@ -252,12 +319,16 @@ impl Prepared {
                 stack_base: 0,
                 loops: Vec::new(),
                 call_span: None,
+                kind: FrameKind::Code,
             }],
             scopes: Vec::new(),
             stack: Vec::new(),
             stdout: String::new(),
             limit: recursion_limit(),
             io: io::Io::new(options),
+            invariants: &self.invariants,
+            checking: Vec::new(),
+            returned: None,
         };
         // The constants are computed first, into an outermost scope that
         // stays for the whole run (v0.36).
@@ -265,9 +336,10 @@ impl Prepared {
             vm.scopes.push(HashMap::new());
             vm.frames[0].func = init;
             if let Err(diag) = vm.run() {
+                let diag = vm.in_contract(*diag);
                 return ExecOutput {
                     stdout: vm.stdout,
-                    diagnostics: vec![*diag],
+                    diagnostics: vec![diag],
                 };
             }
             vm.frames = vec![Frame {
@@ -277,6 +349,7 @@ impl Prepared {
                 stack_base: 0,
                 loops: Vec::new(),
                 call_span: None,
+                kind: FrameKind::Code,
             }];
             // A step limit is for `main` or the test (v0.40). Constants
             // cannot loop or call, so computing them always ends, and it
@@ -288,10 +361,13 @@ impl Prepared {
                 stdout: vm.stdout,
                 diagnostics: Vec::new(),
             },
-            Err(diag) => ExecOutput {
-                stdout: vm.stdout,
-                diagnostics: vec![*diag],
-            },
+            Err(diag) => {
+                let diag = vm.in_contract(*diag);
+                ExecOutput {
+                    stdout: vm.stdout,
+                    diagnostics: vec![diag],
+                }
+            }
         }
     }
 }
@@ -300,6 +376,8 @@ struct CompiledFn {
     name: String,
     params: Vec<String>,
     code: Vec<Op>,
+    /// How its `ensures` clauses are checked when it returns (v0.74).
+    ensures: Option<Ensures>,
 }
 
 struct Frame {
@@ -313,7 +391,10 @@ struct Frame {
     loops: Vec<Loop>,
     /// The call that made this frame; `None` for `main` or a test. Used to
     /// report a stop inside the prelude where the program called it (v0.35).
+    /// For a frame that checks a contract (v0.74), what is being checked:
+    /// the `return`, the struct literal, or the assignment.
     call_span: Option<Span>,
+    kind: FrameKind,
 }
 
 struct Slot {
@@ -344,6 +425,13 @@ struct Vm<'a> {
     limit: u32,
     /// Arguments, standard input, streaming, and file permissions (v0.18).
     io: io::Io<'a>,
+    /// The structs that have invariants (v0.74), by shape name.
+    invariants: &'a HashMap<String, Invariant>,
+    /// The contract clauses whose conditions are running, innermost last
+    /// (v0.74).
+    checking: Vec<Rc<Clause>>,
+    /// Where the last `return` that ran is written (v0.74).
+    returned: Option<Span>,
 }
 
 impl Vm<'_> {
@@ -388,11 +476,13 @@ impl Vm<'_> {
             // The loop: the op that jumped back, or the first op with a
             // span where it jumped to, which is the loop's condition or the
             // start of its body.
+            // The frame may now run other code than the op that just ran:
+            // a `return` hands over to the function's `ensures` (v0.74).
             let frame = &self.frames[frame_idx];
             let code = &self.funcs[frame.func].code;
-            code[ip]
-                .span()
-                .or_else(|| code[frame.ip..].iter().find_map(Op::span))
+            code.get(ip)
+                .and_then(Op::span)
+                .or_else(|| code.get(frame.ip..)?.iter().find_map(Op::span))
         };
         // Inside the prelude, point at the program's own call.
         let at = self.user_span(span.unwrap_or(Span::point(1, 1)));
@@ -501,7 +591,12 @@ impl Vm<'_> {
             Op::PlaceAssign { name, path, span } => {
                 let value = self.pop(span)?;
                 let indexes = self.pop_indexes(&path, span)?;
-                self.place_assign(&name, &path, &indexes, value, span)?;
+                let (scope, owner, resolved, own) =
+                    self.place_assign(&name, &path, &indexes, value, span)?;
+                // The invariants of every struct the place is inside (v0.74).
+                if !self.invariants.is_empty() {
+                    self.check_assigned(&name, scope, &owner, &resolved, own, span)?;
+                }
             }
             Op::Field { name, span } => match self.pop(span)? {
                 Value::Struct { shape, mut fields } => {
@@ -552,10 +647,16 @@ impl Vm<'_> {
                 let Some(values) = values else {
                     return Err(self.internal(span, "struct literal left a field unset"));
                 };
-                self.stack.push(Value::Struct {
+                let built = Value::Struct {
                     shape,
                     fields: Fields(values),
-                });
+                };
+                // A struct with invariants (v0.74) is handed to the code
+                // that checks them, which hands it back.
+                match self.invariants.get(&name) {
+                    Some(invariant) => self.check_built(invariant, built, span)?,
+                    None => self.stack.push(built),
+                }
             }
             Op::Neg { span } => match self.pop(span)? {
                 Value::Int(n) => match n.checked_neg() {
@@ -1067,6 +1168,29 @@ impl Vm<'_> {
                 self.enter_function(closure.func, values, &label, span)?;
             }
             Op::Fail { span, message } => return Err(self.internal(span, message)),
+            Op::ContractBegin(clause) => self.checking.push(clause),
+            Op::ContractCheck(clause) => {
+                let holds = self.pop_bool(clause.span)?;
+                self.checking.pop();
+                if !holds {
+                    return Err(self.contract_broken(&clause));
+                }
+            }
+            Op::Snapshot { name, into } => {
+                let at = Span::point(1, 1);
+                let Some(scope) = self.find_slot(&name) else {
+                    return Err(self.internal(at, "a contract kept an unknown parameter"));
+                };
+                let Some(value) = self.scopes[scope]
+                    .get(&name)
+                    .and_then(|slot| slot.value.clone())
+                else {
+                    return Err(self.internal(at, "a contract kept a moved parameter"));
+                };
+                self.charge(&value);
+                self.bind(&into, value, false);
+            }
+            Op::ContractDone { slot } => self.contract_done(slot)?,
         }
         Ok(())
     }
@@ -1144,6 +1268,7 @@ impl Vm<'_> {
             stack_base: self.stack.len(),
             loops: Vec::new(),
             call_span: Some(span),
+            kind: FrameKind::Code,
         });
         self.scopes.push(HashMap::new());
         for (param, value) in params.into_iter().zip(args) {
@@ -1163,10 +1288,323 @@ impl Vm<'_> {
         }
         let value = self.pop(span)?;
         let frame = self.frames.pop().expect("frame");
+        // The method the compiler writes for a default method an `impl`
+        // leaves out (v0.29) only passes on what the default returned:
+        // that `return` is the one a broken `ensures` points at (v0.74).
+        let span = match self.returned {
+            Some(real) if crate::prelude::in_prelude(span.start.line) => real,
+            _ => span,
+        };
+        self.returned = Some(span);
+        // The function's `ensures` clauses (v0.74) take the frame's place:
+        // the value goes back to the caller once they hold.
+        if let Some(ensures) = &self.funcs[frame.func].ensures {
+            let (checked, wrap) = match value {
+                Value::Struct { shape, mut fields }
+                    if ensures.of_result && shape.name == "Result.Ok" =>
+                {
+                    match fields.pop() {
+                        Some(inner) => (Some(inner), Some(shape)),
+                        None => return Err(self.internal(span, "`Result.Ok` without a value")),
+                    }
+                }
+                // An `Err` says nothing a clause could check.
+                value if ensures.of_result => {
+                    self.scopes.truncate(frame.scope_base);
+                    self.stack.truncate(frame.stack_base);
+                    self.stack.push(value);
+                    return Ok(());
+                }
+                value => (Some(value), None),
+            };
+            let mut bound = Vec::with_capacity(ensures.kept.len() + 1);
+            if let Some(checked) = checked {
+                bound.push((RESULT.to_string(), checked));
+            }
+            for name in &ensures.kept {
+                let kept = self
+                    .scopes
+                    .get_mut(frame.scope_base)
+                    .and_then(|scope| scope.get_mut(&crate::contracts::old_slot(name)))
+                    .and_then(|slot| slot.value.take());
+                let Some(kept) = kept else {
+                    return Err(self.internal(span, "a contract lost a parameter it kept"));
+                };
+                bound.push((name.clone(), kept));
+            }
+            let checker = ensures.checker;
+            self.scopes.truncate(frame.scope_base);
+            self.stack.truncate(frame.stack_base);
+            self.frames.push(Frame {
+                func: checker,
+                ip: 0,
+                scope_base: self.scopes.len(),
+                stack_base: self.stack.len(),
+                loops: Vec::new(),
+                call_span: Some(span),
+                kind: FrameKind::Ensures(wrap),
+            });
+            self.scopes.push(HashMap::new());
+            for (name, value) in bound {
+                self.bind(&name, value, false);
+            }
+            return Ok(());
+        }
         self.scopes.truncate(frame.scope_base);
         self.stack.truncate(frame.stack_base);
         self.stack.push(value);
         Ok(())
+    }
+
+    /// Check the invariants of `built`, a struct value just made by the
+    /// literal at `span` (v0.74): a frame that binds each field the
+    /// clauses name to a loan of that field, and hands the value back.
+    fn check_built(&mut self, invariant: &Invariant, built: Value, span: Span) -> Rt<()> {
+        self.contract_frame(invariant.func, FrameKind::Built, span)?;
+        let scope = self.scopes.len() - 1;
+        self.bind(crate::contracts::SELF_SLOT, built, false);
+        self.bind_fields(invariant, scope, crate::contracts::SELF_SLOT, &[], span)
+    }
+
+    /// After an assignment to the place `resolved` inside `owner`: check
+    /// the invariants of every struct the place is inside, the innermost
+    /// first (v0.74). `own` is how many steps of `resolved` the statement
+    /// wrote itself, after the steps of the loan `name` holds, if it is one.
+    fn check_assigned(
+        &mut self,
+        name: &str,
+        scope: usize,
+        owner: &str,
+        resolved: &[RefStep],
+        own: usize,
+        span: Span,
+    ) -> Rt<()> {
+        let base = resolved.len() - own;
+        let mut inside = Vec::new();
+        for at in 0..resolved.len() {
+            if let Some(Value::Struct { shape, .. }) = self.value_at(scope, owner, &resolved[..at])
+            {
+                if let Some(invariant) = self.invariants.get(&shape.name) {
+                    inside.push((at, invariant));
+                }
+            }
+        }
+        // The frame pushed last runs first.
+        for (at, invariant) in inside {
+            // What to write instead, when the struct is the variable itself.
+            let whole = (at == base).then(|| {
+                if base == 0 && self.find_slot(name) == Some(scope) && name == owner {
+                    name.to_string()
+                } else {
+                    format!("clone({name})")
+                }
+            });
+            self.contract_frame(invariant.func, FrameKind::Assigned(whole), span)?;
+            self.bind(crate::contracts::SELF_SLOT, Value::Bool(true), false);
+            self.bind_fields(invariant, scope, owner, &resolved[..at], span)?;
+        }
+        Ok(())
+    }
+
+    /// Push a frame that runs the hidden function `func` to check a
+    /// contract at `span`.
+    fn contract_frame(&mut self, func: usize, kind: FrameKind, span: Span) -> Rt<()> {
+        if self.frames.len() > self.limit as usize {
+            return Err(self.diag(
+                ErrorId::RecursionLimit,
+                span,
+                format!(
+                    "recursion limit of {} calls exceeded while checking an invariant",
+                    self.limit
+                ),
+                Some("An invariant that builds a value of its own struct checks itself without end. Compare the fields without building one. Set SARFAR_RECURSION_LIMIT to change the limit.".into()),
+            ));
+        }
+        self.frames.push(Frame {
+            func,
+            ip: 0,
+            scope_base: self.scopes.len(),
+            stack_base: self.stack.len(),
+            loops: Vec::new(),
+            call_span: Some(span),
+            kind,
+        });
+        self.scopes.push(HashMap::new());
+        Ok(())
+    }
+
+    /// Bind each field an invariant names, in the innermost scope, to a
+    /// loan of that field of the struct at `path` inside `owner`.
+    fn bind_fields(
+        &mut self,
+        invariant: &Invariant,
+        scope: usize,
+        owner: &str,
+        path: &[RefStep],
+        span: Span,
+    ) -> Rt<()> {
+        let Some(Value::Struct { shape, .. }) = self.value_at(scope, owner, path) else {
+            return Err(self.internal(
+                span,
+                "an invariant was checked on a value that is not a struct",
+            ));
+        };
+        let shape = shape.clone();
+        for field in &invariant.fields {
+            let at = self.field_slot(&shape, field, span)?;
+            let mut path = path.to_vec();
+            path.push(RefStep::At(at));
+            self.bind(
+                field,
+                Value::Ref {
+                    scope,
+                    name: owner.to_string(),
+                    path,
+                },
+                false,
+            );
+        }
+        Ok(())
+    }
+
+    /// The end of a frame that checked a contract (v0.74): every clause
+    /// held, so the value in `slot` goes where the frame's kind says.
+    fn contract_done(&mut self, slot: &str) -> Rt<()> {
+        let at = Span::point(1, 1);
+        let frame = self.frames.pop().expect("frame");
+        let value = self
+            .scopes
+            .get_mut(frame.scope_base)
+            .and_then(|scope| scope.get_mut(slot))
+            .and_then(|found| found.value.take());
+        self.scopes.truncate(frame.scope_base);
+        self.stack.truncate(frame.stack_base);
+        let Some(value) = value else {
+            return Err(self.internal(at, "a contract lost the value it checked"));
+        };
+        match frame.kind {
+            FrameKind::Ensures(Some(shape)) => self.stack.push(Value::Struct {
+                shape,
+                fields: Fields(vec![value]),
+            }),
+            FrameKind::Ensures(None) | FrameKind::Built => self.stack.push(value),
+            FrameKind::Assigned(_) => {}
+            FrameKind::Code => return Err(self.internal(at, "a contract ended outside its frame")),
+        }
+        Ok(())
+    }
+
+    /// `SFR-E0105`: the clause whose condition was just false. It points
+    /// at the code that broke the rule: the call for a `requires`, the
+    /// `return` for an `ensures`, the literal or the assignment for an
+    /// invariant. The message names the rule, where it is declared, and
+    /// the value of each name in it.
+    fn contract_broken(&mut self, clause: &Clause) -> Box<Diagnostic> {
+        let ended = clause.kind == ContractKind::Ensures && self.returned_nothing(clause.span);
+        let frame = self.frames.last().expect("frame");
+        let at = self.user_span(frame.call_span.unwrap_or(clause.span));
+        let owner = &clause.owner;
+        let cond = &clause.cond;
+        let (what, fix) = match (&frame.kind, clause.kind) {
+            (FrameKind::Assigned(whole), _) => (
+                format!("after this assignment the `{owner}` does not meet"),
+                match whole {
+                    Some(whole) => {
+                        let name = whole
+                            .strip_prefix("clone(")
+                            .and_then(|rest| rest.strip_suffix(')'))
+                            .unwrap_or(whole);
+                        format!("Assign only what keeps `{cond}` true. To change fields that only hold together, build the new value in one step and assign it whole: `{name} = {owner}(field: value, ..{whole})`. Do not change the rule to make the assignment pass.")
+                    }
+                    None => format!("Assign only what keeps `{cond}` true. To change fields that only hold together, build a new `{owner}` in one step, with every changed field in one literal, and assign that. Do not change the rule to make the assignment pass."),
+                },
+            ),
+            (_, ContractKind::Invariant) => (
+                format!("this `{owner}` does not meet"),
+                format!("Build a `{owner}` only from values for which `{cond}` holds: correct the fields given here, or check them first and report an error. Do not change the rule to make the value pass."),
+            ),
+            // A function declared without `-> type` (v0.72) returns the
+            // empty tuple: it ended, at a bare `return` or at its end.
+            (_, ContractKind::Ensures) if ended => (
+                format!("`{owner}` ended without meeting"),
+                format!("Change the body of `{owner}` so that `{cond}` holds whenever it ends, here included. The rule is part of the declaration: do not change it to make the body pass."),
+            ),
+            (_, ContractKind::Ensures) => (
+                format!("`{owner}` returned a value that does not meet"),
+                format!("Change the body of `{owner}` so that `{cond}` holds for the value returned here. The rule is part of the declaration: do not change it to make the body pass."),
+            ),
+            (_, ContractKind::Requires) => (
+                format!("this call of `{owner}` does not meet"),
+                format!("Call `{owner}` only with arguments for which `{cond}` holds: check them before this call, or correct the code that computes them. Do not change the rule to make the call pass."),
+            ),
+        };
+        let line = self.declared_line(clause, at);
+        // The trait by the name it is declared with: the program may
+        // reach it through an alias or under another name of a list.
+        let inherited = match &clause.inherited {
+            Some(from) => format!(", which it inherits from `{}`", declared_name(from)),
+            None => String::new(),
+        };
+        let mut values = Vec::new();
+        for name in &clause.names {
+            if let Ok(value) = self.lookup(name, clause.span, false) {
+                values.push(format!("{name} = {}", shorten(debug_value(&value))));
+            }
+        }
+        let shown = if values.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", values.join(", "))
+        };
+        self.diag(
+            ErrorId::ContractBroken,
+            at,
+            format!(
+                "contract broken: {what} `{}` ({line}){inherited}{shown}",
+                clause.text
+            ),
+            Some(fix),
+        )
+    }
+
+    /// Whether the `ensures` frame being checked holds the empty tuple a
+    /// function without a result returns (v0.72).
+    fn returned_nothing(&mut self, span: Span) -> bool {
+        matches!(
+            self.lookup(RESULT, span, false),
+            Ok(Value::Struct { shape, fields }) if shape.name.is_empty() && fields.0.is_empty()
+        )
+    }
+
+    /// Where a clause is declared, for a message about `at`: its line, and
+    /// that it is another file's when it is.
+    fn declared_line(&self, clause: &Clause, at: Span) -> String {
+        let line = crate::sources::local_line(clause.span.start.line);
+        if crate::sources::file_index(clause.span.start.line)
+            == crate::sources::file_index(at.start.line)
+        {
+            format!("line {line}")
+        } else {
+            // An inherited clause is declared with its trait.
+            let declared = match &clause.inherited {
+                Some(from) => declared_name(from),
+                None => clause.owner.as_str(),
+            };
+            format!("line {line} of the file that declares `{declared}`")
+        }
+    }
+
+    /// A stop that is not a broken contract, but happened while a clause's
+    /// condition ran (v0.74): the message says which clause.
+    fn in_contract(&self, mut diag: Diagnostic) -> Diagnostic {
+        if let Some(clause) = self.checking.last() {
+            let line = self.declared_line(clause, diag.span);
+            diag.message = format!(
+                "{}, while checking `{}` of `{}` ({line})",
+                diag.message, clause.text, clause.owner
+            );
+        }
+        diag
     }
 
     /// `x?`: push the payload of `Some` / `Ok`; otherwise return the failure
@@ -1431,6 +1869,17 @@ impl Vm<'_> {
             suggestion,
         ))
     }
+}
+
+/// A value as a broken contract shows it: whole when short, else its start.
+fn shorten(text: String) -> String {
+    const MOST: usize = 240;
+    if text.chars().count() <= MOST {
+        return text;
+    }
+    let mut cut: String = text.chars().take(MOST).collect();
+    cut.push_str("...");
+    cut
 }
 
 fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {

@@ -750,7 +750,7 @@ impl Nav {
     }
 
     fn symbol(&self, symbol: &FileSymbol) -> Value {
-        json!({
+        let mut out = json!({
             "name": symbol.name,
             "kind": symbol.kind,
             "signature": symbol.signature,
@@ -758,7 +758,12 @@ impl Nav {
             "span": span_json(symbol.span),
             "name_span": span_json(symbol.name_span),
             "children": symbol.children.iter().map(|c| self.symbol(c)).collect::<Vec<_>>()
-        })
+        });
+        // The clauses of its contract (v0.74), when it has one.
+        if !symbol.contracts.is_empty() {
+            out["contracts"] = json!(symbol.contracts);
+        }
+        out
     }
 
     /// Why nothing could be found: the diagnostics that stop the program
@@ -1192,6 +1197,7 @@ fn tools() -> Value {
             "file": {"type": "string", "description": "`path` for the source, or, for an item an import alias reaches, its file relative to `root`."},
             "span": span,
             "name_span": span,
+            "contracts": {"type": "array", "items": {"type": "string"}, "description": "The clauses of its contract, when it has one: `requires n > 0` and `ensures sum(result) == total` of a function or method, `invariant debit >= 0` of a struct. A broken clause stops the program (SFR-E0105)."},
             "children": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
         },
         "required": ["name", "kind", "signature", "file", "span", "name_span", "children"]

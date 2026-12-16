@@ -41,15 +41,15 @@ fn with_shape(body: &str) -> String {
 fn if_yields_a_value_in_every_position() {
     assert_run(
         "\
-sign(n: int) -> int {
+sgnf(n: int) -> int {
     return if n < 0 { -1 } else if n == 0 { 0 } else { 1 }
 }
 
 main {
-    word := if sign(5) > 0 { \"pos\" } else { \"neg\" }
+    word := if sgnf(5) > 0 { \"pos\" } else { \"neg\" }
     echo(word)
-    echo(sign(-3))
-    echo(sign(0))
+    echo(sgnf(-3))
+    echo(sgnf(0))
     echo(1 + if true { 10 } else { 20 })
     echo(if false { \"a\" } else { \"b\" })
 }

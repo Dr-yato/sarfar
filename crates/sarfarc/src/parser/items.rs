@@ -112,6 +112,7 @@ impl Parser<'_> {
                 name_span,
                 type_params,
                 fields,
+                invariants: Vec::new(),
                 span: Span::new(start, self.prev_span.end),
                 public: false,
             };
@@ -128,6 +129,10 @@ impl Parser<'_> {
             self.reject_member_pub(
                 "a struct's fields go wherever the struct goes; write `pub struct`",
             );
+            // `invariant cond` (v0.74) ends the fields.
+            if self.contract_word(self.pos) == Some(ContractKind::Invariant) {
+                break;
+            }
             let (fname, fname_span) = self.expect_ident();
             if fname.is_empty() {
                 break;
@@ -160,13 +165,36 @@ impl Parser<'_> {
                     Some("Remove the comma after the last field.".into()),
                 );
             }
+            if self.contract_word(self.pos) == Some(ContractKind::Invariant) {
+                self.error_here(
+                    "trailing commas are not allowed",
+                    Some("Remove the comma after the last field: the `invariant` clauses follow the fields, one per line.".into()),
+                );
+            }
         }
         self.skip_nl();
+        // `invariant cond` (v0.74), one per line, after the fields.
+        let mut invariants = Vec::new();
+        while self.contract_word(self.pos) == Some(ContractKind::Invariant) {
+            invariants.push(self.parse_contract(ContractKind::Invariant));
+            if !self.at(Tk::RBrace) && !self.at(Tk::Newline) && !self.at(Tk::Eof) {
+                break;
+            }
+            self.skip_nl();
+        }
         if !self.eat(Tk::RBrace) {
-            self.error_here(
-                "expected `,` or `}` in a struct declaration",
-                Some("Separate fields with commas and close the struct with `}`.".into()),
-            );
+            let (message, fix) = if invariants.is_empty() {
+                (
+                    "expected `,` or `}` in a struct declaration",
+                    "Separate fields with commas and close the struct with `}`.",
+                )
+            } else {
+                (
+                    "expected `invariant` or `}` after a struct's invariants",
+                    "Write the fields first, then each `invariant <condition>` on its own line, then `}`.",
+                )
+            };
+            self.error_here(message, Some(fix.into()));
             while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
                 self.bump();
             }
@@ -177,6 +205,7 @@ impl Parser<'_> {
             name_span,
             type_params,
             fields,
+            invariants,
             span: Span::new(start, self.prev_span.end),
             public: false,
         }
@@ -669,6 +698,7 @@ impl Parser<'_> {
         let (type_params, bounds) = self.parse_bounded_type_params();
         let params = self.parse_params();
         let ret = self.parse_return_type(false);
+        let contracts = self.parse_contracts(false);
         let body = self.parse_block();
         let span = Span::new(start, self.prev_span.end);
         Function {
@@ -678,6 +708,7 @@ impl Parser<'_> {
             bounds,
             params,
             ret,
+            contracts,
             body,
             span,
             public: false,
@@ -743,6 +774,7 @@ impl Parser<'_> {
         }
         let params = self.parse_params();
         let ret = self.parse_return_type(true);
+        let contracts = self.parse_contracts(true);
         // A body makes it a default method (v0.29).
         let body = self.at(Tk::LBrace).then(|| self.parse_block());
         TraitMethod {
@@ -750,8 +782,133 @@ impl Parser<'_> {
             name_span,
             params,
             ret,
+            contracts,
             body,
             span: Span::new(start, self.prev_span.end),
+        }
+    }
+
+    /// The contract word at token `at` (v0.74): `requires`, `ensures`, or
+    /// `invariant`. They are names everywhere else, so only the places a
+    /// clause may stand ask.
+    fn contract_word(&self, at: usize) -> Option<ContractKind> {
+        let TokenKind::Ident(name) = &self.tokens.get(at)?.kind else {
+            return None;
+        };
+        let kind = match name.as_str() {
+            "requires" => ContractKind::Requires,
+            "ensures" => ContractKind::Ensures,
+            "invariant" => ContractKind::Invariant,
+            _ => return None,
+        };
+        // `invariant: bool` is a field of that name.
+        let next = self.tokens.get(at + 1).map(|t| t.kind.class());
+        if kind == ContractKind::Invariant && next == Some(Tk::Colon) {
+            return None;
+        }
+        Some(kind)
+    }
+
+    /// Whether a contract clause (v0.74) follows, on this line or a later
+    /// one: a function without `-> type` (v0.72) may have clauses too.
+    fn clause_follows(&self) -> bool {
+        let mut at = self.pos;
+        while self.tokens.get(at).map(|t| t.kind.class()) == Some(Tk::Newline) {
+            at += 1;
+        }
+        self.contract_word(at).is_some()
+    }
+
+    /// Whether the name at token `at` starts a method signature,
+    /// `requires(self: &Self) -> bool` or `ensures() -> int`, not a clause:
+    /// no expression starts with `(name:` or `()`.
+    fn signature_follows(&self, at: usize) -> bool {
+        let class = |i: usize| self.tokens.get(i).map(|t| t.kind.class());
+        class(at + 1) == Some(Tk::LParen)
+            && (class(at + 2) == Some(Tk::RParen)
+                || (class(at + 2) == Some(Tk::Ident) && class(at + 3) == Some(Tk::Colon)))
+    }
+
+    /// `requires cond` and `ensures cond` (v0.74) between a return type and
+    /// a body, any number, each on its own line or after the one before.
+    /// In a trait, where a method may have no body, a name followed by a
+    /// parameter list is the next method instead.
+    fn parse_contracts(&mut self, in_trait: bool) -> Vec<Contract> {
+        let mut contracts = Vec::new();
+        loop {
+            let mut at = self.pos;
+            while self.tokens.get(at).map(|t| t.kind.class()) == Some(Tk::Newline) {
+                at += 1;
+            }
+            let Some(kind) = self.contract_word(at) else {
+                break;
+            };
+            if in_trait && self.signature_follows(at) {
+                break;
+            }
+            self.skip_nl();
+            if kind == ContractKind::Invariant {
+                let span = self.peek().span;
+                self.error(
+                    span,
+                    "`invariant` belongs to a struct, not to a function",
+                    Some("Write `requires <condition>` for what must hold when the function is called, or `ensures <condition>` for what must hold for `result`, the value it returns.".into()),
+                );
+            }
+            contracts.push(self.parse_contract(kind));
+        }
+        // The body's `{` may follow on the next line.
+        if !contracts.is_empty() {
+            let mut at = self.pos;
+            while self.tokens.get(at).map(|t| t.kind.class()) == Some(Tk::Newline) {
+                at += 1;
+            }
+            if self.tokens.get(at).map(|t| t.kind.class()) == Some(Tk::LBrace) {
+                self.skip_nl();
+            }
+        }
+        contracts
+    }
+
+    /// One clause, at its word.
+    fn parse_contract(&mut self, kind: ContractKind) -> Contract {
+        let word_span = self.bump().span;
+        if self.at(Tk::Newline) || self.at(Tk::LBrace) || self.at(Tk::RBrace) || self.at(Tk::Eof) {
+            self.error_here(
+                format!("expected a condition after `{}`", kind.word()),
+                Some(format!(
+                    "Write a `bool` expression on the same line, for example `{} {}`.",
+                    kind.word(),
+                    match kind {
+                        ContractKind::Requires => "amount > 0",
+                        ContractKind::Ensures => "result >= 0",
+                        ContractKind::Invariant => "debit == credit",
+                    }
+                )),
+            );
+            return Contract {
+                kind,
+                word_span,
+                cond: Expr::Error { span: word_span },
+                source: String::new(),
+                span: word_span,
+                inherited: None,
+            };
+        }
+        let cond = self.parse_expr();
+        Contract {
+            kind,
+            word_span,
+            span: word_span.merge(cond.span()),
+            // On one line, also for an `if` or `match` of several: a
+            // string cannot hold a line break, so only layout is joined.
+            source: crate::pretty::expr_text(&cond)
+                .lines()
+                .map(str::trim_start)
+                .collect::<Vec<_>>()
+                .join(" "),
+            cond,
+            inherited: None,
         }
     }
 
@@ -801,7 +958,7 @@ impl Parser<'_> {
             return self.parse_type();
         }
         let ends = signature && (self.at(Tk::Newline) || self.at(Tk::RBrace) || self.at(Tk::Eof));
-        if self.at(Tk::LBrace) || ends {
+        if self.at(Tk::LBrace) || ends || self.clause_follows() {
             return Type::nothing();
         }
         self.error_here(

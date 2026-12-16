@@ -25,6 +25,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use super::contracts::Inherited;
 use super::desugar::Rewriter;
 use super::generics::substitute;
 use super::Checker;
@@ -90,12 +91,14 @@ impl Checker {
         if !self.diagnostics.is_empty() || self.traits.is_empty() {
             return program.clone();
         }
+        // An `impl` method that inherits clauses (v0.74) is one that the
+        // check found: `claim_trait_impl` refused a second `impl`.
         let trait_fns: HashSet<String> = self
             .traits
             .iter()
             .flat_map(|(name, info)| info.methods.iter().map(|(m, _)| method_key(name, m)))
             .collect();
-        match specialise(program, &self.call_info, &trait_fns) {
+        match specialise(program, &self.call_info, &trait_fns, &self.inherited) {
             Ok(lowered) => lowered,
             Err((span, callee)) => {
                 self.emit(
@@ -176,6 +179,28 @@ impl Lowering<'_> {
         Rewriter::renaming(&none, &rename).function(func)
     }
 
+    /// The clauses that `key`, an `impl` method, inherits from the trait
+    /// method it implements (v0.74): the trait's, with each call through
+    /// `Self` naming the implementing type's function.
+    fn inherited(&self, key: &str, from: &Inherited) -> Vec<Contract> {
+        let method = key.rsplit('.').next().unwrap_or(key);
+        let Some(declared) = self
+            .functions
+            .get(method_key(&from.trait_name, method).as_str())
+        else {
+            return Vec::new();
+        };
+        let mut sigma = HashMap::new();
+        sigma.insert("Self".to_string(), from.self_ty.clone());
+        let none = HashMap::new();
+        let rename = |span: Span, callee: &str| self.rename(&sigma, span, callee);
+        let mut contracts = Rewriter::renaming(&none, &rename).contracts(&declared.contracts);
+        for clause in &mut contracts {
+            clause.inherited = Some(from.trait_name.clone());
+        }
+        contracts
+    }
+
     fn main_body(&self, main: &Main) -> Main {
         let none = HashMap::new();
         let sigma = HashMap::new();
@@ -191,6 +216,7 @@ fn specialise(
     program: &Program,
     calls: &HashMap<Span, CallInfo>,
     trait_fns: &HashSet<String>,
+    inherited: &HashMap<String, Inherited>,
 ) -> Result<Program, (Span, String)> {
     let functions = program
         .items
@@ -210,10 +236,26 @@ fn specialise(
     for item in &program.items {
         match item {
             Item::Function(func) if func.bounds.is_empty() && !trait_fns.contains(&func.name) => {
-                items.push(Item::Function(cx.copy(func, &roots)));
+                let mut copy = cx.copy(func, &roots);
+                // The clauses of the trait method it implements (v0.74),
+                // before its own, with `Self` as this `impl`'s type.
+                if let Some(from) = inherited.get(&func.name) {
+                    let mut contracts = cx.inherited(&func.name, from);
+                    contracts.append(&mut copy.contracts);
+                    copy.contracts = contracts;
+                }
+                items.push(Item::Function(copy));
             }
             Item::Function(_) => {}
             Item::Main(main) => items.push(Item::Main(cx.main_body(main))),
+            // An invariant (v0.74) may call a bounded function.
+            Item::Struct(decl) if !decl.invariants.is_empty() => {
+                let none = HashMap::new();
+                let rename = |span: Span, callee: &str| cx.rename(&roots, span, callee);
+                items.push(Item::Struct(
+                    Rewriter::renaming(&none, &rename).struct_decl(decl),
+                ));
+            }
             Item::Test(test) => {
                 let main = cx.main_body(&Main {
                     span: test.span,

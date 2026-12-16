@@ -103,7 +103,7 @@ fn there_is_no_limit_unless_one_is_set() {
 #[test]
 fn each_test_gets_the_whole_limit_and_only_the_endless_one_fails() {
     let src = "\
-count(n: int) -> int {
+tally(n: int) -> int {
     mut i := 0
     while i < n {
         i = i + 1
@@ -112,7 +112,7 @@ count(n: int) -> int {
 }
 
 test \"first\" {
-    assert_eq(count(100), 100)
+    assert_eq(tally(100), 100)
 }
 
 test \"endless\" {
@@ -123,11 +123,11 @@ test \"endless\" {
 }
 
 test \"second\" {
-    assert_eq(count(100), 100)
+    assert_eq(tally(100), 100)
 }
 ";
     // Each counting test takes well over half of 2000 steps, so the second
-    // passes only if the count starts again for it.
+    // passes only if the tally starts again for it.
     let report = test_source_with("t.sfr", src, &limited(2000), None);
     let verdicts: Vec<(&str, bool)> = report
         .tests

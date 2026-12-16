@@ -15,6 +15,7 @@ mod builtins;
 mod calls;
 mod closures;
 mod constants;
+mod contracts;
 mod dates;
 mod desugar;
 mod division;
@@ -188,6 +189,9 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         stmt_call: false,
         headers: HashMap::new(),
         current_fn: None,
+        prelude_methods: HashSet::new(),
+        contract: None,
+        inherited: HashMap::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -370,6 +374,14 @@ struct Checker {
     /// The constant whose value is checked, if any (v0.65): a bound
     /// method or a variant's function in it is `SFR-E0062`.
     const_init: Option<String>,
+    /// The `Type.name` keys of the methods the prelude declares (v0.74),
+    /// which a program's `impl` may not declare again.
+    prelude_methods: HashSet<String>,
+    /// The contract clause being checked, if any (v0.74).
+    contract: Option<contracts::ContractCx>,
+    /// The `impl` methods that inherit the clauses of a trait method
+    /// (v0.74), by `Type.name` key. Lowering copies the clauses in.
+    inherited: HashMap<String, contracts::Inherited>,
     /// Where a local's type is written, `: [dyn Same]` in
     /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
     /// `SFR-E0079` can point at the `dyn` type rather than at the name.
@@ -418,6 +430,10 @@ impl Checker {
             }
         }
         self.register_traits(program);
+        // The prelude as it is before a program is added (v0.74): a
+        // function of the program named like one of its functions took
+        // that one's place in `program`.
+        let prelude = crate::prelude::items();
         let mut mains = 0u32;
         let mut first_main: Option<Span> = None;
         let mut test_names: HashMap<&str, Span> = HashMap::new();
@@ -469,6 +485,9 @@ impl Checker {
                 | Item::Import(_)
                 | Item::Allow(_) => {}
                 Item::Function(func) => {
+                    // The name of a built-in or of a prelude function is
+                    // taken (v0.74).
+                    self.reserved_function(func, &prelude);
                     if self.functions.contains_key(&func.name) {
                         self.emit(
                             ErrorId::DuplicateDef,
@@ -557,12 +576,13 @@ impl Checker {
         for item in &program.items {
             match item {
                 // Default field values are checked once, here (v0.41).
-                Item::Struct(decl) => self.check_struct_defaults(decl),
-                Item::Enum(_)
-                | Item::Trait(_)
-                | Item::Import(_)
-                | Item::Const(_)
-                | Item::Allow(_) => {}
+                Item::Struct(decl) => {
+                    self.check_struct_defaults(decl);
+                    self.check_invariants(decl);
+                }
+                // A trait method's clauses are checked once, here (v0.74).
+                Item::Trait(decl) => self.check_trait_contracts(decl),
+                Item::Enum(_) | Item::Import(_) | Item::Const(_) | Item::Allow(_) => {}
                 Item::Impl(block) => self.check_impl(block),
                 Item::Function(func) => self.check_function(func),
                 Item::Main(main) => {
@@ -610,6 +630,8 @@ impl Checker {
         }
         self.param_scope = Some(self.scopes.len() - 1);
         let ret = self.resolve_type(&func.ret, func.name_span);
+        // The clauses see the parameters, never the body's locals (v0.74).
+        self.check_contracts(func, &ret);
         let outer_ret = self.current_ret.replace(ret.clone());
         let outer_fn = self.current_fn.replace(func.name.clone());
         let returns = self.check_block(&func.body, Some(&ret), Vec::new());
@@ -1425,6 +1447,21 @@ impl Checker {
     }
 
     fn undefined(&mut self, name: &str, span: Span) {
+        if self.result_outside_ensures(name, span) {
+            return;
+        }
+        // A name of the program that imports this module (v0.74).
+        if let Some(bare) = contracts::hidden_name(name) {
+            self.emit(
+                ErrorId::UndefinedName,
+                span,
+                format!("undefined name `{bare}` in this file"),
+                Some(contracts::hidden_fix(bare)),
+                None,
+                None,
+            );
+            return;
+        }
         self.emit(
             ErrorId::UndefinedName,
             span,

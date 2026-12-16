@@ -22,10 +22,14 @@ pub const PRELUDE_FIRST_LINE: u32 = 1_000_000_000;
 const SOURCE: &str = include_str!("prelude.sfr");
 
 /// `program` with the prelude's items in front. A prelude function whose
-/// name the program declares itself, as a function, type, or trait, is left
-/// out, so adding one to the prelude never breaks a program (v0.25). The
-/// prelude's types, `Option`, `Result`, `Rounding`, `Leftover`, `MonthEnd`,
-/// and `DayCount`, are always there.
+/// name the program declares itself, as a function, type, trait, or
+/// constant, is left out (v0.25). Since v0.74 a function of that name is
+/// `SFR-E0007`, so no program that checks replaces one; the other kinds
+/// make a call of the name an error of its own. The prelude's types,
+/// `Option`, `Result`, `Rounding`, `Leftover`, `MonthEnd`,
+/// and `DayCount`, are always there, and
+/// since v0.74 so are its methods: a program's method of the same name is
+/// `SFR-E0007`, not a replacement.
 pub fn with_prelude(program: Program) -> Program {
     let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
     let parsed = parse("<prelude>", SOURCE, lexed.tokens);
@@ -33,6 +37,11 @@ pub fn with_prelude(program: Program) -> Program {
         lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
         "the prelude must parse"
     );
+    // A function of the program named like one of the prelude's is
+    // `SFR-E0007` since v0.74: the name is reserved. The prelude's is still
+    // left out here, so that the calls the program wrote for its own
+    // function are checked against that one and the error stands alone;
+    // nothing runs.
     let taken: HashSet<&str> = program
         .items
         .iter()
@@ -45,37 +54,17 @@ pub fn with_prelude(program: Program) -> Program {
             _ => None,
         })
         .collect();
-    // Methods a program adds to `Option` or `Result` replace the prelude's
-    // methods of the same name (v0.35).
-    let own_methods: HashSet<(&str, &str)> = program
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Impl(block) => Some(block),
-            _ => None,
-        })
-        .flat_map(|block| {
-            block
-                .methods
-                .iter()
-                .map(move |m| (block.type_name.as_str(), m.name.as_str()))
-        })
-        .collect();
+    // The prelude's methods stay too (v0.74): a program may add methods to
+    // `Option` or `Result`, but one named like a method the prelude gives
+    // them is `SFR-E0007`, not a replacement. Until v0.73 it replaced the
+    // prelude's (v0.35), so `impl Option { is_some(...) { return true } }`
+    // changed what every `is_some()` in the program meant, also in a
+    // contract clause.
     let mut items: Vec<Item> = parsed
         .program
         .items
         .into_iter()
         .filter(|item| !matches!(item, Item::Function(f) if taken.contains(f.name.as_str())))
-        .map(|item| match item {
-            Item::Impl(mut block) if block.trait_name.is_none() => {
-                let type_name = block.type_name.clone();
-                block
-                    .methods
-                    .retain(|m| !own_methods.contains(&(type_name.as_str(), m.name.as_str())));
-                Item::Impl(block)
-            }
-            other => other,
-        })
         .collect();
     items.extend(program.items);
     Program { items }

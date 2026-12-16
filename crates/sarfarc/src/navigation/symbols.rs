@@ -58,6 +58,13 @@ pub struct FileSymbol {
     /// Its name, or what stands for it (`main`, a test's string, an
     /// `impl`'s type).
     pub name_span: Span,
+    /// The clauses of its contract (v0.74), as the formatter writes them:
+    /// `requires n > 0`, `ensures sum(result) == total`, or, for a struct,
+    /// `invariant debit >= 0`. Its own only: a method of an `impl` does
+    /// not list what it inherits from its trait, whose method does. Left
+    /// out of the JSON when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<String>,
     pub children: Vec<FileSymbol>,
 }
 
@@ -367,8 +374,15 @@ fn leaf(
         file,
         span,
         name_span,
+        contracts: Vec::new(),
         children: Vec::new(),
     }
+}
+
+/// `symbol`, with the clauses of its contract (v0.74).
+fn with_contracts(mut symbol: FileSymbol, contracts: &[Contract]) -> FileSymbol {
+    symbol.contracts = contracts.iter().map(Contract::text).collect();
+    symbol
 }
 
 fn public(public: bool) -> &'static str {
@@ -389,14 +403,15 @@ fn type_params(params: &[(String, Span)]) -> String {
 }
 
 fn function_symbol(f: &Function, kind: SymbolKind, place: &Place<'_>) -> FileSymbol {
-    leaf(
+    let symbol = leaf(
         declared_name(&f.name).to_string(),
         kind,
         format!("{}{}", public(f.public), function_signature(f)),
         f.span,
         f.name_span,
         place,
-    )
+    );
+    with_contracts(symbol, &f.contracts)
 }
 
 /// A variant as its enum declares it: `Circle(r: float)`, or `Empty`.
@@ -445,7 +460,7 @@ fn symbol_of(item: &Item, place: &Place<'_>) -> Option<FileSymbol> {
                     )
                 })
                 .collect();
-            symbol
+            with_contracts(symbol, &s.invariants)
         }
         Item::Enum(e) => {
             let name = declared_name(&e.name);
@@ -491,14 +506,15 @@ fn symbol_of(item: &Item, place: &Place<'_>) -> Option<FileSymbol> {
                 .methods
                 .iter()
                 .map(|m| {
-                    leaf(
+                    let symbol = leaf(
                         m.name.clone(),
                         SymbolKind::Method,
                         signature(&m.name, &[], &[], &m.params, &m.ret),
                         m.span,
                         m.name_span,
                         place,
-                    )
+                    );
+                    with_contracts(symbol, &m.contracts)
                 })
                 .collect();
             symbol

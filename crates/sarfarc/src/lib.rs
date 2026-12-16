@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.73.
+//! SARFAR compiler library (`sarfarc`) v0.74.
 //!
 //! Pipeline implemented here:
 //!
@@ -17,6 +17,7 @@ pub mod ast;
 pub mod builtins;
 pub mod capabilities;
 pub mod check;
+pub mod contracts;
 pub mod date;
 pub mod decimal;
 pub mod diagnostics;
@@ -43,6 +44,7 @@ pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
+pub use navigation::contracts_at;
 pub use navigation::{
     completions_at, completions_at_open, definition_at, definition_at_open, document_symbols,
     prepare_rename_at, prepare_rename_at_open, references_at, rename_at, Completion,
@@ -654,7 +656,22 @@ fn compile_as(
     // The move checker reads the program with method calls rewritten (v0.14)
     // and trait methods as functions without bodies; the interpreter runs the
     // lowered one, where calls through a bound name the implementing type (v0.23).
-    let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+    let mut moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+    // A contract clause that does input or output (v0.74) is reported with
+    // the moves and `&mut` loans a clause may not make, each where it
+    // stands in the source among them.
+    for effect in contracts::check_effects(path, source, &typed.program) {
+        let key = |d: &Diagnostic| (d.span.start.line, d.span.start.column);
+        let at = moves
+            .iter()
+            .position(|d| key(d) > key(&effect))
+            .unwrap_or(moves.len());
+        moves.insert(at, effect);
+    }
+    // A constant that an invariant, checked while the constant is built,
+    // reads again (v0.74).
+    moves.extend(contracts::check_constants(path, source, &typed.program));
+    moves.truncate(diagnostics::MAX_DIAGNOSTICS);
     if !moves.is_empty() {
         let diagnostics = map.fix_all(moves);
         return done(Err(diagnostics), map, declared);

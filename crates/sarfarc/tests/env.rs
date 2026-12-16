@@ -72,14 +72,29 @@ fn the_name_is_read_not_moved() {
 }
 
 #[test]
-fn a_function_of_your_own_named_env_is_not_the_built_in() {
+fn a_function_of_your_own_cannot_be_named_env() {
+    // Until v0.73 a program's own `env` took the name, and needed no
+    // grant. Since v0.74 the name is reserved for the built-in
+    // (SFR-E0007), so `env(...)` always reads the environment and always
+    // needs its capability. A local of that name is still a local.
     let source =
         "@allow(read)\n\nenv(name: string) -> int {\n    return len(name)\n}\n\nmain {\n    echo(env(\"abc\"))\n    echo(read_file(\"x\").is_err())\n}\n";
     let report = check_source("t.sfr", source);
-    assert!(report.ok, "{}", render_human(&report.diagnostics));
-    let ran = run(source, &RunOptions::default());
-    // Nothing to grant for it: `@allow(read)` is unmet, so pass a grant.
-    assert_eq!(ids(&ran), ["SFR-E0076"]);
+    assert_eq!(ids(&report), ["SFR-E0007"]);
+    assert_eq!(
+        report.diagnostics[0].message,
+        "`env` is a built-in function, and a program cannot declare a function of that name"
+    );
+    let ran = run(
+        source,
+        &RunOptions {
+            read: sarfarc::Access::Everywhere,
+            ..RunOptions::default()
+        },
+    );
+    assert_eq!(ids(&ran), ["SFR-E0007"]);
+    assert_eq!(ran.stdout, "");
+    let source = "@allow(read)\n\nmain {\n    env := 3\n    echo(env)\n    echo(read_file(\"x\").is_err())\n}\n";
     let ran = run(
         source,
         &RunOptions {

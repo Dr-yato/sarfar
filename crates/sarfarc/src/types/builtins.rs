@@ -384,6 +384,39 @@ impl Checker {
                 }
                 Type::Int
             }
+            // `sum(xs)` and `sum(xs, zero)` (v0.74): the elements of an
+            // `[int]`, `[decimal]`, or `[money]` added up. The array is
+            // read, as written or as `&xs`.
+            Builtin::Sum => {
+                self.allow_borrow = true;
+                let first = self.check_expr(&args[0], None);
+                self.allow_borrow = false;
+                let elem = match first.referent() {
+                    Type::Array(inner)
+                        if matches!(**inner, Type::Int | Type::Decimal | Type::Money)
+                            && !matches!(first, Type::RefMut(_)) =>
+                    {
+                        Some((**inner).clone())
+                    }
+                    Type::Error => None,
+                    _ => {
+                        self.builtin_mismatch(
+                            &args[0],
+                            name,
+                            "`[int]`, `[decimal]`, or `[money]`",
+                            &first,
+                        );
+                        None
+                    }
+                };
+                if let Some(zero) = args.get(1) {
+                    let _ = match &elem {
+                        Some(elem) => self.check_expr(zero, Some(elem)),
+                        None => self.check_loose(zero),
+                    };
+                }
+                elem.unwrap_or(Type::Error)
+            }
             Builtin::Convert | Builtin::ConvertDiv => {
                 let _ = self.check_expr(&args[0], Some(&Type::Money));
                 let _ = self.check_expr(&args[1], Some(&Type::String));
@@ -1084,6 +1117,10 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         // v0.71: `mul` and `div` of two decimals, with places.
         Mul | Div => matches!(ty, Type::Money | Type::Decimal),
         Step | ToArray => *ty == Type::Range,
+        // v0.74: `xs.sum()` and `xs.sum(zero)` of the numbers `sum` adds up.
+        Sum => {
+            matches!(ty, Type::Array(elem) if matches!(**elem, Type::Int | Type::Decimal | Type::Money))
+        }
         // v0.73: the date built-ins that take a date first, `d.year()`,
         // `d.add_days(3)`, `a.days_between(b)`. `date(y, m, d)` builds a
         // date and has no method form; `parse_date` reads a string and
@@ -1381,6 +1418,12 @@ pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
         Builtin::GroupDigits => short(vec![Type::Int, Type::Decimal, Type::Money]),
         // v0.70.
         Builtin::Sign => short(vec![Type::Int, Type::Decimal, Type::Money]),
+        // v0.74: `sum(xs)`, and the longer form that starts from a zero.
+        // Both are shown for the array the call is given.
+        Builtin::Sum => vec![
+            (Type::Array(Box::new(Type::Int)), false),
+            (Type::Array(Box::new(Type::Int)), true),
+        ],
         Builtin::RoundTo => vec![
             (Type::Decimal, false),
             (Type::Decimal, true),
@@ -1597,6 +1640,18 @@ fn value_signature(
                 _ => Type::Int,
             };
             (vec![(name_for(&x), fit(0, &x))], int)
+        }
+        // v0.74: `sum(xs)`, and `sum(xs, zero)`, which starts from `zero`.
+        Builtin::Sum => {
+            let elem = match first_ref {
+                Some(Type::Array(elem)) if matches!(*elem, Type::Decimal | Type::Money) => *elem,
+                _ => Type::Int,
+            };
+            let mut params = vec![("xs", fit(0, &Type::Array(Box::new(elem.clone()))))];
+            if longer {
+                params.push(("zero", fit(1, &elem)));
+            }
+            (params, elem)
         }
         Builtin::RoundTo => {
             let x = match first_ref {

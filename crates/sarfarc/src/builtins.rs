@@ -1,7 +1,8 @@
 //! The built-in functions: names, arities, and which ones change their first
 //! argument. Typing is in `types/builtins.rs`, running in
-//! `interpreter/builtins.rs`. A function or type declared with one of these
-//! names takes precedence over the built-in.
+//! `interpreter/builtins.rs`. Since v0.74 a program cannot declare a
+//! function with one of these names (`SFR-E0007`); a type or a constant
+//! declared with one still takes the name, and a call of it is an error.
 
 /// A built-in function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +179,11 @@ pub enum Builtin {
     /// `day_count(a, b, convention: DayCount) -> int`: the days of an
     /// interest period, `b` not before `a`.
     DayCount,
+    /// `sum(xs) -> T` of an `[int]`, a `[decimal]`, or a `[money]` (v0.74):
+    /// every element added up, checked like `+`. No `int`s or `decimal`s
+    /// add up to zero; no money has no currency, so that stops the
+    /// program. `sum(xs, zero)` starts from `zero` instead.
+    Sum,
     /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
     /// trailing `\r` on each line or an empty line after a final `\n`.
     Lines,
@@ -326,6 +332,7 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::AddYears, "add_years", 3, true),
     (Builtin::MonthsBetween, "months_between", 3, true),
     (Builtin::DayCount, "day_count", 3, true),
+    (Builtin::Sum, "sum", 1, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
     (Builtin::PadStart, "pad_start", 3, true),
@@ -373,6 +380,7 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
 /// `mul(a, b, places, r)` and `div(a, b, places, r)` of two decimals
 /// beside `mul(m, by, r)` and `div(m, by, r)`,
 /// `to_int(d, r)`, and `to_fixed(d, places, r)`.
+/// Since v0.74 also `sum(xs, zero)`, whose second argument is the value the sum starts from.
 const EXTRA: &[Builtin] = &[
     Builtin::Split,
     Builtin::RoundTo,
@@ -381,6 +389,7 @@ const EXTRA: &[Builtin] = &[
     Builtin::Div,
     Builtin::ToInt,
     Builtin::ToFixed,
+    Builtin::Sum,
 ];
 
 impl Builtin {
@@ -502,6 +511,7 @@ mod tests {
             ("sign", 1, 1),
             ("allocate", 2, 2),
             ("len", 1, 1),
+            ("sum", 1, 2),
         ] {
             let builtin = Builtin::from_name(name).unwrap();
             assert_eq!(

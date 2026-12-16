@@ -34,7 +34,7 @@ swap[A, B](a: A, b: B) -> [string] {
     return [to_string(b), to_string(a)]
 }
 
-count[T](xs: &[T], v: &T) -> int {
+tally[T](xs: &[T], v: &T) -> int {
     mut n := 0
     for x in &xs {
         if x == v {
@@ -51,7 +51,7 @@ main {
     echo(first(&words) + \"!\")
     echo(swap(1, true))
     three := 3
-    echo(count(&nums, &three))
+    echo(tally(&nums, &three))
 }
 ",
         "4\na!\n[\"true\", \"1\"]\n2\n",

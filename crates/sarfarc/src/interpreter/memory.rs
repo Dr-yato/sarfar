@@ -126,7 +126,9 @@ impl Vm<'_> {
     }
 
     /// Write the place `name` followed by `path`. Every index is bounds-checked
-    /// against the array it selects from, outermost first.
+    /// against the array it selects from, outermost first. Returns where it
+    /// wrote (v0.74): the owner's scope and name, the whole path inside it,
+    /// and how many of its last steps `path` added.
     pub(super) fn place_assign(
         &mut self,
         name: &str,
@@ -134,13 +136,15 @@ impl Vm<'_> {
         indexes: &[i64],
         value: Value,
         span: Span,
-    ) -> Rt<()> {
+    ) -> Rt<(usize, String, Vec<RefStep>, usize)> {
         let (scope, owner, mut resolved) = self.writable(name, span)?;
+        let base = resolved.len();
         self.resolve_path(scope, &owner, &mut resolved, path, indexes, span)?;
         match self.value_at_mut(scope, &owner, &resolved) {
             Some(target) => {
                 *target = value;
-                Ok(())
+                let own = resolved.len() - base;
+                Ok((scope, owner, resolved, own))
             }
             None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
         }

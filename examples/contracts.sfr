@@ -1,0 +1,113 @@
+// Contracts (v0.74): rules a person writes next to a declaration, which the
+// code under it cannot break. `requires` is checked when the function is
+// called, `ensures` when it returns, and `invariant` whenever a value of
+// the struct is built or one of its fields is assigned. A rule that does
+// not hold stops the program (SFR-E0105); nothing turns the checks off.
+
+// 1. Parts add up. However the body splits the bill, nobody can be handed
+// a list that is a cent short or a cent over.
+split_bill(total: money, people: int) -> [money]
+    requires people > 0
+    requires sign(total) >= 0
+    ensures len(result) == people
+    ensures sum(result) == total
+{
+    return split(total, people, Leftover.Spread)
+}
+
+// 2. A journal entry balances. A line is a debit or a credit, never both,
+// and an entry whose debits and credits differ cannot exist.
+struct Line {
+    account: string,
+    debit: money,
+    credit: money
+    invariant sign(debit) >= 0 && sign(credit) >= 0
+    invariant sign(debit) == 0 || sign(credit) == 0
+}
+
+struct Entry {
+    memo: string,
+    lines: [Line]
+    invariant len(lines) >= 2
+    invariant sum(map(&lines, fn(l) { l.debit })) == sum(map(&lines, fn(l) { l.credit }))
+}
+
+debit(account: string, amount: money) -> Line
+    requires sign(amount) > 0
+{
+    return Line(account: account, debit: amount, credit: amount - amount)
+}
+
+credit(account: string, amount: money) -> Line
+    requires sign(amount) > 0
+{
+    return Line(account: account, debit: amount - amount, credit: amount)
+}
+
+// A sale with VAT: one debit, two credits.
+sale(gross: money, vat_percent: decimal) -> Entry
+    requires sign(gross) > 0
+    requires vat_percent >= 0d
+    ensures len(result.lines) == 3
+{
+    vat := prorate(gross, vat_percent, 100d + vat_percent, Rounding.HalfUp)
+    lines := [debit("receivables", gross), credit("revenue", gross - vat), credit("vat payable", vat)]
+    return Entry(memo: "sale", lines: lines)
+}
+
+// 3. A schedule ends at zero. Every month pays the same, the last month
+// pays what is left, and the payments add up to the loan.
+struct Month {
+    number: int,
+    paid: money,
+    balance: money
+    invariant sign(paid) > 0 && sign(balance) >= 0
+}
+
+pay_down(loan: money, monthly: money) -> [Month]
+    requires sign(loan) > 0 && sign(monthly) > 0
+    ensures len(result) > 0
+    ensures sign(result[len(result) - 1].balance) == 0
+    ensures sum(map(&result, fn(m) { m.paid })) == loan
+{
+    mut months: [Month] := []
+    mut balance := loan
+    while sign(balance) > 0 {
+        paid := min(monthly, balance)
+        balance = balance - paid
+        number := len(months) + 1
+        push(&mut months, Month(number: number, paid: paid, balance: balance))
+    }
+    return months
+}
+
+// A contract also holds through `&mut`: the balance never goes below zero,
+// whoever writes it.
+struct Account {
+    owner: string,
+    balance: money
+    invariant sign(balance) >= 0
+}
+
+withdraw(account: &mut Account, amount: money) -> money
+    requires sign(amount) > 0
+    requires amount <= account.balance
+    ensures result == account.balance
+{
+    account.balance = account.balance - amount
+    return account.balance
+}
+
+main {
+    echo(split_bill(money(100d, "EUR"), 3))
+    entry := sale(money(119d, "EUR"), 19d)
+    for line in &entry.lines {
+        echo("{line.account}: {line.debit} / {line.credit}")
+    }
+    for month in pay_down(money(1000d, "EUR"), money(300d, "EUR")) {
+        echo("month {month.number}: paid {month.paid}, still owed {month.balance}")
+    }
+    mut account := Account(owner: "ada", balance: money(50d, "EUR"))
+    echo(withdraw(&mut account, money(20d, "EUR")))
+    echo(account)
+}

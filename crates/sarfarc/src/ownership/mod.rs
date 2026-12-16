@@ -211,6 +211,16 @@ pub fn check_moves(
         move_site: None,
         writing: false,
         name_site: None,
+        in_contract: None,
+        capturing: false,
+        guarded: program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Struct(decl) if !decl.invariants.is_empty() => Some(decl.name.clone()),
+                _ => None,
+            })
+            .collect(),
     };
     for item in &program.items {
         match item {
@@ -220,7 +230,21 @@ pub fn check_moves(
                 for param in &func.params {
                     cx.define(&param.name, param.ty.clone());
                 }
+                // The clauses read the parameters as the caller passed
+                // them (v0.74), so they are checked before the body moves
+                // anything; a clause itself moves nothing.
+                cx.contracts(&func.contracts, Some(&func.ret));
                 cx.block(&func.body);
+                cx.scopes.pop();
+            }
+            // An invariant reads the struct's fields (v0.74).
+            Item::Struct(decl) if !decl.invariants.is_empty() => {
+                cx.ended = false;
+                cx.scopes.push(HashMap::new());
+                for field in &decl.fields {
+                    cx.define(&field.name, field.ty.clone());
+                }
+                cx.contracts(&decl.invariants, None);
                 cx.scopes.pop();
             }
             Item::Const(_) => {}
@@ -300,9 +324,116 @@ struct Checker<'a> {
     /// initializer of a `:=` or the whole source of a `for` loop (v0.72),
     /// for the fix of `SFR-E0034`.
     name_site: Option<MoveSite>,
+    /// The kind of contract clause being checked, if any (v0.74): a clause
+    /// only reads, so a move or a `&mut` loan in it is `SFR-E0106`. Not
+    /// set inside a closure's body, whose locals are its own.
+    in_contract: Option<ContractKind>,
+    /// The structs that have an invariant (v0.74). A part of one cannot be
+    /// lent as `&mut`: a change through the loan would not be checked.
+    guarded: HashSet<String>,
+    /// Set while a closure takes the values it captures by move, so a
+    /// contract clause can say that the closure is what moves one (v0.74).
+    capturing: bool,
 }
 
 impl Checker<'_> {
+    /// The clauses of a contract (v0.74), with the parameters or fields
+    /// they read as the innermost scope. `ret` is the function's return
+    /// type as written; an `ensures` also reads `result`, the returned
+    /// value, or the value inside `Ok`.
+    fn contracts(&mut self, contracts: &[Contract], ret: Option<&Type>) {
+        for clause in contracts {
+            let result = match (clause.kind, ret) {
+                (ContractKind::Ensures, Some(ret)) => Some(match ret {
+                    Type::Named(name, args) | Type::Enum(name, args)
+                        if name == "Result" && args.len() == 2 =>
+                    {
+                        args[0].clone()
+                    }
+                    other => other.clone(),
+                }),
+                _ => None,
+            };
+            self.scopes.push(HashMap::new());
+            if let Some(ty) = result {
+                self.define(RESULT, ty);
+            }
+            let outer = self.in_contract.replace(clause.kind);
+            self.expr(&clause.cond, Mode::Read);
+            self.in_contract = outer;
+            self.pop_scope();
+            self.ended = false;
+        }
+    }
+
+    /// `SFR-E0106` for a function value read out of a field or an element
+    /// in a contract clause (v0.74), called there or passed on: as for one
+    /// in a parameter, what it does is not known where the rule is written.
+    fn outside_function_value(&mut self, place: &Expr) {
+        let Some(kind) = self.in_contract else {
+            return;
+        };
+        // `Type.method` and `Enum.Variant` as values root in a type, not in
+        // a binding: they are declared code, which the checks read.
+        let bound = root_name(place).is_some_and(|name| self.resolve(name).is_some());
+        if !matches!(self.ty(place.span()), Type::Fn(..)) || !is_place(place) || !bound {
+            return;
+        }
+        let word = kind.word();
+        let text = crate::pretty::expr_text(place);
+        self.emit(
+            ErrorId::ContractNotAllowed,
+            place.span(),
+            format!("a contract cannot use the function value `{text}`: `{word}` is checked on every call, and what `{text}` does is not known where the rule is written"),
+            Some(format!("Name a declared function in the clause instead, which the checker can read, or state the rule about plain values. To check what `{text}` returns, do it in the body and return an error.")),
+            None,
+            None,
+        );
+    }
+
+    /// `SFR-E0106` for `&mut place` when `place` is inside a struct that
+    /// has an invariant (v0.74): the invariant is checked when a value is
+    /// built and when a field is assigned, and a write through the loan
+    /// would be neither. The whole struct may be lent, since every write
+    /// through that loan is a field assignment.
+    fn guard_invariants(&mut self, place: &Expr, span: Span) {
+        if self.guarded.is_empty() {
+            return;
+        }
+        // The outermost field that belongs to such a struct.
+        let mut found: Option<(&Expr, &str, String)> = None;
+        let mut at = place;
+        loop {
+            match at {
+                Expr::Field { recv, field, .. } => {
+                    if let Type::Struct(name, _) | Type::Named(name, _) =
+                        self.ty(recv.span()).referent()
+                    {
+                        if self.guarded.contains(name) {
+                            found = Some((recv, field, declared_name(name).to_string()));
+                        }
+                    }
+                    at = recv;
+                }
+                Expr::Index { recv, .. } => at = recv,
+                _ => break,
+            }
+        }
+        let Some((owner, field, name)) = found else {
+            return;
+        };
+        let whole = crate::pretty::expr_text(place);
+        let owner = crate::pretty::expr_text(owner);
+        self.emit(
+            ErrorId::ContractNotAllowed,
+            span,
+            format!("cannot lend `{whole}` as `&mut`: `{name}` has an invariant, which is checked when a field is assigned, not when a loan changes one"),
+            Some(format!("Change a copy and assign the field whole, `{owner}.{field} = <new value>`, or build a new value with `{owner} = {name}({field}: <new value>, ..{owner})`. Both check the invariant.")),
+            None,
+            None,
+        );
+    }
+
     fn block(&mut self, block: &Block) {
         self.scopes.push(HashMap::new());
         self.stmts(&block.stmts);
@@ -504,6 +635,9 @@ impl Checker<'_> {
                         Some((name, span, steps)) => {
                             for index in place_indexes(&steps) {
                                 self.expr(index, Mode::Move);
+                            }
+                            if *mutable {
+                                self.guard_invariants(expr, iter.span());
                             }
                             self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                             self.resolve(name).map(|scope| Loan {
@@ -855,22 +989,33 @@ impl Checker<'_> {
             }
             // Lending `xs[i]` lends `xs`: an element loan is checked as a loan of
             // the whole array, so `f(&mut xs[0], &xs[1])` is a conflict.
-            Expr::Borrow { mutable, expr, .. } => match place_parts(expr) {
+            Expr::Borrow {
+                mutable,
+                expr: place,
+                ..
+            } => match place_parts(place) {
                 // Indexes run before the loan is taken, so check them first.
                 Some((name, span, steps)) => {
                     for index in place_indexes(&steps) {
                         self.expr(index, Mode::Move);
                     }
+                    if *mutable {
+                        self.guard_invariants(place, expr.span());
+                    }
                     self.use_name(name, span, Mode::Borrow { mutable: *mutable });
                 }
-                None => self.expr(expr, Mode::Read),
+                None => self.expr(place, Mode::Read),
             },
             // A read of a stored element or field copies it and leaves the
             // owner whole.
             Expr::Index { recv, index, .. } => {
+                self.outside_function_value(expr);
                 self.part(expr, recv, Some(index), mode == Mode::Read, site)
             }
-            Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read, site),
+            Expr::Field { recv, .. } => {
+                self.outside_function_value(expr);
+                self.part(expr, recv, None, mode == Mode::Read, site)
+            }
             Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Mode::Move);
@@ -958,7 +1103,9 @@ impl Checker<'_> {
                 // A bound `&self` method's receiver (v0.65) is copied.
                 self.use_name(&capture.name, span, Mode::Read);
             } else {
+                self.capturing = true;
                 self.use_name(&capture.name, span, Mode::Move);
+                self.capturing = false;
             }
         }
         let scopes = std::mem::take(&mut self.scopes);
@@ -970,6 +1117,8 @@ impl Checker<'_> {
         let pending = std::mem::take(&mut self.pending);
         let ended = std::mem::replace(&mut self.ended, false);
         let loops = std::mem::take(&mut self.loops);
+        // A closure in a contract clause (v0.74) owns its locals.
+        let in_contract = self.in_contract.take();
         self.scopes.push(HashMap::new());
         for capture in captures {
             let ty = if capture.changed {
@@ -994,6 +1143,7 @@ impl Checker<'_> {
         self.pending = pending;
         self.ended = ended;
         self.loops = loops;
+        self.in_contract = in_contract;
     }
 
     /// `SFR-E0088` unless a closure that changes `name` is written where it
@@ -1145,6 +1295,50 @@ impl Checker<'_> {
             _ if self.writing => Touch::Write,
             _ => Touch::Read,
         };
+        // A contract clause only reads (v0.74).
+        if let Some(kind) = self.in_contract {
+            let word = kind.word();
+            // A function value from outside the clause may be a closure
+            // that changes a local of its caller, or one that prints.
+            if matches!(ty.referent(), Type::Fn(..)) {
+                self.emit(
+                    ErrorId::ContractNotAllowed,
+                    span,
+                    format!("a contract cannot use the function value `{name}`: `{word}` is checked on every call, and what `{name}` does is not known where the rule is written"),
+                    Some(format!("Name a declared function in the clause instead, which the checker can read, or state the rule about plain values. To check what `{name}` returns, do it in the body and return an error.")),
+                    None,
+                    None,
+                );
+                return;
+            }
+            let problem = match touch {
+                // A closure takes every moved-type value it uses.
+                Touch::Move if self.capturing => Some((
+                    format!("a contract only reads: `{word}` cannot move `{name}` into a closure"),
+                    format!("A closure takes each value of a moved type that it uses, here `{name}`. Declare a function that takes `&{name}` and makes this check, and call it in the clause with `&{name}`; a closure in a clause may use copied values (`int`, `money`, `string`) freely."),
+                )),
+                Touch::Move => Some((
+                    format!("a contract only reads: `{word}` cannot move `{name}`"),
+                    format!("Lend it instead: `&{name}`, to a function whose parameter is a borrow, such as `total(xs: &[money])`. Or read a part of it: `len({name})`, `{name}[0]`, a field. Checking a clause must leave `{name}` where it is."),
+                )),
+                Touch::Exclusive => Some((
+                    format!("a contract only reads: `{word}` cannot lend `{name}` as `&mut`"),
+                    format!("Call a function that takes `&{name}` and only reads it. Checking a clause must leave `{name}` as it found it, so it cannot call anything that takes `&mut`."),
+                )),
+                _ => None,
+            };
+            if let Some((message, fix)) = problem {
+                self.emit(
+                    ErrorId::ContractNotAllowed,
+                    span,
+                    message,
+                    Some(fix),
+                    None,
+                    None,
+                );
+                return;
+            }
+        }
         self.mention(name, touch, span);
         if let Mode::Borrow { mutable: true } = mode {
             self.forbid_loop_borrowed(name, span, "mutably borrow");

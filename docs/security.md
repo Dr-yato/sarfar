@@ -119,6 +119,18 @@ A package depends on other packages by local path (`packages.md`). What that mea
 
 It is still not an OS sandbox. The server runs with the permissions of the user who started it, and a grant reaches whatever those permissions reach under the granted directories.
 
+## Contracts (v0.74)
+
+A contract is not a sandbox: it limits what a program computes, not what it can reach. It is listed here because it is the control a reviewer has over code somebody else wrote, an AI agent included. `requires`, `ensures`, and `invariant` clauses are written in the declaration, and the program stops (`SFR-E0105`) the moment the code under the declaration breaks one, before the wrong value is returned, stored, or printed.
+
+- **Always on.** No flag of `sarfar run`, `sarfar test`, or `sarfar mcp`, no environment variable, and nothing in the source turns the checks off. The same binary that passed the tests checks the same rules on real data.
+- **Not catchable.** A broken clause is a stop, not a value: the program has no way to continue past it.
+- **No effect of their own.** A clause cannot assign, lend as `&mut`, move a value, read or write a file, the environment, the arguments, or standard input and output, use a function value it was handed, or reach a function that calls a function value kept in data (`SFR-E0106`), so a rule cannot be used to change a result or to leak a value, and it needs no capability.
+- **No way around an invariant.** A value of a struct with an invariant is checked when it is built and after every assignment into it, and a `&mut` loan of a part of it does not compile.
+- **No way to change what a clause means from outside it.** The built-in and prelude functions and the prelude's methods cannot be declared again (`SFR-E0007`), and a library imported with an alias never resolves a name to the importing program's items (`SFR-E0006`).
+
+What a contract does not give: it is a run-time check on the values that arrive, not a proof for all of them; it does not stop code from deleting or weakening a clause, or from changing a declared function, a method, or an `impl` that a clause calls, so those declarations are what a review reads and what should be protected (code owners, a diff of `sarfar_symbols`' `contracts`). See "What a reviewer must read besides the clause" in `contracts.md`.
+
 ## What v0.1 actually enforces
 
 SARFAR v0.1 programs have no filesystem, network, or process operations. They can compute and `echo`. The CLI reads the source path the user passed; that is the host tool opening a file, not a capability granted to the program.

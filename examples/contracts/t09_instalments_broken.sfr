@@ -1,0 +1,138 @@
+// t09_instalments.sfr with one plausible mistake: every instalment is the
+// rest divided by their number and rounded to the cent, and the cent that
+// rounding loses is not put on the first one. Without the `ensures`
+// clauses the first plan is 333.33 three times, 999.99 for an invoice of
+// 1,000.00; with them the program stops with SFR-E0105.
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money // EUR
+}
+
+parse_num(s: string) -> Result[int, string] {
+    r := parse_decimal(trim(s))
+    mut out: Result[int, string] := Result.Err(error: "invalid date")
+    match r {
+        Ok(value) {
+            n := to_int(value)
+            if to_decimal(n) == value {
+                out = Result.Ok(value: n)
+            }
+        }
+        Err(error) {
+            out = Result.Err(error: "invalid date")
+        }
+    }
+    return out
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month_of(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+pad(n: int, w: int) -> string {
+    mut s := to_string(n)
+    while len(s) < w {
+        s = "0" + s
+    }
+    return s
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return pad(y, 4) + "-" + pad(m, 2) + "-" + pad(d, 2)
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string]
+    ensures len(result) >= instalments
+    ensures sum(map(&result, fn(p) { p.amount }), money(0d, "EUR")) == total
+    ensures all(&result, fn(p) { sign(p.amount) > 0 })
+{
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct >= 100d {
+        return Result.Err(error: "invalid down payment percentage")
+    }
+    if currency(total) != "EUR" {
+        return Result.Err(error: "total must be in EUR")
+    }
+    if sign(total) <= 0 {
+        return Result.Err(error: "total must be positive")
+    }
+    parts := split(start_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "invalid start date")
+    }
+    y := parse_num(parts[0])?
+    m := parse_num(parts[1])?
+    d := parse_num(parts[2])?
+    if y < 0 || y > 9999 || m < 1 || m > 12 || d < 1 || d > days_in_month_of(y, m) {
+        return Result.Err(error: "invalid start date")
+    }
+
+    mut down := money(0d, "EUR")
+    if down_payment_pct > 0d {
+        down = prorate(total, down_payment_pct, 100d, Rounding.HalfUp)
+    }
+    remaining := total - down
+    if sign(remaining) <= 0 {
+        return Result.Err(error: "nothing left to pay in instalments")
+    }
+    each := div(remaining, instalments, Rounding.HalfUp)
+    mut amounts: [money] := []
+    for i in 0..instalments {
+        push(&mut amounts, each)
+    }
+    if amounts[instalments - 1] < money(25d, "EUR") {
+        return Result.Err(error: "instalment below minimum of 25.00")
+    }
+
+    mut out: [Payment] := []
+    if sign(down) > 0 {
+        push(&mut out, Payment(due_date: fmt_date(y, m, d), amount: down))
+    }
+    for i in 1..=instalments {
+        idx := m - 1 + i
+        y2 := y + idx / 12
+        m2 := idx % 12 + 1
+        dim := days_in_month_of(y2, m2)
+        day := if d < dim { d } else { dim }
+        push(&mut out, Payment(due_date: fmt_date(y2, m2, day), amount: amounts[i - 1]))
+    }
+    return Result.Ok(value: out)
+}
+
+show(plan: Result[[Payment], string]) -> string {
+    match plan {
+        Ok(value) {
+            return join(map(&value, fn(p) { "{p.due_date} {amount(p.amount)}" }), "; ")
+        }
+        Err(error) {
+            return "rejected: {error}"
+        }
+    }
+}
+
+main {
+    echo(show(payment_plan(money(1000d, "EUR"), "2025-03-15", 3, 0d)))
+    echo(show(payment_plan(money(2400d, "EUR"), "2025-01-10", 4, 10d)))
+    echo(show(payment_plan(money(60d, "EUR"), "2025-01-31", 3, 0d)))
+}

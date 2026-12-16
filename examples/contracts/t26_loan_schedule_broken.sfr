@@ -1,0 +1,93 @@
+// t26_loan_schedule.sfr with one plausible mistake: the last month is not
+// treated apart. The loop stops once the regular instalment covers what is
+// owed, and that month is never written, so the schedule ends with 1,494.03
+// still owed. Without the contract it is returned as it is; with it the
+// program stops with SFR-E0105.
+struct ExtraRepayment {
+    month: int, // paid together with this month's instalment; at most one per month
+    amount: money // EUR, positive
+}
+
+struct MonthLine {
+    month: int, // 1, 2, 3, ...
+    paid: money, // the instalment plus any extra repayment
+    interest: money,
+    repayment: money, // everything paid that is not interest
+    balance: money // still owed after this month's payment
+    invariant paid == interest + repayment
+    invariant sign(balance) >= 0
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string]
+    requires sign(principal) > 0 && sign(instalment) > 0
+    ensures len(result.lines) > 0
+    ensures sign(result.lines[len(result.lines) - 1].balance) == 0
+    ensures sum(map(&result.lines, fn(l) { l.repayment }), money(0d, "EUR")) == principal
+    ensures sum(map(&result.lines, fn(l) { l.interest }), money(0d, "EUR")) == result.total_interest
+{
+    zero := money(0d, "EUR")
+    mut balance := principal
+    mut lines: [MonthLine] := []
+    mut total := zero
+    mut m := 1
+    first_interest := prorate(principal, annual_rate_pct, 1200d, Rounding.HalfUp)
+    if instalment <= first_interest {
+        return Result.Err(error: "instalment too low")
+    }
+    while balance > zero {
+        interest := prorate(balance, annual_rate_pct, 1200d, Rounding.HalfUp)
+        mut extra := zero
+        for e in &extras {
+            if e.month == m {
+                extra = extra + e.amount
+            }
+        }
+        owed := balance + interest
+        if owed <= instalment {
+            balance = zero
+        } else {
+            after := owed - instalment
+            if extra > after {
+                return Result.Err(error: "extra repayment exceeds what is owed")
+            }
+            paid := instalment + extra
+            newbal := after - extra
+            total = total + interest
+            push(&mut lines, MonthLine(month: m, paid: paid, interest: interest, repayment: paid - interest, balance: newbal))
+            balance = newbal
+        }
+        m = m + 1
+    }
+    for e in &extras {
+        if e.month < 1 || e.month >= m {
+            return Result.Err(error: "extra repayment in a month outside the loan")
+        }
+    }
+    return Result.Ok(value: Schedule(lines: lines, total_interest: total))
+}
+
+show(schedule: Result[Schedule, string]) -> string {
+    match schedule {
+        Ok(value) {
+            lines := map(&value.lines, fn(l) { "{l.month}: {amount(l.paid)} {amount(l.interest)} {amount(l.repayment)} {amount(l.balance)}" })
+            return join(lines, "; ") + "; interest {amount(value.total_interest)}"
+        }
+        Err(error) {
+            return "rejected: {error}"
+        }
+    }
+}
+
+main {
+    echo(show(loan_schedule(money(6000d, "EUR"), 4.8d, money(1520d, "EUR"), [])))
+    echo(show(loan_schedule(money(9000d, "EUR"), 5.4d, money(1850d, "EUR"), [ExtraRepayment(month: 2, amount: money(2000d, "EUR"))])))
+    echo(show(loan_schedule(money(9000d, "EUR"), 5.4d, money(40d, "EUR"), [])))
+}

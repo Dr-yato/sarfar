@@ -3639,6 +3639,7 @@ fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
         );
         (labels, help["result"].clone())
     };
+    // Since v0.74 also `sum`, of an `[int]`, a `[decimal]`, or a `[money]`.
     let (labels, _) = complete("    size := nums.");
     assert_eq!(
         labels,
@@ -3650,7 +3651,8 @@ fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
             "slice",
             "to_string",
             "sort",
-            "reverse"
+            "reverse",
+            "sum"
         ]
     );
     let (_, help) = complete("    nums.push(");
@@ -3826,6 +3828,144 @@ fn dates_hover_complete_help_and_report_like_check() {
             .unwrap()
             .contains("add_days(due, 31)"),
         "{diags:?}"
+    );
+    client.finish();
+}
+
+#[test]
+fn contracts_hover_complete_rename_and_report_like_check() {
+    // v0.74: `requires`, `ensures`, and `invariant` in the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/contracts.sfr";
+    let text = "struct Line {\n    debit: int,\n    credit: int\n    invariant debit >= 0 && credit >= 0\n}\n\nplan(total: int, parts: int) -> [int]\n    requires parts > 0\n    ensures len(result) == parts\n{\n    mut out: [int] := []\n    for i in 0..parts {\n        push(&mut out, total / parts)\n    }\n    return out\n}\n\nmain {\n    echo(plan(9, 3))\n    echo(Line(debit: 1, credit: 0))\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, nth: usize, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, nth, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // A call shows the function's clauses; so does its declaration.
+    let clauses = "```sarfar\nplan(total: int, parts: int) -> [int]\n    requires parts > 0\n    ensures len(result) == parts\n```";
+    assert_eq!(
+        hover("plan(9", 0, 1),
+        format!("```sarfar\n[int]\n```\n{clauses}")
+    );
+    assert_eq!(hover("plan(total", 0, 1), clauses);
+    assert_eq!(
+        hover("Line(debit", 0, 1),
+        "```sarfar\nLine\n```\n```sarfar\nstruct Line\n    invariant debit >= 0 && credit >= 0\n```"
+    );
+    // Inside a clause, names have their types: `result` is what returns.
+    assert_eq!(hover("result", 0, 1), "```sarfar\n[int]\n```");
+    assert_eq!(hover("parts > 0", 0, 1), "```sarfar\nint\n```");
+    // `result` goes to its `ensures`; a parameter renames in its clauses.
+    let reply = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "result", 0, 1)}),
+    );
+    assert_eq!(
+        reply["result"]["range"]["start"],
+        json!({"line": 8, "character": 4})
+    );
+    let reply = client.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "parts > 0", 0, 1), "newName": "count"}),
+    );
+    let edits = reply["result"]["changes"][uri].as_array().expect("edits");
+    let lines: Vec<u64> = edits
+        .iter()
+        .map(|e| e["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [6, 7, 8, 11, 12]);
+    let refused = client.request(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "result", 0, 1)}),
+    );
+    assert_eq!(refused["result"], Value::Null);
+    let refused = client.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "result", 0, 1), "newName": "out"}),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("it cannot be renamed")),
+        "{refused}"
+    );
+    // Where a clause may start, its words.
+    let mut complete = |from: &str, to: &str, line: u64, character: u64| {
+        let partial = text.replace(from, to);
+        assert!(partial != text);
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+        );
+        let _ = client.diagnostics_for(uri);
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        );
+        reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(
+        complete("    ensures len(result) == parts\n", "    \n", 8, 4),
+        ["requires", "ensures"]
+    );
+    assert_eq!(
+        complete(
+            "    invariant debit >= 0 && credit >= 0\n",
+            "    inv\n",
+            3,
+            7
+        ),
+        ["invariant"]
+    );
+    let names = complete(
+        "    ensures len(result) == parts\n",
+        "    ensures \n",
+        8,
+        12,
+    );
+    assert_eq!(&names[..3], ["result", "parts", "total"]);
+    // A clause that changes something is published as `check` reports it.
+    let lent = text.replace(
+        "plan(total: int, parts: int) -> [int]\n    requires parts > 0",
+        "plan(total: int, parts: int, log: &mut [int]) -> [int]\n    requires push(&mut log, 1) > 0",
+    );
+    let lent = lent.replace(
+        "echo(plan(9, 3))",
+        "mut log: [int] := []\n    echo(plan(9, 3, &mut log))",
+    );
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": lent}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0106"], "{diags:?}");
+    assert_eq!(
+        diags[0]["message"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+        "a contract only reads: `requires` cannot lend `log` as `&mut`"
+    );
+    assert_eq!(
+        diags[0]["range"]["start"],
+        json!({"line": 7, "character": 23})
     );
     client.finish();
 }

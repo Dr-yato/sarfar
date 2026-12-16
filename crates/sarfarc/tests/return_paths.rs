@@ -504,7 +504,7 @@ main {
 fn nested_loops_returning_from_the_inner_one() {
     assert_run(
         "\
-find(grid: [[int]], target: int) -> [int] {
+seek(grid: [[int]], target: int) -> [int] {
     mut path: [int] := []
     for row in &grid {
         for cell in &row {
@@ -518,8 +518,8 @@ find(grid: [[int]], target: int) -> [int] {
 }
 
 main {
-    echo(find([[1, 2], [3, 4]], 3))
-    echo(find([[1, 2], [3, 4]], 9))
+    echo(seek([[1, 2], [3, 4]], 3))
+    echo(seek([[1, 2], [3, 4]], 9))
 }
 ",
         "[1, 2]\n[]\n",
@@ -760,7 +760,9 @@ main {
 ",
         "[5, 1]\n",
     );
-    // A user function named `panic` is an ordinary call.
+    // Until v0.73 a user function named `panic` was an ordinary call,
+    // after which the path went on. Since v0.74 a program cannot declare
+    // one (SFR-E0007), so `panic(...)` always ends its path.
     let src = "\
 panic(xs: [int]) -> int {
     return len(xs)
@@ -778,7 +780,7 @@ main {
     echo(f(true))
 }
 ";
-    assert_eq!(ids(src), ["SFR-E0028"]);
+    assert_eq!(ids(src), ["SFR-E0007"]);
 }
 
 #[test]

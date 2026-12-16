@@ -639,6 +639,7 @@ impl Checker {
     }
 
     pub(super) fn check_assign(&mut self, name: &str, name_span: Span, value: &Expr) {
+        self.contract_write(name, name_span);
         if self.assign_to_constant(name, name_span) {
             let _ = self.check_expr(value, None);
             return;
@@ -688,6 +689,7 @@ impl Checker {
         path: &[Step],
         value: &Expr,
     ) {
+        self.contract_write(name, name_span);
         let constant = self.assign_to_constant(name, name_span);
         let Some(binding) = self.lookup(name) else {
             if !constant {

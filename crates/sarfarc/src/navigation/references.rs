@@ -527,6 +527,13 @@ impl<'a> Search<'a> {
                 "`{name}` is declared in the prelude; it cannot be renamed"
             ));
         }
+        // `result` in an `ensures` clause (v0.74) is the language's name
+        // for the returned value.
+        if self.home.cx.declares_result(decl) {
+            return Err(format!(
+                "`{name}` is what `ensures` calls the value a function returns; it cannot be renamed"
+            ));
+        }
         Ok(decl)
     }
 

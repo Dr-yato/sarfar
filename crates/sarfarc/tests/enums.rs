@@ -177,10 +177,10 @@ enum List {
     Nil
 }
 
-sum(l: &List) -> int {
+add(l: &List) -> int {
     match l {
         Cons(head, tail) {
-            return head + sum(&tail)
+            return head + add(&tail)
         }
         Nil {
             return 0
@@ -190,7 +190,7 @@ sum(l: &List) -> int {
 
 main {
     l := List.Cons(head: 1, tail: List.Cons(head: 2, tail: List.Nil))
-    echo(sum(&l))
+    echo(add(&l))
     echo(l)
 }
 ",

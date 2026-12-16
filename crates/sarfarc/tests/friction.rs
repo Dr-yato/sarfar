@@ -371,7 +371,7 @@ struct Shape {
 
 const RATES := [7, 19]
 
-sum(xs: &[int]) -> int {
+add_up(xs: &[int]) -> int {
     mut total := 0
     for x in xs {
         total = total + x
@@ -389,15 +389,15 @@ show(n: &int) -> int {
 
 through(s: &Shape) -> int {
     // `s` is itself a borrow: it is lent on.
-    return sum(s.weights) + norm(s.corners[0])
+    return add_up(s.weights) + norm(s.corners[0])
 }
 
 main {
     shape := Shape(corners: [Point(x: 1, y: 2)], weights: [3, 4])
-    echo(sum(shape.weights))
+    echo(add_up(shape.weights))
     echo(norm(shape.corners[0]))
     echo(through(shape))
-    echo(sum(RATES))
+    echo(add_up(RATES))
     n := 41
     echo(show(n))
     for p in &shape.corners {
@@ -803,9 +803,11 @@ fn a_built_in_is_a_method_only_of_a_receiver_it_accepts() {
 }
 
 #[test]
-fn a_program_that_declares_the_name_has_no_method_form_of_the_built_in() {
-    // `len` here is the program's own function everywhere, so `xs.len()`
-    // is not the built-in; the plain call is what the program declared.
+fn a_program_cannot_declare_a_built_in_name_so_the_method_form_is_the_built_in() {
+    // Before v0.74 a program's own `len` took the name everywhere, and
+    // `xs.len()` was not the built-in. Since v0.74 the names of the
+    // built-ins are reserved (SFR-E0007), so `xs.len()` always means the
+    // built-in, in a body and in a contract clause.
     let src = "\
 len(xs: &[int]) -> int {
     return 42
@@ -816,8 +818,17 @@ main {
     echo(xs.len())
 }
 ";
-    let d = only(src, "SFR-E0040");
-    assert!(fix(&d).contains("`len(xs)`"), "{}", fix(&d));
+    let report = check_source("test.sfr", src);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0007", "{}", render_human(&report.diagnostics));
+    assert_eq!(d.span.start.line, 1);
+    assert!(fix(d).contains("`len_of`"), "{}", fix(d));
+    // Renamed as the fix says, `xs.len()` is the built-in, and the
+    // program's function written as a method names the plain call.
+    let renamed = src.replace("len(xs: &[int])", "len_of(xs: &[int])");
+    assert_run(&renamed, "1\n");
+    let d = only(&renamed.replace("xs.len()", "xs.len_of()"), "SFR-E0040");
+    assert!(fix(&d).contains("`len_of(xs)`"), "{}", fix(&d));
 }
 
 #[test]
@@ -1990,7 +2001,7 @@ impl Counter for Tally {
     }
 }
 
-sum(xs: &[int]) -> int {
+add_up(xs: &[int]) -> int {
     mut s := 0
     for x in xs {
         s = s + x
@@ -2001,7 +2012,7 @@ sum(xs: &[int]) -> int {
 drive[T: Counter](c: &mut T, xs: &[int]) -> int {
     c.add_all(xs)
     for x in xs {
-        c.bump(sum(xs) + x)
+        c.bump(add_up(xs) + x)
     }
     return c.total()
 }
@@ -2022,7 +2033,7 @@ main {
         for y in ys {
             n = n + y
         }
-        n + sum(ys) + ys.len()
+        n + add_up(ys) + ys.len()
     }
     echo(f(xs))
     echo(RATES.len() + [1, 2, 3].len() + \"ab\".repeated(2).len())
@@ -2511,21 +2522,22 @@ main {
 
 #[test]
 fn the_fix_for_a_function_called_as_a_method_is_a_call_that_type_checks() {
-    // The program's own `len` takes a string: `len(xs)` would not check,
-    // so the fix does not offer it.
+    // The program's own `size` takes a string: `size(xs)` would not check,
+    // so the fix does not offer it. (Before v0.74 this was a program's own
+    // `len`, which is SFR-E0007 since the built-in names are reserved.)
     let own = "\
-len(s: string) -> int {
+size(s: string) -> int {
     return 42
 }
 
 main {
     xs := [1]
-    echo(xs.len())
+    echo(xs.size())
 }
 ";
     let d = only(own, "SFR-E0040");
-    assert!(!fix(&d).contains("`len(xs)`"), "{}", fix(&d));
-    assert!(fix(&d).contains("`len(s: string)`"), "{}", fix(&d));
+    assert!(!fix(&d).contains("`size(xs)`"), "{}", fix(&d));
+    assert!(fix(&d).contains("`size(s: string)`"), "{}", fix(&d));
     // A function whose first parameter takes the receiver: the plain call.
     let total = "\
 total(xs: &[int], scale: int) -> int {

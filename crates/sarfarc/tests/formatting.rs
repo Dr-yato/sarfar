@@ -265,11 +265,19 @@ echo(codes)",
         ),
         "ff\n-1\n10\n101\n0\n[\"a\", \"b\", \"c\"]\n",
     );
-    // A program's own `hex` takes precedence, as for any prelude function.
-    assert_run(
-        "hex(n: int) -> string {\n    return \"0x\" + to_base(n, 16)\n}\n\nmain {\n    echo(hex(255))\n}\n",
-        "0xff\n",
+    // Until v0.73 a program's own `hex` took the name; since v0.74 the
+    // names of the prelude's functions are reserved (SFR-E0007).
+    let source = "hex(n: int) -> string {\n    return \"0x\" + to_base(n, 16)\n}\n\nmain {\n    echo(hex(255))\n}\n";
+    let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].id, "SFR-E0007");
+    assert_eq!(
+        diags[0].message,
+        "`hex` is a function of the prelude, and a program cannot declare a function of that name"
     );
+    assert!(diags[0].suggested_fix.as_deref().is_some_and(|f| f
+        .contains("`hex(n: int) -> string` is built in")
+        && f.contains("`hex_of`")));
 }
 
 #[test]
@@ -527,8 +535,8 @@ fn definition_references_and_rename_treat_them_like_other_library_names() {
     assert_eq!(definition_at("main.sfr", src, 3, 10), None);
     assert!(prepare_rename_at("main.sfr", src, 2, 10).is_err());
     assert!(prepare_rename_at("main.sfr", src, 3, 10).is_err());
-    // A program's own `hex` replaces the prelude's, so it is found and
-    // renamed like any function.
+    // A program's own `hex` is SFR-E0007 since v0.74, but the editor
+    // still finds it and can rename it, which is the fix.
     let src =
         "hex(n: int) -> string {\n    return to_base(n, 16)\n}\n\nmain {\n    echo(hex(255))\n}\n";
     let found = definition_at("main.sfr", src, 6, 10).expect("a definition");
@@ -536,14 +544,19 @@ fn definition_references_and_rename_treat_them_like_other_library_names() {
     let refs = references_at("main.sfr", src, 1, 1, true, &[]);
     assert_eq!(refs.len(), 2, "{refs:?}");
     assert!(prepare_rename_at("main.sfr", src, 6, 10).is_ok());
+    let edits = sarfarc::rename_at("main.sfr", src, 6, 10, "hex_of", &[]).expect("renames");
+    assert_eq!(edits.len(), 2);
 }
 
 #[test]
 fn the_prelude_hex_meets_import_lists() {
-    // Added at integration with v0.60. Listing a library's `hex` would
-    // hide the prelude's in one file only, so it is SFR-E0085, named as the
-    // prelude's; renamed, through an alias, by a plain import, or declared
-    // by the program, the library's or the program's `hex` is used.
+    // Added at integration with v0.60. A list that brings a library's
+    // function in as `hex` would hide the prelude's in one file only, so
+    // it is SFR-E0085, named as the prelude's. Since v0.74 no file can
+    // declare a `hex` of its own (SFR-E0007), so a list reaches the name
+    // only by renaming; under another name, through an alias, or by a
+    // plain import, the library's function and the prelude's are both
+    // there.
     let dir = std::env::temp_dir().join(format!(
         "sarfar-hex-{}-{}",
         std::process::id(),
@@ -556,12 +569,12 @@ fn the_prelude_hex_meets_import_lists() {
     let dir = sarfarc::paths::canonicalize(&dir).unwrap();
     std::fs::write(
         dir.join("lib.sfr"),
-        "pub hex(n: int) -> string {\n    return \"lib {n}\"\n}\n",
+        "pub lib_hex(n: int) -> string {\n    return \"lib {n}\"\n}\n",
     )
     .unwrap();
     let main = dir.join("main.sfr");
     let path = main.to_str().unwrap();
-    let source = "import \"lib.sfr\" (hex)\n\nmain {\n    echo(hex(255))\n}\n";
+    let source = "import \"lib.sfr\" (lib_hex as hex)\n\nmain {\n    echo(hex(255))\n}\n";
     std::fs::write(&main, source).unwrap();
     let report = check_source(path, source);
     assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
@@ -572,17 +585,16 @@ fn the_prelude_hex_meets_import_lists() {
     );
     for (source, out) in [
         (
-            "import \"lib.sfr\" (hex as lib_hex)\n\nmain {\n    echo(lib_hex(255))\n    echo(hex(255))\n}\n",
+            "import \"lib.sfr\" (lib_hex)\n\nmain {\n    echo(lib_hex(255))\n    echo(hex(255))\n}\n",
             "lib 255\nff\n",
         ),
         (
-            "import \"lib.sfr\" as lib\n\nmain {\n    echo(lib.hex(255))\n    echo(hex(255))\n}\n",
+            "import \"lib.sfr\" as lib\n\nmain {\n    echo(lib.lib_hex(255))\n    echo(hex(255))\n}\n",
             "lib 255\nff\n",
         ),
-        ("import \"lib.sfr\"\n\nmain {\n    echo(hex(255))\n}\n", "lib 255\n"),
         (
-            "hex(n: int) -> string {\n    return \"mine {n}\"\n}\n\nmain {\n    echo(hex(255))\n}\n",
-            "mine 255\n",
+            "import \"lib.sfr\"\n\nmain {\n    echo(lib_hex(255))\n    echo(hex(255))\n}\n",
+            "lib 255\nff\n",
         ),
     ] {
         std::fs::write(&main, source).unwrap();

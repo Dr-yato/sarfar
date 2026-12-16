@@ -202,7 +202,7 @@ impl Area for int {
     }
 }
 
-sum[T: Area](items: &[T]) -> int {
+add[T: Area](items: &[T]) -> int {
     mut n := 0
     for item in &items {
         n = n + item.area()
@@ -215,7 +215,7 @@ main {
     k := 4
     echo(q.area() + k.area() + q.twice())
     sqs := [Sq(s: 1), Sq(s: 2)]
-    echo(sum(&sqs))
+    echo(add(&sqs))
 }
 ";
 
@@ -444,7 +444,7 @@ fn renaming_a_trait_method_renames_it_in_every_impl() {
     assert!(out.contains("trait Measured {"), "{out}");
     assert!(out.contains("impl Measured for Sq {"), "{out}");
     assert!(out.contains("impl Measured for int {"), "{out}");
-    assert!(out.contains("sum[T: Measured]"), "{out}");
+    assert!(out.contains("add[T: Measured]"), "{out}");
 }
 
 #[test]
@@ -535,9 +535,14 @@ fn rename_refuses_to_change_what_another_name_means() {
     // A function renamed after a local in scope where it is called.
     let message = refused(src, "double(k)", 0, 0, "k");
     assert!(message.contains("line 13"), "{message}");
-    // A function renamed after a built-in the program calls.
+    // A function renamed after a built-in: since v0.74 no function may
+    // have that name at all (SFR-E0007), whether the program calls the
+    // built-in or not.
     let message = refused(src, "double(k)", 0, 0, "len");
-    assert!(message.contains("line 13"), "{message}");
+    assert!(
+        message.contains("`len` is a built-in function"),
+        "{message}"
+    );
     // The same names where nothing would change are fine.
     let out = renamed(src, "b := 2", 0, 0, "k");
     assert!(out.contains("k := 2\n        echo(a + k)"), "{out}");

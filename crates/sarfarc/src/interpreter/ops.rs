@@ -1,5 +1,7 @@
 //! The interpreter's instruction set and its per-frame loop state.
 
+use std::rc::Rc;
+
 use super::value::{MapKey, RefStep, Value};
 use crate::ast::*;
 use crate::span::Span;
@@ -224,6 +226,42 @@ pub(super) enum Op {
         span: Span,
         message: &'static str,
     },
+    /// Contracts (v0.74). The condition of a clause runs between
+    /// `ContractBegin` and `ContractCheck`, which pops its `bool` and stops
+    /// the program with `SFR-E0105` when it is false. Any other stop in
+    /// between says which clause was being checked.
+    ContractBegin(Rc<Clause>),
+    ContractCheck(Rc<Clause>),
+    /// Copy the parameter `name` into the hidden slot `into` when the
+    /// function is entered, for its `ensures` clauses: a deep copy of a
+    /// value, the loan itself of a borrow.
+    Snapshot {
+        name: String,
+        into: String,
+    },
+    /// The end of the hidden function that checks `ensures` clauses or
+    /// invariants: leave its frame and hand back the value in `slot`, as
+    /// the frame's kind says.
+    ContractDone {
+        slot: &'static str,
+    },
+}
+
+/// One clause of a contract (v0.74), as the interpreter reports it.
+pub(super) struct Clause {
+    pub(super) kind: ContractKind,
+    /// The function, as a call names it (`Account.withdraw`), or the struct.
+    pub(super) owner: String,
+    /// The clause as the formatter writes it: `ensures sum(result) == total`.
+    pub(super) text: String,
+    /// The condition alone.
+    pub(super) cond: String,
+    pub(super) span: Span,
+    /// The parameters, `result`, or fields the condition names, in the
+    /// order it names them: a broken clause shows their values.
+    pub(super) names: Vec<String>,
+    /// The trait the clause is inherited from, in an `impl` method.
+    pub(super) inherited: Option<String>,
 }
 
 impl Op {
@@ -264,6 +302,7 @@ impl Op {
             | Op::CallValue { span, .. }
             | Op::Assert { span, .. }
             | Op::Fail { span, .. } => Some(*span),
+            Op::ContractBegin(clause) | Op::ContractCheck(clause) => Some(clause.span),
             Op::Int(_)
             | Op::Float(_)
             | Op::Decimal(_)
@@ -284,6 +323,8 @@ impl Op {
             | Op::Exit
             | Op::PopLoop
             | Op::ForNext { .. }
+            | Op::Snapshot { .. }
+            | Op::ContractDone { .. }
             | Op::MakeClosure { .. } => None,
         }
     }

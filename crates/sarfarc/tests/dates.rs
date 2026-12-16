@@ -593,11 +593,13 @@ test \"stops\" {
 // ------------------------------------------------------------- shadowing
 
 #[test]
-fn fields_locals_and_functions_named_like_the_date_built_ins_still_work() {
+fn fields_and_locals_named_like_the_date_built_ins_still_work_and_functions_are_refused() {
     // The benchmark's declarations use these names for fields and their
-    // own helpers: they keep their meaning.
-    assert_run(
-        "\
+    // own helpers. Fields and locals keep their meaning; since v0.74 a
+    // function of the program named like a built-in is SFR-E0007, with a
+    // name of its own in the fix, so `ensures days_between(a, b) >= 0`
+    // always means the built-in.
+    let source = "\
 struct Entry {
     date: string,
     day: int,
@@ -640,7 +642,37 @@ main {
     date := \"today\"
     echo(date)
 }
-",
+";
+    let diags = check_source("test.sfr", source).diagnostics;
+    let refused: Vec<(&str, String)> = diags
+        .iter()
+        .filter(|d| d.id == "SFR-E0007")
+        .map(|d| (d.id.as_str(), d.message.clone()))
+        .collect();
+    let wanted: Vec<(&str, String)> = ["parse_date", "days_in_month", "is_leap_year", "add_months"]
+        .iter()
+        .map(|name| {
+            (
+                "SFR-E0007",
+                format!("`{name}` is a built-in function, and a program cannot declare a function of that name"),
+            )
+        })
+        .collect();
+    assert_eq!(refused, wanted, "{}", render_human(&diags));
+    for (d, name) in diags
+        .iter()
+        .zip(["parse_date", "days_in_month", "is_leap_year", "add_months"])
+    {
+        assert!(fix_of(d).contains(&format!("`{name}_of`")), "{}", fix_of(d));
+    }
+    // Renamed as the fix says, the fields, the locals, and the program's
+    // own helpers run as before.
+    let mut renamed = source.to_string();
+    for name in ["parse_date", "days_in_month", "is_leap_year", "add_months"] {
+        renamed = renamed.replace(&format!("{name}("), &format!("{name}_of("));
+    }
+    assert_run(
+        &renamed,
         "2026-03-04\n2033\n[2026, 3, 4]\n28\nown\nx+2\n5 May 2026\ntoday\n",
     );
 }
@@ -1160,7 +1192,7 @@ fn a_date_is_not_a_constant_and_an_import_list_cannot_take_a_date_name() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.sfr"),
-        "pub days_in_month(y: int, m: int) -> int {\n    return 30\n}\n",
+        "pub month_days(y: int, m: int) -> int {\n    return 30\n}\n",
     )
     .unwrap();
     let main = dir.join("main.sfr");
@@ -1168,15 +1200,38 @@ fn a_date_is_not_a_constant_and_an_import_list_cannot_take_a_date_name() {
         std::fs::write(&main, source).unwrap();
         run_source(main.to_str().unwrap(), source)
     };
-    let report =
-        run("import \"lib.sfr\" (days_in_month)\n\nmain {\n    echo(days_in_month(2026, 2))\n}\n");
+    // Since v0.74 no file declares a function named like a built-in
+    // (SFR-E0007), so a list reaches such a name only by renaming.
+    let report = run(
+        "import \"lib.sfr\" (month_days as days_in_month)\n\nmain {\n    echo(days_in_month(2026, 2))\n}\n",
+    );
     assert_eq!(report.diagnostics[0].id, "SFR-E0085");
-    let report = run("import \"lib.sfr\" (days_in_month as dim)\n\nmain {\n    echo(dim(2026, 2))\n    echo(days_in_month(date(2026, 2, 1)))\n}\n");
+    let report = run("import \"lib.sfr\" (month_days as dim)\n\nmain {\n    echo(dim(2026, 2))\n    echo(days_in_month(date(2026, 2, 1)))\n}\n");
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "30\n28\n");
-    let report = run("import \"lib.sfr\"\n\nmain {\n    echo(days_in_month(2026, 2))\n}\n");
+    let report = run("import \"lib.sfr\"\n\nmain {\n    echo(month_days(2026, 2))\n    echo(days_in_month(date(2026, 2, 1)))\n}\n");
     assert!(report.ok, "{}", render_human(&report.diagnostics));
-    assert_eq!(report.stdout, "30\n");
+    assert_eq!(report.stdout, "30\n28\n");
+    // A library that declares one is refused where it declares it,
+    // however it is imported.
+    std::fs::write(
+        dir.join("taken.sfr"),
+        "pub days_in_month(y: int, m: int) -> int {\n    return 30\n}\n",
+    )
+    .unwrap();
+    for import in [
+        "import \"taken.sfr\" as lib\n\nmain {\n    echo(lib.days_in_month(2026, 2))\n}\n",
+        "import \"taken.sfr\"\n\nmain {\n    echo(days_in_month(2026, 2))\n}\n",
+    ] {
+        let report = run(import);
+        assert_eq!(report.diagnostics[0].id, "SFR-E0007", "{import}");
+        assert!(
+            report.diagnostics[0].file.ends_with("taken.sfr"),
+            "{}",
+            report.diagnostics[0].file
+        );
+        assert_eq!(report.stdout, "");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1290,7 +1345,12 @@ fn run_with_files(files: &[(&str, &str)], main: &str) -> sarfarc::Report {
 }
 
 #[test]
-fn a_library_function_named_date_or_money_does_not_hide_the_types() {
+fn a_library_function_named_date_or_money_is_refused_and_the_types_stay() {
+    // v0.73 let a function named `date` or `money` in a file imported with
+    // an alias live beside the types of those names. Since v0.74 the names
+    // of the built-in functions are reserved (SFR-E0007) in every file, so
+    // the library is refused where it declares them; renamed, its `date`
+    // and `money` in type positions are the built-in types.
     let lib = "\
 pub next(a: date) -> date {
     return add_days(a, 1)
@@ -1309,9 +1369,7 @@ pub total(e: Ev) -> money {
     return e.price
 }
 ";
-    let report = run_with_files(
-        &[("l.sfr", lib)],
-        "\
+    let main = "\
 import \"l.sfr\" as l
 
 main {
@@ -1320,15 +1378,49 @@ main {
     echo(l.total(e))
     echo(l.date(3))
 }
-",
+";
+    let refused = |report: &sarfarc::Report, lines: &[(u32, &str)]| {
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        let found: Vec<(u32, String)> = report
+            .diagnostics
+            .iter()
+            .map(|d| {
+                assert!(d.file.ends_with("l.sfr"), "{}", d.file);
+                (d.span.start.line, format!("{}: {}", d.id, d.message))
+            })
+            .collect();
+        let wanted: Vec<(u32, String)> = lines
+            .iter()
+            .map(|(line, name)| {
+                (
+                    *line,
+                    format!("SFR-E0007: `{name}` is a built-in function, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{}", render_human(&report.diagnostics));
+        for d in &report.diagnostics {
+            assert!(fix_of(d).contains("_of`"), "{}", fix_of(d));
+        }
+    };
+    refused(
+        &run_with_files(&[("l.sfr", lib)], main),
+        &[(4, "date"), (11, "money")],
+    );
+    let renamed = lib
+        .replace("pub date(", "pub day_after_new_year(")
+        .replace("pub money(", "pub one_usd(");
+    let report = run_with_files(
+        &[("l.sfr", &renamed)],
+        &main
+            .replace("l.money(1)", "l.one_usd(1)")
+            .replace("l.date(3)", "l.day_after_new_year(3)"),
     );
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "2026-01-02\nUSD 1.00\n2026-01-04\n");
-    // The same with the function private to the library.
-    let report = run_with_files(
-        &[(
-            "l.sfr",
-            "\
+    // The same with the functions private to the library.
+    let private = "\
 date(y: int) -> date {
     return parse_date(\"2026-01-01\").expect(\"a date\")
 }
@@ -1341,10 +1433,18 @@ pub first() -> date {
 pub cost() -> money {
     return money(1)
 }
-",
-        )],
-        "import \"l.sfr\" as l\n\nmain {\n    echo(l.first())\n    echo(l.cost())\n}\n",
+";
+    let main = "import \"l.sfr\" as l\n\nmain {\n    echo(l.first())\n    echo(l.cost())\n}\n";
+    refused(
+        &run_with_files(&[("l.sfr", private)], main),
+        &[(1, "date"), (4, "money")],
     );
+    let renamed = private
+        .replace("date(y", "new_year(y")
+        .replace("date(1)", "new_year(1)")
+        .replace("money(y", "two_usd(y")
+        .replace("money(1)", "two_usd(1)");
+    let report = run_with_files(&[("l.sfr", &renamed)], main);
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "2026-01-01\nUSD 2.00\n");
 }

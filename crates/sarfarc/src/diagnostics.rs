@@ -164,6 +164,12 @@ pub enum ErrorId {
     /// `+`, `-`, `*`, `/`, or `%` on a date (v0.73), which names the
     /// function to call.
     DateArithmetic,
+    /// A `requires`, `ensures`, or `invariant` clause does not hold while
+    /// the program runs (v0.74).
+    ContractBroken,
+    /// A clause that would change something, or code that would get
+    /// around a contract (v0.74).
+    ContractNotAllowed,
 }
 
 impl ErrorId {
@@ -261,6 +267,8 @@ impl ErrorId {
         ErrorId::ReturnValue,
         ErrorId::InvalidDate,
         ErrorId::DateArithmetic,
+        ErrorId::ContractBroken,
+        ErrorId::ContractNotAllowed,
     ];
 
     pub fn code(self) -> &'static str {
@@ -358,6 +366,8 @@ impl ErrorId {
             ErrorId::ReturnValue => "SFR-E0102",
             ErrorId::InvalidDate => "SFR-E0103",
             ErrorId::DateArithmetic => "SFR-E0104",
+            ErrorId::ContractBroken => "SFR-E0105",
+            ErrorId::ContractNotAllowed => "SFR-E0106",
         }
     }
 
@@ -456,6 +466,8 @@ impl ErrorId {
             ErrorId::ReturnValue => "sfr-e0102",
             ErrorId::InvalidDate => "sfr-e0103",
             ErrorId::DateArithmetic => "sfr-e0104",
+            ErrorId::ContractBroken => "sfr-e0105",
+            ErrorId::ContractNotAllowed => "sfr-e0106",
         }
     }
 
@@ -551,6 +563,7 @@ impl ErrorId {
             | ErrorId::CapabilityNotGranted
             | ErrorId::EnvNotGranted => Category::Capability,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
+            ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
         }
     }
 
@@ -584,6 +597,9 @@ pub enum Category {
     Capability,
     /// `sarfar.toml` and dependencies (v0.59).
     Package,
+    /// `requires`, `ensures`, and `invariant` clauses (v0.74): one that
+    /// does not hold when the program runs, or one the checker refuses.
+    Contract,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -815,7 +831,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 93);
+        assert_eq!(seen.len(), 95);
     }
 
     #[test]

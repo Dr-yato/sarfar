@@ -1082,7 +1082,7 @@ fn a_mut_map_loop_changes_values_of_an_aliased_type() {
                 "\
 import \"geo/shapes.sfr\" as shapes
 
-pub all(m: &mut Map[string, shapes.Circle], by: float) -> int {
+pub every(m: &mut Map[string, shapes.Circle], by: float) -> int {
     for name, c in &mut m {
         c.r = c.r * by
     }
@@ -1101,7 +1101,7 @@ main {
     for name, c in &mut m {
         c.r = c.r + 1.0
     }
-    echo(grow.all(&mut m, 10.0))
+    echo(grow.every(&mut m, 10.0))
     echo(m)
     for name, c in &m {
         echo(\"{name}: {c.area()}\")

@@ -373,7 +373,13 @@ impl Checker {
                         "this closure uses `{}`, a borrow (`{}`), which it cannot keep",
                         capture.name, capture.ty
                     ),
-                    Some(if capture.ty.referent().is_copy() {
+                    Some(if self.contract.is_some() {
+                        // A clause has no statement to copy it in (v0.74).
+                        format!(
+                            "A closure may outlive the loan, and a contract clause cannot declare a local to copy `{0}` into. Declare a function that takes `&{0}` and makes this check, and call it in the clause with `&{0}`.",
+                            capture.name
+                        )
+                    } else if capture.ty.referent().is_copy() {
                         // A `string` (v0.68) or `int` is copied out of
                         // its borrow without `clone`.
                         format!(

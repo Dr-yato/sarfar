@@ -1,0 +1,37 @@
+// Benchmark task t02 (split a payment by weights), as an AI model solved it
+// with SARFAR 0.70: bench/accounting/results/main-after-1/code/
+// t02_allocate-sarfar-r1-a1.sfr. Added by hand: the two `ensures` clauses,
+// the rule a reviewer writes next to the declaration, and `main`.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string]
+    ensures len(result) == len(weights)
+    ensures sum(result, money(0d, "EUR")) == total
+{
+    if len(weights) == 0 {
+        return Result.Err(error: "no weights")
+    }
+    mut sum := 0
+    for w in &weights {
+        if w < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + w
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+    parts := allocate(abs(total), weights)
+    if sign(total) >= 0 {
+        return Result.Ok(value: parts)
+    }
+    mut out: [money] := []
+    for p in &parts {
+        push(&mut out, p * -1)
+    }
+    return Result.Ok(value: out)
+}
+
+main {
+    echo(allocate_payment(money(100d, "EUR"), [1, 1, 1]))
+    echo(allocate_payment(money(-0.05d, "EUR"), [3, 0, 1]))
+    echo(allocate_payment(money(50d, "EUR"), []))
+}

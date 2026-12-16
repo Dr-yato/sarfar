@@ -130,7 +130,7 @@ fn a_dyn_of_a_trait_that_is_not_pub_is_one_error_with_no_conversion_error_after_
     write(
         &dir,
         "geo.sfr",
-        "trait Hidden {\n    n(self: &Self) -> int\n}\n\npub trait Shown {\n    n(self: &Self) -> int\n}\n\n// The module itself uses its trait as `dyn`.\npub count(xs: &[dyn Hidden]) -> int {\n    return len(xs)\n}\n",
+        "trait Hidden {\n    n(self: &Self) -> int\n}\n\npub trait Shown {\n    n(self: &Self) -> int\n}\n\n// The module itself uses its trait as `dyn`.\npub tally(xs: &[dyn Hidden]) -> int {\n    return len(xs)\n}\n",
     );
     let main = "import \"geo.sfr\" as geo\n\nstruct Dot {\n    n: int\n}\n\nmain {\n    h: dyn geo.Hidden := Dot(n: 1)\n    echo(1)\n}\n";
     for (text, written) in [

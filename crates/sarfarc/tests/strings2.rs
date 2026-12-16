@@ -259,22 +259,38 @@ fn the_new_built_ins_are_type_checked() {
 }
 
 #[test]
-fn a_user_function_with_a_new_built_in_name_takes_precedence() {
-    assert_run(
-        "\
-words(n: int) -> int {
-    return n + 1
-}
-
-lines(s: string) -> string {
-    return s + \"!\"
-}
-
-main {
-    echo(words(1))
-    echo(lines(\"hi\"))
-}
-",
-        "2\nhi!\n",
-    );
+fn a_function_with_a_new_built_in_name_is_refused() {
+    // Until v0.73 a function of the program took a built-in's name. Since
+    // v0.74 those names are reserved for the built-ins (SFR-E0007), so that a
+    // contract clause that calls one means the built-in whatever the program
+    // declares; the fix names the built-in and a free name.
+    for (source, names) in [
+        (
+            "words(n: int) -> int {\n    return n + 1\n}\n\nlines(n: int) -> int {\n    return n + 2\n}\n\nmain {\n    echo(words(1))\n    echo(lines(1))\n}\n",
+            &[("words", "a built-in function"), ("lines", "a built-in function")][..],
+        ),
+    ] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!("`{name}` is {what}, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
+    }
 }

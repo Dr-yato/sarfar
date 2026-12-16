@@ -1114,18 +1114,27 @@ fn attacks_on_the_call_only_rule_are_refused() {
             "// The local is mentioned in a nested call inside another argument.\nrun(n: int, f: fn(int) -> int) -> int {\n    return f(n)\n}\n\nmain {\n    mut total := 5\n    echo(run(len([total]), fn(x) {\n        total = total + x\n        total\n    }))\n}\n",
         ),
         (
+            // A function named like one of the prelude's that only calls
+            // its closure: since v0.74 the name itself is refused, before
+            // the move checker would refuse the closure (SFR-E0088).
             "h1_count_keeps",
-            "SFR-E0088",
+            "SFR-E0007",
             "struct Holder {\n    f: fn(int) -> bool\n}\n\ncount(xs: &[int], f: fn(int) -> bool) -> Holder {\n    return Holder(f: f)\n}\n\nmain {\n    xs := [1, 2]\n    mut total := 0\n    h := count(&xs, fn(x) {\n        total = total + x\n        true\n    })\n    echo(1)\n}\n",
         ),
         (
+            // A function named like one of the prelude's that only calls
+            // its closure: since v0.74 the name itself is refused, before
+            // the move checker would refuse the closure (SFR-E0088).
             "h2_map_keeps",
-            "SFR-E0088",
+            "SFR-E0007",
             "map(xs: &[int], f: fn(int) -> int) -> fn(int) -> int {\n    return f\n}\n\nmain {\n    xs := [1, 2]\n    mut total := 0\n    g := map(&xs, fn(x) {\n        total = total + x\n        total\n    })\n    echo(g(1))\n}\n",
         ),
         (
+            // A function named like one of the prelude's that only calls
+            // its closure: since v0.74 the name itself is refused, before
+            // the move checker would refuse the closure (SFR-E0088).
             "h4_sort_by_keeps",
-            "SFR-E0088",
+            "SFR-E0007",
             "sort_by(xs: &mut [int], f: fn(int, int) -> bool) -> fn(int, int) -> bool {\n    return f\n}\n\nmain {\n    mut xs := [2, 1]\n    mut n := 0\n    g := sort_by(&mut xs, fn(a, b) {\n        n = n + 1\n        a < b\n    })\n    echo(g(1, 2))\n}\n",
         ),
         (

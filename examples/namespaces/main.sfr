@@ -24,7 +24,7 @@ main {
     }
     echo("total: {shapes.total(&parts)}")
     echo("pi is about {shapes.PI}")
-    // echo(shapes.round(1.0)) would be SFR-E0077: `round` is not `pub`.
+    // echo(shapes.round2(1.0)) would be SFR-E0077: `round2` is not `pub`.
 
     garden := land.Plot(width: 12, depth: 8)
     echo("garden: {garden.describe()} = {land.area(&garden)} m2")

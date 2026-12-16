@@ -115,11 +115,20 @@ impl Printer {
                     param_list(&func.params),
                     func.ret.arrow()
                 );
-                self.hoist_between(func.span.start.line, func.body.span.start.line);
+                if func.contracts.is_empty() {
+                    self.hoist_between(func.span.start.line, func.body.span.start.line);
+                } else {
+                    // A comment after a clause stays on the clause's line.
+                    self.hoist_around_clauses(
+                        func.span.start.line,
+                        func.body.span.start.line,
+                        &func.contracts,
+                    );
+                }
                 if func.span.start.line != func.body.span.start.line {
                     self.lift_trailing(func.span.start.line);
                 }
-                self.print_header_block(&header, &func.body);
+                self.print_contract_block(&header, &func.contracts, Some(&func.body));
             }
             Item::Struct(decl) => self.print_struct(decl),
             Item::Enum(decl) => self.print_enum(decl),
@@ -146,9 +155,20 @@ impl Printer {
                 param_list(&method.params),
                 method.ret.arrow()
             );
+            if !method.contracts.is_empty() {
+                let end = method
+                    .body
+                    .as_ref()
+                    .map_or(last_line(method.span) + 1, |body| body.span.start.line);
+                self.hoist_around_clauses(method.span.start.line, end, &method.contracts);
+                self.lift_trailing(method.span.start.line);
+            }
             match &method.body {
                 // A default method (v0.29).
-                Some(body) => self.print_header_block(&header, body),
+                Some(body) => self.print_contract_block(&header, &method.contracts, Some(body)),
+                None if !method.contracts.is_empty() => {
+                    self.print_contract_block(&header, &method.contracts, None)
+                }
                 None => {
                     self.write_indent();
                     self.out.push_str(&header);
@@ -215,6 +235,48 @@ impl Printer {
         self.out.push('\n');
     }
 
+    /// One clause of a contract (v0.74) on its own line, at the current
+    /// indent.
+    fn print_contract(&mut self, clause: &Contract) {
+        let text = format!("{} {}", clause.kind.word(), self.fmt(&clause.cond));
+        // Like a statement: a comment on its first line stays there, and
+        // one further down a condition of several lines goes above it.
+        self.simple(clause.span, &text);
+    }
+
+    /// A function's header, its `requires` and `ensures` clauses (v0.74)
+    /// one per line and one level in, and its body, whose `{` then stands
+    /// on a line of its own. Without clauses the header and `{` share a
+    /// line, as before. A trait method without a default has no body.
+    fn print_contract_block(&mut self, header: &str, contracts: &[Contract], body: Option<&Block>) {
+        if contracts.is_empty() {
+            if let Some(block) = body {
+                self.print_header_block(header, block);
+            }
+            return;
+        }
+        self.write_indent();
+        self.out.push_str(header);
+        self.out.push('\n');
+        self.indent += 1;
+        for clause in contracts {
+            self.print_contract(clause);
+        }
+        self.indent -= 1;
+        let Some(block) = body else {
+            return;
+        };
+        self.write_indent();
+        self.out.push('{');
+        self.append_trailing_line(block.span.start.line);
+        self.out.push('\n');
+        self.print_body(block);
+        self.write_indent();
+        self.out.push('}');
+        self.append_trailing_line(last_line(block.span));
+        self.out.push('\n');
+    }
+
     fn print_match(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
         self.write_indent();
         self.out
@@ -269,6 +331,13 @@ impl Printer {
             }
             self.out.push('\n');
             prev = line;
+        }
+        // `invariant cond` (v0.74), one per line, after the fields.
+        for clause in &decl.invariants {
+            let line = clause.span.start.line;
+            self.emit_gap(prev, line);
+            self.print_contract(clause);
+            prev = last_line(clause.span);
         }
         let end = last_line(decl.span);
         if end > prev {
@@ -552,6 +621,19 @@ impl Printer {
         for line in (after_line + 1)..before_line {
             let trailing = self.trailing_index(line).is_some() && line != after_line;
             if self.own_comment(line) || trailing {
+                self.emit_comment(line);
+            }
+        }
+    }
+
+    /// [`Printer::hoist_between`] for a header with contract clauses
+    /// (v0.74): every comment between the header and the body goes above
+    /// the header, except one after the first line of a clause, which
+    /// stays on that clause's line.
+    fn hoist_around_clauses(&mut self, after_line: u32, before_line: u32, clauses: &[Contract]) {
+        for line in (after_line + 1)..before_line {
+            let on_clause = clauses.iter().any(|c| c.span.start.line == line);
+            if self.own_comment(line) || (self.trailing_index(line).is_some() && !on_clause) {
                 self.emit_comment(line);
             }
         }

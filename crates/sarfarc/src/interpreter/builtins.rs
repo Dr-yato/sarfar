@@ -174,6 +174,44 @@ impl Vm<'_> {
                 };
                 self.stack.push(Value::Int(sign));
             }
+            // v0.74: `sum(xs)` and `sum(xs, zero)`. The compiler passes
+            // the zero of an `[int]` or a `[decimal]` itself. A `[money]`
+            // summed without one arrives with its own source text in the
+            // zero's place: an empty one has no currency.
+            Builtin::Sum => {
+                let (start, written) = match self.pop(span)? {
+                    Value::Str(written) => (None, written),
+                    zero => (Some(zero), String::new()),
+                };
+                let items = match self.pop(span)? {
+                    Value::Array(items) => items,
+                    Value::Ref { scope, name, path } => match self.value_at(scope, &name, &path) {
+                        Some(Value::Array(items)) => items.clone(),
+                        _ => return Err(self.internal(span, "sum of a loan that is not an array")),
+                    },
+                    _ => return Err(self.internal(span, "sum of a value that is not an array")),
+                };
+                let mut items = items.into_iter();
+                let Some(mut total) = start.or_else(|| items.next()) else {
+                    let at = self.user_span(span);
+                    return Err(self.diag(
+                        ErrorId::InvalidArgument,
+                        at,
+                        "`sum` of an empty `[money]` has no currency to give its result",
+                        Some(format!("Give the sum a zero that carries the currency: `sum({written}, money(0d, \"EUR\"))`, with the code of your currency. The two-argument form starts from that value.")),
+                    ));
+                };
+                for item in items {
+                    total = match (total, item) {
+                        (Value::Money(a), Value::Money(b)) => Value::Money(
+                            a.checked_add(b)
+                                .map_err(|e| self.money_error(e, "sum", span))?,
+                        ),
+                        (a, b) => self.binary(BinOp::Add, a, b, span)?,
+                    };
+                }
+                self.stack.push(total);
+            }
             Builtin::Abs | Builtin::Min | Builtin::Max
                 if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
             {

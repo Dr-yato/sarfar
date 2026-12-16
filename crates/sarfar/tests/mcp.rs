@@ -2975,7 +2975,7 @@ fn the_v0_64_gap_fixes_reach_the_tools() {
     let dir = temp_dir("gaps64");
     fs::write(
         dir.join("inner.sfr"),
-        "pub struct Point {\n    x: int\n}\n\npub count(n: int) -> int {\n    return n\n}\n",
+        "pub struct Point {\n    x: int\n}\n\npub tally(n: int) -> int {\n    return n\n}\n",
     )
     .unwrap();
     let mut server = Server::ready();
@@ -2991,7 +2991,7 @@ fn the_v0_64_gap_fixes_reach_the_tools() {
     );
     assert_eq!(structured(&result)["type"], "P", "{result}");
     // A listed name that is a built-in: SFR-E0085 alone.
-    let clash = "import \"inner.sfr\" (count as len)\n\nmain {\n    echo(len(3))\n}\n";
+    let clash = "import \"inner.sfr\" (tally as len)\n\nmain {\n    echo(len(3))\n}\n";
     let result = server.call("sarfar_check", json!({"source": clash, "root": lit(&dir)}));
     let diagnostics = structured(&result)["diagnostics"]
         .as_array()
@@ -3200,5 +3200,118 @@ fn check_and_explain_know_the_ids_of_v0_72() {
         fix.contains("`t := &tiers[0]`") && fix.contains("`t := clone(tiers[0])`"),
         "{fix}"
     );
+    server.finish();
+}
+
+#[test]
+fn check_run_explain_and_symbols_know_contracts() {
+    // v0.74.
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0105", "a contract does not hold"),
+        ("SFR-E0106", "a contract that is not allowed"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert!(out["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Category `contract`"));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports.
+    let src = "size(entries: [int]) -> int {\n    return len(entries)\n}\n\npost(ledger: &mut [int], entries: [int]) -> int\n    requires push(&mut ledger, 0) > 0\n    requires size(entries) > 0\n    ensures print(result) > 0\n{\n    return len(ledger)\n}\n\nmain {\n    mut ledger: [int] := []\n    echo(post(&mut ledger, [1, 2]))\n}\n";
+    let dir = temp_dir("contracts");
+    let file = dir.join("post.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let found: Vec<(&str, &str)> = diags
+        .iter()
+        .map(|d| (d["id"].as_str().unwrap(), d["message"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "SFR-E0106",
+                "a contract only reads: `requires` cannot lend `ledger` as `&mut`"
+            ),
+            (
+                "SFR-E0106",
+                "a contract only reads: `requires` cannot move `entries`"
+            ),
+            (
+                "SFR-E0106",
+                "a contract cannot do input or output: `ensures` calls `print`"
+            ),
+        ]
+    );
+    for d in diags {
+        assert_eq!(d["category"], "contract");
+    }
+    assert!(diags[1]["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .contains("`&entries`"));
+    // With the clauses made to read only, it checks, and a broken one
+    // stops the run as `sarfar run --output json` reports it.
+    let fixed = src
+        .replace(
+            "requires push(&mut ledger, 0) > 0",
+            "requires len(ledger) == 0",
+        )
+        .replace("requires size(entries) > 0", "requires len(entries) > 0")
+        .replace(
+            "ensures print(result) > 0",
+            "ensures result == len(entries)",
+        );
+    let result = server.call("sarfar_check", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    let file = dir.join("fixed.sfr");
+    fs::write(&file, &fixed).unwrap();
+    let cli = cli_json(&["run", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_run", json!({"source": fixed, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result)["diagnostics"], cli["diagnostics"]);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0105");
+    assert_eq!(d["category"], "contract");
+    assert_eq!(
+        d["message"],
+        "contract broken: `post` returned a value that does not meet `ensures result == len(entries)` (line 8): result = 0, entries = [1, 2]"
+    );
+    assert_eq!(d["span"]["start"]["line"], 10);
+    // The same in a test.
+    let tested = format!("{fixed}\ntest \"posts\" {{\n    mut ledger: [int] := []\n    assert_eq(post(&mut ledger, [1]), 1)\n}}\n");
+    let result = server.call("sarfar_test", json!({"source": tested}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        structured(&result)["tests"][0]["diagnostics"][0]["id"],
+        "SFR-E0105"
+    );
+    // An agent can read the rules of a declaration before it writes a body.
+    let result = server.call("sarfar_symbols", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    let symbols = structured(&result)["symbols"].as_array().unwrap();
+    let post = symbols.iter().find(|s| s["name"] == "post").unwrap();
+    assert_eq!(
+        post["contracts"],
+        json!([
+            "requires len(ledger) == 0",
+            "requires len(entries) > 0",
+            "ensures result == len(entries)"
+        ])
+    );
+    let size = symbols.iter().find(|s| s["name"] == "size").unwrap();
+    assert!(size.get("contracts").is_none());
     server.finish();
 }

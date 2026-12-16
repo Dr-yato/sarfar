@@ -64,7 +64,7 @@ pub struct Other {
     y: int
 }
 
-pub count(n: int) -> int {
+pub tally(n: int) -> int {
     return n
 }
 ";
@@ -198,16 +198,18 @@ fn a_listed_name_that_is_a_built_in_or_of_the_prelude_is_sfr_e0085_alone() {
     let file = path_of(&dir, "main.sfr");
     for (source, message) in [
         // `len` is a built-in function, `hex` and `count` of the prelude.
+        // No file can declare a function of such a name (SFR-E0007 since
+        // v0.74), so a list reaches one only by renaming.
         (
-            "import \"inner.sfr\" (count as len)\n\nmain {\n    echo(len(3))\n    n := len(3) + 1\n    echo(n)\n}\n",
+            "import \"inner.sfr\" (tally as len)\n\nmain {\n    echo(len(3))\n    n := len(3) + 1\n    echo(n)\n}\n",
             "`len` is already the name of a built-in function",
         ),
         (
-            "import \"inner.sfr\" (count)\n\nmain {\n    echo(count(3))\n}\n",
+            "import \"inner.sfr\" (tally as count)\n\nmain {\n    echo(count(3))\n}\n",
             "`count` is already the name of a function of the prelude",
         ),
         (
-            "import \"inner.sfr\" (count as hex)\n\nmain {\n    echo(hex(3))\n    f := hex\n    echo(f(1))\n}\n",
+            "import \"inner.sfr\" (tally as hex)\n\nmain {\n    echo(hex(3))\n    f := hex\n    echo(f(1))\n}\n",
             "`hex` is already the name of a function of the prelude",
         ),
     ] {
@@ -223,7 +225,7 @@ fn a_listed_name_that_is_a_built_in_or_of_the_prelude_is_sfr_e0085_alone() {
     }
     // A local of that name is still a local, and other mistakes are still
     // reported.
-    let source = "import \"inner.sfr\" (count as len)\n\nmain {\n    len := 2\n    echo(len + 1)\n    x: int := \"no\"\n    echo(x)\n}\n";
+    let source = "import \"inner.sfr\" (tally as len)\n\nmain {\n    len := 2\n    echo(len + 1)\n    x: int := \"no\"\n    echo(x)\n}\n";
     let report = check_source(&file, source);
     assert_eq!(
         ids(&report),
@@ -232,7 +234,7 @@ fn a_listed_name_that_is_a_built_in_or_of_the_prelude_is_sfr_e0085_alone() {
         render_human(&report.diagnostics)
     );
     // A clash with the file's own item is unchanged: the name is the item's.
-    let source = "import \"inner.sfr\" (count)\n\ncount() -> int {\n    return 1\n}\n\nmain {\n    echo(count(1))\n}\n";
+    let source = "import \"inner.sfr\" (tally)\n\ntally() -> int {\n    return 1\n}\n\nmain {\n    echo(tally(1))\n}\n";
     let report = check_source(&file, source);
     assert_eq!(ids(&report), ["SFR-E0085", "SFR-E0009"]);
     let _ = fs::remove_dir_all(dir);

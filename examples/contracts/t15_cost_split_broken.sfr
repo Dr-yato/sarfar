@@ -1,0 +1,93 @@
+// t15_cost_split.sfr with one plausible mistake: each part is rounded to
+// the cent and the difference is never put on the largest cost centre.
+// Without the `ensures` clauses the second invoice is booked one cent
+// short; with them the program stops with SFR-E0105.
+struct CostShare {
+    code: string,
+    percent: decimal, // e.g. 33.33
+    vat_exempt: bool // true for the training academy's cost centres
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+split_amount(total: money, key: &[CostShare]) -> [money] {
+    mut parts: [money] := []
+    mut sum := money(0d, "EUR")
+    mut best := 0
+    for i in 0..len(key) {
+        p := prorate(total, key[i].percent, 100d, Rounding.HalfUp)
+        push(&mut parts, p)
+        sum = sum + p
+        if key[i].percent > key[best].percent {
+            best = i
+        }
+    }
+    return parts
+}
+
+// `net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+// Every amount in the result is in EUR. Return Result.Err with any message for an error.
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string]
+    ensures len(result.bookings) == len(key)
+    ensures sum(map(&result.bookings, fn(b) { b.cost }), result.recoverable_vat) == net + vat
+    ensures sum(map(&result.bookings, fn(b) { b.net }), money(0d, "EUR")) == net
+{
+    if len(key) == 0 {
+        return Result.Err(error: "empty key")
+    }
+    mut total := 0d
+    for i in 0..len(key) {
+        if key[i].percent < 0d {
+            return Result.Err(error: "negative percentage in key")
+        }
+        total = total + key[i].percent
+    }
+    if total != 100d {
+        return Result.Err(error: "key does not add up to 100")
+    }
+    nets := split_amount(net, &key)
+    vats := split_amount(vat, &key)
+    mut bookings: [Booking] := []
+    mut recoverable := money(0d, "EUR")
+    for i in 0..len(key) {
+        mut cost := nets[i]
+        if key[i].vat_exempt {
+            cost = cost + vats[i]
+        } else {
+            recoverable = recoverable + vats[i]
+        }
+        push(&mut bookings, Booking(code: key[i].code, net: nets[i], vat: vats[i], cost: cost))
+    }
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: recoverable))
+}
+
+show(split: Result[CostSplit, string]) -> string {
+    match split {
+        Ok(value) {
+            lines := map(&value.bookings, fn(b) { "{b.code} {amount(b.net)} {amount(b.vat)} {amount(b.cost)}" })
+            return join(lines, "; ") + "; recoverable {amount(value.recoverable_vat)}"
+        }
+        Err(error) {
+            return "rejected: {error}"
+        }
+    }
+}
+
+main {
+    key := [CostShare(code: "ADMIN", percent: 50d, vat_exempt: false), CostShare(code: "SALES", percent: 30d, vat_exempt: false), CostShare(code: "ACADEMY", percent: 20d, vat_exempt: true)]
+    echo(show(split_invoice(money(1000d, "EUR"), money(190d, "EUR"), key)))
+    thirds := [CostShare(code: "A", percent: 33.33d, vat_exempt: false), CostShare(code: "B", percent: 33.33d, vat_exempt: true), CostShare(code: "C", percent: 33.34d, vat_exempt: false)]
+    echo(show(split_invoice(money(100.01d, "EUR"), money(19d, "EUR"), thirds)))
+    short := [CostShare(code: "ADMIN", percent: 60d, vat_exempt: false), CostShare(code: "SALES", percent: 30d, vat_exempt: false)]
+    echo(show(split_invoice(money(500d, "EUR"), money(95d, "EUR"), short)))
+}

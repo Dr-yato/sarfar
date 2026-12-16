@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.73 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.74 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2028 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2106 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.73.0.
+All of the output shown in this README comes from actually running `sarfar` 0.74.0.
 
 ## Install and build from source
 
@@ -109,7 +109,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.73 |
+| Command | What it does in v0.74 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18), and so are environment variables (v0.67); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -119,7 +119,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.73.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.74.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -137,7 +137,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.73. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.74. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -3607,7 +3607,7 @@ main {
     }
     echo("total: {shapes.total(&parts)}")
     echo("pi is about {shapes.PI}")
-    // echo(shapes.round(1.0)) would be SFR-E0077: `round` is not `pub`.
+    // echo(shapes.round2(1.0)) would be SFR-E0077: `round2` is not `pub`.
 
     garden := land.Plot(width: 12, depth: 8)
     echo("garden: {garden.describe()} = {land.area(&garden)} m2")
@@ -3648,29 +3648,29 @@ garden: 12 m x 8 m = 96 m2
 house: 102 m2
 ```
 
-Since v0.53, `import "path" as name` keeps that file's items in a namespace of their own, reached through the alias: `shapes.area(&part)` calls a function, `shapes.Circle(r: 2.0)` builds a struct, `shapes.Shape.Square(side: 1.5)` and `shapes.Shape.Empty` build variants, `shapes.PI` reads a constant, and types are written the same way, as in `[shapes.Shape]` and `[land.Plot]`. So the two libraries and the program each have their own `area`. Inside a library a bare name means its own item first, so `shapes.total` calls the `area` of `shapes.sfr`. Only items marked `pub` can be used through an alias. A `pub` struct or enum brings its fields, variants, and methods, as in `garden.describe()`. A plain `import` keeps its v0.20 meaning: its items join the program's one shared namespace, and `pub` makes no difference there. `as` and `pub` are special only in those places, so code that uses them as names keeps working. Printed values keep their declared names (`Circle(r: 2.0)`). Methods and trait implementations stay global, as in v0.20.
+Since v0.53, `import "path" as name` keeps that file's items in a namespace of their own, reached through the alias: `shapes.area(&part)` calls a function, `shapes.Circle(r: 2.0)` builds a struct, `shapes.Shape.Square(side: 1.5)` and `shapes.Shape.Empty` build variants, `shapes.PI` reads a constant, and types are written the same way, as in `[shapes.Shape]` and `[land.Plot]`. So the two libraries and the program each have their own `area`. Inside a library a bare name means its own item first, so `shapes.total` calls the `area` of `shapes.sfr`. Since v0.74 a library imported with an alias or a list sees only its own items, the names its own imports bring, the built-ins, and the prelude, never an item of the program that imports it (`SFR-E0006` in the library), so that program cannot put a function of its own behind a name the library calls. Only items marked `pub` can be used through an alias. A `pub` struct or enum brings its fields, variants, and methods, as in `garden.describe()`. A plain `import` keeps its v0.20 meaning: its items join the program's one shared namespace, and `pub` makes no difference there. `as` and `pub` are special only in those places, so code that uses them as names keeps working. Printed values keep their declared names (`Circle(r: 2.0)`). Methods and trait implementations stay global, as in v0.20.
 
-Using an item that is not `pub` through an alias is `SFR-E0077`, reported where it is used. [`rounding.sfr`](scripts/readme-files/rounding.sfr) calls `round` from `shapes.sfr`:
+Using an item that is not `pub` through an alias is `SFR-E0077`, reported where it is used. [`rounding.sfr`](scripts/readme-files/rounding.sfr) calls `round2` from `shapes.sfr`:
 
 ```sfr
-// `round` in geo/shapes.sfr is not `pub`, so it cannot be used through
+// `round2` in geo/shapes.sfr is not `pub`, so it cannot be used through
 // the alias.
 import "examples/namespaces/geo/shapes.sfr" as shapes
 
 main {
-    echo(shapes.round(3.14159))
+    echo(shapes.round2(3.14159))
 }
 ```
 
 ```console
 $ sarfar check rounding.sfr
-error[SFR-E0077]: `round` is not `pub` in `examples/namespaces/geo/shapes.sfr`, so `shapes.round` cannot use it
+error[SFR-E0077]: `round2` is not `pub` in `examples/namespaces/geo/shapes.sfr`, so `shapes.round2` cannot use it
   --> rounding.sfr:6:17
   |
-6 |     echo(shapes.round(3.14159))
-  |                 ^^^^^
+6 |     echo(shapes.round2(3.14159))
+  |                 ^^^^^^
   |
-  = suggested fix: Write `pub` before a function `round` in `examples/namespaces/geo/shapes.sfr`. Only `pub` functions, structs, enums, traits, and constants can be used through an import alias.
+  = suggested fix: Write `pub` before a function `round2` in `examples/namespaces/geo/shapes.sfr`. Only `pub` functions, structs, enums, traits, and constants can be used through an import alias.
   = docs: docs/diagnostics.md#sfr-e0077
 ```
 
@@ -4250,7 +4250,7 @@ post(amounts: [int]) -> Batch {
     return batch
 }
 
-count(xs: [int]) -> int {
+how_many(xs: [int]) -> int {
     return len(xs)
 }
 
@@ -4260,7 +4260,7 @@ first_over(amounts: [int], limit: int) -> int {
     mut seen: [int] := []
     for amount in &amounts {
         if amount > limit {
-            n := count(seen)
+            n := how_many(seen)
             return n * 100
         }
         push(&mut seen, amount)
@@ -4269,7 +4269,7 @@ first_over(amounts: [int], limit: int) -> int {
 }
 
 // Drop a trailing zero amount, if there is one.
-trim(amounts: [int]) -> [int] {
+trim_zeros(amounts: [int]) -> [int] {
     n := len(amounts)
     if n == 0 || amounts[n - 1] != 0 {
         return amounts
@@ -4284,8 +4284,8 @@ main {
     echo("posted {b.posted}, total {b.total}")
     echo(first_over([10, 20, 300, 5], 100))
     echo(first_over([10, 20], 100))
-    echo(trim([1, 2, 0]))
-    echo(trim([1, 2]))
+    echo(trim_zeros([1, 2, 0]))
+    echo(trim_zeros([1, 2]))
 }
 ```
 
@@ -4302,14 +4302,14 @@ posted [5, 7], total 12
 A branch that moves a value and goes on still leaves it moved, as in [`goes_on.sfr`](scripts/readme-files/goes_on.sfr):
 
 ```sfr
-count(xs: [int]) -> int {
+how_many(xs: [int]) -> int {
     return len(xs)
 }
 
 main {
     seen := [1, 2]
     if len(seen) > 1 {
-        n := count(seen)
+        n := how_many(seen)
         echo(n)
     }
     echo(seen)
@@ -4641,6 +4641,205 @@ error[SFR-E0101]: `log` returns nothing, so this call has no value
   = docs: docs/diagnostics.md#sfr-e0101
 ```
 
+### Contracts
+
+Since v0.74 a function, a method, or a trait method can carry `requires` and `ensures` clauses between its header and its body, and a struct `invariant` clauses after its fields. They are rules a reviewer writes next to the declaration, checked on every run: `requires` at every call, `ensures` at every `return` with `result` the returned value, and an invariant whenever a value of the struct is built or a field is assigned, through `&mut` too. A rule that does not hold stops the program with the new `SFR-E0105`; nothing turns the checks off. [`examples/contracts.sfr`](examples/contracts.sfr):
+
+```sfr
+// Contracts (v0.74): rules a person writes next to a declaration, which the
+// code under it cannot break. `requires` is checked when the function is
+// called, `ensures` when it returns, and `invariant` whenever a value of
+// the struct is built or one of its fields is assigned. A rule that does
+// not hold stops the program (SFR-E0105); nothing turns the checks off.
+
+// 1. Parts add up. However the body splits the bill, nobody can be handed
+// a list that is a cent short or a cent over.
+split_bill(total: money, people: int) -> [money]
+    requires people > 0
+    requires sign(total) >= 0
+    ensures len(result) == people
+    ensures sum(result) == total
+{
+    return split(total, people, Leftover.Spread)
+}
+
+// 2. A journal entry balances. A line is a debit or a credit, never both,
+// and an entry whose debits and credits differ cannot exist.
+struct Line {
+    account: string,
+    debit: money,
+    credit: money
+    invariant sign(debit) >= 0 && sign(credit) >= 0
+    invariant sign(debit) == 0 || sign(credit) == 0
+}
+
+struct Entry {
+    memo: string,
+    lines: [Line]
+    invariant len(lines) >= 2
+    invariant sum(map(&lines, fn(l) { l.debit })) == sum(map(&lines, fn(l) { l.credit }))
+}
+
+debit(account: string, amount: money) -> Line
+    requires sign(amount) > 0
+{
+    return Line(account: account, debit: amount, credit: amount - amount)
+}
+
+credit(account: string, amount: money) -> Line
+    requires sign(amount) > 0
+{
+    return Line(account: account, debit: amount - amount, credit: amount)
+}
+
+// A sale with VAT: one debit, two credits.
+sale(gross: money, vat_percent: decimal) -> Entry
+    requires sign(gross) > 0
+    requires vat_percent >= 0d
+    ensures len(result.lines) == 3
+{
+    vat := prorate(gross, vat_percent, 100d + vat_percent, Rounding.HalfUp)
+    lines := [debit("receivables", gross), credit("revenue", gross - vat), credit("vat payable", vat)]
+    return Entry(memo: "sale", lines: lines)
+}
+
+// 3. A schedule ends at zero. Every month pays the same, the last month
+// pays what is left, and the payments add up to the loan.
+struct Month {
+    number: int,
+    paid: money,
+    balance: money
+    invariant sign(paid) > 0 && sign(balance) >= 0
+}
+
+pay_down(loan: money, monthly: money) -> [Month]
+    requires sign(loan) > 0 && sign(monthly) > 0
+    ensures len(result) > 0
+    ensures sign(result[len(result) - 1].balance) == 0
+    ensures sum(map(&result, fn(m) { m.paid })) == loan
+{
+    mut months: [Month] := []
+    mut balance := loan
+    while sign(balance) > 0 {
+        paid := min(monthly, balance)
+        balance = balance - paid
+        number := len(months) + 1
+        push(&mut months, Month(number: number, paid: paid, balance: balance))
+    }
+    return months
+}
+
+// A contract also holds through `&mut`: the balance never goes below zero,
+// whoever writes it.
+struct Account {
+    owner: string,
+    balance: money
+    invariant sign(balance) >= 0
+}
+
+withdraw(account: &mut Account, amount: money) -> money
+    requires sign(amount) > 0
+    requires amount <= account.balance
+    ensures result == account.balance
+{
+    account.balance = account.balance - amount
+    return account.balance
+}
+
+main {
+    echo(split_bill(money(100d, "EUR"), 3))
+    entry := sale(money(119d, "EUR"), 19d)
+    for line in &entry.lines {
+        echo("{line.account}: {line.debit} / {line.credit}")
+    }
+    for month in pay_down(money(1000d, "EUR"), money(300d, "EUR")) {
+        echo("month {month.number}: paid {month.paid}, still owed {month.balance}")
+    }
+    mut account := Account(owner: "ada", balance: money(50d, "EUR"))
+    echo(withdraw(&mut account, money(20d, "EUR")))
+    echo(account)
+}
+```
+
+```console
+$ sarfar run examples/contracts.sfr
+[EUR 33.34, EUR 33.33, EUR 33.33]
+receivables: EUR 119.00 / EUR 0.00
+revenue: EUR 0.00 / EUR 100.00
+vat payable: EUR 0.00 / EUR 19.00
+month 1: paid EUR 300.00, still owed EUR 700.00
+month 2: paid EUR 300.00, still owed EUR 400.00
+month 3: paid EUR 300.00, still owed EUR 100.00
+month 4: paid EUR 100.00, still owed EUR 0.00
+EUR 30.00
+Account(owner: "ada", balance: EUR 30.00)
+```
+
+A body that breaks a rule stops at the `return`, before the caller gets the wrong value, and the message prints the value of every name in the rule. [`examples/errors/broken-contract.sfr`](examples/errors/broken-contract.sfr):
+
+```sfr
+// `sarfar run` stops at the `return` with SFR-E0105: three parts of 33.33
+// are a cent short of 100.00, and the `ensures` clause says they add up.
+split_bill(total: money, people: int) -> [money]
+    requires people > 0
+    ensures len(result) == people
+    ensures sum(result) == total
+{
+    each := div(total, people, Rounding.Down)
+    mut parts: [money] := []
+    for i in 0..people {
+        push(&mut parts, each)
+    }
+    return parts
+}
+
+main {
+    echo("splitting")
+    echo(split_bill(money(100d, "EUR"), 3))
+}
+```
+
+```console
+$ sarfar run examples/errors/broken-contract.sfr
+splitting
+error[SFR-E0105]: contract broken: `split_bill` returned a value that does not meet `ensures sum(result) == total` (line 6): result = [EUR 33.33, EUR 33.33, EUR 33.33], total = EUR 100.00
+  --> examples/errors/broken-contract.sfr:13:5
+   |
+13 |     return parts
+   |     ^^^^^^^^^^^^
+   |
+   = suggested fix: Change the body of `split_bill` so that `sum(result) == total` holds for the value returned here. The rule is part of the declaration: do not change it to make the body pass.
+   = docs: docs/diagnostics.md#sfr-e0105
+```
+
+A clause only reads: one that assigns, lends as `&mut`, moves a parameter or `result`, prints, or calls a function value it was handed is the new `SFR-E0106` before anything runs. Built-ins work in a clause as in a body, as methods too (`ensures result.sum() == total`, v0.72), and with dates (`invariant days_between(start, end) >= 0`, v0.73); a function without `-> type` (v0.72) may have a `requires`, and an `ensures` about its parameters that is checked wherever it ends. So that a rule means what it says, the names of the built-in and prelude functions are reserved: no file declares a `sum`, `sign`, `len`, `date`, or `map` of its own. [`own_sum.sfr`](scripts/readme-files/own_sum.sfr):
+
+```sfr
+// Since v0.74 no file declares a function named like a built-in or a
+// prelude function, so `sum` in a clause always means the built-in.
+sum(xs: [money]) -> money {
+    return xs[0]
+}
+
+main {
+    echo(sum([money(1d, "EUR"), money(2d, "EUR")]))
+}
+```
+
+```console
+$ sarfar check own_sum.sfr
+error[SFR-E0007]: `sum` is a built-in function, and a program cannot declare a function of that name
+  --> own_sum.sfr:3:1
+  |
+3 | sum(xs: [money]) -> money {
+  | ^^^
+  |
+  = suggested fix: `sum(xs: [int]) -> int` (and for other types) is built in: remove this function and call it. If yours does something else, give it a name of its own, for example `sum_of`, here and in every call. A local, a parameter, a field, or a method may be named `sum`.
+  = docs: docs/diagnostics.md#sfr-e0007
+```
+
+A local, a parameter, a field, or a method may still have such a name. Contracts are checked while the program runs, not proved before it: [docs/contracts.md](docs/contracts.md) says how to choose rules for accounting code and what a reviewer must still read besides the clause.
+
 ## Structured diagnostics for AI agents
 
 Add `--output json` to `check` or `run` to get diagnostics an agent can parse directly. Each one has a stable ID, a category, a span (1-based, end column exclusive), the source snippet, expected and actual types, a suggested fix, and a link to its documentation.
@@ -4761,8 +4960,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.73.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.73.0"}}}
+sarfar mcp 0.74.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.74.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -4835,7 +5034,7 @@ What these numbers are, and are not:
 │       │   ├── lexer/         tokens (token.rs) and the lexer
 │       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
 │       │   ├── ast.rs
-│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested, tuple, and since v0.66 struct patterns), closures.rs (function values), method_values.rs (methods as values), bound_methods.rs (bound methods and variant constructors as values, v0.65), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money), division.rs (decimal division and its fixes, v0.71), dates.rs (dates, v0.73)
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested, tuple, and since v0.66 struct patterns), closures.rs (function values), method_values.rs (methods as values), bound_methods.rs (bound methods and variant constructors as values, v0.65), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money), division.rs (decimal division and its fixes, v0.71), dates.rs (dates, v0.73), contracts.rs (contract clauses, reserved function names, v0.74)
 │       │   ├── check.rs       re-exports the type pass
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs, escapes.rs (call-only parameters, v0.62)
 │       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61)
@@ -4843,14 +5042,16 @@ What these numbers are, and are not:
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30); exact `div` and `mul` with places, and 256-bit intermediates (v0.71)
 │       │   ├── money.rs       the currency table and money arithmetic, split, and allocate (v0.46)
 │       │   ├── date.rs        the calendar: dates as ordinals, months, day counts (v0.73)
+│       │   ├── contracts.rs   what a contract clause reaches: input and output, function values, and the order of constants an invariant reads (v0.74)
 │       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
 │       │   ├── navigation/    references.rs: find references and rename (v0.43); symbols.rs, signature.rs, brackets.rs: file and workspace symbols, signature help, and calls still open (v0.57)
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs, env.rs, string_values.rs, return_paths.rs, rounding.rs, division.rs (data/: rounding-vectors.txt and limit-vectors.txt, from Python's `decimal`), friction.rs, dates.rs (data/date-vectors.txt, from Python's `datetime`)
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs, env.rs, string_values.rs, return_paths.rs, rounding.rs, division.rs (data/: rounding-vectors.txt and limit-vectors.txt, from Python's `decimal`), friction.rs, dates.rs (data/date-vectors.txt, from Python's `datetime`), contracts.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
+│   ├── contracts              five benchmark programs with their contracts, and a copy of each with one mistake (v0.74)
 │   └── errors                 programs that intentionally fail
 ├── scripts                    ci.sh (the CI checks, run locally), check_readme.py (re-runs this README's transcripts), readme-files/ (the files they use) (v0.48)
 ├── CONTRIBUTING.md
@@ -4928,6 +5129,7 @@ What these numbers are, and are not:
 | Division that says how it rounds: decimal `/` only by a divisor whose quotients end (`100d`, `4d`, `0.5d`), else `SFR-E0099` with a `prorate` or `div` fix; `div` and `mul` of two decimals with places, `ratio(a, b, places, r)`, `to_int(d, r)`, `to_fixed(d, places, r)`; a product or quotient past 18 places is `SFR-E0100`; 256-bit intermediates (v0.71) | ✅ Implemented and tested (tested against Python's `decimal`; `int / int` unchanged) |
 | Less friction where it protects nothing: `for x in xs` over a borrow, a place lent where `&T` is expected, built-ins as methods (`xs.push(v)`, `m.mul(d, r)`), functions without `-> type` (`SFR-E0101`, `SFR-E0102`), a final `return` after every path returned, arguments evaluated before a `&mut` first argument (v0.72) | ✅ Implemented and tested (`&mut` is never implicit; a value without a name is not lent) |
 | Dates: a built-in `date` type, `date(y, m, d)`, `parse_date`, readers, `days_between`, `add_days`, `add_months` / `add_years` / `months_between` with a `MonthEnd`, `day_count` with a `DayCount` (30E/360, Bond Basis, SIA 30/360 US, Actual); `SFR-E0103` for a day the calendar lacks, `SFR-E0104` for an operator on a date (v0.73) | ✅ Implemented and tested (tested against Python's `datetime`; no clock, times of day, time zones, or business-day calendars) |
+| Contracts: `requires` and `ensures` on functions, methods, and trait methods, `invariant` on structs, checked on every run (`SFR-E0105`) and only reading (`SFR-E0106`); the names of built-in and prelude functions reserved (`SFR-E0007`); `sum` (v0.74) | ✅ Implemented and tested (run-time checks, not proofs; no `old(expr)`, loop invariants, or clauses on closures) |
 | Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57); dependency imports (v0.59); every form of a built-in whose parameters follow its first argument (v0.63) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
 | MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57); a `root` that is a package uses its `sarfar.toml` and reports its lock without writing it (v0.59) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
@@ -4944,7 +5146,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), [v0.65](docs/v0.65-verification.md), [v0.66](docs/v0.66-verification.md), [v0.67](docs/v0.67-verification.md), [v0.68](docs/v0.68-verification.md), [v0.69](docs/v0.69-verification.md), [v0.70](docs/v0.70-verification.md), [v0.71](docs/v0.71-verification.md), [v0.72](docs/v0.72-verification.md), and [v0.73](docs/v0.73-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), [v0.65](docs/v0.65-verification.md), [v0.66](docs/v0.66-verification.md), [v0.67](docs/v0.67-verification.md), [v0.68](docs/v0.68-verification.md), [v0.69](docs/v0.69-verification.md), [v0.70](docs/v0.70-verification.md), [v0.71](docs/v0.71-verification.md), [v0.72](docs/v0.72-verification.md), [v0.73](docs/v0.73-verification.md), and [v0.74](docs/v0.74-verification.md).
 
 ## Documentation
 
@@ -4956,6 +5158,7 @@ The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification trans
 | [docs/security.md](docs/security.md) | Security design and current limits |
 | [docs/packages.md](docs/packages.md) | Packages: `sarfar.toml`, local dependencies, and `sarfar.lock` |
 | [docs/ai-native.md](docs/ai-native.md) | AI-agent design: protocol, sandboxing, benchmarks (design, not code) |
+| [docs/contracts.md](docs/contracts.md) | Contracts for the reviewer: what a rule can state, rules of accounting, what a reviewer must still read |
 | [docs/diagnostics.md](docs/diagnostics.md) | Diagnostic ID registry and JSON schema |
 | [docs/benchmarks.md](docs/benchmarks.md) | The benchmark suite, how it was run, its results, and what they do not mean |
 | [docs/roadmap.md](docs/roadmap.md) | Phase-by-phase roadmap |

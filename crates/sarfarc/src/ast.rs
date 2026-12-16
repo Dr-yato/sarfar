@@ -273,8 +273,64 @@ pub struct TraitMethod {
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Type,
+    /// `requires` and `ensures` clauses (v0.74), which every `impl` of the
+    /// method inherits.
+    pub contracts: Vec<Contract>,
     pub body: Option<Block>,
     pub span: Span,
+}
+
+/// Which rule a [`Contract`] states (v0.74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContractKind {
+    /// `requires cond`: holds when the function is called.
+    Requires,
+    /// `ensures cond`: holds for the value the function returns.
+    Ensures,
+    /// `invariant cond`: holds for every value of the struct.
+    Invariant,
+}
+
+impl ContractKind {
+    /// The word written in source.
+    pub fn word(self) -> &'static str {
+        match self {
+            ContractKind::Requires => "requires",
+            ContractKind::Ensures => "ensures",
+            ContractKind::Invariant => "invariant",
+        }
+    }
+}
+
+/// The name of the returned value inside an `ensures` clause (v0.74).
+pub const RESULT: &str = "result";
+
+/// One clause of a contract (v0.74): `requires cond` or `ensures cond`
+/// between a function's return type and its body, or `invariant cond`
+/// after a struct's fields. `cond` is a `bool` expression that only reads.
+/// The words are contextual: anywhere else they are ordinary names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contract {
+    pub kind: ContractKind,
+    /// The span of the word `requires`, `ensures`, or `invariant`.
+    pub word_span: Span,
+    pub cond: Expr,
+    /// The condition as the formatter writes it, on one line, kept from the parse: the
+    /// type checker's rewrite of `cond` spells out method calls and
+    /// closure types, and a message shows the rule as its author wrote it.
+    pub source: String,
+    /// From the word through the condition.
+    pub span: Span,
+    /// The trait whose method declares the clause, in an `impl` method
+    /// that inherits it. Only lowering sets it; the parser leaves `None`.
+    pub inherited: Option<String>,
+}
+
+impl Contract {
+    /// The clause as the formatter writes it: `ensures sum(result) == total`.
+    pub fn text(&self) -> String {
+        format!("{} {}", self.kind.word(), self.source)
+    }
 }
 
 /// `T: Trait` in a function's type parameters (v0.23). `T: A + B` is two
@@ -342,6 +398,10 @@ pub struct StructDecl {
     /// `struct Pair[A, B]` (v0.16): names of the type parameters.
     pub type_params: Vec<(String, Span)>,
     pub fields: Vec<FieldDecl>,
+    /// `invariant cond` clauses after the fields (v0.74): checked whenever
+    /// a value of the struct is built and after one of its fields is
+    /// assigned.
+    pub invariants: Vec<Contract>,
     pub span: Span,
     /// `pub struct` (v0.53): usable through an import alias, with all its
     /// fields.
@@ -378,6 +438,9 @@ pub struct Function {
     /// The type after `->`, or [`Type::nothing`] for a function declared
     /// without one (v0.72).
     pub ret: Type,
+    /// `requires` and `ensures` clauses between the return type and the
+    /// body (v0.74), in the order written.
+    pub contracts: Vec<Contract>,
     pub body: Block,
     pub span: Span,
     /// `pub name(...)` (v0.53): a top-level function usable through an

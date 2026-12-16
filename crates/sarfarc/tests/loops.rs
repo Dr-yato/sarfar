@@ -147,7 +147,7 @@ main {
 fn a_function_can_return_from_inside_a_while_loop() {
     assert_run(
         "\
-find(xs: &[int], target: int) -> int {
+seek(xs: &[int], target: int) -> int {
     mut i := 0
     while i < len(xs) {
         if xs[i] == target {
@@ -160,8 +160,8 @@ find(xs: &[int], target: int) -> int {
 
 main {
     nums := [5, 6, 7]
-    echo(find(&nums, 6))
-    echo(find(&nums, 9))
+    echo(seek(&nums, 6))
+    echo(seek(&nums, 9))
 }
 ",
         "1\n-1\n",

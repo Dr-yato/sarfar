@@ -415,7 +415,7 @@ fn bindings_of_one_arm_are_not_seen_by_the_next() {
 fn every_arm_returning_makes_the_match_return() {
     assert_run(
         "\
-sign(n: int) -> int {
+sgnf(n: int) -> int {
     match n {
         0 {
             return 0
@@ -430,9 +430,9 @@ sign(n: int) -> int {
 }
 
 main {
-    echo(sign(-4))
-    echo(sign(0))
-    echo(sign(9))
+    echo(sgnf(-4))
+    echo(sgnf(0))
+    echo(sgnf(9))
 }
 ",
         "-1\n0\n1\n",
