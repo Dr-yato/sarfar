@@ -1,0 +1,94 @@
+struct PoLine {
+    line_no: int,
+    price: money,     // PO unit price
+    received: int,    // quantity received so far
+    invoiced: int     // quantity already invoiced on earlier invoices (never more than received)
+}
+
+struct InvoiceLine {
+    po_line: int,     // the `line_no` of the PO line this invoice line bills
+    quantity: int,    // invoiced quantity, always positive
+    price: money      // invoiced unit price
+}
+
+struct LineResult {
+    status: string,   // "OK", "PRICE", "QUANTITY" or "BOTH"
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],   // one per invoice line, in the order of the invoice
+    decision: string,      // "PAY", "HOLD" or "PARTIAL"
+    approved: money
+}
+
+// `tolerance_pct` is the price limit in percent (2 means 2%). `tolerance_abs` is the limit
+// for the extra cost of a line. All amounts are net amounts in EUR.
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    mut remaining: [int] := []
+    for i in 0..len(po_lines) {
+        push(&mut remaining, po_lines[i].received - po_lines[i].invoiced)
+    }
+    zero := money(0d, "EUR")
+    mut res: [LineResult] := []
+    mut total := zero
+    mut all_ok := true
+    for k in 0..len(invoice_lines) {
+        qty := invoice_lines[k].quantity
+        p := invoice_lines[k].price
+        mut idx := -1
+        for i in 0..len(po_lines) {
+            if po_lines[i].line_no == invoice_lines[k].po_line && idx < 0 {
+                idx = i
+            }
+        }
+        if idx < 0 {
+            panic("unknown PO line")
+        }
+        q := po_lines[idx].price
+        avail := remaining[idx]
+        qty_problem := qty > avail
+        mut price_problem := false
+        if p > q {
+            dp := amount(p)
+            dq := amount(q)
+            limit := dq * tolerance_pct / 100d
+            if dp - dq > limit {
+                price_problem = true
+            }
+            extra := (p - q) * qty
+            if extra > tolerance_abs {
+                price_problem = true
+            }
+        }
+        if qty_problem {
+            remaining[idx] = 0
+        } else {
+            remaining[idx] = avail - qty
+        }
+        mut status := "OK"
+        mut approved := zero
+        if qty_problem && price_problem {
+            status = "BOTH"
+        } else if price_problem {
+            status = "PRICE"
+        } else if qty_problem {
+            status = "QUANTITY"
+            approved = p * avail
+        } else {
+            approved = p * qty
+        }
+        if status != "OK" {
+            all_ok = false
+        }
+        total = total + approved
+        push(&mut res, LineResult(status: status, approved: approved))
+    }
+    mut decision := "PARTIAL"
+    if all_ok {
+        decision = "PAY"
+    } else if sign(total) == 0 {
+        decision = "HOLD"
+    }
+    return MatchResult(lines: res, decision: decision, approved: total)
+}

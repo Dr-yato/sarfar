@@ -1,0 +1,66 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+to_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+    return date(2000, 1, 1)
+}
+
+is_exempt(supplier: string, d: date, certificates: &[Certificate]) -> bool {
+    for c in certificates {
+        if c.supplier == supplier {
+            from := to_day(c.valid_from)
+            until := to_day(c.valid_until)
+            if from <= d && d <= until {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    zero := money(0d, "EUR")
+    threshold := money(2400.00d, "EUR")
+    mut cum: Map[string, money] := {}
+    mut result: [Payout] := []
+    for p in &payments {
+        d := to_day(p.date)
+        key := p.supplier + "|" + to_string(year(d))
+        prior := cum.get(key).unwrap_or(zero)
+        total := prior + p.fee
+        cum.insert(key, total)
+        mut taxable := zero
+        if total > threshold {
+            over := total - threshold
+            taxable = min(over, p.fee)
+        }
+        mut withheld := zero
+        if !is_exempt(p.supplier, d, &certificates) {
+            withheld = mul(taxable, 0.15d, Rounding.HalfUp)
+        }
+        transferred := p.fee + p.vat - withheld
+        push(&mut result, Payout(withheld: withheld, transferred: transferred))
+    }
+    return result
+}

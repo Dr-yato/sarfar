@@ -1,0 +1,70 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+invoice_before(a: &OpenItem, b: &OpenItem) -> bool {
+    da := parse_date(a.date).expect("bad date")
+    db := parse_date(b.date).expect("bad date")
+    if da < db {
+        return true
+    }
+    if da > db {
+        return false
+    }
+    return a.number < b.number
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    zero := money(0d, "EUR")
+    pay_date := parse_date(payment_date).expect("bad date")
+    mut remaining := payment
+    mut invs: [OpenItem] := []
+    for it in &items {
+        if it.kind == "credit_note" {
+            remaining = remaining + it.amount
+        } else {
+            invs.push(clone(it))
+        }
+    }
+    sort_by(&mut invs, fn(a: OpenItem, b: OpenItem) -> bool { invoice_before(a, b) })
+
+    mut lines: [Applied] := []
+    for inv in &invs {
+        if remaining <= zero {
+            break
+        }
+        mut discount := zero
+        if inv.discount_pct > 0d {
+            inv_date := parse_date(inv.date).expect("bad date")
+            if days_between(inv_date, pay_date) <= inv.discount_days {
+                discount = prorate(inv.amount, inv.discount_pct, 100d, Rounding.HalfUp)
+            }
+        }
+        net := inv.amount - discount
+        if remaining >= net {
+            lines.push(Applied(number: inv.number, applied: net, discount: discount))
+            remaining = remaining - net
+        } else {
+            lines.push(Applied(number: inv.number, applied: remaining, discount: zero))
+            remaining = zero
+        }
+    }
+    return Application(lines: lines, left_on_account: remaining)
+}

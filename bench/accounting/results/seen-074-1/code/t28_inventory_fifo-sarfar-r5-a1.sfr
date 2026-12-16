@@ -1,0 +1,115 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+struct Lot {
+    orig_units: int,
+    units: int,
+    invoice: money,
+    value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut lots: [Lot] := []
+    mut head := 0
+    mut sale_costs: [money] := []
+    mut sale_cost_by_ref: Map[string, money] := {}
+    mut sale_units_by_ref: Map[string, int] := {}
+    mut returned_by_ref: Map[string, int] := {}
+    zero := money(0d, "EUR")
+    mut total_sales := zero
+    mut total_returns := zero
+
+    for i in 0..len(movements) {
+        kind := movements[i].kind
+        reference := movements[i].reference
+        qty := movements[i].quantity
+        amount := movements[i].invoice_amount
+        if qty <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if kind == "purchase" {
+            push(&mut lots, Lot(orig_units: qty, units: qty, invoice: amount, value: amount))
+        } else if kind == "sale" {
+            mut available := 0
+            for j in head..len(lots) {
+                available = available + lots[j].units
+            }
+            if qty > available {
+                return Result.Err(error: "sale exceeds stock: " + reference)
+            }
+            mut remaining := qty
+            mut cost := zero
+            while remaining > 0 {
+                lu := lots[head].units
+                if lu == 0 {
+                    head = head + 1
+                } else {
+                    lv := lots[head].value
+                    lo := lots[head].orig_units
+                    li := lots[head].invoice
+                    mut take := remaining
+                    if lu < take {
+                        take = lu
+                    }
+                    mut part := zero
+                    if take == lu {
+                        part = lv
+                    } else {
+                        part = prorate(li, take, lo, Rounding.HalfUp)
+                    }
+                    lots[head].units = lu - take
+                    lots[head].value = lv - part
+                    cost = cost + part
+                    remaining = remaining - take
+                }
+            }
+            push(&mut sale_costs, cost)
+            total_sales = total_sales + cost
+            sale_cost_by_ref.insert(reference, cost)
+            sale_units_by_ref.insert(reference, qty)
+        } else if kind == "return" {
+            if !sale_units_by_ref.has(reference) {
+                return Result.Err(error: "return for unknown sale: " + reference)
+            }
+            sold := sale_units_by_ref.get(reference).unwrap_or(0)
+            already := returned_by_ref.get(reference).unwrap_or(0)
+            if already + qty > sold {
+                return Result.Err(error: "return exceeds units sold: " + reference)
+            }
+            scost := sale_cost_by_ref.get(reference).unwrap_or(zero)
+            rv := prorate(scost, qty, sold, Rounding.HalfUp)
+            returned_by_ref.insert(reference, already + qty)
+            push(&mut lots, Lot(orig_units: qty, units: qty, invoice: rv, value: rv))
+            total_returns = total_returns + rv
+        } else {
+            return Result.Err(error: "unknown movement kind: " + kind)
+        }
+    }
+
+    mut closing_units := 0
+    mut closing_value := zero
+    for j in 0..len(lots) {
+        closing_units = closing_units + lots[j].units
+        closing_value = closing_value + lots[j].value
+    }
+
+    return Result.Ok(value: FifoMonth(
+        sale_costs: sale_costs,
+        cost_of_sales: total_sales - total_returns,
+        closing_quantity: closing_units,
+        closing_value: closing_value
+    ))
+}

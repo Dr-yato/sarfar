@@ -1,0 +1,74 @@
+struct CartItem {
+    quantity: int,
+    unit_price: money,  // EUR, gross (VAT included)
+    vat_rate: int       // 19 or 7
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,       // invoice total, gross
+    to_pay: money       // still to pay after the gift card
+}
+
+// `coupon_pct` is the coupon in percent (0 for none). `voucher` is the fixed-amount discount
+// voucher, `shipping_fee` the gross shipping fee and `gift_card` the gift card balance; each is
+// EUR and 0 when there is none. Every amount in the result is in EUR.
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    zero := money(0d, "EUR")
+    mut g19 := zero
+    mut g7 := zero
+    for it in &items {
+        line := it.unit_price * it.quantity
+        if it.vat_rate == 7 {
+            g7 = g7 + line
+        } else {
+            g19 = g19 + line
+        }
+    }
+
+    rate := coupon_pct / 100d
+    c19 := mul(g19, rate, Rounding.HalfUp)
+    c7 := mul(g7, rate, Rounding.HalfUp)
+    a19 := g19 - c19
+    a7 := g7 - c7
+    goods := a19 + a7
+
+    mut used := zero
+    if goods > zero {
+        used = min(voucher, goods)
+    }
+    mut share7 := zero
+    if goods > zero && used > zero {
+        share7 = prorate(used, a7, goods, Rounding.HalfUp)
+    }
+    share19 := used - share7
+    f19 := a19 - share19
+    f7 := a7 - share7
+    goods_after := f19 + f7
+
+    mut ship := shipping_fee
+    if goods_after >= money(50d, "EUR") {
+        ship = zero
+    }
+
+    gross19 := f19 + ship
+    gross7 := f7
+    vat19 := prorate(gross19, 19, 119, Rounding.HalfUp)
+    vat7 := prorate(gross7, 7, 107, Rounding.HalfUp)
+    total := gross19 + gross7
+
+    paid := min(gift_card, total)
+    to_pay := total - paid
+
+    return CheckoutResult(
+        net_19: gross19 - vat19,
+        vat_19: vat19,
+        net_7: gross7 - vat7,
+        vat_7: vat7,
+        total: total,
+        to_pay: to_pay
+    )
+}

@@ -1,0 +1,96 @@
+struct OrderLine {
+    unit_price: money,     // EUR, including VAT
+    quantity: int,         // units ordered
+    vat_rate: int,         // 19 or 7
+    returned_before: int,  // units of this line sent back on earlier returns of the order
+    returned_now: int      // units of this line coming back now (may be 0)
+}
+
+struct Payment {
+    method: string,          // "card", "gift_card" or "store_credit"; each at most once per order
+    paid: money,             // EUR paid with this method for the order
+    refunded_before: money   // EUR already refunded to this method for earlier returns
+}
+
+struct Refund {
+    to_payments: [money],    // refunded to each payment, in the order of `payments`
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+// `shipping` is what the customer paid for shipping, in EUR including VAT (EUR 0.00 if free).
+// Return Result.Err with any message for an error.
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    zero := money(0d, "EUR")
+    mut g19 := zero
+    mut g7 := zero
+    mut all_back := true
+    mut any_now := false
+
+    for i in 0..len(lines) {
+        q := lines[i].quantity
+        rb := lines[i].returned_before
+        rn := lines[i].returned_now
+        rate := lines[i].vat_rate
+        if rb < 0 || rn < 0 || q < 0 {
+            return Result.Err(error: "negative quantity")
+        }
+        if rb + rn > q {
+            return Result.Err(error: "more units returned than available")
+        }
+        if rb + rn != q {
+            all_back = false
+        }
+        if rn > 0 {
+            any_now = true
+        }
+        amt := lines[i].unit_price * rn
+        if rate == 19 {
+            g19 = g19 + amt
+        } else if rate == 7 {
+            g7 = g7 + amt
+        } else {
+            return Result.Err(error: "unknown vat rate")
+        }
+    }
+
+    if all_back && any_now {
+        g19 = g19 + shipping
+    }
+
+    for i in 0..len(payments) {
+        m := payments[i].method
+        if m != "card" && m != "gift_card" && m != "store_credit" {
+            return Result.Err(error: "unknown payment method")
+        }
+    }
+
+    mut remaining := g19 + g7
+    mut to: [money] := []
+    for i in 0..len(payments) {
+        push(&mut to, zero)
+    }
+
+    order := ["card", "gift_card", "store_credit"]
+    for p in &order {
+        for i in 0..len(payments) {
+            if payments[i].method == p {
+                cap := max(payments[i].paid - payments[i].refunded_before, zero)
+                take := min(cap, remaining)
+                to[i] = take
+                remaining = remaining - take
+            }
+        }
+    }
+
+    if remaining > zero {
+        return Result.Err(error: "refund exceeds refundable payments")
+    }
+
+    v19 := prorate(g19, 19, 119, Rounding.HalfUp)
+    v7 := prorate(g7, 7, 107, Rounding.HalfUp)
+
+    return Result.Ok(value: Refund(to_payments: to, gross_19: g19, vat_19: v19, gross_7: g7, vat_7: v7))
+}

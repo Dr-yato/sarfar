@@ -1,0 +1,71 @@
+struct CartItem {
+    quantity: int,
+    unit_price: money,  // EUR, gross (VAT included)
+    vat_rate: int       // 19 or 7
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,       // invoice total, gross
+    to_pay: money       // still to pay after the gift card
+}
+
+// `coupon_pct` is the coupon in percent (0 for none). `voucher` is the fixed-amount discount
+// voucher, `shipping_fee` the gross shipping fee and `gift_card` the gift card balance; each is
+// EUR and 0 when there is none. Every amount in the result is in EUR.
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    zero := money(0d, "EUR")
+    mut g19 := zero
+    mut g7 := zero
+    for it in &items {
+        line := it.unit_price * it.quantity
+        if it.vat_rate == 19 {
+            g19 = g19 + line
+        } else {
+            g7 = g7 + line
+        }
+    }
+
+    rate := coupon_pct / 100d
+    c19 := g19 - mul(g19, rate, Rounding.HalfUp)
+    c7 := g7 - mul(g7, rate, Rounding.HalfUp)
+
+    after_coupon := c19 + c7
+    applied := min(voucher, after_coupon)
+    mut v7 := zero
+    if after_coupon > zero {
+        v7 = prorate(applied, c7, after_coupon, Rounding.HalfUp)
+    }
+    v19 := applied - v7
+
+    a19 := c19 - v19
+    a7 := c7 - v7
+    goods := a19 + a7
+
+    mut ship := shipping_fee
+    if goods >= money(50d, "EUR") {
+        ship = zero
+    }
+
+    gross19 := a19 + ship
+    gross7 := a7
+    total := gross19 + gross7
+
+    vat19 := prorate(gross19, 19, 119, Rounding.HalfUp)
+    vat7 := prorate(gross7, 7, 107, Rounding.HalfUp)
+
+    paid := min(gift_card, total)
+    to_pay := total - paid
+
+    return CheckoutResult(
+        net_19: gross19 - vat19,
+        vat_19: vat19,
+        net_7: gross7 - vat7,
+        vat_7: vat7,
+        total: total,
+        to_pay: to_pay
+    )
+}

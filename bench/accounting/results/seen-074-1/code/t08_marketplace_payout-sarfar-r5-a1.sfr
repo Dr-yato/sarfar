@@ -1,0 +1,95 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+// `items` are the order's items in the order they were added to the basket. `voucher` is
+// the voucher amount in EUR (0 for none). All amounts are EUR.
+settle_order(items: [Item], voucher: money) -> Settlement {
+    zero := money(0d, "EUR")
+    min_comm := money(2d, "EUR")
+
+    mut ids: [int] := []
+    for it in &items {
+        if !contains(ids, it.seller_id) {
+            push(&mut ids, it.seller_id)
+        }
+    }
+    sort(&mut ids)
+
+    mut values: [money] := []
+    mut total_value := zero
+    for id in &ids {
+        mut v := zero
+        for it in &items {
+            if it.seller_id == id {
+                v = v + it.unit_price * it.quantity
+            }
+        }
+        push(&mut values, v)
+        total_value = total_value + v
+    }
+
+    paid_total := total_value - voucher
+    fee := mul(paid_total, 0.012d, Rounding.HalfUp) + money(0.25d, "EUR")
+
+    mut sellers: [SellerLine] := []
+    if len(ids) == 0 {
+        return Settlement(sellers: sellers, payment_fee: fee, platform_net: zero - voucher)
+    }
+
+    mut vshares: [money] := []
+    if sign(voucher) == 0 {
+        for i in 0..len(ids) {
+            push(&mut vshares, zero)
+        }
+    } else {
+        vshares = allocate(voucher, values)
+    }
+
+    mut paid: [money] := []
+    for i in 0..len(ids) {
+        push(&mut paid, values[i] - vshares[i])
+    }
+
+    mut fshares: [money] := []
+    if sign(paid_total) == 0 {
+        fshares = allocate(fee, values)
+    } else {
+        fshares = allocate(fee, paid)
+    }
+
+    mut total_comm := zero
+    for i in 0..len(ids) {
+        mut c := mul(values[i], 0.15d, Rounding.HalfUp)
+        if c < min_comm {
+            c = min_comm
+        }
+        total_comm = total_comm + c
+        payout := values[i] - c - fshares[i]
+        push(&mut sellers, SellerLine(
+            seller_id: ids[i],
+            voucher_share: vshares[i],
+            commission: c,
+            fee_share: fshares[i],
+            payout: payout
+        ))
+    }
+
+    return Settlement(sellers: sellers, payment_fee: fee, platform_net: total_comm - voucher)
+}

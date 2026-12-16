@@ -1,0 +1,63 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+band_commission(net: money) -> money {
+    zero := money(0d, "EUR")
+    d := amount(net)
+    if d <= 0d {
+        return zero
+    }
+    b1 := min(d, 100000d)
+    b2 := max(min(d, 250000d) - 100000d, 0d)
+    b3 := max(d - 250000d, 0d)
+    c := b1 * 0.02d + b2 * 0.035d + b3 * 0.05d
+    m := money(c, "EUR", Rounding.HalfUp)
+    cap := money(12000d, "EUR")
+    return min(m, cap)
+}
+
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    mut net := zero
+    for s in &sales {
+        net = net + s
+    }
+    mut totals: Map[string, money] := {}
+    for r in &returns {
+        q := r.sold_in
+        a := r.amount
+        if q == quarter {
+            net = net - a
+        } else {
+            cur := totals.get(q).unwrap_or(zero)
+            totals.insert(q, cur + a)
+        }
+    }
+    commission := band_commission(net)
+    mut claw := zero
+    for q, ret in &totals {
+        base := earlier_sales.get(q).unwrap_or(zero)
+        paid := band_commission(base)
+        recomputed := band_commission(base - ret)
+        claw = claw + (paid - recomputed)
+    }
+    deduct := claw + brought_forward
+    mut payout := zero
+    mut carried := zero
+    if commission >= deduct {
+        payout = commission - deduct
+    } else {
+        carried = deduct - commission
+    }
+    return Statement(net_sales: net, commission: commission, clawback: claw, payout: payout, carried_forward: carried)
+}

@@ -92,7 +92,7 @@ main {
 - A value keeps its places: `3.40d * 3d` prints `10.20`.
 - `decimal` never mixes with `int` or `float`: convert with `to_decimal(n)` (int to decimal) and `to_int(d)` (rounds toward zero). There is no conversion from `float`.
 - `round_to(d, places)` rounds half away from zero to `places` (0 to 18): `round_to(2.345d, 2)` is `2.35`, `round_to(-2.345d, 2)` is `-2.35`. A third argument chooses another rounding: `round_to(d, 2, Rounding.Down)`. `to_int(d, Rounding.Down)` likewise.
-- `abs`, `min`, `max`, `sign` take decimals. `sum(xs)` adds up an `[int]`, `[decimal]` or `[money]`. `parse_decimal(s)` returns `Result[decimal, string]`.
+- `abs`, `min`, `max`, `sign` take decimals. `sum(xs)` adds up an `[int]`, `[decimal]` or `[money]`; an empty `[money]` has no currency, so for a list that may be empty write `sum(xs, money(0d, "EUR"))`. `parse_decimal(s)` returns `Result[decimal, string]`.
 
 ## money: an exact amount in one currency
 - `money(19.99d, "USD")` builds one from a decimal and an ISO 4217 code. Each currency has its number of minor units (EUR, USD, GBP: 2; JPY: 0; KWD: 3). An amount finer than the currency allows (`money(1.999d, "USD")`) or an unknown code stops the program. `money(d, "USD", Rounding.HalfUp)` rounds `d` to the minor unit instead.

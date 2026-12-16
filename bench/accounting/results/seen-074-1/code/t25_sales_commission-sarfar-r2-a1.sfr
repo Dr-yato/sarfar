@@ -1,0 +1,69 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+commission_for(s: money) -> money {
+    d := amount(s)
+    b1 := min(d, 100000d)
+    b2 := max(min(d, 250000d) - 100000d, 0d)
+    b3 := max(d - 250000d, 0d)
+    exact := b1 * 0.02d + b2 * 0.035d + b3 * 0.05d
+    c := money(exact, "EUR", Rounding.HalfUp)
+    cap := money(12000d, "EUR")
+    if c > cap {
+        return cap
+    }
+    return c
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    mut net := zero
+    for s in &sales {
+        net = net + s
+    }
+    mut by_q: Map[string, money] := {}
+    for r in &returns {
+        if r.sold_in == quarter {
+            net = net - r.amount
+        } else {
+            cur := by_q.get(r.sold_in).unwrap_or(zero)
+            by_q.insert(r.sold_in, cur + r.amount)
+        }
+    }
+    commission := commission_for(net)
+    mut claw := zero
+    for q, ret in &by_q {
+        opt := earlier_sales.get(q)
+        if opt.is_none() {
+            panic("missing earlier sales for " + q)
+        }
+        base := opt.unwrap_or(zero)
+        paid := commission_for(base)
+        recalculated := commission_for(base - ret)
+        claw = claw + (paid - recalculated)
+    }
+    total := claw + brought_forward
+    mut payout := zero
+    mut carried := zero
+    if commission > total {
+        payout = commission - total
+    } else {
+        carried = total - commission
+    }
+    return Statement(net_sales: net, commission: commission, clawback: claw, payout: payout, carried_forward: carried)
+}

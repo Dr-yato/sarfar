@@ -1,0 +1,66 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start := parse_date(period_start).expect("bad start date")
+    end := parse_date(period_end).expect("bad end date")
+    total := days_between(start, end) + 1
+    first := start_of_month(start)
+    n := months_between(first, start_of_month(end), MonthEnd.Clamp) + 1
+
+    zero := money(0d, "EUR")
+    mut cancelled := false
+    mut refund := zero
+    mut n_out := n
+    if last_service_day != "" {
+        cancelled = true
+        mut l := parse_date(last_service_day).expect("bad last service day")
+        if l > end {
+            l = end
+        }
+        if l < start {
+            l = start
+        }
+        unused := days_between(l, end)
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        n_out = months_between(first, start_of_month(l), MonthEnd.Clamp) + 1
+    }
+    revenue_total := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut acc := zero
+    mut i := 0
+    while i < n_out {
+        cur := add_months(first, i, MonthEnd.Clamp)
+        mut r := zero
+        if i == n_out - 1 {
+            r = revenue_total - acc
+        } else {
+            mut lo := cur
+            if start > cur {
+                lo = start
+            }
+            mut hi := end_of_month(cur)
+            if end < hi {
+                hi = end
+            }
+            days := days_between(lo, hi) + 1
+            r = prorate(invoice, days, total, Rounding.HalfUp)
+        }
+        acc = acc + r
+        label := to_string(year(cur)) + "-" + pad_start(to_string(month(cur)), 2, "0")
+        push(&mut months, MonthRevenue(month: label, revenue: r))
+        i = i + 1
+    }
+    return Schedule(months: months, refund: refund)
+}

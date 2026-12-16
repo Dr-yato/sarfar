@@ -1,0 +1,81 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+post_amount(nets: &mut Map[int, decimal], acct: int, delta: decimal) {
+    cur := nets.get(acct).unwrap_or(0d)
+    nets.insert(acct, cur + delta)
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    // validate every entry in its own currency first
+    for e in &entries {
+        mut dsum := 0d
+        mut csum := 0d
+        for line in &e.lines {
+            if line.side == "D" {
+                dsum = dsum + amount(line.amount)
+            } else {
+                csum = csum + amount(line.amount)
+            }
+        }
+        if dsum != csum {
+            return Result.Err(error: "entry out of balance")
+        }
+    }
+
+    mut nets: Map[int, decimal] := {}
+    for e in &entries {
+        mut deur := 0d
+        mut ceur := 0d
+        for line in &e.lines {
+            mut eur := line.amount
+            if currency(line.amount) != "EUR" {
+                eur = convert(line.amount, "EUR", e.rate, Rounding.HalfUp)
+            }
+            a := amount(eur)
+            if line.side == "D" {
+                deur = deur + a
+                post_amount(&mut nets, line.account, a)
+            } else {
+                ceur = ceur + a
+                post_amount(&mut nets, line.account, 0d - a)
+            }
+        }
+        diff := deur - ceur
+        if diff > 0d {
+            // debits higher: credit rounding account
+            post_amount(&mut nets, rounding_account, 0d - diff)
+        } else if diff < 0d {
+            post_amount(&mut nets, rounding_account, 0d - diff)
+        }
+    }
+
+    mut ks := nets.keys()
+    sort(&mut ks)
+    mut out: [Balance] := []
+    for k in &ks {
+        net := nets.get(k).unwrap_or(0d)
+        if net > 0d {
+            out.push(Balance(account: k, side: "D", amount: money(net, "EUR")))
+        } else if net < 0d {
+            out.push(Balance(account: k, side: "C", amount: money(0d - net, "EUR")))
+        }
+    }
+    return Result.Ok(value: out)
+}

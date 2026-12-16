@@ -1,0 +1,66 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+commission_on(net: money) -> money {
+    zero := money(0d, "EUR")
+    x := amount(net)
+    if x <= 0d {
+        return zero
+    }
+    mut c := min(x, 100000d) * 0.02d
+    if x > 100000d {
+        mid := min(x, 250000d) - 100000d
+        c = c + mid * 0.035d
+    }
+    if x > 250000d {
+        c = c + (x - 250000d) * 0.05d
+    }
+    m := money(c, "EUR", Rounding.HalfUp)
+    cap := money(12000d, "EUR")
+    return min(m, cap)
+}
+
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    mut net := zero
+    for s in &sales {
+        net = net + s
+    }
+    mut returned: Map[string, money] := {}
+    for r in &returns {
+        k := r.sold_in
+        if k == quarter {
+            net = net - r.amount
+        } else {
+            cur := returned.get(k).unwrap_or(zero)
+            returned.insert(k, cur + r.amount)
+        }
+    }
+    commission := commission_on(net)
+    mut claw := zero
+    for k, v in &returned {
+        base := earlier_sales.get(k).unwrap_or(zero)
+        paid := commission_on(base)
+        recalculated := commission_on(base - v)
+        claw = claw + (paid - recalculated)
+    }
+    deduction := claw + brought_forward
+    mut payout := zero
+    mut carried := zero
+    if deduction >= commission {
+        carried = deduction - commission
+    } else {
+        payout = commission - deduction
+    }
+    return Statement(net_sales: net, commission: commission, clawback: claw, payout: payout, carried_forward: carried)
+}
