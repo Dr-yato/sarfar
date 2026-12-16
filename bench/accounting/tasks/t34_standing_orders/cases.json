@@ -1,0 +1,707 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "start": "2025-07-01",
+    "end": "2025-09-30",
+    "opening": "10000.00",
+    "orders": [
+     [
+      1,
+      "1850.00",
+      "monthly",
+      "2023-06-05",
+      ""
+     ],
+     [
+      2,
+      "420.00",
+      "quarterly",
+      "2024-02-20",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-07-07 1 1850.00 EXECUTED",
+    "2025-08-05 1 1850.00 EXECUTED",
+    "2025-08-20 2 420.00 EXECUTED",
+    "2025-09-05 1 1850.00 EXECUTED",
+    "5970.00",
+    "0.00",
+    "4030.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "2000.00",
+    "orders": [
+     [
+      7,
+      "900.00",
+      "monthly",
+      "2025-02-10",
+      ""
+     ],
+     [
+      8,
+      "1500.00",
+      "quarterly",
+      "2024-08-27",
+      ""
+     ]
+    ],
+    "credits": [
+     [
+      "2025-12-03",
+      "1400.00"
+     ]
+    ]
+   },
+   "expected": [
+    "2025-10-10 7 900.00 EXECUTED",
+    "2025-11-10 7 900.00 EXECUTED",
+    "2025-11-27 8 1500.00 SKIPPED",
+    "2025-12-10 7 900.00 EXECUTED",
+    "2700.00",
+    "1500.00",
+    "700.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "an order on the 31st: 28 February, then back to 31 March and 30 April (working on from the February date gives 28 March and 28 April)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "start": "2025-02-01",
+    "end": "2025-04-30",
+    "opening": "5000.00",
+    "orders": [
+     [
+      3,
+      "500.00",
+      "monthly",
+      "2025-01-31",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-02-28 3 500.00 EXECUTED",
+    "2025-03-31 3 500.00 EXECUTED",
+    "2025-04-30 3 500.00 EXECUTED",
+    "1500.00",
+    "0.00",
+    "3500.00"
+   ]
+  },
+  {
+   "why": "leap year: an order on the 30th is due on 29 February 2024, and its March date, a Saturday, runs on Monday 1 April",
+   "rules": [
+    "R2",
+    "R3",
+    "R10"
+   ],
+   "input": {
+    "start": "2024-01-01",
+    "end": "2024-04-30",
+    "opening": "5000.00",
+    "orders": [
+     [
+      4,
+      "275.50",
+      "monthly",
+      "2024-01-30",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2024-01-30 4 275.50 EXECUTED",
+    "2024-02-29 4 275.50 EXECUTED",
+    "2024-04-01 4 275.50 EXECUTED",
+    "2024-04-30 4 275.50 EXECUTED",
+    "1102.00",
+    "0.00",
+    "3898.00"
+   ]
+  },
+  {
+   "why": "one order due on Sunday 16 March and one due on Saturday 15 March both run on Monday 17 March, in list order; the money covers only the first of the list",
+   "rules": [
+    "R3",
+    "R8",
+    "R6"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "1000.00",
+    "orders": [
+     [
+      20,
+      "700.00",
+      "monthly",
+      "2024-05-16",
+      ""
+     ],
+     [
+      10,
+      "600.00",
+      "monthly",
+      "2024-05-15",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-03-17 20 700.00 EXECUTED",
+    "2025-03-17 10 600.00 SKIPPED",
+    "700.00",
+    "600.00",
+    "300.00"
+   ]
+  },
+  {
+   "why": "the order on the 31st is due on Saturday 31 May and runs on Monday 2 June: it is not in a list for May",
+   "rules": [
+    "R5",
+    "R3",
+    "R2"
+   ],
+   "input": {
+    "start": "2025-05-01",
+    "end": "2025-05-31",
+    "opening": "3000.00",
+    "orders": [
+     [
+      5,
+      "640.00",
+      "monthly",
+      "2025-01-31",
+      ""
+     ],
+     [
+      6,
+      "150.00",
+      "monthly",
+      "2024-03-10",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-05-12 6 150.00 EXECUTED",
+    "150.00",
+    "0.00",
+    "2850.00"
+   ]
+  },
+  {
+   "why": "the same order in the list for June: it runs twice, on 2 June (due 31 May) and on 30 June",
+   "rules": [
+    "R5",
+    "R3",
+    "R2"
+   ],
+   "input": {
+    "start": "2025-06-01",
+    "end": "2025-06-30",
+    "opening": "3000.00",
+    "orders": [
+     [
+      5,
+      "640.00",
+      "monthly",
+      "2025-01-31",
+      ""
+     ],
+     [
+      6,
+      "150.00",
+      "monthly",
+      "2024-03-10",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-06-02 5 640.00 EXECUTED",
+    "2025-06-10 6 150.00 EXECUTED",
+    "2025-06-30 5 640.00 EXECUTED",
+    "1430.00",
+    "0.00",
+    "1570.00"
+   ]
+  },
+  {
+   "why": "the last date is itself a due date (12 November): the order still runs that day, and not in December",
+   "rules": [
+    "R4",
+    "R3"
+   ],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "4000.00",
+    "orders": [
+     [
+      9,
+      "333.33",
+      "monthly",
+      "2024-09-12",
+      "2025-11-12"
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-10-13 9 333.33 EXECUTED",
+    "2025-11-12 9 333.33 EXECUTED",
+    "666.66",
+    "0.00",
+    "3333.34"
+   ]
+  },
+  {
+   "why": "the last date is Saturday 20 December, a due date: the order still runs on Monday 22 December, after the last date",
+   "rules": [
+    "R4",
+    "R3"
+   ],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "4000.00",
+    "orders": [
+     [
+      11,
+      "410.00",
+      "monthly",
+      "2024-06-20",
+      "2025-12-20"
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-10-20 11 410.00 EXECUTED",
+    "2025-11-20 11 410.00 EXECUTED",
+    "2025-12-22 11 410.00 EXECUTED",
+    "1230.00",
+    "0.00",
+    "2770.00"
+   ]
+  },
+  {
+   "why": "the last date is one day before the November due date: the order runs in October only; another order ended before the period",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "4000.00",
+    "orders": [
+     [
+      12,
+      "410.00",
+      "monthly",
+      "2024-06-20",
+      "2025-11-19"
+     ],
+     [
+      13,
+      "95.00",
+      "quarterly",
+      "2023-01-15",
+      "2025-07-15"
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-10-20 12 410.00 EXECUTED",
+    "410.00",
+    "0.00",
+    "3590.00"
+   ]
+  },
+  {
+   "why": "a quarterly order from 30 November: 28 February, 30 May, then Saturday 30 August and Sunday 30 November both move to the 1st of the next month",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "start": "2025-01-01",
+    "end": "2025-12-31",
+    "opening": "9000.00",
+    "orders": [
+     [
+      14,
+      "1200.00",
+      "quarterly",
+      "2024-11-30",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-02-28 14 1200.00 EXECUTED",
+    "2025-05-30 14 1200.00 EXECUTED",
+    "2025-09-01 14 1200.00 EXECUTED",
+    "2025-12-01 14 1200.00 EXECUTED",
+    "4800.00",
+    "0.00",
+    "4200.00"
+   ]
+  },
+  {
+   "why": "the balance is exactly the amount of the first order: it runs and leaves 0.00; the second order of one cent is skipped",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "start": "2025-09-01",
+    "end": "2025-09-30",
+    "opening": "2450.00",
+    "orders": [
+     [
+      15,
+      "2450.00",
+      "monthly",
+      "2025-01-16",
+      ""
+     ],
+     [
+      16,
+      "0.01",
+      "monthly",
+      "2025-01-16",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-09-16 15 2450.00 EXECUTED",
+    "2025-09-16 16 0.01 SKIPPED",
+    "2450.00",
+    "0.01",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the first order of the day is one cent more than the balance and is skipped; the smaller one after it still runs",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "start": "2025-09-01",
+    "end": "2025-09-30",
+    "opening": "1199.99",
+    "orders": [
+     [
+      17,
+      "1200.00",
+      "monthly",
+      "2025-01-16",
+      ""
+     ],
+     [
+      18,
+      "800.00",
+      "monthly",
+      "2025-01-16",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-09-16 17 1200.00 SKIPPED",
+    "2025-09-16 18 800.00 EXECUTED",
+    "800.00",
+    "1200.00",
+    "399.99"
+   ]
+  },
+  {
+   "why": "money that comes in on the day of the order is there for it: 1,500.00 runs on 15 September with 100.00 on the account and 2,000.00 coming in",
+   "rules": [
+    "R7",
+    "R9"
+   ],
+   "input": {
+    "start": "2025-09-01",
+    "end": "2025-09-30",
+    "opening": "100.00",
+    "orders": [
+     [
+      19,
+      "1500.00",
+      "monthly",
+      "2025-04-15",
+      ""
+     ]
+    ],
+    "credits": [
+     [
+      "2025-09-15",
+      "2000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "2025-09-15 19 1500.00 EXECUTED",
+    "1500.00",
+    "0.00",
+    "600.00"
+   ]
+  },
+  {
+   "why": "skipped in October for lack of money; the money comes a week later but the order waits for November and runs once, not twice",
+   "rules": [
+    "R6",
+    "R7",
+    "R9"
+   ],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "300.00",
+    "orders": [
+     [
+      21,
+      "750.00",
+      "monthly",
+      "2025-03-06",
+      ""
+     ]
+    ],
+    "credits": [
+     [
+      "2025-10-13",
+      "2500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "2025-10-06 21 750.00 SKIPPED",
+    "2025-11-06 21 750.00 EXECUTED",
+    "2025-12-08 21 750.00 EXECUTED",
+    "1500.00",
+    "750.00",
+    "1300.00"
+   ]
+  },
+  {
+   "why": "an order that starts inside the period, on a Sunday, has nothing before its first date; an order that starts after the period has nothing at all",
+   "rules": [
+    "R11",
+    "R3"
+   ],
+   "input": {
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "2000.00",
+    "orders": [
+     [
+      22,
+      "180.00",
+      "monthly",
+      "2025-11-09",
+      ""
+     ],
+     [
+      23,
+      "999.00",
+      "quarterly",
+      "2026-01-02",
+      ""
+     ],
+     [
+      24,
+      "60.00",
+      "monthly",
+      "2025-12-31",
+      ""
+     ]
+    ],
+    "credits": []
+   },
+   "expected": [
+    "2025-11-10 22 180.00 EXECUTED",
+    "2025-12-09 22 180.00 EXECUTED",
+    "2025-12-31 24 60.00 EXECUTED",
+    "420.00",
+    "0.00",
+    "1580.00"
+   ]
+  },
+  {
+   "why": "no order runs in the period (a quarterly order between two due dates): no lines, and the incoming money still counts for the balance",
+   "rules": [
+    "R1",
+    "R9"
+   ],
+   "input": {
+    "start": "2025-07-01",
+    "end": "2025-08-31",
+    "opening": "520.00",
+    "orders": [
+     [
+      25,
+      "880.00",
+      "quarterly",
+      "2025-03-28",
+      ""
+     ]
+    ],
+    "credits": [
+     [
+      "2025-07-10",
+      "80.00"
+     ],
+     [
+      "2025-08-29",
+      "400.00"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "1000.00"
+   ]
+  },
+  {
+   "why": "half a year with five orders: month ends, weekends, an order that ends, one that starts, and four skips",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R11"
+   ],
+   "input": {
+    "start": "2025-07-01",
+    "end": "2025-12-31",
+    "opening": "3100.00",
+    "orders": [
+     [
+      31,
+      "1250.00",
+      "monthly",
+      "2022-01-31",
+      ""
+     ],
+     [
+      32,
+      "2100.00",
+      "quarterly",
+      "2024-08-30",
+      ""
+     ],
+     [
+      33,
+      "389.90",
+      "monthly",
+      "2024-02-29",
+      "2025-11-29"
+     ],
+     [
+      34,
+      "75.00",
+      "monthly",
+      "2025-09-06",
+      ""
+     ],
+     [
+      35,
+      "640.00",
+      "quarterly",
+      "2023-10-01",
+      ""
+     ]
+    ],
+    "credits": [
+     [
+      "2025-07-28",
+      "1500.00"
+     ],
+     [
+      "2025-09-01",
+      "1800.00"
+     ],
+     [
+      "2025-09-30",
+      "900.00"
+     ],
+     [
+      "2025-11-03",
+      "400.00"
+     ],
+     [
+      "2025-12-01",
+      "2650.00"
+     ],
+     [
+      "2025-12-30",
+      "500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "2025-07-01 35 640.00 EXECUTED",
+    "2025-07-29 33 389.90 EXECUTED",
+    "2025-07-31 31 1250.00 EXECUTED",
+    "2025-08-29 33 389.90 EXECUTED",
+    "2025-09-01 31 1250.00 EXECUTED",
+    "2025-09-01 32 2100.00 EXECUTED",
+    "2025-09-08 34 75.00 EXECUTED",
+    "2025-09-29 33 389.90 SKIPPED",
+    "2025-09-30 31 1250.00 SKIPPED",
+    "2025-10-01 35 640.00 EXECUTED",
+    "2025-10-06 34 75.00 EXECUTED",
+    "2025-10-29 33 389.90 EXECUTED",
+    "2025-10-31 31 1250.00 SKIPPED",
+    "2025-11-06 34 75.00 EXECUTED",
+    "2025-12-01 31 1250.00 EXECUTED",
+    "2025-12-01 32 2100.00 SKIPPED",
+    "2025-12-01 33 389.90 EXECUTED",
+    "2025-12-08 34 75.00 EXECUTED",
+    "2025-12-31 31 1250.00 EXECUTED",
+    "10239.60",
+    "4989.90",
+    "610.40"
+   ]
+  }
+ ]
+}

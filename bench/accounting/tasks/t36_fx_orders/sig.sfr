@@ -1,0 +1,24 @@
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+// `mid_rates` maps a currency code to units of that currency for 1 EUR. Return Result.Err with any message for an error.
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    // your code
+}

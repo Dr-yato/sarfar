@@ -3432,6 +3432,1367 @@ def refund_return(lines: list[OrderLine], shipping: Decimal, payments: list[Paym
 | 13 | the gift card got 10.00 back before, so of 60.00 it takes 30.00 and store credit the other 30.00 | R4, R5 | `{"lines":[["30.00",3,19,1,2]],"shipping":"0.00","payments":[["card","20.00","20.00"],["gift_card","40.00","10.00"],["store_credit","30.00","0.00"]]}` | card 0.00; gift_card 30.00; store_credit 30.00; 19 60.00 9.58; 7 0.00 0.00 |
 | 14 | the last return of a mixed order: both rates, shipping, an earlier card refund, payments listed out of priority order | R2, R4, R5, R6, R7 | `{"lines":[["34.95",2,19,1,1],["12.99",3,7,1,2],["7.49",1,7,0,1]],"shipping":"5.90","payments":[["gift_card","50.00","0.00"],["store_credit","12.26","0.00"],["card","60.00","47.94"]]}` | gift_card 50.00; store_credit 12.26; card 12.06; 19 40.85 6.52; 7 33.47 2.19 |
 
+# Second hold-out suite: banking tasks (third round)
+
+---
+
+## t31_interest_accrual
+
+## Ticket SV-118: Interest on savings accounts at the end of the interest period
+
+**From:** Savings Operations
+
+Our savings accounts earn interest, and we credit it at the end of each interest period: a quarter for most products, a year for some. The old batch program is being retired. Please write the calculation for one account and one period.
+
+- You get the balance at the start of the period, the movements of the period and the rate table of the product.
+- Interest follows the value date. A deposit earns interest from its value date on, and money that is withdrawn stops earning from its value date on. The movements come in the order they were booked, so the value dates can be out of order, and there can be several movements with the same value date.
+- The rate table gives each rate with the first day it applies. From that day on the new rate applies to the whole balance. The table goes back several years, and it may already hold a rate for a later period.
+- The first day and the last day of the period both earn interest.
+- The days are counted with the day-count convention of the product. We use `ACT/365` (actual days over a year of 365 days, in leap years too), `ACT/360` (actual days over a year of 360 days) and `30E/360` (every month counts as 30 days and the year as 360; the 31st of a month counts as the 30th). With `30E/360`, count from one value date or rate date to the next, and for the last stretch to the first day after the period. We use no other convention: reject anything else, do not guess.
+- The interest of the period is added up without rounding and is rounded once, commercially to the cent, when it is credited. It is credited on top of the balance at the end of the period.
+
+All amounts are in EUR, and the rates are in percent per year.
+
+Return the number of interest days in the period (counted by the convention), the interest, and the balance after the interest is credited.
+
+### Examples
+Example 1. Convention ACT/365, period 2025-01-01 to 2025-03-31, opening balance 10,000.00. Rate table: 2.00% from 2024-07-01.
+- deposit of 2,000.00, value date 2025-02-15.
+
+Result: 90 interest days, interest 54.25, balance 12,054.25. (45 days on 10,000.00 and 45 days on 12,000.00.)
+
+Example 2. Convention 30E/360, period 2025-04-01 to 2025-06-30, opening balance 8,000.00. Rate table: 1.50% from 2024-01-01, 1.75% from 2025-06-01.
+- withdrawal of 3,000.00, value date 2025-05-10.
+
+Result: 90 interest days, interest 24.67, balance 5,024.67. (39 days on 8,000.00 at 1.50%, 21 days on 5,000.00 at 1.50% and 30 days on 5,000.00 at 1.75%.)
+
+**SARFAR declarations**
+
+```sfr
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Movement:
+    value_date: str    # "YYYY-MM-DD", a day inside the period
+    amount: Decimal    # EUR; a deposit is positive, a withdrawal is negative
+
+
+@dataclass
+class RateChange:
+    valid_from: str    # "YYYY-MM-DD", the first day the rate applies
+    rate_pct: Decimal  # percent per year (1.75 means 1.75%)
+
+
+@dataclass
+class InterestResult:
+    interest_days: int        # the days of the whole period, counted by the convention
+    interest: Decimal         # EUR
+    closing_balance: Decimal  # the balance at the end of the period plus the interest
+
+
+def period_interest(opening_balance: Decimal, period_start: str, period_end: str,
+                    movements: list[Movement], rates: list[RateChange], convention: str) -> InterestResult:
+    """`opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+    `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+    `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+    `convention` is "ACT/365", "ACT/360" or "30E/360". Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A movement changes the interest-bearing balance from its value date on: the value date itself already counts with the new balance. | Ticket ("earns interest from its value date on", "stops earning from its value date on") | No |
+| R2 | The first and the last day of the period both earn interest, so the last stretch runs to the first day after the period. A quarter from 1 January to 31 March has 90 actual days (91 in a leap year). | Ticket ("the first day and the last day of the period both earn interest") | No |
+| R3 | The rate of a day is the rate with the latest `valid_from` on or before that day. Older rates are superseded, a rate valid from the first day of the period applies to the whole period, and a rate that starts after the period is not used. | Ticket ("each rate with the first day it applies", "goes back several years", "may already hold a rate for a later period") | No |
+| R4 | `ACT/365`: actual days over 365, also in a leap year. `ACT/360`: actual days over 360. | Ticket | No. The ticket says "in leap years too". |
+| R5 | `30E/360`: days from date a to date b = 360 x years + 30 x months + (day of b, at most 30) - (day of a, at most 30), over 360. February is not lengthened on its own; it comes to 30 days because the count runs to 1 March. | Ticket ("every month counts as 30 days", "the 31st of a month counts as the 30th", "count from one value date or rate date to the next") and standard practice (Eurobond basis) | Mild. A movement valued on the last day of February would differ under the German 30/360 variant (28 February counts as the 30th); no test has one. |
+| R6 | Interest = the sum over the stretches of balance x rate x days / (100 x basis), added up exactly and rounded once, half away from zero, to the cent. | Ticket ("added up without rounding and is rounded once, commercially to the cent") | Mild: "commercially" means half up. One test has an interest of exactly half a cent. |
+| R7 | Movements are applied by value date, whatever their order in the list. Movements with the same value date are added together. | Ticket ("the value dates can be out of order", "several movements with the same value date") | No |
+| R8 | A convention other than the three is rejected. | Ticket ("reject anything else") | No |
+| R9 | Closing balance = opening balance + all movements + interest. | Ticket ("credited on top of the balance at the end of the period") | No |
+| R10 | `interest_days` is the day count of the whole period by the convention: actual days for the ACT conventions, 90 for a quarter and 360 for a year on 30E/360. | Ticket ("the number of interest days in the period (counted by the convention)") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | ACT/365 in a leap year: the first quarter of 2024 has 91 days and the year still counts as 365 (366 gives 62.16) | R2, R4, R10 | `{"convention":"ACT/365","start":"2024-01-01","end":"2024-03-31","opening":"10000.00","rates":[["2023-01-01","2.50"]],"movements":[]}` | 91; 62.33; 10062.33 |
+| 2 | a deposit valued on the last day of the period earns exactly one day (0.16); a count that stops at the last day gives it nothing | R1, R2 | `{"convention":"ACT/365","start":"2025-01-01","end":"2025-03-31","opening":"0.00","rates":[["2024-01-01","2.00"]],"movements":[["2025-03-31","3000.00"]]}` | 90; 0.16; 3000.16 |
+| 3 | a withdrawal valued on day 11: the old balance earns 10 days and the new one 80 (counting the value date for the old balance gives 38.49) | R1, R2 | `{"convention":"ACT/365","start":"2025-01-01","end":"2025-03-31","opening":"20000.00","rates":[["2024-01-01","1.00"]],"movements":[["2025-01-11","-5000.00"]]}` | 90; 38.36; 15038.36 |
+| 4 | a deposit valued on the first day of the period earns for the whole period | R1, R9 | `{"convention":"ACT/360","start":"2025-07-01","end":"2025-09-30","opening":"1500.00","rates":[["2025-01-01","2.40"]],"movements":[["2025-07-01","4500.00"]]}` | 92; 36.80; 6036.80 |
+| 5 | the rate changes on 1 March: 59 days at the old rate and 31 at the new one | R3, R2 | `{"convention":"ACT/365","start":"2025-01-01","end":"2025-03-31","opening":"25000.00","rates":[["2024-06-01","2.00"],["2025-03-01","2.75"]],"movements":[]}` | 90; 139.21; 25139.21 |
+| 6 | the rate table has three older rates and one for next quarter: the one in force on the first day is the latest older one (1.25%), not the first of the table | R3 | `{"convention":"ACT/360","start":"2025-04-01","end":"2025-06-30","opening":"18500.00","rates":[["2022-01-01","0.10"],["2023-08-01","2.00"],["2024-11-15","1.25"],["2025-07-01","1.00"]],"movements":[]}` | 91; 58.45; 18558.45 |
+| 7 | a rate valid from the first day of the period replaces the old one at once, and a rate valid from the day after the period is not used | R3 | `{"convention":"ACT/365","start":"2025-10-01","end":"2025-12-31","opening":"40000.00","rates":[["2025-01-01","3.00"],["2025-10-01","2.00"],["2026-01-01","1.00"]],"movements":[]}` | 92; 201.64; 40201.64 |
+| 8 | 30E/360: a deposit valued on 31 January counts as the 30th: 29 days before it and 61 after (the US 30/360 rule gives 30 and 61) | R5, R1, R10 | `{"convention":"30E/360","start":"2025-01-01","end":"2025-03-31","opening":"6000.00","rates":[["2024-01-01","2.40"]],"movements":[["2025-01-31","6000.00"]]}` | 90; 60.40; 12060.40 |
+| 9 | 30E/360: February counts as 30 days, so a deposit valued on 1 March has 60 days before it and 30 after (actual days give 59 and 31) | R5, R10 | `{"convention":"30E/360","start":"2025-01-01","end":"2025-03-31","opening":"9000.00","rates":[["2024-01-01","3.00"]],"movements":[["2025-03-01","9000.00"]]}` | 90; 90.00; 18090.00 |
+| 10 | 30E/360 in the third quarter (92 actual days): 90 days, with a rate change on 31 August that counts as the 30th | R5, R3, R10 | `{"convention":"30E/360","start":"2025-07-01","end":"2025-09-30","opening":"50000.00","rates":[["2025-01-01","2.00"],["2025-08-31","2.50"]],"movements":[]}` | 90; 271.53; 50271.53 |
+| 11 | the interest is rounded once: three stretches of 1.644, 2.630 and 3.563 make 7.84 (rounding each stretch gives 1.64 + 2.63 + 3.56 = 7.83) | R6, R1 | `{"convention":"ACT/365","start":"2025-04-01","end":"2025-06-30","opening":"2000.00","rates":[["2024-01-01","1.50"]],"movements":[["2025-04-21","1200.00"],["2025-05-11","-1500.00"]]}` | 91; 7.84; 1707.84 |
+| 12 | the interest is exactly 12.345 (30 days on 4,000.00 and 60 days on 5,407.00 at 1%) and rounds up to 12.35 (banker's rounding gives 12.34); boundary on commercial rounding | R6 | `{"convention":"ACT/360","start":"2025-01-01","end":"2025-03-31","opening":"4000.00","rates":[["2024-01-01","1.00"]],"movements":[["2025-01-31","1407.00"]]}` | 90; 12.35; 5419.35 |
+| 13 | movements in booking order with value dates out of order, two of them on the same day | R7, R1, R9 | `{"convention":"ACT/365","start":"2025-01-01","end":"2025-03-31","opening":"5000.00","rates":[["2024-01-01","2.00"]],"movements":[["2025-02-20","-1000.00"],["2025-01-15","2500.00"],["2025-02-20","400.00"],["2025-01-03","-700.00"]]}` | 90; 30.38; 6230.38 |
+| 14 | a day-count convention we do not use (ACT/ACT) is rejected | R8 | `{"convention":"ACT/ACT","start":"2025-01-01","end":"2025-03-31","opening":"10000.00","rates":[["2024-01-01","2.00"]],"movements":[]}` | error |
+| 15 | a rate change and a deposit on the same day, and a second rate change later | R1, R3, R6 | `{"convention":"ACT/365","start":"2025-07-01","end":"2025-09-30","opening":"7300.00","rates":[["2025-01-01","1.90"],["2025-08-01","2.10"],["2025-09-16","1.60"]],"movements":[["2025-08-01","3650.00"]]}` | 92; 47.96; 10997.96 |
+| 16 | a whole year on 30E/360 with eight movements and two rate changes, one of them on a 31st | R1, R3, R5, R6, R7, R9, R10 | `{"convention":"30E/360","start":"2024-01-01","end":"2024-12-31","opening":"14250.80","rates":[["2023-03-01","2.20"],["2024-05-31","1.95"],["2024-10-15","1.70"]],"movements":[["2024-01-31","1200.00"],["2024-02-20","-350.25"],["2024-03-15","810.40"],["2024-07-31","-4000.00"],["2024-07-30","2500.00"],["2024-08-01","99.99"],["2024-11-30","-1250.00"],["2024-12-31","600.00"]]}` | 360; 301.07; 14162.01 |
+
+---
+
+## t32_overdraft_charges
+
+## Ticket CA-207: Overdraft interest and fees at the end of the quarter
+
+**From:** Current Accounts Operations
+
+At the end of every quarter we charge overdraft interest and fees on our business current accounts. The figures still come from a spreadsheet that one colleague maintains. Please code the calculation for one account and one quarter.
+
+- You get the closing balance that the account carried into the quarter, and the closing balance of every day on which something was booked. On all other days (weekends, days without bookings) the account stays at its last closing balance. Every calendar day of the quarter counts.
+- Every customer has an agreed overdraft limit. For a day that closes overdrawn, the overdraft up to the limit bears the agreed rate. When the account is overdrawn by more than the limit, the part above the limit bears the higher rate; the part up to the limit stays at the agreed rate.
+- Both rates are per year. We charge interest for actual days on a year of 360 days.
+- The statement shows two interest amounts, one for the agreed overdraft and one for the excess. Each is worked out for the whole quarter and rounded once, commercially to the cent.
+- For every day that closes over the limit we also charge the excess fee. The fees of one calendar month never come to more than the monthly cap.
+- Days with a credit balance earn nothing, and they are not set off against the overdrawn days.
+
+The limit, the two rates, the fee per day and the monthly cap are in the customer's terms. All amounts are in EUR.
+
+Return the number of days that closed overdrawn, the number of days that closed over the limit, the two interest amounts, the fees, and the total charge.
+
+### Examples
+Both examples use these terms: limit 5,000.00, 9.50% up to the limit, 14.50% above it, fee 7.50 per day, at most 50.00 a month.
+
+Example 1. Quarter 2025-01-01 to 2025-03-31. The account came into the quarter with 2,300.00. Closing balances:
+- 2025-01-20: -1,800.00
+- 2025-02-03: 650.00
+- 2025-03-10: -4,200.00
+- 2025-03-17: 1,100.00
+
+Result: 21 days overdrawn, 0 days over the limit. Interest on the agreed overdraft 14.41, on the excess 0.00, fees 0.00, total 14.41. (14 days at 1,800.00 and 7 days at 4,200.00.)
+
+Example 2. Quarter 2025-04-01 to 2025-06-30. The account came into the quarter with -1,200.00. Closing balances:
+- 2025-04-07: 800.00
+- 2025-05-12: -6,400.00
+- 2025-05-14: -5,350.00
+- 2025-05-16: -3,900.00
+- 2025-05-19: 2,000.00
+
+Result: 13 days overdrawn, 4 days over the limit. Interest on the agreed overdraft 10.27, on the excess 1.41, fees 30.00, total 41.68. (6 days at 1,200.00 in April; in May 2 days at 6,400.00, 2 days at 5,350.00 and 3 days at 3,900.00.)
+
+**SARFAR declarations**
+
+```sfr
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class DayBalance:
+    date: str         # "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: Decimal  # EUR, the closing balance of that day; negative when the account is overdrawn
+
+
+@dataclass
+class Terms:
+    limit: Decimal            # EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: Decimal  # percent per year on the overdraft up to the limit
+    rate_over_pct: Decimal    # percent per year on the part above the limit
+    fee_per_day: Decimal      # EUR, for each day the account closes over the limit
+    fee_cap_month: Decimal    # EUR, the most that these fees can come to in one calendar month
+
+
+@dataclass
+class Charges:
+    days_overdrawn: int       # days that closed with a balance below zero
+    days_over_limit: int      # days that closed over the limit
+    interest_within: Decimal  # EUR
+    interest_over: Decimal    # EUR
+    fees: Decimal             # EUR
+    total: Decimal            # EUR
+
+
+def overdraft_charges(opening_balance: Decimal, quarter_start: str, quarter_end: str,
+                      balances: list[DayBalance], terms: Terms) -> Charges:
+    """`opening_balance` is the closing balance in EUR of the last day before the quarter.
+    `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+    `balances` is in date order, with at most one entry per day."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Every calendar day of the quarter, first and last day included, counts with the closing balance of the latest booking day on or before it. Before the first booking that is the opening balance. Weekends and days without bookings carry the last closing balance. | Ticket ("on all other days ... the account stays at its last closing balance", "every calendar day of the quarter counts") | No |
+| R2 | A day is overdrawn when its closing balance is below zero. A balance of exactly 0.00 is not overdrawn. | Standard practice | No |
+| R3 | For an overdrawn day, the overdraft up to the limit bears the agreed rate and only the part above the limit bears the higher rate. With a limit of 0.00 the whole overdraft is excess. | Ticket ("the part above the limit bears the higher rate; the part up to the limit stays at the agreed rate") | No |
+| R4 | A day is over the limit only when the overdraft is strictly more than the limit. Overdrawn by exactly the limit is within the limit: no fee, and the day is not counted as over the limit. | Ticket ("overdrawn by more than the limit", "closes over the limit") | Mild. "Over the limit" means strictly more; a limit is an amount the customer may use in full. One test sits exactly on the limit. |
+| R5 | Interest = overdrawn amount x rate x days / 36000: each calendar day is 1/360 of a year, also in a leap year and in quarters of 91 or 92 days. | Ticket ("actual days on a year of 360 days") | No |
+| R6 | Each of the two interest amounts is the exact sum over all days of the quarter, rounded once, half away from zero, to the cent. | Ticket ("worked out for the whole quarter and rounded once, commercially to the cent") | Mild: "commercially" means half up. One test has an interest of exactly half a cent. |
+| R7 | The fee is charged once for every calendar day that closes over the limit, weekend days included, however small the excess. | Ticket ("for every day that closes over the limit", "every calendar day of the quarter counts") | No |
+| R8 | The cap applies to each calendar month on its own: fees of a month = the smaller of (days over the limit in that month x fee) and the cap. The quarter's fees are the sum of the three months. A stretch that runs over a month end is split between the two months. | Ticket ("the fees of one calendar month never come to more than the monthly cap") | No |
+| R9 | Total = the two interest amounts plus the fees. | Ticket | No |
+| R10 | Days with a credit balance give no interest and do not reduce the charges for the overdrawn days. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | overdrawn by exactly the limit for 10 days: that is not over the limit, so no fee and no day over the limit | R4, R3 | `{"start":"2025-01-01","end":"2025-03-31","opening":"0.00","balances":[["2025-01-13","-5000.00"],["2025-01-23","250.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 10 0; 13.19; 0.00; 0.00; 13.19 |
+| 2 | one cent over the limit for 3 days: the fee is due on each of them, though the interest on the excess rounds to 0.00 | R4, R3, R7 | `{"start":"2025-01-01","end":"2025-03-31","opening":"0.00","balances":[["2025-01-13","-5000.01"],["2025-01-16","300.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 3 3; 3.96; 0.00; 22.50; 26.46 |
+| 3 | over the limit from a Friday to the Monday: Saturday and Sunday count too, 3 days of interest and 3 fees (counting only days with a booking gives 1) | R1, R7 | `{"start":"2025-01-01","end":"2025-03-31","opening":"1000.00","balances":[["2025-02-07","-5640.00"],["2025-02-10","1000.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 3 3; 3.96; 0.77; 22.50; 27.23 |
+| 4 | the account comes into the quarter overdrawn: the opening balance counts from the first day until the first booking (14 days) | R1, R2 | `{"start":"2025-07-01","end":"2025-09-30","opening":"-2750.00","balances":[["2025-07-15","400.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 14 0; 10.16; 0.00; 0.00; 10.16 |
+| 5 | the last booking leaves the account overdrawn: it stays so up to and including the last day of the quarter (9 days, not 8) | R1, R2 | `{"start":"2025-07-01","end":"2025-09-30","opening":"640.00","balances":[["2025-09-22","-3100.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 9 0; 7.36; 0.00; 0.00; 7.36 |
+| 6 | 9 days over the limit in February and 3 in March: February is capped at 50.00 and March adds 22.50 (one cap for the quarter gives 50.00; 6 whole fees in February give 67.50) | R7, R8 | `{"start":"2025-01-01","end":"2025-03-31","opening":"0.00","balances":[["2025-02-10","-5800.00"],["2025-02-19","-2000.00"],["2025-03-11","-6100.00"],["2025-03-14","100.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 32 12; 26.39; 4.23; 72.50; 103.12 |
+| 7 | one stretch over the limit from 27 January to 9 February: 5 fees in January (37.50) and 9 in February (capped at 50.00) | R7, R8, R1 | `{"start":"2025-01-01","end":"2025-03-31","opening":"0.00","balances":[["2025-01-27","-5450.00"],["2025-02-10","0.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 14 14; 18.47; 2.54; 87.50; 108.51 |
+| 8 | each interest amount is rounded once for the quarter: 25.38 and 0.33 (rounding day by day gives 25.34 and 0.36) | R6, R5 | `{"start":"2025-04-01","end":"2025-06-30","opening":"-137.00","balances":[["2025-04-07","-5046.00"],["2025-04-25","-80.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 91 18; 25.38; 0.33; 50.00; 75.71 |
+| 9 | 5 days at 2,500.00 and 9%: the interest is exactly 3.125 and rounds up to 3.13 (banker's rounding gives 3.12); boundary on commercial rounding | R6 | `{"start":"2025-07-01","end":"2025-09-30","opening":"0.00","balances":[["2025-08-04","-2500.00"],["2025-08-09","10.00"]],"terms":["5000.00","9.00","14.00","7.50","50.00"]}` | 5 0; 3.13; 0.00; 0.00; 3.13 |
+| 10 | leap year: overdrawn for the whole first quarter of 2024, 91 days over 360 (90 days give 23.75, a 365-day year 23.68) | R5, R1, R2 | `{"start":"2024-01-01","end":"2024-03-31","opening":"-1000.00","balances":[],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 91 0; 24.01; 0.00; 0.00; 24.01 |
+| 11 | an account with no agreed limit (0.00): every overdrawn euro is excess at the higher rate, and every overdrawn day has a fee | R3, R4, R7 | `{"start":"2025-04-01","end":"2025-06-30","opening":"500.00","balances":[["2025-04-10","-320.00"],["2025-04-14","50.00"]],"terms":["0.00","9.50","14.50","7.50","50.00"]}` | 4 4; 0.00; 0.52; 30.00; 30.52 |
+| 12 | never overdrawn, with one day closing at exactly 0.00: nothing to charge and no overdrawn day | R2, R10 | `{"start":"2025-10-01","end":"2025-12-31","opening":"8200.00","balances":[["2025-10-17","0.00"],["2025-10-20","150.00"],["2025-12-01","93000.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 0 0; 0.00; 0.00; 0.00; 0.00 |
+| 13 | 12,000.00 overdrawn for 14 days: 5,000.00 at the agreed rate and only the 7,000.00 above the limit at the higher rate (the whole balance at the higher rate gives 67.67) | R3, R8 | `{"start":"2025-10-01","end":"2025-12-31","opening":"0.00","balances":[["2025-10-06","-12000.00"],["2025-10-20","3000.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 14 14; 18.47; 39.47; 50.00; 107.94 |
+| 14 | a booking on the first day of the quarter replaces the overdrawn opening balance at once, and a booking on the last day counts for that one day | R1, R2, R3 | `{"start":"2025-04-01","end":"2025-06-30","opening":"-900.00","balances":[["2025-04-01","250.00"],["2025-06-30","-5400.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 1 1; 1.32; 0.16; 7.50; 8.98 |
+| 15 | a large credit balance for most of the quarter does not reduce the interest on the 6 overdrawn days | R10, R1 | `{"start":"2025-07-01","end":"2025-09-30","opening":"250000.00","balances":[["2025-08-28","-1600.00"],["2025-09-03","310000.00"]],"terms":["5000.00","9.50","14.50","7.50","50.00"]}` | 6 0; 2.53; 0.00; 0.00; 2.53 |
+| 16 | a busy fourth quarter on other terms (limit 20,000.00, 7.25% and 12.75%, fee 15.00, cap 100.00): the cap is reached in October and December but not in November | R1, R2, R3, R5, R6, R7, R8, R9 | `{"start":"2025-10-01","end":"2025-12-31","opening":"-18400.50","balances":[["2025-10-02","-21250.75"],["2025-10-10","-19999.99"],["2025-10-13","-26010.40"],["2025-10-21","4300.00"],["2025-11-05","-20000.00"],["2025-11-07","-20000.01"],["2025-11-10","-7300.20"],["2025-11-28","-23100.00"],["2025-12-09","1250.60"],["2025-12-19","-31500.00"],["2025-12-29","-12000.00"]],"terms":["20000.00","7.25","12.75","15.00","100.00"]}` | 67 40; 218.67; 73.38; 290.00; 582.05 |
+
+---
+
+## t33_payment_batch
+
+## Ticket PAY-64: Checks on outgoing payment batches before release
+
+**From:** Payment Operations
+
+Every afternoon the ERP system builds a batch of SEPA credit transfers, and a clerk goes through it line by line before it is released to the bank. Twice this year a payment went out double, and last month the bank sent a batch back because of mistyped IBANs. Please have the system do the clerk's checks.
+
+Every payment in the batch is either released or held back for a second look, with one reason. The clerk checks each payment in this order, and the first check that fails is the reason:
+
+- **IBAN.** The beneficiary's IBAN must pass the check-digit test (the standard mod-97 test). The IBANs come as they were typed, with or without spaces and sometimes in lower case; that is no reason to hold a payment. The lengths and bank codes of the countries are checked by the bank, not here. Reason: `BAD_IBAN`.
+- **Duplicates.** A payment to the same account, for the same amount and with the same reference as an earlier payment in the batch is held. This also applies when the earlier payment was itself held back: someone has to look at the pair. Reason: `DUPLICATE`.
+- **Payment limit.** A payment over the limit for a single payment needs a second signature. Reason: `OVER_PAYMENT_LIMIT`.
+- **Daily limit.** The bank lets us send payments up to a daily limit. It covers everything released on the day: what was released before this batch, plus this batch. Go through the batch in the order given. A payment that would take the day over the limit is held, and the check carries on with the next one, so a smaller payment further down can still go out. Reason: `OVER_DAILY_LIMIT`.
+
+A payment that passes all four checks is `RELEASE`. Payments that are held do not use up the daily limit. All amounts are in EUR.
+
+Return the decision for each payment, in the order of the batch. Then the number and the total amount of the released payments, and the number and the total amount of the held ones.
+
+### Examples
+Example 1. Payment limit 10,000.00, daily limit 50,000.00, nothing released yet today.
+- DE89370400440532013000, 1,250.00, "Invoice 4711"
+- DE44 5001 0517 5407 3249 31, 380.40, "Invoice 2025-118"
+- DE46100500001234567891, 999.00, "Order 77"
+- NL91ABNA0417164300, 12,500.00, "Machine part 2"
+
+Result: RELEASE; RELEASE; BAD_IBAN; OVER_PAYMENT_LIMIT. Released: 2 payments, 1,630.40. Held: 2 payments, 13,499.00.
+
+Example 2. Payment limit 10,000.00, daily limit 40,000.00, 30,000.00 already released today.
+- AT611904300234573201, 6,000.00, "Rent May"
+- AT611904300234573201, 6,000.00, "Rent May"
+- BE68539007547034, 4,500.00, "Invoice 9"
+
+Result: RELEASE; DUPLICATE; OVER_DAILY_LIMIT. Released: 1 payment, 6,000.00. Held: 2 payments, 10,500.00. (After the first payment the day stands at 36,000.00, and 4,500.00 more would be over 40,000.00.)
+
+**SARFAR declarations**
+
+```sfr
+struct Payment {
+    iban: string,       // the beneficiary's account, as it was typed
+    amount: money,      // EUR, above zero
+    reference: string   // the payment reference
+}
+
+struct BatchResult {
+    decisions: [string],     // one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int,
+    released_total: money,   // EUR
+    held_count: int,
+    held_total: money        // EUR
+}
+
+// `payment_limit` is the limit for a single payment and `daily_limit` the limit for one day, both in EUR.
+// `released_today` is what was already released today before this batch, in EUR (0 or more).
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Payment:
+    iban: str        # the beneficiary's account, as it was typed
+    amount: Decimal  # EUR, above zero
+    reference: str   # the payment reference
+
+
+@dataclass
+class BatchResult:
+    decisions: list[str]     # one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int
+    released_total: Decimal  # EUR
+    held_count: int
+    held_total: Decimal      # EUR
+
+
+def check_batch(payments: list[Payment], payment_limit: Decimal, daily_limit: Decimal,
+                released_today: Decimal) -> BatchResult:
+    """`payment_limit` is the limit for a single payment and `daily_limit` the limit for one day, both in EUR.
+    `released_today` is what was already released today before this batch, in EUR (0 or more)."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | IBAN check digits (ISO 13616): take the IBAN without spaces and in capitals, move the first four characters to the end, replace each letter by 10 (A) to 35 (Z), and the resulting number must leave the remainder 1 when divided by 97. Letters can appear anywhere after the check digits, and the IBAN can be up to 34 characters long. No length or bank-code check per country. | Ticket ("the standard mod-97 test", "lengths and bank codes ... are checked by the bank, not here") and standard practice | No. No test has an IBAN with characters other than letters, digits and spaces, or one shorter than five characters. |
+| R2 | Spaces (also at the ends) and lower-case letters are removed or raised before the check; they never make an IBAN bad. | Ticket ("with or without spaces and sometimes in lower case; that is no reason to hold a payment") | No |
+| R3 | The checks run in the order IBAN, duplicate, payment limit, daily limit, and the first that fails is the reason. | Ticket ("in this order, and the first check that fails is the reason") | No |
+| R4 | A payment is a duplicate when any earlier payment in the batch has the same account, amount and reference, whatever was decided for the earlier one. The same account means the same IBAN after removing spaces and raising the case. The first of a group is not a duplicate; a third copy is. | Ticket ("to the same account ... as an earlier payment in the batch", "also applies when the earlier payment was itself held back") and standard practice (an IBAN with or without spaces is the same account) | No |
+| R5 | All three must match: the same account and amount with another reference, or the same account and reference with another amount, is not a duplicate. | Ticket | No |
+| R6 | The payment limit is broken only by an amount strictly over it; exactly the limit goes out. | Ticket ("over the limit for a single payment") | Mild: "over" means strictly more. One test sits exactly on the limit. |
+| R7 | The daily limit is checked against what was released before the batch plus what the batch has released so far plus this payment. A payment that brings the day to exactly the limit goes out. | Ticket ("covers everything released on the day", "would take the day over the limit") | Mild, as R6. One test reaches the limit exactly. |
+| R8 | After a payment is held for the daily limit the check goes on, and a later payment that still fits is released. | Ticket ("the check carries on ... a smaller payment further down can still go out") | No |
+| R9 | Held payments, whatever the reason, do not count toward the day's total. | Ticket ("payments that are held do not use up the daily limit") | No |
+| R10 | Released count and total cover the `RELEASE` payments of this batch only (not what was released earlier today); held count and total cover all others. An empty batch gives 0 and 0.00 twice. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | valid IBANs from eight countries, with letters in the account part (GB, NL, FR, IT, IE and a 31-character one from Malta): all are released | R1 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["GB82WEST12345698765432","100.00","A1"],["NL20INGB0001234567","200.00","A2"],["FR1420041010050500013M02606","300.00","A3"],["IT60X0542811101000000123456","400.00","A4"],["IE29AIBK93115212345678","500.00","A5"],["MT84MALT011000012345MTLCAST001S","600.00","A6"],["CH9300762011623852957","700.00","A7"],["ES9121000418450200051332","800.00","A8"]]}` | RELEASE; RELEASE; RELEASE; RELEASE; RELEASE; RELEASE; RELEASE; RELEASE; 8 3600.00; 0 0.00 |
+| 2 | two digits swapped in an otherwise valid IBAN, and another with one wrong letter: both fail the check digits | R1 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE89370400445032013000","410.00","Invoice 31"],["DE89370400440532013000","410.00","Invoice 32"],["FR1420041010050500013N02606","75.50","Invoice 33"]]}` | BAD_IBAN; RELEASE; BAD_IBAN; 1 410.00; 2 485.50 |
+| 3 | the letter O typed for a zero, and check digits that belong to another account: both are held | R1 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE8937O400440532013000","89.90","Invoice 40"],["DE44370400440532013000","120.00","Invoice 41"],["DE44500105175407324931","64.00","Invoice 42"]]}` | BAD_IBAN; BAD_IBAN; RELEASE; 1 64.00; 2 209.90 |
+| 4 | lower case, groups of four, and stray spaces at the ends are no reason to hold a payment | R2, R1 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["de89 3704 0044 0532 0130 00","15.00","Fee 1"],["nl91abna0417164300","25.00","Fee 2"],[" GB82 WEST 1234 5698 7654 32 ","35.00","Fee 3"],["Fr76 3000 6000 0112 3456 7890 189","45.00","Fee 4"]]}` | RELEASE; RELEASE; RELEASE; RELEASE; 4 120.00; 0 0.00 |
+| 5 | the same account typed once with spaces and once without, same amount and reference: the second is a duplicate (comparing the text as typed misses it) | R4, R2 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE76 2004 0060 0526 0158 00","2340.00","Invoice 2025-0412"],["AT022011100003429660","150.00","Invoice 88"],["de76200400600526015800","2340.00","Invoice 2025-0412"]]}` | RELEASE; RELEASE; DUPLICATE; 2 2490.00; 1 2340.00 |
+| 6 | same account and amount but another reference, and same account and reference but another amount: neither is a duplicate | R5 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE46701500000094185274","900.00","Lease March"],["DE46701500000094185274","900.00","Lease April"],["DE46701500000094185274","905.00","Lease April"],["DE15370501980001234567","900.00","Lease March"]]}` | RELEASE; RELEASE; RELEASE; RELEASE; 4 3605.00; 0 0.00 |
+| 7 | a repeat of a payment that was held for the payment limit is a duplicate: the duplicate check comes first, and the earlier payment counts although it was held | R3, R4 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE75120300001020304050","18000.00","Deposit hall B"],["DE75120300001020304050","18000.00","Deposit hall B"]]}` | OVER_PAYMENT_LIMIT; DUPLICATE; 0 0.00; 2 36000.00 |
+| 8 | a repeat of a payment that was held for the daily limit is a duplicate (looking only at the released payments gives OVER_DAILY_LIMIT) | R4, R7, R3 | `{"payment_limit":"10000.00","daily_limit":"20000.00","released_today":"12000.00","payments":[["DE89370400440532013000","8500.00","Invoice 610"],["DE89370400440532013000","8500.00","Invoice 610"],["DE44500105175407324931","8000.00","Invoice 611"]]}` | OVER_DAILY_LIMIT; DUPLICATE; RELEASE; 1 8000.00; 2 17000.00 |
+| 9 | the same mistyped IBAN twice with the same amount and reference: the IBAN check comes first, so both are BAD_IBAN | R3, R1 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["NL91ABNA0417164030","310.00","Invoice 77"],["NL91ABNA0417164030","310.00","Invoice 77"]]}` | BAD_IBAN; BAD_IBAN; 0 0.00; 2 620.00 |
+| 10 | a payment of exactly the payment limit goes out; one cent more is held | R6 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"0.00","payments":[["DE46100500001234567890","10000.00","Invoice 501"],["DE76200400600526015800","10000.01","Invoice 502"]]}` | RELEASE; OVER_PAYMENT_LIMIT; 1 10000.00; 1 10000.01 |
+| 11 | the batch brings the day to exactly the daily limit: everything goes out | R7 | `{"payment_limit":"10000.00","daily_limit":"25000.00","released_today":"9999.99","payments":[["DE46100500001234567890","7000.00","Invoice 701"],["DE76200400600526015800","8000.01","Invoice 702"]]}` | RELEASE; RELEASE; 2 15000.01; 0 0.00 |
+| 12 | the second payment would take the day one cent over the limit and is held; the smaller third one still fits and goes out, and then even two cents are too much | R7, R8 | `{"payment_limit":"10000.00","daily_limit":"25000.00","released_today":"10000.00","payments":[["DE46100500001234567890","7000.00","Invoice 711"],["DE76200400600526015800","8000.01","Invoice 712"],["DE46701500000094185274","7999.99","Invoice 713"],["DE15370501980001234567","0.02","Invoice 714"]]}` | RELEASE; OVER_DAILY_LIMIT; RELEASE; OVER_DAILY_LIMIT; 2 14999.99; 2 8000.03 |
+| 13 | held payments do not use up the daily limit: after a bad IBAN, a duplicate and a payment over the payment limit, the last payment still fits | R9, R7, R3 | `{"payment_limit":"5000.00","daily_limit":"9000.00","released_today":"0.00","payments":[["DE89370400440532013000","4000.00","Invoice 901"],["DE89370400440532013001","3000.00","Invoice 902"],["DE89370400440532013000","4000.00","Invoice 901"],["NL91ABNA0417164300","5500.00","Invoice 903"],["GB82WEST12345698765432","5000.00","Invoice 904"]]}` | RELEASE; BAD_IBAN; DUPLICATE; OVER_PAYMENT_LIMIT; RELEASE; 2 9000.00; 3 12500.00 |
+| 14 | a payment over the payment limit that would also break the daily limit is reported as OVER_PAYMENT_LIMIT | R3, R6 | `{"payment_limit":"10000.00","daily_limit":"15000.00","released_today":"4000.00","payments":[["DE18430609671234567800","12000.00","Invoice 950"],["DE75120300001020304050","9000.00","Invoice 951"]]}` | OVER_PAYMENT_LIMIT; RELEASE; 1 9000.00; 1 12000.00 |
+| 15 | an empty batch: nothing released and nothing held | R10 | `{"payment_limit":"10000.00","daily_limit":"50000.00","released_today":"2500.00","payments":[]}` | 0 0.00; 0 0.00 |
+| 16 | a batch of twelve payments with every kind of decision | R1, R2, R3, R4, R5, R6, R7, R8, R9, R10 | `{"payment_limit":"7500.00","daily_limit":"30000.00","released_today":"8250.50","payments":[["DE89 3704 0044 0532 0130 00","7500.00","Invoice 1001"],["IT60X0542811101000000123456","2210.35","Invoice 1002"],["it60 x054 2811 1010 0000 0123 456","2210.35","Invoice 1002"],["FR7630006000011234567890198","640.00","Invoice 1003"],["DE89370400440532013000","7500.01","Invoice 1004"],["ES9121000418450200051332","6999.99","Invoice 1005"],["CH9300762011623852957","5100.00","Invoice 1006"],["DE89370400440532013000","7500.00","Invoice 1001"],["IE29AIBK93115212345678","5039.16","Invoice 1007"],["IT60X0542811101000000123456","2210.35","Invoice 1008"],["CH9300762011623852957","5100.00","Invoice 1006"],["BE68539007547034","0.01","Invoice 1009"]]}` | RELEASE; RELEASE; DUPLICATE; BAD_IBAN; OVER_PAYMENT_LIMIT; RELEASE; OVER_DAILY_LIMIT; DUPLICATE; RELEASE; OVER_DAILY_LIMIT; DUPLICATE; OVER_DAILY_LIMIT; 4 21749.50; 8 30260.72 |
+
+---
+
+## t34_standing_orders
+
+## Ticket TR-91: Which standing orders will run, and will the account cover them?
+
+**From:** Treasury, Cash Management
+
+We keep some forty standing orders on our payments account: rents, leases, insurance premiums, loan instalments. For the liquidity plan we need a list of what the bank will run in a given period, and whether the money will be there. Please build it. These are our bank's rules:
+
+- An order is monthly or quarterly. It is due on the same day of the month as its first due date. In a month that does not have that day it is due on the last day of that month, and after that it is back on its usual day.
+- When the due date is a Saturday or a Sunday, the bank runs the order on the following Monday. Ignore public holidays.
+- Some orders have a last date. After that date the order is not due any more. What counts is the due date: an order that is due for the last time on a weekend still runs on the Monday, even when that Monday is after the last date.
+- The list covers what the bank actually runs in the period, the first and the last day included. So an order due on the weekend just before the period starts belongs to it, and an order due on a weekend at the very end of the period does not.
+- The account has no overdraft. The bank runs an order only when the balance covers the whole amount. Otherwise it skips that execution: there is no part payment and no second try later. The order itself stays in place and is due again on its next date.
+- We also give you the incoming payments we expect, with their booking day. Money that comes in on a day is there for the orders of that day.
+- Orders that run on the same day are run in the order of the list we give you.
+
+All amounts are in EUR.
+
+Return every execution in the period, in the order the bank runs them: the day, the number of the order, the amount, and `EXECUTED` or `SKIPPED`. Then the total executed, the total skipped, and the balance at the end of the period.
+
+### Examples
+Example 1. Period 2025-07-01 to 2025-09-30, opening balance 10,000.00, no incoming payments.
+- order 1: 1,850.00 monthly, first due 2023-06-05, no last date
+- order 2: 420.00 quarterly, first due 2024-02-20, no last date
+
+Result:
+- 2025-07-07: order 1, 1,850.00, EXECUTED (5 July is a Saturday)
+- 2025-08-05: order 1, 1,850.00, EXECUTED
+- 2025-08-20: order 2, 420.00, EXECUTED
+- 2025-09-05: order 1, 1,850.00, EXECUTED
+
+Total executed 5,970.00, total skipped 0.00, balance 4,030.00.
+
+Example 2. Period 2025-10-01 to 2025-12-31, opening balance 2,000.00. Incoming: 1,400.00 on 2025-12-03.
+- order 7: 900.00 monthly, first due 2025-02-10, no last date
+- order 8: 1,500.00 quarterly, first due 2024-08-27, no last date
+
+Result:
+- 2025-10-10: order 7, 900.00, EXECUTED
+- 2025-11-10: order 7, 900.00, EXECUTED
+- 2025-11-27: order 8, 1,500.00, SKIPPED (only 200.00 on the account)
+- 2025-12-10: order 7, 900.00, EXECUTED
+
+Total executed 2,700.00, total skipped 1,500.00, balance 700.00.
+
+**SARFAR declarations**
+
+```sfr
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class StandingOrder:
+    order_id: int
+    amount: Decimal   # EUR, above zero
+    frequency: str    # "monthly" or "quarterly"
+    first_date: str   # "YYYY-MM-DD", the first due date
+    last_date: str    # "YYYY-MM-DD", or "" when the order runs until further notice
+
+
+@dataclass
+class Credit:
+    date: str         # "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: Decimal   # EUR, above zero
+
+
+@dataclass
+class Execution:
+    date: str         # "YYYY-MM-DD", the day the bank runs the order
+    order_id: int
+    amount: Decimal   # EUR
+    status: str       # "EXECUTED" or "SKIPPED"
+
+
+@dataclass
+class Forecast:
+    executions: list[Execution]
+    total_executed: Decimal   # EUR
+    total_skipped: Decimal    # EUR
+    closing_balance: Decimal  # EUR, the balance at the end of the period
+
+
+def forecast_orders(opening_balance: Decimal, period_start: str, period_end: str,
+                    orders: list[StandingOrder], credits: list[Credit]) -> Forecast:
+    """`opening_balance` is the balance in EUR at the start of the period, 0 or more.
+    `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+    `credits` are the expected incoming payments, in date order."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A monthly order is due every month and a quarterly order every third month, counted from its first due date, on the day of the month of the first due date. | Ticket | No |
+| R2 | In a month without that day the order is due on the last day of the month. The next due dates go back to the original day: 31 January, 28 February, 31 March, 30 April. | Ticket ("on the last day of that month, and after that it is back on its usual day") | No |
+| R3 | A due date on a Saturday or a Sunday runs on the following Monday, also when that Monday is in the next month. Other days run on the due date. There are no public holidays. | Ticket ("the bank runs the order on the following Monday. Ignore public holidays.") | No. Some banks pull a month-end date back to the Friday; the ticket states this bank's rule. |
+| R4 | An order with a last date has its due dates up to and including that date. The last date is compared with the due date, not with the day the bank runs the order. | Ticket ("after that date the order is not due any more", "what counts is the due date") | Mild: a due date that is the last date itself still runs ("after that date"). One test has the last date on a due date. |
+| R5 | An execution is in the list when the day the bank runs it is inside the period, first and last day included, wherever its due date lies. | Ticket ("what the bank actually runs in the period, the first and the last day included") | No |
+| R6 | An execution runs when the balance is at least the amount (a balance of exactly the amount is enough and leaves 0.00). Otherwise it is skipped in full: nothing is paid, nothing is retried, and the next due date is not changed. | Ticket ("only when the balance covers the whole amount", "no part payment and no second try later") | Mild: "covers" includes a balance equal to the amount. One test has exactly the amount. |
+| R7 | An incoming payment is added to the balance before the orders of its booking day are run. | Ticket ("money that comes in on a day is there for the orders of that day") | No |
+| R8 | Executions are listed and run by day, and on the same day in the order of the order list (not by order number, amount or due date). After a skip, a later order of the same day still runs when the balance covers it. | Ticket ("orders that run on the same day are run in the order of the list we give you") | No |
+| R9 | Total executed and total skipped are the sums of the amounts by status. Closing balance = opening balance + all incoming payments of the period - total executed. | Ticket | No |
+| R10 | Dates follow the calendar: a leap year has 29 February. | Standard practice | No |
+| R11 | An order has no due date before its first due date. An order whose first due date is after the period has no execution in it. | Ticket ("first due date") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | an order on the 31st: 28 February, then back to 31 March and 30 April (working on from the February date gives 28 March and 28 April) | R1, R2 | `{"start":"2025-02-01","end":"2025-04-30","opening":"5000.00","orders":[[3,"500.00","monthly","2025-01-31",""]],"credits":[]}` | 2025-02-28 3 500.00 EXECUTED; 2025-03-31 3 500.00 EXECUTED; 2025-04-30 3 500.00 EXECUTED; 1500.00; 0.00; 3500.00 |
+| 2 | leap year: an order on the 30th is due on 29 February 2024, and its March date, a Saturday, runs on Monday 1 April | R2, R3, R10 | `{"start":"2024-01-01","end":"2024-04-30","opening":"5000.00","orders":[[4,"275.50","monthly","2024-01-30",""]],"credits":[]}` | 2024-01-30 4 275.50 EXECUTED; 2024-02-29 4 275.50 EXECUTED; 2024-04-01 4 275.50 EXECUTED; 2024-04-30 4 275.50 EXECUTED; 1102.00; 0.00; 3898.00 |
+| 3 | one order due on Sunday 16 March and one due on Saturday 15 March both run on Monday 17 March, in list order; the money covers only the first of the list | R3, R8, R6 | `{"start":"2025-03-01","end":"2025-03-31","opening":"1000.00","orders":[[20,"700.00","monthly","2024-05-16",""],[10,"600.00","monthly","2024-05-15",""]],"credits":[]}` | 2025-03-17 20 700.00 EXECUTED; 2025-03-17 10 600.00 SKIPPED; 700.00; 600.00; 300.00 |
+| 4 | the order on the 31st is due on Saturday 31 May and runs on Monday 2 June: it is not in a list for May | R5, R3, R2 | `{"start":"2025-05-01","end":"2025-05-31","opening":"3000.00","orders":[[5,"640.00","monthly","2025-01-31",""],[6,"150.00","monthly","2024-03-10",""]],"credits":[]}` | 2025-05-12 6 150.00 EXECUTED; 150.00; 0.00; 2850.00 |
+| 5 | the same order in the list for June: it runs twice, on 2 June (due 31 May) and on 30 June | R5, R3, R2 | `{"start":"2025-06-01","end":"2025-06-30","opening":"3000.00","orders":[[5,"640.00","monthly","2025-01-31",""],[6,"150.00","monthly","2024-03-10",""]],"credits":[]}` | 2025-06-02 5 640.00 EXECUTED; 2025-06-10 6 150.00 EXECUTED; 2025-06-30 5 640.00 EXECUTED; 1430.00; 0.00; 1570.00 |
+| 6 | the last date is itself a due date (12 November): the order still runs that day, and not in December | R4, R3 | `{"start":"2025-10-01","end":"2025-12-31","opening":"4000.00","orders":[[9,"333.33","monthly","2024-09-12","2025-11-12"]],"credits":[]}` | 2025-10-13 9 333.33 EXECUTED; 2025-11-12 9 333.33 EXECUTED; 666.66; 0.00; 3333.34 |
+| 7 | the last date is Saturday 20 December, a due date: the order still runs on Monday 22 December, after the last date | R4, R3 | `{"start":"2025-10-01","end":"2025-12-31","opening":"4000.00","orders":[[11,"410.00","monthly","2024-06-20","2025-12-20"]],"credits":[]}` | 2025-10-20 11 410.00 EXECUTED; 2025-11-20 11 410.00 EXECUTED; 2025-12-22 11 410.00 EXECUTED; 1230.00; 0.00; 2770.00 |
+| 8 | the last date is one day before the November due date: the order runs in October only; another order ended before the period | R4 | `{"start":"2025-10-01","end":"2025-12-31","opening":"4000.00","orders":[[12,"410.00","monthly","2024-06-20","2025-11-19"],[13,"95.00","quarterly","2023-01-15","2025-07-15"]],"credits":[]}` | 2025-10-20 12 410.00 EXECUTED; 410.00; 0.00; 3590.00 |
+| 9 | a quarterly order from 30 November: 28 February, 30 May, then Saturday 30 August and Sunday 30 November both move to the 1st of the next month | R1, R2, R3 | `{"start":"2025-01-01","end":"2025-12-31","opening":"9000.00","orders":[[14,"1200.00","quarterly","2024-11-30",""]],"credits":[]}` | 2025-02-28 14 1200.00 EXECUTED; 2025-05-30 14 1200.00 EXECUTED; 2025-09-01 14 1200.00 EXECUTED; 2025-12-01 14 1200.00 EXECUTED; 4800.00; 0.00; 4200.00 |
+| 10 | the balance is exactly the amount of the first order: it runs and leaves 0.00; the second order of one cent is skipped | R6, R8 | `{"start":"2025-09-01","end":"2025-09-30","opening":"2450.00","orders":[[15,"2450.00","monthly","2025-01-16",""],[16,"0.01","monthly","2025-01-16",""]],"credits":[]}` | 2025-09-16 15 2450.00 EXECUTED; 2025-09-16 16 0.01 SKIPPED; 2450.00; 0.01; 0.00 |
+| 11 | the first order of the day is one cent more than the balance and is skipped; the smaller one after it still runs | R6, R8 | `{"start":"2025-09-01","end":"2025-09-30","opening":"1199.99","orders":[[17,"1200.00","monthly","2025-01-16",""],[18,"800.00","monthly","2025-01-16",""]],"credits":[]}` | 2025-09-16 17 1200.00 SKIPPED; 2025-09-16 18 800.00 EXECUTED; 800.00; 1200.00; 399.99 |
+| 12 | money that comes in on the day of the order is there for it: 1,500.00 runs on 15 September with 100.00 on the account and 2,000.00 coming in | R7, R9 | `{"start":"2025-09-01","end":"2025-09-30","opening":"100.00","orders":[[19,"1500.00","monthly","2025-04-15",""]],"credits":[["2025-09-15","2000.00"]]}` | 2025-09-15 19 1500.00 EXECUTED; 1500.00; 0.00; 600.00 |
+| 13 | skipped in October for lack of money; the money comes a week later but the order waits for November and runs once, not twice | R6, R7, R9 | `{"start":"2025-10-01","end":"2025-12-31","opening":"300.00","orders":[[21,"750.00","monthly","2025-03-06",""]],"credits":[["2025-10-13","2500.00"]]}` | 2025-10-06 21 750.00 SKIPPED; 2025-11-06 21 750.00 EXECUTED; 2025-12-08 21 750.00 EXECUTED; 1500.00; 750.00; 1300.00 |
+| 14 | an order that starts inside the period, on a Sunday, has nothing before its first date; an order that starts after the period has nothing at all | R11, R3 | `{"start":"2025-10-01","end":"2025-12-31","opening":"2000.00","orders":[[22,"180.00","monthly","2025-11-09",""],[23,"999.00","quarterly","2026-01-02",""],[24,"60.00","monthly","2025-12-31",""]],"credits":[]}` | 2025-11-10 22 180.00 EXECUTED; 2025-12-09 22 180.00 EXECUTED; 2025-12-31 24 60.00 EXECUTED; 420.00; 0.00; 1580.00 |
+| 15 | no order runs in the period (a quarterly order between two due dates): no lines, and the incoming money still counts for the balance | R1, R9 | `{"start":"2025-07-01","end":"2025-08-31","opening":"520.00","orders":[[25,"880.00","quarterly","2025-03-28",""]],"credits":[["2025-07-10","80.00"],["2025-08-29","400.00"]]}` | 0.00; 0.00; 1000.00 |
+| 16 | half a year with five orders: month ends, weekends, an order that ends, one that starts, and four skips | R1, R2, R3, R4, R5, R6, R7, R8, R9, R11 | `{"start":"2025-07-01","end":"2025-12-31","opening":"3100.00","orders":[[31,"1250.00","monthly","2022-01-31",""],[32,"2100.00","quarterly","2024-08-30",""],[33,"389.90","monthly","2024-02-29","2025-11-29"],[34,"75.00","monthly","2025-09-06",""],[35,"640.00","quarterly","2023-10-01",""]],"credits":[["2025-07-28","1500.00"],["2025-09-01","1800.00"],["2025-09-30","900.00"],["2025-11-03","400.00"],["2025-12-01","2650.00"],["2025-12-30","500.00"]]}` | 2025-07-01 35 640.00 EXECUTED; 2025-07-29 33 389.90 EXECUTED; 2025-07-31 31 1250.00 EXECUTED; 2025-08-29 33 389.90 EXECUTED; 2025-09-01 31 1250.00 EXECUTED; 2025-09-01 32 2100.00 EXECUTED; 2025-09-08 34 75.00 EXECUTED; 2025-09-29 33 389.90 SKIPPED; 2025-09-30 31 1250.00 SKIPPED; 2025-10-01 35 640.00 EXECUTED; 2025-10-06 34 75.00 EXECUTED; 2025-10-29 33 389.90 EXECUTED; 2025-10-31 31 1250.00 SKIPPED; 2025-11-06 34 75.00 EXECUTED; 2025-12-01 31 1250.00 EXECUTED; 2025-12-01 32 2100.00 SKIPPED; 2025-12-01 33 389.90 EXECUTED; 2025-12-08 34 75.00 EXECUTED; 2025-12-31 31 1250.00 EXECUTED; 10239.60; 4989.90; 610.40 |
+
+---
+
+## t35_card_settlement
+
+## Ticket ACQ-142: Daily settlement for our card-acceptance merchants
+
+**From:** Merchant Services Operations
+
+Every night we settle the card payments each merchant took that day and pay the money out to the merchant's account. Today the settlement is put together by hand from three reports. Please build it for one merchant and one day:
+
+- **Sales.** We charge a fee on every sale under the merchant's contract: a percentage of the sale plus a fixed amount per sale, for example 1.40% + 0.10. Each sale's fee is worked out on its own, with the percentage part rounded commercially to the cent. Most contracts also have a minimum fee per sale: if the fee comes to less than the minimum, we charge the minimum.
+- **Refunds.** A refund goes back to the cardholder out of the settlement. We charge no fee on a refund, and the fee on the original sale is not given back.
+- **Chargebacks.** When a cardholder's bank claws a payment back, the amount is taken out of the settlement, and we charge the merchant the chargeback fee from the contract on top.
+- **Payout.** The merchant gets the sales less refunds, chargebacks and all fees. If an earlier settlement left the merchant owing us money, that is taken off as well. If the result is negative, we pay nothing out and carry the negative amount forward to the next settlement.
+
+Return the fee for each transaction, in the order given (0.00 for a refund). Then return the totals of sales, refunds and chargebacks (each as a positive figure), the total fees, the payout, and the amount carried forward (0.00, or a negative figure). All amounts are in EUR.
+
+### Examples
+Example 1. Contract: 1.40% + 0.10, minimum 0.25, chargeback fee 15.00. Nothing carried from earlier.
+- S1 sale 100.00
+- S2 sale 10.00
+- R1 refund 20.00
+
+Result: fees 1.50, 0.25, 0.00. Sales 110.00, refunds 20.00, chargebacks 0.00, fees 1.75, payout 88.25, carried forward 0.00. (The fee on S2 would be 0.24, which is below the minimum.)
+
+Example 2. Contract: 2.50%, no fixed part, no minimum, chargeback fee 20.00. Carried from earlier: -30.00.
+- A sale 200.00
+- B chargeback 50.00
+
+Result: fees 5.00, 20.00. Sales 200.00, refunds 0.00, chargebacks 50.00, fees 25.00, payout 95.00, carried forward 0.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Contract {
+    percent: decimal,      // 1.40 means 1.40%
+    fixed: money,          // per sale, EUR; 0 if none
+    minimum: money,        // per sale, EUR; 0 if none
+    chargeback_fee: money  // EUR
+}
+
+struct Transaction {
+    reference: string,
+    kind: string,     // "sale", "refund" or "chargeback"
+    amount: money     // EUR, always positive
+}
+
+struct Settlement {
+    fees: [money],    // one per transaction, in the order given
+    sales: money,
+    refunds: money,
+    chargebacks: money,
+    total_fees: money,
+    payout: money,
+    carried_forward: money
+}
+
+// `carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount.
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Contract:
+    percent: Decimal         # 1.40 means 1.40%
+    fixed: Decimal           # per sale, EUR; 0 if none
+    minimum: Decimal         # per sale, EUR; 0 if none
+    chargeback_fee: Decimal  # EUR
+
+
+@dataclass
+class Transaction:
+    reference: str
+    kind: str        # "sale", "refund" or "chargeback"
+    amount: Decimal  # EUR, always positive
+
+
+@dataclass
+class Settlement:
+    fees: list[Decimal]   # one per transaction, in the order given
+    sales: Decimal
+    refunds: Decimal
+    chargebacks: Decimal
+    total_fees: Decimal
+    payout: Decimal
+    carried_forward: Decimal
+
+
+def settle_day(contract: Contract, transactions: list[Transaction], carried: Decimal) -> Settlement:
+    """`carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | The fee on a sale is the sale × percent / 100, rounded to the cent, plus the fixed amount. | Ticket ("a percentage of the sale plus a fixed amount per sale", "the percentage part rounded … to the cent") | No |
+| R2 | The rounding is half away from zero. | Ticket ("rounded commercially") | Mild: commercial rounding means half up. Two tests have a half cent (0.525, 0.245). |
+| R3 | Each sale's fee is rounded on its own; the total fees are the sum of the rounded fees. | Ticket ("Each sale's fee is worked out on its own") | No |
+| R4 | The minimum is compared with the whole fee (percentage part + fixed part). When the fee is lower, the fee is the minimum. | Ticket ("if the fee comes to less than the minimum, we charge the minimum") | No. Raising only the percentage part to the minimum would contradict "the fee". |
+| R5 | A refund has fee 0.00, and the fee of the original sale is kept (no negative fee). | Ticket | No |
+| R6 | A chargeback's amount is deducted, and its fee is the flat chargeback fee, with no percentage part and no minimum. | Ticket ("we charge the merchant the chargeback fee from the contract on top") | No |
+| R7 | Balance = sales − refunds − chargebacks − all fees + the amount carried from earlier (0 or negative). | Ticket | No |
+| R8 | A balance of 0 or more is paid out and nothing is carried. A negative balance gives payout 0.00 and is carried forward as it is. | Ticket | No |
+| R9 | Sales, refunds and chargebacks are reported as positive totals; the fees total includes chargeback fees. | Ticket ("each as a positive figure", "the total fees"; public example 2) | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | 1.50% of 35.00 is 0.525 and rounds to 0.53 (banker's rounding gives 0.52) | R1, R2 | `{"contract":["1.50","0.00","0.00","15.00"],"transactions":[["S1","sale","35.00"]],"carried":"0.00"}` | 0.53; 35.00; 0.00; 0.00; 0.53; 34.47; 0.00 |
+| 2 | three sales of 12.30: each fee is 0.17 + 0.10 = 0.27, total 0.81 (rounding the percentage on the total gives 0.82) | R1, R3 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","12.30"],["S2","sale","12.30"],["S3","sale","12.30"]],"carried":"0.00"}` | 0.27; 0.27; 0.27; 36.90; 0.00; 0.00; 0.81; 36.09; 0.00 |
+| 3 | ten sales of 17.50: 0.245 rounds up to 0.25 on each, fee 0.35 each and 3.50 in all (on the total: 3.45; half-even: 3.40) | R1, R2, R3 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","17.50"],["S2","sale","17.50"],["S3","sale","17.50"],["S4","sale","17.50"],["S5","sale","17.50"],["S6","sale","17.50"],["S7","sale","17.50"],["S8","sale","17.50"],["S9","sale","17.50"],["S10","sale","17.50"]],"carried":"0.00"}` | 0.35; 0.35; 0.35; 0.35; 0.35; 0.35; 0.35; 0.35; 0.35; 0.35; 175.00; 0.00; 0.00; 3.50; 171.50; 0.00 |
+| 4 | the minimum applies to the whole fee: 8.00 gives 0.11 + 0.10 = 0.21, so 0.25 (not 0.11 raised to 0.25 plus 0.10 = 0.35) | R4 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","8.00"]],"carried":"0.00"}` | 0.25; 8.00; 0.00; 0.00; 0.25; 7.75; 0.00 |
+| 5 | a fee just above the minimum stays as it is: 11.10 gives 0.16 + 0.10 = 0.26 | R1, R4 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","11.10"]],"carried":"0.00"}` | 0.26; 11.10; 0.00; 0.00; 0.26; 10.84; 0.00 |
+| 6 | a sale refunded the same day: the fee 0.80 stays, the refund carries no negative fee, so 0.80 is carried forward | R5, R7, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","50.00"],["R1","refund","50.00"]],"carried":"0.00"}` | 0.80; 0.00; 50.00; 50.00; 0.00; 0.80; 0.00; -0.80 |
+| 7 | a chargeback costs its amount plus the flat chargeback fee, with no percentage fee on it | R6, R7 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","500.00"],["C1","chargeback","120.00"]],"carried":"0.00"}` | 7.10; 15.00; 500.00; 0.00; 120.00; 22.10; 357.90; 0.00 |
+| 8 | the amount owed from earlier is larger than today's net: pay nothing and carry the rest (-0.65) | R7, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","25.00"],["S2","sale","1.20"]],"carried":"-26.15"}` | 0.45; 0.25; 26.20; 0.00; 0.00; 0.70; 0.00; -0.65 |
+| 9 | the amount owed from earlier is exactly today's net: payout 0.00 and nothing carried | R7, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","100.00"]],"carried":"-98.50"}` | 1.50; 100.00; 0.00; 0.00; 1.50; 0.00; 0.00 |
+| 10 | refunds larger than the day's sales with an earlier debt: the two negatives add up in the amount carried forward | R5, R7, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","30.00"],["R1","refund","45.00"]],"carried":"-10.00"}` | 0.52; 0.00; 30.00; 45.00; 0.00; 0.52; 0.00; -25.52 |
+| 11 | no transactions on the day: the amount owed is carried forward unchanged | R7, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[],"carried":"-12.00"}` | 0.00; 0.00; 0.00; 0.00; 0.00; -12.00 |
+| 12 | contract without a fixed part and a minimum of 0.50: a 5.00 sale pays 0.50; a 40.00 sale pays 2.9% = 1.16 | R1, R4 | `{"contract":["2.90","0.00","0.50","25.00"],"transactions":[["S1","sale","5.00"],["S2","sale","40.00"]],"carried":"0.00"}` | 0.50; 1.16; 45.00; 0.00; 0.00; 1.66; 43.34; 0.00 |
+| 13 | a large sale: 1.75% of 12,345.67 is 216.049225, so 216.05 + 0.25 = 216.30 | R1 | `{"contract":["1.75","0.25","0.50","15.00"],"transactions":[["S1","sale","12345.67"]],"carried":"0.00"}` | 216.30; 12345.67; 0.00; 0.00; 216.30; 12129.37; 0.00 |
+| 14 | a mixed day: sales, a refund and two chargebacks in any order, fees per line and all totals positive | R1, R3, R5, R6, R7, R9 | `{"contract":["0.95","0.08","0.20","17.50"],"transactions":[["S1","sale","64.99"],["C1","chargeback","89.00"],["S2","sale","1234.56"],["R1","refund","19.99"],["S3","sale","9.95"],["C2","chargeback","15.00"],["S4","sale","310.40"]],"carried":"0.00"}` | 0.70; 17.50; 11.81; 0.00; 0.20; 17.50; 3.03; 1619.90; 19.99; 104.00; 50.74; 1445.17; 0.00 |
+| 15 | chargebacks alone make the day negative: payout 0.00 and the shortfall, fees included, carried forward | R6, R8 | `{"contract":["1.40","0.10","0.25","15.00"],"transactions":[["S1","sale","40.00"],["C1","chargeback","60.00"]],"carried":"-5.00"}` | 0.66; 15.00; 40.00; 0.00; 60.00; 15.66; 0.00; -40.66 |
+
+---
+
+## t36_fx_orders
+
+## Ticket FX-219: Price customer currency orders at our rates
+
+**From:** Treasury, Retail FX desk
+
+Customers can buy and sell foreign currency against their EUR account in online banking. The orders are priced in batches. Every morning Treasury sets a mid rate for each currency, quoted like the ECB reference rates: units of the foreign currency for 1 EUR (for example USD 1.0850). Please price the orders of a batch:
+
+- **Customer rate.** A customer who buys foreign currency from us gets the mid rate less 1.50%. A customer who sells foreign currency to us gets the mid rate plus 1.00%. Round the customer rate commercially to four decimal places and use the rounded rate for the order.
+- **Amounts.** The customer names either the foreign amount or the EUR amount, and we work out the other one at the customer rate. Round it commercially to the smallest unit of its currency: cents for EUR, USD, GBP and CHF, whole yen for JPY.
+- **Minimum charge.** Our margin on an order is the difference between its EUR amount and the value of its foreign amount at the mid rate, rounded to the cent. We want to earn at least EUR 5.00 on every order: if the margin is less than that, the customer pays the rest as a fee.
+- If there is no mid rate for the currency of an order, reject the whole batch. We never price an order at an old rate.
+
+Return for each order, in the order given: the customer rate, the foreign amount, the EUR amount and the fee (0.00 when there is none). Then return the total of the fees in EUR.
+
+### Examples
+Example 1. Mid rates: USD 1.1000, GBP 0.8500.
+- order 1: the customer buys USD 1,000.00
+- order 2: the customer sells GBP to receive EUR 300.00
+
+Result:
+- order 1: rate 1.0835, USD 1,000.00, EUR 922.93, fee 0.00;
+- order 2: rate 0.8585, GBP 257.55, EUR 300.00, fee 2.00 (GBP 257.55 is worth EUR 303.00 at the mid rate, so our margin is only 3.00);
+- total fees 2.00.
+
+Example 2. Mid rates: USD 1.1000.
+- order 1: the customer buys CHF 500.00
+
+Result: an error, because there is no CHF mid rate.
+
+**SARFAR declarations**
+
+```sfr
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+// `mid_rates` maps a currency code to units of that currency for 1 EUR. Return Result.Err with any message for an error.
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Order:
+    number: int
+    side: str            # "buy" or "sell": the customer buys or sells the foreign currency
+    currency: str        # the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: Decimal       # the amount the customer named
+    given_currency: str  # `currency` when the foreign amount was named, "EUR" when the EUR amount was named
+
+
+@dataclass
+class PricedOrder:
+    number: int
+    rate: Decimal        # the customer rate
+    foreign: Decimal     # in the order's foreign currency
+    eur: Decimal
+    fee: Decimal         # EUR
+
+
+@dataclass
+class Batch:
+    orders: list[PricedOrder]
+    total_fees: Decimal  # EUR
+
+
+def price_orders(orders: list[Order], mid_rates: dict[str, Decimal]) -> Batch:
+    """`mid_rates` maps a currency code to units of that currency for 1 EUR. Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Buy (the customer buys foreign currency): customer rate = mid × (1 − 1.50%). Sell: customer rate = mid × (1 + 1.00%). Rates are foreign units per EUR. | Ticket ("the mid rate less 1.50%", "the mid rate plus 1.00%") | No. Dividing (mid / 1.015) or swapping the sides contradicts the ticket. |
+| R2 | Rounding is half away from zero, for the rate and for the amounts. | Ticket ("commercially") | Mild: commercial rounding means half up. Two tests sit on a half (rate 1.09585, JPY 599,680.5). |
+| R3 | The customer rate is rounded to four decimal places before it is used, and the order is priced with the rounded rate. | Ticket | No |
+| R4 | Foreign amount named: EUR = foreign / customer rate, rounded to the cent. | Ticket ("we work out the other one at the customer rate"), rates quoted as foreign units per EUR | No |
+| R5 | EUR amount named: foreign = EUR × customer rate, rounded to the minor unit of the foreign currency (whole yen for JPY). | Ticket | No |
+| R6 | Margin = the order's EUR amount compared with foreign / mid rate rounded to the cent: for a buy, EUR − mid value; for a sell, mid value − EUR. | Ticket ("the difference between its EUR amount and the value of its foreign amount at the mid rate, rounded to the cent") | No. Rounding the mid value or not gives the same fee, because the fee is in cents. |
+| R7 | Fee = 5.00 − margin when the margin is below 5.00, otherwise 0.00. A margin of exactly 5.00 costs nothing. The total is the sum of the fees. | Ticket ("at least EUR 5.00", "the customer pays the rest") | No |
+| R8 | An order in a currency without a mid rate rejects the whole batch, wherever it is in the batch. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | the customer rate is rounded before use: 1.0850 less 1.5% is 1.068725, rate 1.0687 gives EUR 935.72 (the unrounded rate gives 935.69) | R1, R3, R4 | `{"mids":{"USD":"1.0850"},"orders":[[1,"buy","USD","1000.00","USD"]]}` | 1 1.0687 1000.00 935.72 0.00; 0.00 |
+| 2 | a sell rate exactly on a half: 1.0850 plus 1% is 1.09585, which rounds up to 1.0959 (banker's rounding gives 1.0958) | R1, R2, R3 | `{"mids":{"USD":"1.0850"},"orders":[[1,"sell","USD","2500.00","USD"]]}` | 1 1.0959 2500.00 2281.23 0.00; 0.00 |
+| 3 | a customer selling USD gets the mid rate plus 1% (1.1110), not less 1.5% and not plus 1.5% | R1, R4 | `{"mids":{"USD":"1.1000"},"orders":[[1,"sell","USD","5000.00","USD"]]}` | 1 1.1110 5000.00 4500.45 0.00; 0.00 |
+| 4 | EUR amount named on a buy: USD = 4,000.00 x 1.0687 = 4,274.80 | R1, R4, R5 | `{"mids":{"USD":"1.0850"},"orders":[[1,"buy","USD","4000.00","EUR"]]}` | 1 1.0687 4274.80 4000.00 0.00; 0.00 |
+| 5 | EUR amount named on a buy of yen: 1,000.00 x 159.9148 = 159,914.8, which is JPY 159,915 (whole yen, not 159,914.80) | R1, R3, R5 | `{"mids":{"JPY":"162.35"},"orders":[[1,"buy","JPY","1000.00","EUR"]]}` | 1 159.9148 159915 1000.00 0.00; 0.00 |
+| 6 | yen exactly on a half: 3,750.00 x 159.9148 = 599,680.5, which is JPY 599,681 (banker's rounding gives 599,680) | R2, R5 | `{"mids":{"JPY":"162.35"},"orders":[[1,"buy","JPY","3750.00","EUR"]]}` | 1 159.9148 599681 3750.00 0.00; 0.00 |
+| 7 | a customer sells JPY 500,000 at 163.9735: EUR 3,049.27, and the margin is far above 5.00 | R1, R4, R6 | `{"mids":{"JPY":"162.35"},"orders":[[1,"sell","JPY","500000","JPY"]]}` | 1 163.9735 500000 3049.27 0.00; 0.00 |
+| 8 | a margin of exactly 5.00 costs no fee | R6, R7 | `{"mids":{"USD":"1.0850"},"orders":[[1,"buy","USD","355.06","USD"]]}` | 1 1.0687 355.06 332.24 0.00; 0.00 |
+| 9 | a margin of 4.99 costs a fee of 0.01 | R6, R7 | `{"mids":{"USD":"1.0850"},"orders":[[1,"buy","USD","354.42","USD"]]}` | 1 1.0687 354.42 331.64 0.01; 0.01 |
+| 10 | a small CHF sale: EUR 157.66 against a mid value of 159.24 is a margin of 1.58, so the fee is 3.42 (a top-up, not a flat 5.00) | R1, R4, R6, R7 | `{"mids":{"CHF":"0.9420"},"orders":[[1,"sell","CHF","150.00","CHF"]]}` | 1 0.9514 150.00 157.66 3.42; 3.42 |
+| 11 | EUR amount named on a sale: GBP = 80.00 x 0.8504 = 68.03, margin from the mid value of GBP 68.03 | R1, R3, R5, R6 | `{"mids":{"GBP":"0.8420"},"orders":[[1,"sell","GBP","80.00","EUR"]]}` | 1 0.8504 68.03 80.00 4.20; 4.20 |
+| 12 | a missing rate later in the batch rejects the whole batch | R8 | `{"mids":{"USD":"1.0850","GBP":"0.8420"},"orders":[[1,"buy","USD","100.00","USD"],[2,"sell","JPY","10000","JPY"]]}` | error |
+| 13 | a mixed batch in four currencies: each order priced on its own, fees added up | R1, R3, R4, R5, R6, R7 | `{"mids":{"USD":"1.0850","GBP":"0.8420","CHF":"0.9420","JPY":"162.35"},"orders":[[11,"buy","GBP","250.00","GBP"],[12,"sell","JPY","25000","JPY"],[13,"buy","CHF","2000.00","EUR"],[14,"sell","USD","75.50","USD"],[15,"buy","JPY","120.00","EUR"]]}` | 11 0.8294 250.00 301.42 0.49; 12 163.9735 25000 152.46 3.47; 13 0.9279 1855.80 2000.00 0.00; 14 1.0959 75.50 68.89 4.30; 15 159.9148 19190 120.00 3.20; 11.46 |
+| 14 | a large order: buy USD 250,000.00 at 1.0687 is EUR 233,929.07 | R1, R3, R4 | `{"mids":{"USD":"1.0850"},"orders":[[1,"buy","USD","250000.00","USD"]]}` | 1 1.0687 250000.00 233929.07 0.00; 0.00 |
+
+---
+
+## t37_account_statement
+
+## Ticket CA-77: Period statements for current accounts
+
+**From:** Retail Banking Operations
+
+We are replacing the old program that prints current-account statements. Please produce the statement for one account and one period. The first and the last day both belong to the period.
+
+- The statement lists the entries booked in the period, by booking date. Entries booked on the same day keep the order in which the core system gives them to us. The extract from the core system can also contain entries booked shortly before or after the period. Those are not on this statement (the opening balance already contains the earlier ones).
+- After each entry, show the running balance. It starts from the opening balance, which is the booked balance at the end of the day before the period.
+- At the end we need four closing figures, as at the end of the last day of the period:
+  - **Booked balance.**
+  - **Value-dated balance:** the booked balance without the entries whose value date is after the last day of the period. This is the balance we pay or charge interest on.
+  - **Open card holds:** card payments that have been authorised but not yet collected by the merchant. A hold counts from the day of the authorisation. On the day the merchant collects the money, the payment is booked as an entry and the hold is gone. If the merchant never collects, the hold stays for seven days after the day of the authorisation and is gone from the eighth day on: a hold authorised on 24 March is still open in the closing figures of 31 March and no longer open in those of 1 April.
+  - **Available balance:** what the customer can still spend: the booked balance plus the overdraft limit, less the open card holds. Money paid in can only be spent from its value date, so credits with a value date after the period are taken off as well. Debits reduce the available balance as soon as they are booked.
+
+All amounts are in EUR. Return one line for each entry on the statement: its reference, its amount and the balance after it. Then return the booked balance, the value-dated balance, the open card holds and the available balance.
+
+### Examples
+Example 1. Period 2025-03-01 to 2025-03-31. Opening balance 1,000.00, overdraft limit 500.00.
+- RENT, booked 2025-03-01, value 2025-03-01, -900.00
+- SALARY, booked 2025-03-28, value 2025-03-28, 2,500.00
+
+Card holds: H1, authorised 2025-03-30, 45.00, not collected.
+
+Result: RENT -900.00, balance 100.00; SALARY 2,500.00, balance 2,600.00. Booked balance 2,600.00, value-dated balance 2,600.00, open card holds 45.00, available 3,055.00.
+
+Example 2. Period 2025-04-01 to 2025-04-30. Opening balance -200.00, overdraft limit 1,000.00.
+- CARD-881, booked 2025-04-02, value 2025-04-01, -35.00
+- TRANSFER, booked 2025-04-15, value 2025-04-15, 300.00
+
+Card holds: H7, authorised 2025-04-10, 60.00, collected 2025-04-12.
+
+Result: CARD-881 -35.00, balance -235.00; TRANSFER 300.00, balance 65.00. Booked balance 65.00, value-dated balance 65.00, open card holds 0.00, available 1,065.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Entry:
+    reference: str
+    booking_date: str  # "YYYY-MM-DD"
+    value_date: str    # "YYYY-MM-DD"
+    amount: Decimal    # EUR; a credit is positive, a debit negative
+
+
+@dataclass
+class CardHold:
+    reference: str
+    authorised: str    # "YYYY-MM-DD"
+    amount: Decimal    # EUR, positive
+    settled: str       # "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+
+
+@dataclass
+class StatementLine:
+    reference: str
+    amount: Decimal
+    balance: Decimal   # the running balance after this entry
+
+
+@dataclass
+class Statement:
+    lines: list[StatementLine]
+    booked_balance: Decimal
+    value_dated_balance: Decimal
+    open_holds: Decimal
+    available: Decimal
+
+
+def account_statement(opening_balance: Decimal, period_start: str, period_end: str, overdraft_limit: Decimal,
+                      entries: list[Entry], holds: list[CardHold]) -> Statement:
+    """`period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Statement entries are in booking-date order, not value-date order and not input order. | Ticket ("by booking date") | No |
+| R2 | Entries booked on the same day keep their input order (a stable sort). | Ticket ("keep the order in which the core system gives them") | No |
+| R3 | Only entries with a booking date from the first to the last day of the period, both included, are on the statement and in the balances. Entries booked before or after are ignored entirely. | Ticket | No. No test has an out-of-period entry whose value date falls inside the period, so the value-dated balance cannot be argued either way. |
+| R4 | The running balance starts at the opening balance and adds each entry's signed amount in statement order; the booked balance is the last running balance (or the opening balance when there are no entries). | Ticket | No |
+| R5 | Value-dated balance = booked balance − the entries on the statement whose value date is after the last day, credits and debits alike. An earlier value date (even before the period) changes nothing. | Ticket ("without the entries whose value date is after the last day of the period") | No |
+| R6 | A hold is open at the end of the last day when it was authorised on or before that day, the last day is no later than authorisation + 7 days, and it was not collected on or before that day. A hold authorised before the period counts the same way. | Ticket ("counts from the day of the authorisation", "on the day the merchant collects … the hold is gone", "stays for seven days after the day of the authorisation and is gone from the eighth day on", with the 24 March example) | Mild. "The seventh day after" 24 March is 31 March, so the hold is still open at the end of 31 March. Two tests sit on that boundary (and one more in the weekly case). |
+| R7 | Available = booked balance + overdraft limit − open holds − credits on the statement with a value date after the last day. It can be negative. | Ticket | No |
+| R8 | Debits with a value date after the last day are not added back to the available balance. | Ticket ("Debits reduce the available balance as soon as they are booked") | No |
+| R9 | Days are calendar days, so leap years count. | Standard practice | No |
+
+**Coordinator's note, 2026-12-16.** The first wording of R6 ("the hold lapses at the end of the seventh day after the authorisation") could be read two ways against closing figures "as at the end of the last day": a blind solver read the hold as gone at the close of the seventh day and failed three tests. The ticket now states the rule with an example date. Expected results are unchanged.
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | entries come out of order: sort by booking date (not value date), and same-day entries keep the order given | R1, R2 | `{"start":"2025-03-01","end":"2025-03-31","opening":"500.00","overdraft":"0.00","entries":[["C","2025-03-12","2025-03-12","-20.00"],["A","2025-03-05","2025-03-07","100.00"],["B2","2025-03-09","2025-03-09","-50.00"],["B1","2025-03-09","2025-03-04","-30.00"],["B3","2025-03-09","2025-03-08","15.00"]],"holds":[]}` | A 100.00 600.00; B2 -50.00 550.00; B1 -30.00 520.00; B3 15.00 535.00; C -20.00 515.00; 515.00; 515.00; 0.00; 515.00 |
+| 2 | entries booked the day before and the day after the period are left out; the first and last day are in | R3, R4 | `{"start":"2025-03-01","end":"2025-03-31","opening":"300.00","overdraft":"0.00","entries":[["FEB","2025-02-28","2025-02-28","-40.00"],["FIRST","2025-03-01","2025-03-01","10.00"],["LAST","2025-03-31","2025-03-31","-5.00"],["APR","2025-04-01","2025-04-01","70.00"]],"holds":[]}` | FIRST 10.00 310.00; LAST -5.00 305.00; 305.00; 305.00; 0.00; 305.00 |
+| 3 | a cheque paid in on the last day with value date 2 April: in the booked balance, not in the value-dated balance, not available | R5, R7 | `{"start":"2025-03-01","end":"2025-03-31","opening":"1200.00","overdraft":"0.00","entries":[["ATM","2025-03-20","2025-03-20","-200.00"],["CHEQUE","2025-03-31","2025-04-02","750.00"]],"holds":[]}` | ATM -200.00 1000.00; CHEQUE 750.00 1750.00; 1750.00; 1000.00; 0.00; 1000.00 |
+| 4 | a debit booked on the last day with value date 1 April: left out of the value-dated balance, but it already reduces the available balance | R5, R7, R8 | `{"start":"2025-03-01","end":"2025-03-31","opening":"800.00","overdraft":"200.00","entries":[["TAX","2025-03-31","2025-04-01","-300.00"],["REFUND","2025-03-14","2025-03-14","25.00"]],"holds":[]}` | REFUND 25.00 825.00; TAX -300.00 525.00; 525.00; 825.00; 0.00; 725.00 |
+| 5 | a correction booked in the period with a value date before the period counts like any other entry | R4, R5 | `{"start":"2025-03-01","end":"2025-03-31","opening":"100.00","overdraft":"0.00","entries":[["FEE-REV","2025-03-03","2025-02-26","12.50"],["TRANSFER","2025-03-10","2025-03-10","-60.00"]],"holds":[]}` | FEE-REV 12.50 112.50; TRANSFER -60.00 52.50; 52.50; 52.50; 0.00; 52.50 |
+| 6 | a hold authorised on 24 March is still open at the end of 31 March, the seventh day after (boundary of the lapse rule) | R6 | `{"start":"2025-03-01","end":"2025-03-31","opening":"400.00","overdraft":"0.00","entries":[],"holds":[["H1","2025-03-24","80.00",""]]}` | 400.00; 400.00; 80.00; 320.00 |
+| 7 | a hold authorised on 23 March lapsed at the end of 30 March | R6 | `{"start":"2025-03-01","end":"2025-03-31","opening":"400.00","overdraft":"0.00","entries":[],"holds":[["H1","2025-03-23","80.00",""],["H2","2025-03-29","19.99",""]]}` | 400.00; 400.00; 19.99; 380.01 |
+| 8 | a hold collected on the last day is gone; one collected on 1 April is still open; one authorised on 1 April does not count yet | R6 | `{"start":"2025-03-01","end":"2025-03-31","opening":"1000.00","overdraft":"0.00","entries":[["SHOP","2025-03-31","2025-03-31","-64.10"]],"holds":[["H1","2025-03-28","64.10","2025-03-31"],["H2","2025-03-30","120.00","2025-04-01"],["H3","2025-04-01","33.00",""]]}` | SHOP -64.10 935.90; 935.90; 935.90; 120.00; 815.90 |
+| 9 | leap year: at the end of 1 March 2024, a hold from 23 February is in its seventh day and open; one from 22 February has lapsed | R6, R9 | `{"start":"2024-02-01","end":"2024-03-01","opening":"250.00","overdraft":"0.00","entries":[["GROCER","2024-02-26","2024-02-26","-48.00"]],"holds":[["H1","2024-02-23","30.00",""],["H2","2024-02-22","45.00",""]]}` | GROCER -48.00 202.00; 202.00; 202.00; 30.00; 172.00 |
+| 10 | overdrawn account: holds and a credit not yet valued take the available balance below zero | R5, R7, R8 | `{"start":"2025-03-01","end":"2025-03-31","opening":"-150.00","overdraft":"300.00","entries":[["LOAN","2025-03-15","2025-03-15","-400.00"],["DEPOSIT","2025-03-31","2025-04-01","200.00"]],"holds":[["H1","2025-03-29","95.00",""]]}` | LOAN -400.00 -550.00; DEPOSIT 200.00 -350.00; -350.00; -550.00; 95.00; -345.00 |
+| 11 | no entries booked in the period, only one booked after it: the closing figures are the opening balance, with the holds taken off the available balance | R3, R6, R7 | `{"start":"2025-03-01","end":"2025-03-31","opening":"75.25","overdraft":"100.00","entries":[["LATE","2025-04-02","2025-04-02","500.00"]],"holds":[["H1","2025-03-27","20.25",""],["H2","2025-03-25","5.00","2025-03-26"]]}` | 75.25; 75.25; 20.25; 155.00 |
+| 12 | year end: December statement with a credit valued in January, an entry booked in January left out, and a hold from 26 December | R3, R5, R6, R7 | `{"start":"2025-12-01","end":"2025-12-31","opening":"3000.00","overdraft":"1500.00","entries":[["XMAS","2025-12-22","2025-12-22","-499.99"],["BONUS","2025-12-31","2026-01-02","1250.00"],["JAN","2026-01-02","2026-01-02","-100.00"],["INTEREST","2025-12-31","2025-12-31","0.37"]],"holds":[["H1","2025-12-26","210.00",""],["H2","2025-12-23","15.00",""]]}` | XMAS -499.99 2500.01; BONUS 1250.00 3750.01; INTEREST 0.37 3750.38; 3750.38; 2500.38; 210.00; 3790.38 |
+| 13 | a quarter's statement: many entries in mixed order, a credit and a debit both valued after the end | R1, R2, R5, R7, R8 | `{"start":"2025-01-01","end":"2025-03-31","opening":"5432.10","overdraft":"2000.00","entries":[["FEB-1","2025-02-03","2025-02-03","-1200.00"],["JAN-1","2025-01-02","2025-01-02","-89.90"],["MAR-2","2025-03-31","2025-04-01","-310.00"],["JAN-2","2025-01-31","2025-01-31","2900.00"],["MAR-1","2025-03-31","2025-04-03","640.00"],["FEB-2","2025-02-28","2025-02-27","-15.75"],["DEC","2024-12-31","2024-12-31","-60.00"]],"holds":[["H1","2025-03-31","42.00",""]]}` | JAN-1 -89.90 5342.20; JAN-2 2900.00 8242.20; FEB-1 -1200.00 7042.20; FEB-2 -15.75 7026.45; MAR-2 -310.00 6716.45; MAR-1 640.00 7356.45; 7356.45; 7026.45; 42.00; 8674.45 |
+| 14 | weekly statement: a hold authorised before the period started is still open; one collected before the period is not | R6, R7 | `{"start":"2025-03-03","end":"2025-03-09","opening":"640.00","overdraft":"250.00","entries":[["TAXI","2025-03-04","2025-03-04","-23.40"],["HOTEL","2025-03-07","2025-03-07","-389.00"]],"holds":[["H1","2025-03-02","55.00",""],["H2","2025-02-28","389.00","2025-03-07"],["H3","2025-02-27","18.00","2025-03-01"]]}` | TAXI -23.40 616.60; HOTEL -389.00 227.60; 227.60; 227.60; 55.00; 422.60 |
+
+---
+
+## t38_early_repayment
+
+## Ticket LS-118: Payoff quotes for fixed-rate loans repaid early
+
+**From:** Loan Servicing
+
+More and more customers want to pay off their fixed-rate consumer loan before the end of the term, and today we work out every payoff quote by hand. Please have the system produce the figures for the quote. The customer pays the quote in one amount on the repayment day.
+
+The quote is made up of:
+
+1. **The balance** still owed after the last instalment the customer paid.
+2. **Interest** on that balance from the date of the last instalment up to the repayment day, at the contract rate. Our loan contracts count interest days 30E/360: every month has 30 days, and a 31st counts as the 30th.
+3. **Compensation for early repayment.** Our contracts allow free special repayments up to a fixed amount each calendar year. Whatever the customer has not used yet of this year's free amount can be repaid without compensation, so we charge compensation only on the part of the balance above it. On that part we charge the most the law allows: 1% if more than one year is left between the repayment day and the agreed end of the term, and 0.5% if one year or less is left. By law it may never be more than the interest the customer would still have paid on that part from the repayment day to the end of the term; work that out at the contract rate and count the days as for the interest.
+
+Round the interest and the compensation commercially to the cent. All amounts are in EUR.
+
+Reject a request when the repayment day is before the last instalment, or is not before the end of the term (that is not an early repayment).
+
+Return the interest, the compensation, and the total to pay: balance plus interest plus compensation.
+
+### Examples
+Example 1. Balance 20,000.00 at 4.5% a year; last instalment 2025-03-15; repayment day 2025-05-20; end of term 2028-03-15; no free amount left.
+
+Result: interest 162.50 (65 days); compensation 200.00 (1%); total 20,362.50.
+
+Example 2. Balance 8,000.00 at 3.9% a year; last instalment 2025-06-01; repayment day 2025-06-11; end of term 2026-02-01; free amount left 2,000.00.
+
+Result: interest 8.67 (10 days); compensation 30.00 (0.5% of 6,000.00); total 8,038.67.
+
+**SARFAR declarations**
+
+```sfr
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+// Return Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class PayoffRequest:
+    balance: Decimal            # EUR still owed after the last instalment
+    annual_rate_pct: Decimal    # contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: str        # "YYYY-MM-DD"
+    repayment_day: str          # "YYYY-MM-DD"
+    term_end: str               # "YYYY-MM-DD", agreed end of the term
+    free_amount_left: Decimal   # EUR of this year's free special repayments not used yet
+
+
+@dataclass
+class PayoffQuote:
+    interest: Decimal
+    compensation: Decimal
+    total: Decimal
+
+
+def payoff_quote(req: PayoffRequest) -> PayoffQuote:
+    """Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Total = balance + interest + compensation. | Ticket | No |
+| R2 | Interest = balance × rate × days / 360, worked out on the full balance and rounded once. Repaying on the day of the last instalment gives 0 days. | Ticket (points 2 and the 30E/360 basis) | No |
+| R3 | Days are counted 30E/360: (Y2−Y1)×360 + (M2−M1)×30 + (D2−D1), where a 31st counts as 30. The end of February is not changed. | Ticket ("30E/360 … a 31st counts as the 30th") | No. 30E/360 is a named market convention; the ticket also spells out its one rule. Actual days and 30/360 US both fail tests. |
+| R4 | Compensation is charged only on the balance less the unused free amount, and on nothing (not a negative amount) when the free amount covers the balance. The interest of R2 is still on the full balance. | Ticket ("only on the part of the balance above it") | No |
+| R5 | The legal rate is 1% when the end of the term is later than the repayment day plus one calendar year, and 0.5% otherwise. Exactly one year left is "one year or less". | Ticket ("more than one year … one year or less") | **Flag: yes.** Someone might measure the year as 365 days, which differs when the year contains 29 February. One test sits exactly on one calendar year over a leap day. |
+| R6 | The compensation is the lower of the legal rate on the base and the interest on the base at the contract rate for the 30E/360 days from the repayment day to the end of the term (rounded to the cent). | Ticket (§502 BGB cap, "count the days as for the interest") | No |
+| R7 | A repayment day before the last instalment, or on or after the end of the term, is rejected. | Ticket | No |
+| R8 | A repayment day equal to the last instalment date is valid. | Ticket ("before the last instalment" is the reject case) | No |
+| R9 | Rounding is half away from zero to the cent. | Ticket ("commercially") | Mild: commercial rounding means half up. Two tests land on an exact half cent. |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | 2025-01-31 to 2025-03-01 is 31 days in 30E/360 (actual days give 29): interest 62.00 | R2, R3 | `{"balance":"15000.00","rate":"4.8","last":"2025-01-31","pay":"2025-03-01","end":"2029-01-31","free":"0.00"}` | 62.00; 150.00; 15212.00 |
+| 2 | 2025-02-28 to 2025-03-31 is 32 days in 30E/360 (actual 31, 30/360 US 33): interest 40.00 | R2, R3 | `{"balance":"9000.00","rate":"5","last":"2025-02-28","pay":"2025-03-31","end":"2027-02-28","free":"0.00"}` | 40.00; 90.00; 9130.00 |
+| 3 | 2025-07-30 to 2025-08-31 is 30 days (the 31st counts as the 30th; actual days give 32); end of term 11 months later, so 0.5% | R3, R5 | `{"balance":"12000.00","rate":"6","last":"2025-07-30","pay":"2025-08-31","end":"2026-07-30","free":"0.00"}` | 60.00; 60.00; 12120.00 |
+| 4 | interest is exactly 12.345 and rounds to 12.35 (half-even gives 12.34); boundary on commercial rounding | R2, R9 | `{"balance":"12345.00","rate":"3.6","last":"2025-04-05","pay":"2025-04-15","end":"2030-04-05","free":"0.00"}` | 12.35; 123.45; 12480.80 |
+| 5 | exactly one calendar year left, over a leap day (366 days): one year or less, so 0.5% (counting 365 days gives 1%); boundary on 'more than one year' ⚑ | R5 | `{"balance":"10000.00","rate":"4.0","last":"2023-02-15","pay":"2023-03-01","end":"2024-03-01","free":"0.00"}` | 17.78; 50.00; 10067.78 |
+| 6 | one year and one day left: 1%; repayment on the day of the last instalment is allowed and has no interest | R2, R5, R8 | `{"balance":"7500.00","rate":"3","last":"2025-04-10","pay":"2025-04-10","end":"2026-04-11","free":"0.00"}` | 0.00; 75.00; 7575.00 |
+| 7 | 40 days left at 3.6%: the interest the customer would still have paid (100.00) is less than 0.5% (125.00), so 100.00 | R6 | `{"balance":"25000.00","rate":"3.6","last":"2025-09-01","pay":"2025-09-15","end":"2025-10-25","free":"0.00"}` | 35.00; 100.00; 25135.00 |
+| 8 | free amount 5,000.00 left: the cap is the interest on 20,000.00 (80.00), while the interest for the quote is still on 25,000.00 (35.00) | R4, R6, R2 | `{"balance":"25000.00","rate":"3.6","last":"2025-09-01","pay":"2025-09-15","end":"2025-10-25","free":"5000.00"}` | 35.00; 80.00; 25115.00 |
+| 9 | the cap counts 30E/360 days too: 2025-01-31 to 2025-03-01 is 31 days, 25.83 (actual days give 24.17) | R6, R3 | `{"balance":"10000.00","rate":"3","last":"2025-01-15","pay":"2025-01-31","end":"2025-03-01","free":"0.00"}` | 12.50; 25.83; 10038.33 |
+| 10 | the free amount left (5,000.00) is more than the balance: no compensation, and not a negative one | R4 | `{"balance":"3000.00","rate":"4.2","last":"2025-05-01","pay":"2025-05-21","end":"2027-05-01","free":"5000.00"}` | 7.00; 0.00; 3007.00 |
+| 11 | 1% of 1,234.50 is exactly 12.345 and rounds to 12.35 (half-even gives 12.34) | R4, R9 | `{"balance":"4234.50","rate":"4.0","last":"2025-10-01","pay":"2025-10-10","end":"2028-10-01","free":"3000.00"}` | 4.23; 12.35; 4251.08 |
+| 12 | repayment day one day before the last instalment: rejected | R7 | `{"balance":"5000.00","rate":"4.0","last":"2025-05-10","pay":"2025-05-09","end":"2027-05-10","free":"0.00"}` | error |
+| 13 | repayment day on the end of the term: not early, rejected | R7 | `{"balance":"5000.00","rate":"4.0","last":"2025-11-10","pay":"2025-12-01","end":"2025-12-01","free":"0.00"}` | error |
+| 14 | repayment the day before the end of the term: compensation is one day's interest, 0.33 | R6, R7 | `{"balance":"2000.00","rate":"6","last":"2025-11-01","pay":"2025-11-30","end":"2025-12-01","free":"0.00"}` | 9.67; 0.33; 2010.00 |
+| 15 | odd balance, over the year end and February: 58 days in 30E/360 (actual 59) | R2, R3, R5, R9 | `{"balance":"31415.92","rate":"4.35","last":"2024-12-31","pay":"2025-02-28","end":"2032-12-31","free":"0.00"}` | 220.17; 314.16; 31950.25 |
+
+---
+
+## t39_term_deposit
+
+## Ticket DEP-204: Payout statement for term deposits
+
+**From:** Deposits Operations
+
+Customers place money with us for a fixed term at a fixed rate. At the end of the term we pay back the deposit with the interest, less the tax we have to withhold. The payout statement is still prepared in a spreadsheet, and we want the core system to do it.
+
+**Interest.** Interest is simple and paid in one amount at the end. It runs from the start date up to the maturity date. Each deposit carries the day-count convention it was sold with: `ACT/360`, `ACT/365F` or `30E/360`. We do not support any other convention yet, so reject a deposit with any other one. Round the interest commercially to the cent.
+
+**Breaking a deposit.** A customer may ask for the money back before maturity. The deposit then earns only our break rate instead of the agreed rate, from the start date up to the day it is paid back, under the same convention. A deposit paid back less than 30 calendar days after it was placed earns no interest at all.
+
+**Tax.** We withhold capital gains tax of 25% on the interest, plus solidarity surcharge of 5.5% of that tax. Many customers have given us an exemption order, and the part of this year's exemption that is not used up yet is passed in: interest up to that amount is tax free, and only the rest is taxed. The tax and the surcharge are each rounded down to the cent, in the customer's favour.
+
+All amounts are in EUR.
+
+Return the interest, the part of the exemption used, the capital gains tax, the solidarity surcharge, and the amount we pay out: the deposit plus interest, less tax and surcharge.
+
+### Examples
+Example 1. 10,000.00 at 3.0% a year, ACT/360, from 2025-01-15 to 2025-07-15, held to maturity; no exemption left.
+
+Result: interest 150.83 (181 days); exemption used 0.00; tax 37.70; surcharge 2.07; payout 10,111.06.
+
+Example 2. 50,000.00 at 2.5% a year, 30E/360, from 2025-03-01 to 2026-03-01, paid back on 2025-09-01 at the break rate of 0.5%; exemption left 100.00.
+
+Result: interest 125.00 (180 days at 0.5%); exemption used 100.00; tax 6.25; surcharge 0.34; payout 50,118.41.
+
+**SARFAR declarations**
+
+```sfr
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class Deposit:
+    principal: Decimal          # EUR
+    annual_rate_pct: Decimal    # agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: Decimal     # rate paid when the deposit is broken
+    start_date: str             # "YYYY-MM-DD"
+    maturity: str               # "YYYY-MM-DD"
+    convention: str             # day-count convention, e.g. "ACT/360"
+    paid_back_on: str           # "YYYY-MM-DD" when broken early, "" when held to maturity
+
+
+@dataclass
+class Payout:
+    interest: Decimal
+    exemption_used: Decimal
+    tax: Decimal
+    surcharge: Decimal
+    paid_out: Decimal
+
+
+def payout(dep: Deposit, exemption_left: Decimal) -> Payout:
+    """`exemption_left` is the EUR not used yet of this year's exemption order. Raise ValueError for an error."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | ACT/360: interest = principal × rate × actual calendar days / 360. Days run from the start date to the end date (the start day counts, the end day does not). | Ticket and standard practice for the named convention | No |
+| R2 | ACT/365F: actual days over 365, also when the period contains 29 February. | Standard practice ("F" = fixed) | No. ACT/ACT would divide by 366 in a leap year; that is a different convention. |
+| R3 | 30E/360: (Y2−Y1)×360 + (M2−M1)×30 + (D2−D1), where a 31st counts as 30; the end of February is not moved. | Standard practice for the named convention | No. 30/360 US differs when the end date is a 31st and the start is not; one test shows it. |
+| R4 | A broken deposit earns the break rate (not the agreed rate) from the start date to the pay-back day, under its own convention. | Ticket | No |
+| R5 | A deposit paid back fewer than 30 calendar days after the start earns nothing; exactly 30 days earns the break rate. The 30 days are calendar days whatever the convention. | Ticket ("less than 30 calendar days after it was placed") | Mild. One test has 29 calendar days but 31 days in 30E/360. |
+| R6 | Exemption used = the lower of the interest and the exemption left; only the rest of the interest is taxed. | Ticket | No |
+| R7 | Capital gains tax = 25% of the taxable interest, rounded down to the cent. | Ticket ("rounded down to the cent, in the customer's favour") | No |
+| R8 | Surcharge = 5.5% of the rounded tax, rounded down to the cent. Working out 26.375% in one go, or the surcharge on the unrounded tax, can differ by a cent. | Ticket ("5.5% of that tax"; each rounded down) | No |
+| R9 | Any convention other than ACT/360, ACT/365F and 30E/360 is rejected. | Ticket | No |
+| R10 | Interest is rounded once, half away from zero, to the cent. | Ticket ("commercially") | Mild: one test lands on an exact half cent (123.445). |
+| R11 | Paid out = principal + interest − tax − surcharge. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | ACT/365F over 29 February 2024: 366 days over 365, interest 732.00 (a 366-day year gives 730.00); the exemption covers it all | R1, R2 | `{"principal":"20000.00","rate":"3.65","break_rate":"0.5","start":"2024-01-01","maturity":"2025-01-01","conv":"ACT/365F","back":"","exemption":"1000.00"}` | 732.00; 732.00; 0.00; 0.00; 20732.00 |
+| 2 | 30E/360 from 2025-01-31 to 2025-07-31 is 180 days (actual 181); surcharge 2.475 rounds down to 2.47 | R3, R8 | `{"principal":"12000.00","rate":"3","break_rate":"0.5","start":"2025-01-31","maturity":"2025-07-31","conv":"30E/360","back":"","exemption":"0.00"}` | 180.00; 0.00; 45.00; 2.47; 12132.53 |
+| 3 | 30E/360 from 2025-01-15 to 2025-03-31 is 75 days (30/360 US gives 76); interest 150.00 exactly uses up the 150.00 exemption | R3, R6 | `{"principal":"36000.00","rate":"2.0","break_rate":"0.5","start":"2025-01-15","maturity":"2025-03-31","conv":"30E/360","back":"","exemption":"150.00"}` | 150.00; 150.00; 0.00; 0.00; 36150.00 |
+| 4 | tax on 99.99 is 24.99 (rounded down) and surcharge 1.37: 26.36 together; 26.375% in one go gives 26.37 | R7, R8 | `{"principal":"9999.00","rate":"1","break_rate":"0.5","start":"2025-01-10","maturity":"2026-01-05","conv":"ACT/360","back":"","exemption":"0.00"}` | 99.99; 0.00; 24.99; 1.37; 10072.63 |
+| 5 | part of the exemption: 801.00 used, 1,592.42 taxed; tax 398.105 and surcharge 21.8955 round down (commercially 398.11 and 21.90) | R2, R6, R7, R8 | `{"principal":"100000.00","rate":"3.2","break_rate":"0.5","start":"2025-02-01","maturity":"2025-11-01","conv":"ACT/365F","back":"","exemption":"801.00"}` | 2393.42; 801.00; 398.10; 21.89; 101973.43 |
+| 6 | paid back 29 days after the start: no interest at all | R5 | `{"principal":"40000.00","rate":"2.8","break_rate":"0.6","start":"2025-05-01","maturity":"2025-11-01","conv":"ACT/360","back":"2025-05-30","exemption":"0.00"}` | 0.00; 0.00; 0.00; 0.00; 40000.00 |
+| 7 | paid back exactly 30 days after the start: earns the break rate, 20.00 | R4, R5 | `{"principal":"40000.00","rate":"2.8","break_rate":"0.6","start":"2025-05-01","maturity":"2025-11-01","conv":"ACT/360","back":"2025-05-31","exemption":"0.00"}` | 20.00; 0.00; 5.00; 0.27; 40014.73 |
+| 8 | 30E/360 deposit paid back on 2025-03-02 after 29 calendar days (31 days in 30E/360): no interest | R5 | `{"principal":"30000.00","rate":"2.4","break_rate":"0.5","start":"2025-02-01","maturity":"2025-08-01","conv":"30E/360","back":"2025-03-02","exemption":"0.00"}` | 0.00; 0.00; 0.00; 0.00; 30000.00 |
+| 9 | ACT/365F deposit broken after 165 days: break rate for the days actually held | R2, R4 | `{"principal":"25000.00","rate":"4","break_rate":"0.25","start":"2025-03-10","maturity":"2026-03-10","conv":"ACT/365F","back":"2025-08-22","exemption":"10.00"}` | 28.25; 10.00; 4.56; 0.25; 25023.44 |
+| 10 | convention 30/360 is not one we support: rejected | R9 | `{"principal":"5000.00","rate":"2","break_rate":"0.5","start":"2025-01-01","maturity":"2025-07-01","conv":"30/360","back":"","exemption":"0.00"}` | error |
+| 11 | interest is exactly 123.445 and rounds to 123.45 (half-even gives 123.44); boundary on commercial rounding | R1, R10 | `{"principal":"12344.50","rate":"1","break_rate":"0.5","start":"2025-01-10","maturity":"2026-01-05","conv":"ACT/360","back":"","exemption":"0.00"}` | 123.45; 0.00; 30.86; 1.69; 12435.40 |
+| 12 | small interest 0.75: tax 0.1875 rounds down to 0.18 and the surcharge on it to 0.00 | R7, R8 | `{"principal":"300.00","rate":"1","break_rate":"0.5","start":"2025-04-01","maturity":"2025-06-30","conv":"ACT/360","back":"","exemption":"0.00"}` | 0.75; 0.00; 0.18; 0.00; 300.57 |
+| 13 | ACT/360 over February 2024: 29 days | R1 | `{"principal":"72000.00","rate":"3.5","break_rate":"0.5","start":"2024-02-01","maturity":"2024-03-01","conv":"ACT/360","back":"","exemption":"50.00"}` | 203.00; 50.00; 38.25; 2.10; 72162.65 |
+| 14 | 30E/360 from 2025-11-30 to 2026-02-28 is 88 days (actual 90); the end of February is not moved to the 30th | R3, R6 | `{"principal":"45000.00","rate":"2.75","break_rate":"0.5","start":"2025-11-30","maturity":"2026-02-28","conv":"30E/360","back":"","exemption":"120.00"}` | 302.50; 120.00; 45.62; 2.50; 45254.38 |
+| 15 | a large deposit for six months, ACT/365F, partly exempt | R2, R6, R7, R8 | `{"principal":"1000000.00","rate":"3.35","break_rate":"0.5","start":"2025-06-16","maturity":"2025-12-16","conv":"ACT/365F","back":"","exemption":"1000.00"}` | 16795.89; 1000.00; 3948.97; 217.19; 1012629.73 |
+
+---
+
+## t40_cash_reporting
+
+## Ticket AML-57: Report large cash deposits, including deposits split up to stay under the limit
+
+**From:** Financial Crime Compliance
+
+The law requires us to report cash deposits at or above a threshold to the financial intelligence unit. Today the branches flag them by hand, and we keep missing customers who split one large sum into several smaller deposits over a few days. Please build the check that produces the reports from the day's cash deposit list.
+
+- A cash deposit at or above the threshold is reported on its own.
+- Smaller deposits are reported when a customer's deposits within a short window together reach the threshold. The window is a number of calendar days that ends on the day of the new deposit: with a 7-day window, a deposit on the 10th looks back to deposits made on the 4th. So check each smaller deposit when it comes in. Add it to the same customer's smaller deposits in its window that have not been reported yet. If together they reach the threshold, report all of them together.
+- A deposit is reported only once. Once it is in a report, it does not count again towards a later one.
+
+The threshold and the window length are set by Compliance and passed in. The deposit list is in the order the deposits were made: by date, and same-day deposits in the order given. All amounts are in EUR.
+
+Return the reports in the order they arise. For each report: `SINGLE` or `LINKED`, the customer, the date of the deposit that caused the report, the total of the deposits in it, and the deposit ids in the order they were made.
+
+### Examples
+Example 1. Threshold 10,000.00, window 7 days.
+- D1, anna, 2025-03-03, 4,000.00
+- D2, anna, 2025-03-05, 3,500.00
+- D3, ben, 2025-03-05, 12,000.00
+- D4, anna, 2025-03-08, 3,000.00
+
+Result: SINGLE ben 2025-03-05 12,000.00 [D3]; LINKED anna 2025-03-08 10,500.00 [D1, D2, D4].
+
+Example 2. Threshold 15,000.00, window 10 days.
+- D1, carl, 2025-06-02, 8,000.00
+- D2, carl, 2025-06-04, 8,000.00
+- D3, carl, 2025-06-06, 8,000.00
+
+Result: LINKED carl 2025-06-04 16,000.00 [D1, D2]. D3 is not reported: on its own it stays below the threshold.
+
+**SARFAR declarations**
+
+```sfr
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass
+class CashDeposit:
+    id: str
+    customer: str
+    date: str          # "YYYY-MM-DD"
+    amount: Decimal    # EUR, always positive
+
+
+@dataclass
+class Report:
+    kind: str                # "SINGLE" or "LINKED"
+    customer: str
+    date: str                # "YYYY-MM-DD", the deposit that caused the report
+    total: Decimal
+    deposit_ids: list[str]
+
+
+def cash_reports(deposits: list[CashDeposit], threshold: Decimal, window_days: int) -> list[Report]:
+    """`threshold` is in EUR; `window_days` is the window length in calendar days."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A deposit at or above the threshold (exactly the threshold included) is a `SINGLE` report with just that deposit, dated on it. | Ticket ("at or above") | No |
+| R2 | Smaller deposits are reported only when their total reaches the threshold (exactly the threshold included). | Ticket ("reach the threshold") | No |
+| R3 | When a smaller deposit comes in, the group is every not-yet-reported smaller deposit of the same customer in its window, itself included. If the group's total reaches the threshold, the whole group is one `LINKED` report, dated on the new deposit, with the ids in the order made. | Ticket | No |
+| R4 | The window is `window_days` calendar days ending on the new deposit's day: a deposit counts when it is fewer than `window_days` days earlier. With 7 days, the 1st and the 7th are linked; the 1st and the 8th are not. A 1-day window links same-day deposits only. | Ticket ("with a 7-day window, a deposit on the 10th looks back to deposits made on the 4th") | Mild. Without the ticket's example, "within 7 days" could also mean up to 7 days between. The example settles it; two tests sit on the edge. |
+| R5 | The window slides with each deposit: older deposits drop out, and a chain of deposits each close to the one before is not linked as a whole. | Ticket (the window "ends on the day of the new deposit") | No |
+| R6 | A deposit is in at most one report. A `SINGLE` deposit never counts towards a `LINKED` report, and deposits in a `LINKED` report never count again. | Ticket ("reported only once"; smaller deposits are added up) | No |
+| R7 | Only deposits of the same customer are added together. | Ticket | No |
+| R8 | Days are calendar days, so 29 February counts. | Standard practice | No |
+| R9 | Same-day deposits are taken in the order given. | Ticket | No |
+| R10 | Reports are returned in the order they arise, which is the order of the deposits that caused them. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | a deposit of exactly the threshold is reported on its own; 9,999.99 is not | R1 | `{"threshold":"10000.00","window":7,"deposits":[["D1","dora","2025-04-01","10000.00"],["D2","emil","2025-04-01","9999.99"]]}` | SINGLE dora 2025-04-01 10000.00 D1 |
+| 2 | two smaller deposits that add up to exactly the threshold are reported | R2, R3 | `{"threshold":"10000.00","window":7,"deposits":[["D1","dora","2025-04-01","6000.00"],["D2","dora","2025-04-02","4000.00"]]}` | LINKED dora 2025-04-02 10000.00 D1,D2 |
+| 3 | 7-day window: a deposit on 03-07 looks back to 03-01, so the two are linked | R3, R4 | `{"threshold":"10000.00","window":7,"deposits":[["D1","finn","2025-03-01","5000.00"],["D2","finn","2025-03-07","5000.00"]]}` | LINKED finn 2025-03-07 10000.00 D1,D2 |
+| 4 | 7-day window: 03-01 and 03-08 are eight days, not linked (counting days between as at most 7 would link them) | R4 | `{"threshold":"10000.00","window":7,"deposits":[["D1","finn","2025-03-01","5000.00"],["D2","finn","2025-03-08","5000.00"]]}` |  |
+| 5 | the window slides: on 01-09 only the deposits of 01-05 and 01-09 are in it (8,000.00), so nothing is reported, although each is within 7 days of the one before | R4, R5 | `{"threshold":"10000.00","window":7,"deposits":[["D1","gina","2025-01-01","4000.00"],["D2","gina","2025-01-05","4000.00"],["D3","gina","2025-01-09","4000.00"]]}` |  |
+| 6 | the window slides: on 01-10 the deposits of 01-05, 01-09 and 01-10 reach 10,000.00; the one of 01-01 is not in the report | R4, R5, R3 | `{"threshold":"10000.00","window":7,"deposits":[["D1","gina","2025-01-01","4000.00"],["D2","gina","2025-01-05","4000.00"],["D3","gina","2025-01-09","4000.00"],["D4","gina","2025-01-10","2000.00"]]}` | LINKED gina 2025-01-10 10000.00 D2,D3,D4 |
+| 7 | a deposit reported on its own is not counted again: 12,000.00 then 3,000.00 gives only the SINGLE report | R1, R6 | `{"threshold":"10000.00","window":7,"deposits":[["D1","hugo","2025-05-05","12000.00"],["D2","hugo","2025-05-06","3000.00"]]}` | SINGLE hugo 2025-05-05 12000.00 D1 |
+| 8 | after a LINKED report the count starts again: D3 and D4 make a second report without D1 and D2 | R3, R6 | `{"threshold":"10000.00","window":7,"deposits":[["D1","iris","2025-05-05","6000.00"],["D2","iris","2025-05-06","5000.00"],["D3","iris","2025-05-07","6000.00"],["D4","iris","2025-05-08","4000.00"]]}` | LINKED iris 2025-05-06 11000.00 D1,D2; LINKED iris 2025-05-08 10000.00 D3,D4 |
+| 9 | different customers are never added together | R7 | `{"threshold":"10000.00","window":7,"deposits":[["D1","jan","2025-05-05","6000.00"],["D2","kai","2025-05-05","6000.00"],["D3","jan","2025-05-06","3000.00"],["D4","kai","2025-05-06","4000.00"]]}` | LINKED kai 2025-05-06 10000.00 D2,D4 |
+| 10 | 30-day window over February 2024: 02-01 to 03-01 is inside (30 days with the 29th), 02-01 to 03-02 is not | R4, R8 | `{"threshold":"10000.00","window":30,"deposits":[["D1","lena","2024-02-01","5000.00"],["D2","lena","2024-03-01","5000.00"],["D3","mats","2024-02-01","5000.00"],["D4","mats","2024-03-02","5000.00"]]}` | LINKED lena 2024-03-01 10000.00 D1,D2 |
+| 11 | same-day deposits: the report is dated that day and lists them in the order given | R3, R9 | `{"threshold":"10000.00","window":7,"deposits":[["D7","nora","2025-08-15","2500.00"],["D3","nora","2025-08-15","7500.00"]]}` | LINKED nora 2025-08-15 10000.00 D7,D3 |
+| 12 | a large deposit between two small ones: SINGLE for D2 first, then LINKED for D1 and D3 dated on D3 | R1, R3, R6, R10 | `{"threshold":"10000.00","window":7,"deposits":[["D1","otto","2025-09-01","5000.00"],["D2","otto","2025-09-02","20000.00"],["D3","otto","2025-09-03","5000.00"]]}` | SINGLE otto 2025-09-02 20000.00 D2; LINKED otto 2025-09-03 10000.00 D1,D3 |
+| 13 | three deposits of 3,333.33 make 9,999.99 and are not reported; one cent more reaches the threshold | R2, R3 | `{"threshold":"10000.00","window":7,"deposits":[["D1","pia","2025-10-01","3333.33"],["D2","pia","2025-10-02","3333.33"],["D3","pia","2025-10-03","3333.33"],["D4","pia","2025-10-04","0.01"]]}` | LINKED pia 2025-10-04 10000.00 D1,D2,D3,D4 |
+| 14 | a 1-day window links only same-day deposits | R4 | `{"threshold":"10000.00","window":1,"deposits":[["D1","rui","2025-11-03","6000.00"],["D2","rui","2025-11-04","6000.00"],["D3","rui","2025-11-04","4000.00"]]}` | LINKED rui 2025-11-04 10000.00 D2,D3 |
+| 15 | no deposit and no combination reaches the threshold: no reports | R2 | `{"threshold":"15000.00","window":7,"deposits":[["D1","sam","2025-12-29","7000.00"],["D2","tom","2025-12-30","14999.99"],["D3","sam","2026-01-05","7999.99"]]}` |  |
+| 16 | a busy month for two customers, threshold 15,000.00 and a 5-day window | R1, R3, R4, R5, R6, R7, R10 | `{"threshold":"15000.00","window":5,"deposits":[["D1","uma","2025-07-28","6000.00"],["D2","vic","2025-07-29","9000.00"],["D3","uma","2025-07-30","5000.00"],["D4","uma","2025-08-01","4500.00"],["D5","vic","2025-08-02","15000.00"],["D6","vic","2025-08-02","6000.00"],["D7","uma","2025-08-02","4000.00"],["D8","vic","2025-08-05","9000.00"],["D9","uma","2025-08-06","6000.00"]]}` | LINKED uma 2025-08-01 15500.00 D1,D3,D4; SINGLE vic 2025-08-02 15000.00 D5; LINKED vic 2025-08-02 15000.00 D2,D6 |
+
 # Baseline suite (rules spelled out; reported separately)
 
 ---

@@ -1,0 +1,27 @@
+struct Contract {
+    percent: decimal,      // 1.40 means 1.40%
+    fixed: money,          // per sale, EUR; 0 if none
+    minimum: money,        // per sale, EUR; 0 if none
+    chargeback_fee: money  // EUR
+}
+
+struct Transaction {
+    reference: string,
+    kind: string,     // "sale", "refund" or "chargeback"
+    amount: money     // EUR, always positive
+}
+
+struct Settlement {
+    fees: [money],    // one per transaction, in the order given
+    sales: money,
+    refunds: money,
+    chargebacks: money,
+    total_fees: money,
+    payout: money,
+    carried_forward: money
+}
+
+// `carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount.
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    // your code
+}

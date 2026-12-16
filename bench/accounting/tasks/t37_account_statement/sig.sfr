@@ -1,0 +1,32 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    // your code
+}

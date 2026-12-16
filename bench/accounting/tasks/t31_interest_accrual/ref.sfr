@@ -1,0 +1,75 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// Days from `a` up to, but not including, `b`.
+span(a: date, b: date, convention: string) -> int {
+    if convention == "30E/360" {
+        return day_count(a, b, DayCount.Thirty360European)
+    }
+    return day_count(a, b, DayCount.Actual)
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unknown day-count convention " + convention)
+    }
+    basis := if convention == "ACT/365" { 365d } else { 360d }
+    first := parse_date(period_start)?
+    stop := add_days(parse_date(period_end)?, 1)   // the first day after the period
+
+    // Each rate holds from its date to the date of the next rate, cut to the period.
+    // In such a stretch the opening balance earns for all its days, and every movement
+    // earns (or, when negative, takes away) from its value date to the end of the stretch.
+    mut weighted := 0d   // the sum of amount x days x rate, divided once at the end
+    for i, r in &rates {
+        mut seg_start := parse_date(r.valid_from)?
+        if seg_start < first {
+            seg_start = first
+        }
+        mut seg_end := stop
+        if i + 1 < len(rates) {
+            next_from := parse_date(rates[i + 1].valid_from)?
+            if next_from < stop {
+                seg_end = next_from
+            }
+        }
+        if seg_start < seg_end {
+            mut day_amounts := amount(opening_balance) * to_decimal(span(seg_start, seg_end, convention))
+            for mv in &movements {
+                value_day := parse_date(mv.value_date)?
+                if value_day < seg_end {
+                    mut earns_from := seg_start
+                    if value_day > seg_start {
+                        earns_from = value_day
+                    }
+                    day_amounts = day_amounts + amount(mv.amount) * to_decimal(span(earns_from, seg_end, convention))
+                }
+            }
+            weighted = weighted + day_amounts * r.rate_pct
+        }
+    }
+    interest := money(div(weighted, 100d * basis, 2, Rounding.HalfUp), "EUR")
+
+    mut closing := opening_balance
+    for mv in &movements {
+        closing = closing + mv.amount
+    }
+    return Result.Ok(value: InterestResult(interest_days: span(first, stop, convention), interest: interest, closing_balance: closing + interest))
+}

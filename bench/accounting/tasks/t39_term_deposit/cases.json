@@ -1,0 +1,402 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "principal": "10000.00",
+    "rate": "3.0",
+    "break_rate": "0.5",
+    "start": "2025-01-15",
+    "maturity": "2025-07-15",
+    "conv": "ACT/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "150.83",
+    "0.00",
+    "37.70",
+    "2.07",
+    "10111.06"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "principal": "50000.00",
+    "rate": "2.5",
+    "break_rate": "0.5",
+    "start": "2025-03-01",
+    "maturity": "2026-03-01",
+    "conv": "30E/360",
+    "back": "2025-09-01",
+    "exemption": "100.00"
+   },
+   "expected": [
+    "125.00",
+    "100.00",
+    "6.25",
+    "0.34",
+    "50118.41"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "ACT/365F over 29 February 2024: 366 days over 365, interest 732.00 (a 366-day year gives 730.00); the exemption covers it all",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "principal": "20000.00",
+    "rate": "3.65",
+    "break_rate": "0.5",
+    "start": "2024-01-01",
+    "maturity": "2025-01-01",
+    "conv": "ACT/365F",
+    "back": "",
+    "exemption": "1000.00"
+   },
+   "expected": [
+    "732.00",
+    "732.00",
+    "0.00",
+    "0.00",
+    "20732.00"
+   ]
+  },
+  {
+   "why": "30E/360 from 2025-01-31 to 2025-07-31 is 180 days (actual 181); surcharge 2.475 rounds down to 2.47",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "principal": "12000.00",
+    "rate": "3",
+    "break_rate": "0.5",
+    "start": "2025-01-31",
+    "maturity": "2025-07-31",
+    "conv": "30E/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "180.00",
+    "0.00",
+    "45.00",
+    "2.47",
+    "12132.53"
+   ]
+  },
+  {
+   "why": "30E/360 from 2025-01-15 to 2025-03-31 is 75 days (30/360 US gives 76); interest 150.00 exactly uses up the 150.00 exemption",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "principal": "36000.00",
+    "rate": "2.0",
+    "break_rate": "0.5",
+    "start": "2025-01-15",
+    "maturity": "2025-03-31",
+    "conv": "30E/360",
+    "back": "",
+    "exemption": "150.00"
+   },
+   "expected": [
+    "150.00",
+    "150.00",
+    "0.00",
+    "0.00",
+    "36150.00"
+   ]
+  },
+  {
+   "why": "tax on 99.99 is 24.99 (rounded down) and surcharge 1.37: 26.36 together; 26.375% in one go gives 26.37",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "principal": "9999.00",
+    "rate": "1",
+    "break_rate": "0.5",
+    "start": "2025-01-10",
+    "maturity": "2026-01-05",
+    "conv": "ACT/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "99.99",
+    "0.00",
+    "24.99",
+    "1.37",
+    "10072.63"
+   ]
+  },
+  {
+   "why": "part of the exemption: 801.00 used, 1,592.42 taxed; tax 398.105 and surcharge 21.8955 round down (commercially 398.11 and 21.90)",
+   "rules": [
+    "R2",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "principal": "100000.00",
+    "rate": "3.2",
+    "break_rate": "0.5",
+    "start": "2025-02-01",
+    "maturity": "2025-11-01",
+    "conv": "ACT/365F",
+    "back": "",
+    "exemption": "801.00"
+   },
+   "expected": [
+    "2393.42",
+    "801.00",
+    "398.10",
+    "21.89",
+    "101973.43"
+   ]
+  },
+  {
+   "why": "paid back 29 days after the start: no interest at all",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "principal": "40000.00",
+    "rate": "2.8",
+    "break_rate": "0.6",
+    "start": "2025-05-01",
+    "maturity": "2025-11-01",
+    "conv": "ACT/360",
+    "back": "2025-05-30",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "40000.00"
+   ]
+  },
+  {
+   "why": "paid back exactly 30 days after the start: earns the break rate, 20.00",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "principal": "40000.00",
+    "rate": "2.8",
+    "break_rate": "0.6",
+    "start": "2025-05-01",
+    "maturity": "2025-11-01",
+    "conv": "ACT/360",
+    "back": "2025-05-31",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "20.00",
+    "0.00",
+    "5.00",
+    "0.27",
+    "40014.73"
+   ]
+  },
+  {
+   "why": "30E/360 deposit paid back on 2025-03-02 after 29 calendar days (31 days in 30E/360): no interest",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "principal": "30000.00",
+    "rate": "2.4",
+    "break_rate": "0.5",
+    "start": "2025-02-01",
+    "maturity": "2025-08-01",
+    "conv": "30E/360",
+    "back": "2025-03-02",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "30000.00"
+   ]
+  },
+  {
+   "why": "ACT/365F deposit broken after 165 days: break rate for the days actually held",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "principal": "25000.00",
+    "rate": "4",
+    "break_rate": "0.25",
+    "start": "2025-03-10",
+    "maturity": "2026-03-10",
+    "conv": "ACT/365F",
+    "back": "2025-08-22",
+    "exemption": "10.00"
+   },
+   "expected": [
+    "28.25",
+    "10.00",
+    "4.56",
+    "0.25",
+    "25023.44"
+   ]
+  },
+  {
+   "why": "convention 30/360 is not one we support: rejected",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "principal": "5000.00",
+    "rate": "2",
+    "break_rate": "0.5",
+    "start": "2025-01-01",
+    "maturity": "2025-07-01",
+    "conv": "30/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "interest is exactly 123.445 and rounds to 123.45 (half-even gives 123.44); boundary on commercial rounding",
+   "rules": [
+    "R1",
+    "R10"
+   ],
+   "input": {
+    "principal": "12344.50",
+    "rate": "1",
+    "break_rate": "0.5",
+    "start": "2025-01-10",
+    "maturity": "2026-01-05",
+    "conv": "ACT/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "123.45",
+    "0.00",
+    "30.86",
+    "1.69",
+    "12435.40"
+   ]
+  },
+  {
+   "why": "small interest 0.75: tax 0.1875 rounds down to 0.18 and the surcharge on it to 0.00",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "principal": "300.00",
+    "rate": "1",
+    "break_rate": "0.5",
+    "start": "2025-04-01",
+    "maturity": "2025-06-30",
+    "conv": "ACT/360",
+    "back": "",
+    "exemption": "0.00"
+   },
+   "expected": [
+    "0.75",
+    "0.00",
+    "0.18",
+    "0.00",
+    "300.57"
+   ]
+  },
+  {
+   "why": "ACT/360 over February 2024: 29 days",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "principal": "72000.00",
+    "rate": "3.5",
+    "break_rate": "0.5",
+    "start": "2024-02-01",
+    "maturity": "2024-03-01",
+    "conv": "ACT/360",
+    "back": "",
+    "exemption": "50.00"
+   },
+   "expected": [
+    "203.00",
+    "50.00",
+    "38.25",
+    "2.10",
+    "72162.65"
+   ]
+  },
+  {
+   "why": "30E/360 from 2025-11-30 to 2026-02-28 is 88 days (actual 90); the end of February is not moved to the 30th",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "principal": "45000.00",
+    "rate": "2.75",
+    "break_rate": "0.5",
+    "start": "2025-11-30",
+    "maturity": "2026-02-28",
+    "conv": "30E/360",
+    "back": "",
+    "exemption": "120.00"
+   },
+   "expected": [
+    "302.50",
+    "120.00",
+    "45.62",
+    "2.50",
+    "45254.38"
+   ]
+  },
+  {
+   "why": "a large deposit for six months, ACT/365F, partly exempt",
+   "rules": [
+    "R2",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "principal": "1000000.00",
+    "rate": "3.35",
+    "break_rate": "0.5",
+    "start": "2025-06-16",
+    "maturity": "2025-12-16",
+    "conv": "ACT/365F",
+    "back": "",
+    "exemption": "1000.00"
+   },
+   "expected": [
+    "16795.89",
+    "1000.00",
+    "3948.97",
+    "217.19",
+    "1012629.73"
+   ]
+  }
+ ]
+}

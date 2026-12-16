@@ -1,0 +1,51 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,
+    amount: money
+}
+
+struct Report {
+    kind: string,
+    customer: string,
+    date: string,
+    total: money,
+    deposit_ids: [string]
+}
+
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    mut done: [bool] := []
+    mut days: [date] := []
+    for d in &deposits {
+        push(&mut done, false)
+        push(&mut days, parse_date(d.date).expect("a date"))
+    }
+    for i, d in &deposits {
+        if d.amount >= threshold {
+            done[i] = true
+            push(&mut reports, Report(kind: "SINGLE", customer: d.customer, date: d.date, total: d.amount, deposit_ids: [d.id]))
+        } else {
+            // The window: the deposit's own day and the window_days - 1 days before it.
+            first_day := add_days(days[i], 1 - window_days)
+            mut group: [int] := []
+            mut total := money(0d, "EUR")
+            for j in 0..=i {
+                e := &deposits[j]
+                if !done[j] && e.customer == d.customer && e.amount < threshold && days[j] >= first_day {
+                    push(&mut group, j)
+                    total = total + e.amount
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &group {
+                    done[j] = true
+                    push(&mut ids, deposits[j].id)
+                }
+                push(&mut reports, Report(kind: "LINKED", customer: d.customer, date: d.date, total: total, deposit_ids: ids))
+            }
+        }
+    }
+    return reports
+}

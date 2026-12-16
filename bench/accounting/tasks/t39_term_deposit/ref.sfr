@@ -1,0 +1,48 @@
+struct Deposit {
+    principal: money,
+    annual_rate_pct: decimal,
+    break_rate_pct: decimal,
+    start_date: string,
+    maturity: string,
+    convention: string,
+    paid_back_on: string
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+// Interest for the period under the deposit's convention, rounded commercially.
+period_interest(principal: money, pct: decimal, conv: string, from: date, to: date) -> Result[money, string] {
+    if conv == "ACT/360" {
+        return Result.Ok(value: prorate(principal, pct * to_decimal(day_count(from, to, DayCount.Actual)), 36000d, Rounding.HalfUp))
+    }
+    if conv == "ACT/365F" {
+        return Result.Ok(value: prorate(principal, pct * to_decimal(day_count(from, to, DayCount.Actual)), 36500d, Rounding.HalfUp))
+    }
+    if conv == "30E/360" {
+        return Result.Ok(value: prorate(principal, pct * to_decimal(day_count(from, to, DayCount.Thirty360European)), 36000d, Rounding.HalfUp))
+    }
+    return Result.Err(error: "unsupported convention " + conv)
+}
+
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    start := parse_date(dep.start_date)?
+    maturity := parse_date(dep.maturity)?
+    mut interest := period_interest(dep.principal, dep.annual_rate_pct, dep.convention, start, maturity)?
+    if dep.paid_back_on != "" {
+        back := parse_date(dep.paid_back_on)?
+        interest = money(0d, "EUR")
+        if days_between(start, back) >= 30 {
+            interest = period_interest(dep.principal, dep.break_rate_pct, dep.convention, start, back)?
+        }
+    }
+    used := min(interest, exemption_left)
+    tax := mul(interest - used, 0.25d, Rounding.Down)
+    surcharge := mul(tax, 0.055d, Rounding.Down)
+    return Result.Ok(value: Payout(interest: interest, exemption_used: used, tax: tax, surcharge: surcharge, paid_out: dep.principal + interest - tax - surcharge))
+}

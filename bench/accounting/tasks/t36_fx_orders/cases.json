@@ -1,0 +1,459 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "mids": {
+     "USD": "1.1000",
+     "GBP": "0.8500"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "1000.00",
+      "USD"
+     ],
+     [
+      2,
+      "sell",
+      "GBP",
+      "300.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0835 1000.00 922.93 0.00",
+    "2 0.8585 257.55 300.00 2.00",
+    "2.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "mids": {
+     "USD": "1.1000"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "CHF",
+      "500.00",
+      "CHF"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "the customer rate is rounded before use: 1.0850 less 1.5% is 1.068725, rate 1.0687 gives EUR 935.72 (the unrounded rate gives 935.69)",
+   "rules": [
+    "R1",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "1000.00",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0687 1000.00 935.72 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a sell rate exactly on a half: 1.0850 plus 1% is 1.09585, which rounds up to 1.0959 (banker's rounding gives 1.0958)",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "sell",
+      "USD",
+      "2500.00",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0959 2500.00 2281.23 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a customer selling USD gets the mid rate plus 1% (1.1110), not less 1.5% and not plus 1.5%",
+   "rules": [
+    "R1",
+    "R4"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.1000"
+    },
+    "orders": [
+     [
+      1,
+      "sell",
+      "USD",
+      "5000.00",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.1110 5000.00 4500.45 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "EUR amount named on a buy: USD = 4,000.00 x 1.0687 = 4,274.80",
+   "rules": [
+    "R1",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "4000.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0687 4274.80 4000.00 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "EUR amount named on a buy of yen: 1,000.00 x 159.9148 = 159,914.8, which is JPY 159,915 (whole yen, not 159,914.80)",
+   "rules": [
+    "R1",
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "mids": {
+     "JPY": "162.35"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "JPY",
+      "1000.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "1 159.9148 159915 1000.00 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "yen exactly on a half: 3,750.00 x 159.9148 = 599,680.5, which is JPY 599,681 (banker's rounding gives 599,680)",
+   "rules": [
+    "R2",
+    "R5"
+   ],
+   "input": {
+    "mids": {
+     "JPY": "162.35"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "JPY",
+      "3750.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "1 159.9148 599681 3750.00 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a customer sells JPY 500,000 at 163.9735: EUR 3,049.27, and the margin is far above 5.00",
+   "rules": [
+    "R1",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "mids": {
+     "JPY": "162.35"
+    },
+    "orders": [
+     [
+      1,
+      "sell",
+      "JPY",
+      "500000",
+      "JPY"
+     ]
+    ]
+   },
+   "expected": [
+    "1 163.9735 500000 3049.27 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a margin of exactly 5.00 costs no fee",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "355.06",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0687 355.06 332.24 0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a margin of 4.99 costs a fee of 0.01",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "354.42",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0687 354.42 331.64 0.01",
+    "0.01"
+   ]
+  },
+  {
+   "why": "a small CHF sale: EUR 157.66 against a mid value of 159.24 is a margin of 1.58, so the fee is 3.42 (a top-up, not a flat 5.00)",
+   "rules": [
+    "R1",
+    "R4",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "mids": {
+     "CHF": "0.9420"
+    },
+    "orders": [
+     [
+      1,
+      "sell",
+      "CHF",
+      "150.00",
+      "CHF"
+     ]
+    ]
+   },
+   "expected": [
+    "1 0.9514 150.00 157.66 3.42",
+    "3.42"
+   ]
+  },
+  {
+   "why": "EUR amount named on a sale: GBP = 80.00 x 0.8504 = 68.03, margin from the mid value of GBP 68.03",
+   "rules": [
+    "R1",
+    "R3",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "mids": {
+     "GBP": "0.8420"
+    },
+    "orders": [
+     [
+      1,
+      "sell",
+      "GBP",
+      "80.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "1 0.8504 68.03 80.00 4.20",
+    "4.20"
+   ]
+  },
+  {
+   "why": "a missing rate later in the batch rejects the whole batch",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850",
+     "GBP": "0.8420"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "100.00",
+      "USD"
+     ],
+     [
+      2,
+      "sell",
+      "JPY",
+      "10000",
+      "JPY"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a mixed batch in four currencies: each order priced on its own, fees added up",
+   "rules": [
+    "R1",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850",
+     "GBP": "0.8420",
+     "CHF": "0.9420",
+     "JPY": "162.35"
+    },
+    "orders": [
+     [
+      11,
+      "buy",
+      "GBP",
+      "250.00",
+      "GBP"
+     ],
+     [
+      12,
+      "sell",
+      "JPY",
+      "25000",
+      "JPY"
+     ],
+     [
+      13,
+      "buy",
+      "CHF",
+      "2000.00",
+      "EUR"
+     ],
+     [
+      14,
+      "sell",
+      "USD",
+      "75.50",
+      "USD"
+     ],
+     [
+      15,
+      "buy",
+      "JPY",
+      "120.00",
+      "EUR"
+     ]
+    ]
+   },
+   "expected": [
+    "11 0.8294 250.00 301.42 0.49",
+    "12 163.9735 25000 152.46 3.47",
+    "13 0.9279 1855.80 2000.00 0.00",
+    "14 1.0959 75.50 68.89 4.30",
+    "15 159.9148 19190 120.00 3.20",
+    "11.46"
+   ]
+  },
+  {
+   "why": "a large order: buy USD 250,000.00 at 1.0687 is EUR 233,929.07",
+   "rules": [
+    "R1",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "mids": {
+     "USD": "1.0850"
+    },
+    "orders": [
+     [
+      1,
+      "buy",
+      "USD",
+      "250000.00",
+      "USD"
+     ]
+    ]
+   },
+   "expected": [
+    "1 1.0687 250000.00 233929.07 0.00",
+    "0.00"
+   ]
+  }
+ ]
+}
