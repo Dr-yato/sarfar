@@ -62,7 +62,7 @@ late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
             }
         }
         late := paid_in_full - due
-        interest := money(round_to(euro_days * rate_pct / 36500d, 2), "EUR")
+        interest := money(div(euro_days * rate_pct, 36500d, 2, Rounding.HalfUp), "EUR")
         mut fee := zero
         if late > 0 {
             fee = money(40d, "EUR")

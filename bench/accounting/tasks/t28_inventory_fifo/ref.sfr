@@ -61,7 +61,7 @@ fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
                 }
                 mut part := l.value_left
                 if take < l.units_left {
-                    part = eur(amount(l.value_in) * to_decimal(take) / to_decimal(l.units_in))
+                    part = prorate(l.value_in, take, l.units_in, Rounding.HalfUp)
                 }
                 l.units_left = l.units_left - take
                 l.value_left = l.value_left - part
@@ -75,7 +75,7 @@ fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
             mut back := eur(0d)
             for s in &sold {
                 if s.reference == mv.reference {
-                    back = eur(amount(s.cost) * to_decimal(mv.quantity) / to_decimal(s.units))
+                    back = prorate(s.cost, mv.quantity, s.units, Rounding.HalfUp)
                 }
             }
             push(&mut lots, Lot(units_in: mv.quantity, value_in: back, units_left: mv.quantity, value_left: back))

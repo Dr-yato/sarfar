@@ -18,7 +18,7 @@ struct Schedule {
 
 // One month's interest on what is owed. Dividing last keeps an exact half cent exact.
 month_interest(owed: money, annual_rate_pct: decimal) -> money {
-    return money(round_to(amount(owed) * annual_rate_pct / 1200d, 2), "EUR")
+    return prorate(owed, annual_rate_pct, 1200d, Rounding.HalfUp)
 }
 
 loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {

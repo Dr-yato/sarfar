@@ -34,10 +34,10 @@ settle(invoice: Invoice, payments: [Payment]) -> Result[Settlement, string] {
         if paid > invoice.amount {
             return Result.Err(error: "payment is larger than the open amount")
         }
-        received := eur(amount(p.amount) / p.rate)
+        received := eur(div(amount(p.amount), p.rate, 2, Rounding.HalfUp))
         mut cleared := invoice.booked_eur - cleared_so_far
         if paid < invoice.amount {
-            cleared = eur(amount(invoice.booked_eur) * amount(p.amount) / amount(invoice.amount))
+            cleared = prorate(invoice.booked_eur, p.amount, invoice.amount, Rounding.HalfUp)
         }
         cleared_so_far = cleared_so_far + cleared
         push(&mut lines, PaymentResult(eur_received: received, cleared_eur: cleared, difference: received - cleared))

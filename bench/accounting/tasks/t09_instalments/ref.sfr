@@ -7,7 +7,7 @@ is_leap(y: int) -> bool {
     return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
 
-days_in_month(y: int, m: int) -> int {
+days_in_month_of(y: int, m: int) -> int {
     if m == 2 {
         return if is_leap(y) { 29 } else { 28 }
     }
@@ -46,7 +46,7 @@ payment_plan(total: money, start_date: string, instalments: int, down_payment_pc
         months := (m - 1) + i
         yy := y + months / 12
         mm := months % 12 + 1
-        dd := min(d, days_in_month(yy, mm))
+        dd := min(d, days_in_month_of(yy, mm))
         due := "{yy}-{two(mm)}-{two(dd)}"
         push(&mut out, Payment(due_date: due, amount: if i == 1 { first } else { each }))
     }

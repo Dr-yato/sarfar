@@ -45,7 +45,7 @@ revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, deci
             return Result.Err(error: "no closing rate for {code}")
         }
         rate := closing_rates.get(clone(code)).unwrap_or(1d)
-        mut value := money(round_to(amount(item.amount) / rate, 2), "EUR")
+        mut value := money(div(amount(item.amount), rate, 2, Rounding.HalfUp), "EUR")
         // Seen from our side: more EUR on a receivable is a gain, more EUR on a payable is a loss.
         mut gain := value - item.booked_eur
         if item.kind == "payable" {

@@ -46,7 +46,7 @@ revenue_schedule(invoice: money, period_start: string, period_end: string, last_
     }
     period_days := to_decimal(final_day - first + 1)
     inv := amount(invoice)
-    refund := eur(inv * to_decimal(final_day - served) / period_days)
+    refund := eur(div(inv * to_decimal(final_day - served), period_days, 2, Rounding.HalfUp))
     revenue := invoice - refund
     mut months: [MonthRevenue] := []
     mut booked := money(0d, "EUR")
@@ -64,7 +64,7 @@ revenue_schedule(invoice: money, period_start: string, period_end: string, last_
         label := "{y}-" + pad_start(to_string(m), 2, "0")
         mut share := revenue - booked
         if month_end < served {
-            share = eur(inv * to_decimal(month_end - from_day + 1) / period_days)
+            share = eur(div(inv * to_decimal(month_end - from_day + 1), period_days, 2, Rounding.HalfUp))
         }
         push(&mut months, MonthRevenue(month: label, revenue: share))
         booked = booked + share

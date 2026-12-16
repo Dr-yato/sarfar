@@ -27,7 +27,7 @@ eur(d: decimal) -> money {
 // The VAT contained in a gross amount at `rate` percent.
 contained_vat(gross: money, rate: int) -> money {
     r := to_decimal(rate)
-    return eur(amount(gross) * r / (100d + r))
+    return prorate(gross, r, 100d + r, Rounding.HalfUp)
 }
 
 refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {

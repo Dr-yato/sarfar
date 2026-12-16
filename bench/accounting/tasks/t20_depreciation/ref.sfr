@@ -21,7 +21,7 @@ depreciation_schedule(cost: money, residual_value: money, useful_life: int, purc
         mut dep := book - residual_value
         if year_end < life_months {
             months := year_end - done
-            dep = money(round_to(base * to_decimal(months) / to_decimal(life_months), 2), "EUR")
+            dep = money(div(base * to_decimal(months), to_decimal(life_months), 2, Rounding.HalfUp), "EUR")
             done = year_end
         } else {
             done = life_months

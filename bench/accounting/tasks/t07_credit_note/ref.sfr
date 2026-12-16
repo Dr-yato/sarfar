@@ -31,7 +31,7 @@ apply_note(invoice_lines: &[InvoiceLine], charged: &[money], back: &mut [int], c
             if back[i] + k == l.quantity {
                 c = charged[i] - credited[i]
             } else {
-                c = eur(amount(charged[i]) * to_decimal(k) / to_decimal(l.quantity))
+                c = prorate(charged[i], k, l.quantity, Rounding.HalfUp)
             }
         }
         back[i] = back[i] + k

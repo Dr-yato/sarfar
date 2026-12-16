@@ -25,7 +25,7 @@ percent_of(m: money, pct: decimal) -> money {
 // VAT contained in a gross amount at `rate` percent.
 vat_in(gross: money, rate: int) -> money {
     r := to_decimal(rate)
-    return eur(round_to(amount(gross) * r / (100d + r), 2))
+    return prorate(gross, r, 100d + r, Rounding.HalfUp)
 }
 
 checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
@@ -48,7 +48,7 @@ checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: m
     used := min(voucher, all_goods)
     mut v7 := zero
     if all_goods > zero {
-        v7 = eur(round_to(amount(used) * amount(after_7) / amount(all_goods), 2))
+        v7 = prorate(used, after_7, all_goods, Rounding.HalfUp)
     }
     v19 := used - v7
     mut gross_19 := after_19 - v19

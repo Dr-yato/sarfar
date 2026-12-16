@@ -55,10 +55,9 @@ vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: mon
         ship_std = zero
         ship_red = shipping
     } else if red != zero {
-        s := amount(shipping)
-        total := amount(std) + amount(red)
-        ship_std = eur(cents_down(s * amount(std) / total))
-        ship_red = eur(cents_down(s * amount(red) / total))
+        total := std + red
+        ship_std = prorate(shipping, std, total, Rounding.Down)
+        ship_red = prorate(shipping, red, total, Rounding.Down)
         left := shipping - ship_std - ship_red
         if std >= red {
             ship_std = ship_std + left
