@@ -314,6 +314,10 @@ xs.push(xs.len())                                         (* [10, 20, 2] *)
 
 **The hole rule 25 closes.** Until v0.71 an assignment was not a mention, so `inc(&mut xs[5], if c { xs = [1] 0 } else { 1 })` was accepted: the loan of `xs[5]` was made and checked, `xs` was then replaced by a shorter array, and `inc` wrote through a path that no longer existed. The interpreter stopped with `SFR-E0025` ("loan of `n` outlived its owner"); no wrong value was produced, but the checker's promise is that this cannot be reached. The tests in `crates/sarfarc/tests/friction.rs` try it with `&mut` and `&`, and through a field.
 
+### Loans and the currency in the type (v0.75)
+
+26. **A `&mut` loan keeps the currency exactly; a shared loan follows what it lends.** `money[EUR]` and plain `money` are different types (`types.md`, "The currency in the type"). A value of the first goes where the second is wanted, and that is sound for a value that is moved or copied, since nothing is left behind that still calls it euros. A `&mut` loan leaves the owner behind: the callee writes through the loan and the owner reads what it wrote. So `&mut xs` of a `[money[EUR]]` is not accepted where a `&mut [money]` is wanted (the callee could push dollars into an array its owner calls euros), and `&mut xs` of a `[money]` is not accepted where a `&mut [money[EUR]]` is wanted either; both are `SFR-E0008`, and the fix names the declaration to change on either side. This holds for every type inside the loan, for the variable of a `for x in &mut xs` loop, whose type is the element's, and for a closure that changes a local it captures, which writes the local at its own type. A shared loan is only read, so `&xs` of a `[money[EUR]]` goes where a `&[money]` is wanted freely, and `&xs` of a `[money]` where a `&[money[EUR]]` is wanted is checked through the loan when it is made (`SFR-E0108`): nothing can change `xs` while the loan lives (rules 5 and 15), so what was checked stays true.
+
 ### Element borrows and `&mut` loops (v0.5)
 
 ```sfr

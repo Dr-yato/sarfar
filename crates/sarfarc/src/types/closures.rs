@@ -233,7 +233,16 @@ impl Checker {
                     }
                     let ty = self.resolve_type(written, param.span);
                     if let (LambdaWant::Fn(fw), Some(exp)) = (&want, &expected) {
-                        if *exp != Type::Error && ty != Type::Error && ty != *exp {
+                        // v0.75: a parameter written `money` takes every
+                        // amount a `money[EUR]` parameter is given.
+                        let takes = self.flow(exp, &ty) == super::currency::Flow::Free
+                            // A closure the checker wrote for a bound
+                            // method has names no program can write: a
+                            // difference in currencies is reported for
+                            // the whole value, where it is passed.
+                            || (param.name.starts_with('$')
+                                && exp.without_currency() == ty.without_currency());
+                        if *exp != Type::Error && ty != Type::Error && ty != *exp && !takes {
                             self.param_conflict(param, &ty, exp, &fw.shown);
                             conflict = true;
                         }
@@ -263,7 +272,10 @@ impl Checker {
                     ..
                 }) = &want
                 {
-                    if *exp != Type::Error && ty != Type::Error && ty != *exp {
+                    // v0.75: a result written `money[EUR]` is every
+                    // amount a `money` result may be.
+                    let gives = self.flow(&ty, exp) == super::currency::Flow::Free;
+                    if *exp != Type::Error && ty != Type::Error && ty != *exp && !gives {
                         self.emit(
                             ErrorId::TypeMismatch,
                             span,
@@ -481,6 +493,7 @@ impl Checker {
         // `synth` would have consumed these; this path does not go through it.
         self.allow_borrow = false;
         self.tail_ok = false;
+        let pending = std::mem::take(&mut self.pending);
         let before: HashSet<String> = subst.keys().cloned().collect();
         if let Type::Fn(pattern_params, pattern_ret) = pattern {
             if pattern_params.len() == params.len() {
@@ -521,6 +534,13 @@ impl Checker {
         if unify(pattern, &actual, subst) {
             self.record_type(value, &actual);
             return self.no_borrow_arguments(value, subst, &before);
+        }
+        // v0.75: a parameter written `money` where the pattern has
+        // `money[EUR]` by now.
+        self.pending = pending;
+        if let Some(done) = self.check_against_currencies(value, pattern, &actual, subst, &before) {
+            self.record_type(value, if done { &actual } else { &Type::Error });
+            return done;
         }
         let shown = substitute(pattern, subst);
         self.type_mismatch(*span, &shown, &actual);
@@ -783,6 +803,12 @@ impl Checker {
                 Some(param) => {
                     // A place is lent where `&T` is wanted (v0.72).
                     self.lend_arg = true;
+                    // v0.75: a function value's parameters have no names.
+                    self.place_hint = Some(super::currency::Place::other(format!(
+                        "parameter {} of `{}`",
+                        i + 1,
+                        crate::pretty::expr_text(callee)
+                    )));
                     let _ = self.check_expr(arg, Some(param));
                     self.lend_arg = false;
                 }

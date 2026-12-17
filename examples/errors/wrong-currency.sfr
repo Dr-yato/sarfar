@@ -1,0 +1,10 @@
+// An amount read while the program runs enters a `money[EUR]` place in dollars: the program stops there with SFR-E0108, before any arithmetic.
+payout(gross: money[EUR], fee: money[EUR]) -> money[EUR] {
+    return gross - fee
+}
+
+main {
+    echo(payout(money(100d, "EUR"), money(2.50d, "EUR")))
+    fee := parse_money("USD 2.50")?
+    echo(payout(money(100d, "EUR"), fee))
+}

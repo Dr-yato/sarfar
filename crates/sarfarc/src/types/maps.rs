@@ -47,6 +47,9 @@ impl Checker {
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
+        // v0.75: a map that is itself joined with another joins its
+        // values with the type it is given, which is not a declaration.
+        let soft = std::mem::take(&mut self.hint_is_soft);
         let (mut key_ty, mut value_ty) = match expected.map(Type::referent) {
             Some(Type::Map(k, v)) => (Some((**k).clone()), Some((**v).clone())),
             _ => (None, None),
@@ -86,10 +89,17 @@ impl Checker {
                 }
             };
         }
+        let joined = soft || value_ty.is_none();
         for (key, value) in entries {
             let k = self.check_expr(key, key_ty.as_ref());
             if key_ty.is_none() && k != Type::Error && self.check_map_key(&k, key.span()) {
                 key_ty = Some(k);
+            }
+            // v0.75: a value after the first is joined with those before
+            // it, when no type was asked of the map.
+            if let (true, Some(so_far)) = (joined, &value_ty) {
+                value_ty = Some(self.check_joined(value, &so_far.clone()));
+                continue;
             }
             let v = self.check_expr(value, value_ty.as_ref());
             if value_ty.is_none() && v != Type::Error {
@@ -176,6 +186,10 @@ impl Checker {
         match which {
             Builtin::MapInsert => {
                 let _ = self.check_expr(&args[1], Some(&key));
+                self.place_hint = Some(super::currency::Place::other(format!(
+                    "a value of `{}`",
+                    super::currency::lent_text(&args[0])
+                )));
                 let _ = self.check_expr(&args[2], Some(&value));
                 option(value)
             }

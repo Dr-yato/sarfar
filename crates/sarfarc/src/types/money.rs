@@ -4,9 +4,10 @@
 //! money, and no `/` or `%`. Since v0.70 `money * decimal` is not an
 //! operator either (`SFR-E0097`), because it would have to round without
 //! saying how: `mul`, `div`, `prorate`, and `ratio` take its place, and
-//! `split` and `allocate` hand out every minor unit. Currencies are values,
-//! so two currencies meeting is a run-time error (`SFR-E0070`), not a type
-//! error.
+//! `split` and `allocate` hand out every minor unit. Two amounts whose
+//! currencies are known only while the program runs meet as a run-time
+//! error (`SFR-E0070`); two whose types name different currencies
+//! (`money[EUR]`, v0.75) are a compile error (`SFR-E0107`).
 
 use super::Checker;
 use crate::ast::*;
@@ -22,18 +23,30 @@ impl Checker {
         left: &Expr,
         right: &Expr,
         span: Span,
+        code: Option<&'static str>,
     ) -> Type {
         let r = self.check_expr(right, None);
         if r == Type::Error {
             return Type::Error;
         }
-        let fits = match op {
-            BinOp::Add | BinOp::Sub => r == Type::Money,
-            BinOp::Mul => r == Type::Int,
-            _ => false,
-        };
-        if fits {
-            return Type::Money;
+        match (op, &r) {
+            // v0.75: the sum is in the currency either type names; the
+            // run time checks the other side (`SFR-E0070`). Two names
+            // that differ are `SFR-E0107`.
+            (BinOp::Add | BinOp::Sub, Type::Money(other)) => {
+                return match Self::one_currency(code, *other) {
+                    Ok(code) => Type::Money(code),
+                    Err(codes) => {
+                        let (lt, sym) = (operand_text(left), op.symbol());
+                        self.currencies_mixed(sym, span, right, codes, |conv| {
+                            format!("{lt} {sym} {conv}")
+                        });
+                        Type::Error
+                    }
+                };
+            }
+            (BinOp::Mul, Type::Int) => return Type::Money(code),
+            _ => {}
         }
         if op == BinOp::Mul && r == Type::Decimal {
             return self.unrounded_product(left, left, right, span);
@@ -63,7 +76,7 @@ impl Checker {
             BinOp::Mul => (
                 format!("`*` multiplies `money` by an `int`, found `{r}`"),
                 match r {
-                    Type::Money => format!("Money times money has no meaning. For a share of an amount, write `prorate({m}, part, whole, Rounding.HalfUp)`; for the quotient of two amounts, `ratio(a, b, 18, Rounding.HalfUp)`; for a rate, `mul({m}, rate, Rounding.HalfUp)`."),
+                    Type::Money(_) => format!("Money times money has no meaning. For a share of an amount, write `prorate({m}, part, whole, Rounding.HalfUp)`; for the quotient of two amounts, `ratio(a, b, 18, Rounding.HalfUp)`; for a rate, `mul({m}, rate, Rounding.HalfUp)`."),
                     Type::Float => format!("A `float` is not exact. Write the factor as a decimal literal and say how the product rounds: `mul({m}, 1.5d, Rounding.HalfUp)`."),
                     _ => format!("Multiply by an `int`, such as a quantity, which is exact, or by a `decimal` with `mul({m}, rate, Rounding.HalfUp)`."),
                 },
@@ -72,7 +85,7 @@ impl Checker {
             BinOp::Div => (
                 format!("`{symbol}` does not take `money`, since a quotient could lose part of a minor unit"),
                 match r {
-                    Type::Money => format!("For the quotient of two amounts as a `decimal`, write `ratio({m}, {x}, 18, Rounding.HalfUp)`, rounded once to the places it names. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`."),
+                    Type::Money(_) => format!("For the quotient of two amounts as a `decimal`, write `ratio({m}, {x}, 18, Rounding.HalfUp)`, rounded once to the places it names. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`."),
                     Type::Int | Type::Decimal => format!("Say how the quotient rounds: `div({m}, {x}, Rounding.HalfUp)`. For parts that add up to the whole, use `split(m, n, Leftover.Spread)` or `allocate(m, weights)`; for a share, `prorate(m, part, whole, Rounding.HalfUp)`."),
                     _ => format!("Divide by a `decimal` or an `int` with `div({m}, by, Rounding.HalfUp)`, which says how the quotient rounds, or use `split(m, n, Leftover.Spread)` or `allocate(m, weights)` for parts that add up to the whole."),
                 },
@@ -143,7 +156,7 @@ impl Checker {
             }
             _ => {
                 if self.diagnostics.len() >= crate::diagnostics::MAX_DIAGNOSTICS {
-                    return Type::Money;
+                    return Type::Money(self.currency_of(money));
                 }
                 self.diagnostics.push(diagnostic);
                 self.diagnostics.len() - 1
@@ -152,7 +165,7 @@ impl Checker {
         self.division.products.insert(span, (index, m, chained));
         // The product is money whatever the rounding, so what uses it is
         // still checked.
-        Type::Money
+        Type::Money(self.currency_of(money))
     }
 }
 

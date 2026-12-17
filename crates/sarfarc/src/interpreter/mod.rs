@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.74.
+//! Interpreter for SARFAR v0.75.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -77,9 +77,10 @@ pub fn execute(
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
+    checks: &crate::currency::CurrencyChecks,
     options: &RunOptions,
 ) -> ExecOutput {
-    let prepared = Prepared::new(program, types);
+    let prepared = Prepared::new(program, types, checks);
     let Some(main_index) = prepared.main else {
         return ExecOutput {
             stdout: String::new(),
@@ -110,10 +111,11 @@ pub fn execute_tests(
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
+    checks: &crate::currency::CurrencyChecks,
     options: &RunOptions,
     select: &dyn Fn(&str) -> Option<bool>,
 ) -> (Vec<TestRun>, usize, usize) {
-    let prepared = Prepared::new(program, types);
+    let prepared = Prepared::new(program, types, checks);
     let mut runs = Vec::new();
     let mut filtered_out = 0;
     let mut skipped = 0;
@@ -144,6 +146,9 @@ struct Prepared {
     constants: Option<usize>,
     /// The structs that have invariants (v0.74), by shape name.
     invariants: HashMap<String, Invariant>,
+    /// A run-time currency check (v0.75) that belongs to code that was
+    /// compiled and is in none of it: the program does not start.
+    unchecked: Option<Span>,
 }
 
 /// How the invariants of a struct are checked (v0.74): the hidden function
@@ -181,7 +186,17 @@ enum FrameKind {
 }
 
 impl Prepared {
-    fn new(program: &Program, types: &HashMap<Span, Type>) -> Prepared {
+    fn new(
+        program: &Program,
+        types: &HashMap<Span, Type>,
+        checks: &crate::currency::CurrencyChecks,
+    ) -> Prepared {
+        let checks = &compile::Checks {
+            all: checks,
+            emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
+        };
+        // Where the code that is compiled stands in the source.
+        let mut compiled: Vec<Span> = Vec::new();
         let mut funcs: Vec<CompiledFn> = Vec::new();
         let mut invariants: HashMap<String, Invariant> = HashMap::new();
         let mut main = None;
@@ -199,7 +214,10 @@ impl Prepared {
         for item in &program.items {
             match item {
                 Item::Function(func) => {
-                    let (mut body, checker) = compile_function(func, types, &user_fns, &lambdas);
+                    let (mut body, checker) =
+                        compile_function(func, types, checks, &user_fns, &lambdas);
+                    compiled.push(func.body.span);
+                    compiled.extend(func.contracts.iter().map(|clause| clause.cond.span()));
                     // The hidden function that checks the `ensures`
                     // clauses (v0.74) follows the function it belongs to.
                     if let Some(checker) = &checker {
@@ -218,7 +236,9 @@ impl Prepared {
                 }
                 // A struct's invariants (v0.74) are one hidden function.
                 Item::Struct(decl) if !decl.invariants.is_empty() => {
-                    let (code, fields) = compile_invariants(decl, types, &user_fns, &lambdas);
+                    let (code, fields) =
+                        compile_invariants(decl, types, checks, &user_fns, &lambdas);
+                    compiled.extend(decl.invariants.iter().map(|clause| clause.cond.span()));
                     invariants.entry(decl.name.clone()).or_insert(Invariant {
                         func: funcs.len(),
                         fields,
@@ -226,21 +246,23 @@ impl Prepared {
                     funcs.push(code);
                 }
                 Item::Main(body) => {
+                    compiled.push(body.body.span);
                     main = Some(funcs.len());
                     funcs.push(CompiledFn {
                         name: "<main>".to_string(),
                         params: Vec::new(),
-                        code: compile_block(&body.body, types, &user_fns, true, &lambdas),
+                        code: compile_block(&body.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
                     });
                 }
                 // A test runs like `main`: `?` stops it, `return` is not allowed.
                 Item::Test(test) => {
+                    compiled.push(test.body.span);
                     tests.push((test.name.clone(), funcs.len()));
                     funcs.push(CompiledFn {
                         name: format!("<test {}>", test.name),
                         params: Vec::new(),
-                        code: compile_block(&test.body, types, &user_fns, true, &lambdas),
+                        code: compile_block(&test.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
                     });
                 }
@@ -260,7 +282,7 @@ impl Prepared {
             funcs.push(CompiledFn {
                 name: "<constants>".to_string(),
                 params: Vec::new(),
-                code: compile_constants(&consts, &needs, types, &user_fns, &lambdas),
+                code: compile_constants(&consts, &needs, types, checks, &user_fns, &lambdas),
                 ensures: None,
             });
             funcs.len() - 1
@@ -289,7 +311,25 @@ impl Prepared {
         }
         let lambda_base = funcs.len();
         funcs.extend(lambdas.into_inner());
+        compiled.extend(consts.iter().map(|decl| decl.init.span()));
+        // Every check of a value that code compiled above can produce is
+        // in that code (v0.75). One that is not would let an amount into
+        // a `money[X]` place unchecked, so the program does not start.
+        let emitted = checks.emitted.borrow();
+        let inside = |outer: &Span, inner: &Span| {
+            let at = |pos: crate::span::Pos| (pos.line, pos.column);
+            at(outer.start) <= at(inner.start) && at(inner.end) <= at(outer.end)
+        };
+        let mut missed: Vec<Span> = checks
+            .all
+            .keys()
+            .filter(|span| !emitted.contains(span) && compiled.iter().any(|c| inside(c, span)))
+            .copied()
+            .collect();
+        missed.sort_by_key(|span| (span.start.line, span.start.column));
+        let unchecked = missed.first().copied();
         Prepared {
+            unchecked,
             funcs,
             names,
             shapes,
@@ -303,6 +343,17 @@ impl Prepared {
 
     /// Run the compiled body at `entry` in a fresh interpreter.
     fn run(&self, file: &str, source: &str, entry: usize, options: &RunOptions) -> ExecOutput {
+        if let Some(span) = self.unchecked {
+            return ExecOutput {
+                stdout: String::new(),
+                diagnostics: vec![internal(
+                    file,
+                    source,
+                    span,
+                    "a currency check was not compiled, so the program was not run",
+                )],
+            };
+        }
         let mut vm = Vm {
             file,
             source,
@@ -546,6 +597,8 @@ impl Vm<'_> {
                     self.charge_steps(extra);
                 }
             }
+            Op::CheckCurrency { check, span } => self.check_currency(&check, span)?,
+            Op::AssertCurrency { code, each, span } => self.assert_currency(code, each, span)?,
             Op::Deref { span } => match self.pop(span)? {
                 Value::Ref { scope, name, path } => {
                     let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {

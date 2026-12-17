@@ -1497,8 +1497,12 @@ fn sum_stops_on_mixed_currencies_and_on_overflow() {
         "main {\n    parts := [money(1d, \"EUR\"), money(1d, \"USD\")]\n    echo(sum(parts))\n}\n";
     let (d, _) = stops(src, "SFR-E0070");
     assert!(d.message.contains("EUR") && d.message.contains("USD"));
+    // v0.75: the array is declared `[money]`, amounts whose currency is
+    // known only while the program runs, so that this is still the
+    // run-time check; a `[money[EUR]]` beside a `money[USD]` is `SFR-E0107`
+    // before the run (tests/currency_types.rs).
     let src =
-        "main {\n    parts := [money(1d, \"EUR\")]\n    echo(sum(parts, money(0d, \"USD\")))\n}\n";
+        "main {\n    parts: [money] := [money(1d, \"EUR\")]\n    echo(sum(parts, money(0d, \"USD\")))\n}\n";
     stops(src, "SFR-E0070");
     let src = "main {\n    echo(sum([9223372036854775807, 1]))\n}\n";
     stops(src, "SFR-E0020");

@@ -1376,6 +1376,12 @@ impl Walker<'_> {
                     }
                 }
                 self.type_name(name);
+                // `money[EUR]` (v0.75): what follows `money` is a currency
+                // code, never the name of a type, so a struct `EUR` of
+                // this file or another does not change what it means.
+                if name == "money" {
+                    return;
+                }
                 for arg in args {
                     self.ty(arg);
                 }
@@ -1418,7 +1424,7 @@ impl Walker<'_> {
             | Type::Int
             | Type::Float
             | Type::Decimal
-            | Type::Money
+            | Type::Money(_)
             | Type::Date
             | Type::Range
             | Type::String

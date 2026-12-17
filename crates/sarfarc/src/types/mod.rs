@@ -16,6 +16,7 @@ mod calls;
 mod closures;
 mod constants;
 mod contracts;
+mod currency;
 mod dates;
 mod desugar;
 mod division;
@@ -65,6 +66,10 @@ pub struct TypeCheck {
     /// through a bound resolved to the implementing type's function, by
     /// specialising each bounded generic function per type it is used with.
     pub lowered: Program,
+    /// Where a value whose currency is known only while the program runs
+    /// enters a `money[X]` place (v0.75), by the span of the expression:
+    /// the interpreter checks the value there (`SFR-E0108`).
+    pub currency_checks: crate::currency::CurrencyChecks,
 }
 
 pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnostic> {
@@ -192,6 +197,15 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         prelude_methods: HashSet::new(),
         contract: None,
         inherited: HashMap::new(),
+        currency_checks: HashMap::new(),
+        place_hint: None,
+        currency_soft: false,
+        widening: None,
+        pending: (None, None),
+        hint_is_soft: false,
+        branch_place: None,
+        soft_branches: false,
+        branch_soft: false,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -231,6 +245,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         types_by_span: cx.types_by_span,
         program: rewritten,
         lowered,
+        currency_checks: cx.currency_checks,
     }
 }
 
@@ -240,6 +255,17 @@ struct FuncSig {
     ret: Type,
     /// `(type parameter, trait)` bounds of a generic function (v0.23).
     bounds: Vec<(String, String)>,
+}
+
+/// What lets a type parameter of a call give way to plain `money` for a
+/// later argument (v0.75): the parameters of the arguments checked
+/// before it, each of which must still fit, and the type parameters that
+/// the expected type of the call's result fixed, which never give way,
+/// since that type is a declaration.
+#[derive(Clone, Default)]
+struct Widening {
+    earlier: Vec<Type>,
+    fixed: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -382,6 +408,54 @@ struct Checker {
     /// The `impl` methods that inherit the clauses of a trait method
     /// (v0.74), by `Type.name` key. Lowering copies the clauses in.
     inherited: HashMap<String, contracts::Inherited>,
+    /// The run-time currency checks found so far (v0.75), by the span of
+    /// the expression whose value is checked. See [`currency`].
+    currency_checks: crate::currency::CurrencyChecks,
+    /// Set right before checking an expression whose value goes to a
+    /// place a diagnostic can name (v0.75): a parameter, a field, a
+    /// local. `check_expr` consumes it, so nested expressions never
+    /// inherit it.
+    place_hint: Option<currency::Place>,
+    /// Set right before checking an expression against a type it is only
+    /// compared or joined with (v0.75), the other side of `==`, a later
+    /// element of an array literal: a difference in currencies alone is
+    /// then left to the caller, and the expression keeps its own type.
+    /// `check_expr` consumes it.
+    currency_soft: bool,
+    /// Set right before checking a call argument against a parameter
+    /// that mentions type parameters (v0.75): the parameters of the
+    /// arguments checked before it. With them, a type parameter that was
+    /// fixed as `money[EUR]` may become plain `money` for an argument
+    /// that needs it, when every earlier argument still fits.
+    /// `check_against` consumes it.
+    widening: Option<Widening>,
+    /// What `check_against` hands the check of a value that differs from
+    /// its pattern in currencies only (v0.75): the earlier parameters, as
+    /// in `widening`, and the place the value goes to. Whatever checks the
+    /// value in between takes it and puts it back, so a call inside the
+    /// value never sees it.
+    pending: (Option<Widening>, Option<currency::Place>),
+    /// Set right before a call or a struct literal is typed whose expected
+    /// type is only what it is joined or compared with (v0.75), a later
+    /// element of an array literal: the type parameters that type gives
+    /// are a first guess, not a declaration, and give way like any
+    /// other. `synth_call` and `check_fields` consume it.
+    hint_is_soft: bool,
+    /// The place the value of the `if` or `match` being checked goes to
+    /// (v0.75): each branch's value goes there. Set by `check_expr` right
+    /// before it synthesizes such an expression, and by `check_branch`
+    /// for the block of a branch; `synth` and `check_block_impl` consume
+    /// it.
+    branch_place: Option<currency::Place>,
+    /// Set by a soft `check_expr` right before it synthesizes its
+    /// expression: an `if` or a `match` there joins its branches with the
+    /// type it is given, as the expression itself is joined. `synth`
+    /// consumes it.
+    soft_branches: bool,
+    /// Set right before checking a branch of an `if` or a `match` whose
+    /// branches are joined: the value it ends in is checked softly.
+    /// `check_block_impl` consumes it.
+    branch_soft: bool,
     /// Where a local's type is written, `: [dyn Same]` in
     /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
     /// `SFR-E0079` can point at the `dyn` type rather than at the name.
@@ -526,6 +600,12 @@ impl Checker {
                             .map(|b| (b.param.clone(), b.trait_name.clone()))
                             .collect();
                         self.headers.insert(func.name.clone(), header(func));
+                        // v0.75: a diagnostic about currencies names the
+                        // parameter a value goes to.
+                        self.param_names.insert(
+                            func.name.clone(),
+                            func.params.iter().map(|p| p.name.clone()).collect(),
+                        );
                         self.functions.insert(
                             func.name.clone(),
                             FuncSig {
@@ -674,6 +754,15 @@ impl Checker {
         let mixed = self.mixed_hint.take();
         let lend_arg = std::mem::take(&mut self.lend_arg);
         let stmt_call = std::mem::take(&mut self.stmt_call);
+        // v0.75: where the value goes, and whether a difference in
+        // currencies is the caller's to judge.
+        let place = self.place_hint.take();
+        let soft = std::mem::take(&mut self.currency_soft);
+        // A check recorded when this expression was checked before (a
+        // receiver, a closure checked again once its types are known) is
+        // decided again now. One that a part of this expression with the
+        // same span records while it is checked is kept apart below.
+        self.currency_checks.remove(&expr.span());
         // A method receiver is checked once, before its call is rewritten;
         // checking the rewritten call reuses that type (see `methods.rs`).
         let actual = match self.pretyped.remove(&expr.span()) {
@@ -681,7 +770,13 @@ impl Checker {
                 self.result_hint = None;
                 ty
             }
-            None => self.synth(expr, expected),
+            None => {
+                self.soft_branches = soft && expected.is_some();
+                if matches!(expr, Expr::If { .. } | Expr::Match { .. }) {
+                    self.branch_place = place.clone();
+                }
+                self.synth(expr, expected)
+            }
         };
         // A call of a function that returns nothing has no value (v0.72):
         // it is a statement, and anywhere else `SFR-E0101`.
@@ -708,6 +803,47 @@ impl Checker {
                 if self.converts(&actual, exp) {
                     self.record_type(expr, &actual);
                     return exp.clone();
+                }
+                // v0.75: the two differ in currencies at most.
+                if actual.has_currency() || exp.has_currency() {
+                    if soft && actual.without_currency() == exp.without_currency() {
+                        self.record_type(expr, &actual);
+                        return actual;
+                    }
+                    // A place lent where `&T` is wanted is judged as the
+                    // loan it becomes.
+                    let lent = lend_arg
+                        && matches!(exp, Type::Ref(_))
+                        && !actual.is_ref()
+                        && self.is_lendable(expr);
+                    let from = if lent {
+                        Type::Ref(Box::new(actual.clone()))
+                    } else {
+                        actual.clone()
+                    };
+                    // A part of this expression with its span has a check
+                    // of its own: the two cannot both be kept under one
+                    // span, so the program is refused, not run unchecked.
+                    let inner = self.currency_checks.get(&expr.span()).cloned();
+                    let mut failed = false;
+                    if self.currency_flow(expr, &from, exp, place, &mut failed) {
+                        let both = inner.is_some()
+                            && self.currency_checks.get(&expr.span()) != inner.as_ref();
+                        if both && !failed {
+                            self.currency_checks.remove(&expr.span());
+                            self.type_mismatch(expr.span(), exp, &actual);
+                            failed = true;
+                        }
+                        if failed {
+                            self.record_type(expr, &Type::Error);
+                            return Type::Error;
+                        }
+                        if lent {
+                            self.lends.insert(expr.span());
+                        }
+                        self.record_type(expr, &actual);
+                        return exp.clone();
+                    }
                 }
                 let mixed_fix =
                     mixed
@@ -756,6 +892,8 @@ impl Checker {
         let tail_ok = std::mem::take(&mut self.tail_ok);
         let hint = std::mem::take(&mut self.result_hint);
         let let_name = self.let_name.take();
+        let soft_branches = std::mem::take(&mut self.soft_branches);
+        let branch_place = self.branch_place.take();
         match expr {
             Expr::Error { .. } => Type::Error,
             Expr::Int { .. } => Type::Int,
@@ -833,11 +971,21 @@ impl Checker {
                 span,
                 ..
             } => {
-                let want = if closures::infers(expr) {
+                let mut want = if closures::infers(expr) {
                     self.lambda_want(expected, *span)
                 } else {
                     closures::LambdaWant::Nothing
                 };
+                // v0.75: a closure that is joined with others (a later
+                // element of an array literal) takes its parameters from
+                // them, and its result from its own body: a currency the
+                // others name is theirs, not a place this one's result
+                // must fit.
+                if let (true, closures::LambdaWant::Fn(fw)) = (soft_branches, &mut want) {
+                    if ret.is_none() && fw.ret.as_ref().is_some_and(Type::has_currency) {
+                        fw.hint = fw.ret.take();
+                    }
+                }
                 self.synth_lambda(params, ret, body, *span, want)
             }
             Expr::Apply { callee, args, span } => self.synth_apply(callee, args, *span),
@@ -858,7 +1006,7 @@ impl Checker {
                     Type::Int => Type::Int,
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
-                    Type::Money => Type::Money,
+                    Type::Money(code) => Type::Money(code),
                     Type::Error => Type::Error,
                     other => {
                         self.type_mismatch_text(
@@ -886,11 +1034,15 @@ impl Checker {
             }
             Expr::Call { callee, args, span } => {
                 let ret = match self.method_call(callee, args, *span) {
-                    None => self.synth_call(callee, args, *span, expected),
+                    None => {
+                        self.hint_is_soft = soft_branches;
+                        self.synth_call(callee, args, *span, expected)
+                    }
                     Some(Err(ty)) => ty,
                     Some(Ok(plain)) => {
                         let ret = match &plain {
                             Expr::Call { callee, args, .. } => {
+                                self.hint_is_soft = soft_branches;
                                 self.synth_call(callee, args, *span, expected)
                             }
                             Expr::Apply { callee, args, .. } => {
@@ -902,6 +1054,7 @@ impl Checker {
                         ret
                     }
                 };
+                self.hint_is_soft = false;
                 // A returned borrow reads as its referent unless it is passed
                 // straight on to a borrow parameter or returned again.
                 let kept =
@@ -1021,16 +1174,26 @@ impl Checker {
                 fields,
                 base,
                 span,
-            } => self.synth_struct_literal(
-                enum_name.as_ref(),
-                name,
-                *name_span,
-                fields,
-                base.as_deref(),
-                *span,
-                expected.or(hint.as_ref()),
-            ),
-            Expr::Array { elems, span } => self.synth_array(elems, *span, expected, let_name),
+            } => {
+                self.hint_is_soft = soft_branches;
+                let ty = self.synth_struct_literal(
+                    enum_name.as_ref(),
+                    name,
+                    *name_span,
+                    fields,
+                    base.as_deref(),
+                    *span,
+                    expected.or(hint.as_ref()),
+                );
+                self.hint_is_soft = false;
+                ty
+            }
+            Expr::Array { elems, span } => {
+                self.hint_is_soft = soft_branches;
+                let ty = self.synth_array(elems, *span, expected, let_name);
+                self.hint_is_soft = false;
+                ty
+            }
             // `(a, b)` (v0.32): each element against the expected one, if any.
             Expr::Tuple { elems, .. } => {
                 let wanted: Option<Vec<Type>> = match expected {
@@ -1040,6 +1203,9 @@ impl Checker {
                 let mut tys = Vec::with_capacity(elems.len());
                 for (i, elem) in elems.iter().enumerate() {
                     let want = wanted.as_ref().map(|w| &w[i]);
+                    // v0.75: a tuple that is joined with another keeps
+                    // the type of each of its own elements.
+                    self.currency_soft = soft_branches && want.is_some();
                     tys.push(self.check_expr(elem, want));
                 }
                 if tys.contains(&Type::Error) {
@@ -1061,15 +1227,32 @@ impl Checker {
                 expected,
                 hint,
                 tail_ok,
+                soft_branches,
+                branch_place,
             ),
             Expr::Match {
                 subject,
                 arms,
                 else_arm,
                 span,
-            } => self.synth_match_expr(subject, arms, else_arm, *span, expected, hint, tail_ok),
+            } => self.synth_match_expr(
+                subject,
+                arms,
+                else_arm,
+                *span,
+                expected,
+                hint,
+                tail_ok,
+                soft_branches,
+                branch_place,
+            ),
             Expr::Try { expr, span } => self.synth_try(expr, *span),
-            Expr::MapLit { entries, span } => self.synth_map_literal(entries, *span, expected),
+            Expr::MapLit { entries, span } => {
+                self.hint_is_soft = soft_branches;
+                let ty = self.synth_map_literal(entries, *span, expected);
+                self.hint_is_soft = false;
+                ty
+            }
             Expr::SetLit { elems, span } => self.synth_set_literal(elems, *span, expected),
             Expr::TempRef { expr, .. } => match self.check_expr(expr, None) {
                 Type::Error => Type::Error,
@@ -1091,6 +1274,11 @@ impl Checker {
         expected: Option<&Type>,
         binding: Option<String>,
     ) -> Type {
+        // v0.75: an array that is itself joined with another (an element
+        // of an array of arrays, an argument a type parameter is learned
+        // from) joins its elements with the type it is given, which is
+        // not a declaration.
+        let soft = std::mem::take(&mut self.hint_is_soft);
         if elems.is_empty() {
             return match expected {
                 Some(Type::Array(inner)) => Type::Array(inner.clone()),
@@ -1119,12 +1307,19 @@ impl Checker {
             _ => None,
         };
         let from_first = expected_elem.is_none();
+        let joined = from_first || soft;
         let mut elem_ty = expected_elem;
         for elem in elems {
             // Elements after the first are checked against its type; when
             // they differ, the fix may suggest a `dyn` (v0.56).
             if from_first {
                 self.mixed_hint = elem_ty.clone().map(|ty| (ty, binding.clone()));
+            }
+            // v0.75: an element after the first is joined with those
+            // before it, so amounts in two currencies make a `[money]`.
+            if let (true, Some(so_far)) = (joined, &elem_ty) {
+                elem_ty = Some(self.check_joined(elem, &so_far.clone()));
+                continue;
             }
             let ty = self.check_expr(elem, elem_ty.as_ref());
             if elem_ty.is_none() && ty != Type::Error {
@@ -1157,7 +1352,7 @@ impl Checker {
                     Type::String => Type::String,
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
-                    Type::Money => return self.money_operand(op, left, right, span),
+                    Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
                     other => {
@@ -1189,7 +1384,7 @@ impl Checker {
                 let want = match l {
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
-                    Type::Money => return self.money_operand(op, left, right, span),
+                    Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
                     other => {
@@ -1206,11 +1401,12 @@ impl Checker {
                 // round without saying how (v0.70).
                 if op == BinOp::Mul && matches!(l, Type::Int | Type::Decimal) {
                     let r = self.check_expr(right, None);
-                    if r == Type::Money {
+                    if r.is_money() {
                         if l == Type::Decimal {
                             return self.unrounded_product(left, right, left, span);
                         }
-                        return Type::Money;
+                        // `3 * price` is in the currency of `price`.
+                        return r;
                     }
                     let r = self.numeric_right(op, left, &want, right, r, span);
                     // v0.71: a product may hold a refused quotient.
@@ -1258,6 +1454,20 @@ impl Checker {
                 if self.reject_fn_compare(left.span().merge(right.span()), &l, &symbol) {
                     return Type::Error;
                 }
+                // v0.75: two values that differ in currencies at most are
+                // compared while the program runs (`SFR-E0070`), unless
+                // their types name two currencies.
+                match self.comparable(&l, &r) {
+                    Ok(true) => return Type::Bool,
+                    Ok(false) => {}
+                    Err(codes) => {
+                        let (lt, sym) = (crate::pretty::operand_text(left), op.symbol());
+                        self.currencies_mixed(sym, span, right, codes, |conv| {
+                            format!("{lt} {sym} {conv}")
+                        });
+                        return Type::Error;
+                    }
+                }
                 if l != r {
                     // v0.73: a date beside its text.
                     let fix = match (&l, &r) {
@@ -1293,15 +1503,21 @@ impl Checker {
                 if l == Type::Error || r == Type::Error {
                     return Type::Error;
                 }
+                // v0.75: money in one currency; the types may name it.
+                if let (Type::Money(a), Type::Money(b)) = (&l, &r) {
+                    if let Err(codes) = Self::one_currency(*a, *b) {
+                        let (lt, sym) = (crate::pretty::operand_text(left), op.symbol());
+                        self.currencies_mixed(sym, span, right, codes, |conv| {
+                            format!("{lt} {sym} {conv}")
+                        });
+                        return Type::Error;
+                    }
+                    return Type::Bool;
+                }
                 let ok = l == r
                     && matches!(
                         l,
-                        Type::Int
-                            | Type::Float
-                            | Type::Decimal
-                            | Type::Money
-                            | Type::Date
-                            | Type::String
+                        Type::Int | Type::Float | Type::Decimal | Type::Date | Type::String
                     );
                 if !ok {
                     let fix = dates::date_comparison_fix(op, left, right, &l, &r).unwrap_or_else(|| {
@@ -1381,7 +1597,7 @@ impl Checker {
             // v0.30: neither converts to the other on its own.
             (Type::Float, Type::Decimal) | (Type::Decimal, Type::Float) => "A `float` and a `decimal` do not mix. Write the float as a decimal literal, such as `1.5d`, or convert the decimal with `to_float(...)`.".to_string(),
             // v0.46: a number is not money until it has a currency.
-            (_, Type::Money) => money_fix(op, left, want, right),
+            (_, Type::Money(_)) => money_fix(op, left, want, right),
             _ if r == *want || r == Type::Error => return r,
             _ => {
                 self.type_mismatch(right.span(), want, &r);
@@ -1482,8 +1698,18 @@ impl Checker {
     }
 
     fn type_mismatch_text(&mut self, span: Span, expected: String, actual: String) {
+        // v0.75: `money[EUR]` beside a number reads as `money` does.
+        let plain = |ty: &str| {
+            if ty.starts_with("money[") {
+                "money"
+            } else {
+                ty
+            }
+            .to_string()
+        };
+        let (expected_kind, actual_kind) = (plain(&expected), plain(&actual));
         // `int` and `float` never convert on their own (v0.26): say how.
-        let fix = match (expected.as_str(), actual.as_str()) {
+        let fix = match (expected_kind.as_str(), actual_kind.as_str()) {
             ("float", "int") => {
                 "Convert it with `to_float(...)`, or write a float literal such as `1.0`."
                     .to_string()

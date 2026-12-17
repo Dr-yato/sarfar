@@ -247,7 +247,11 @@ echo([a, b] == [a, b])",
 
 #[test]
 fn mixing_currencies_is_sfr_e0070() {
-    let usd_eur = "a := money(1d, \"USD\")\nb := money(1d, \"EUR\")\n";
+    // v0.75: the two locals are declared plain `money`, an amount whose
+    // currency is known only while the program runs, so that this is still
+    // the run-time check; two amounts whose types name their currencies
+    // are `SFR-E0107` before the run (tests/currency_types.rs).
+    let usd_eur = "a: money := money(1d, \"USD\")\nb: money := money(1d, \"EUR\")\n";
     for body in [
         "echo(a + b)",
         "echo(a - b)",
@@ -502,7 +506,11 @@ test \"wrong\" {
         failed.message
     );
     let src = "main {\n    price := money(1d, \"USD\")\n    echo(price)\n}\n";
+    // v0.75: the literal code is in the type.
     let (_, ty) = type_at("test.sfr", src, 3, 10).expect("a type at price");
+    assert_eq!(ty, "money[USD]");
+    let src = "main {\n    code := \"USD\"\n    price := money(1d, code)\n    echo(price)\n}\n";
+    let (_, ty) = type_at("test.sfr", src, 4, 10).expect("a type at price");
     assert_eq!(ty, "money");
 }
 
@@ -560,8 +568,14 @@ fn money_does_not_mix_with_numbers_or_itself() {
 fn money_is_a_built_in_type_name_but_not_a_reserved_word() {
     assert_static("struct money {\n    x: int\n}\n\nmain {\n}\n", "SFR-E0007");
     assert_static("enum money {\n    A\n}\n\nmain {\n}\n", "SFR-E0007");
+    // v0.75: after `money` the brackets hold a currency code, so a type
+    // there is not a code (`SFR-E0071`), and two codes are one too many.
     assert_static(
         &main_of("x: money[int] := money(1d, \"USD\")\necho(x)"),
+        "SFR-E0071",
+    );
+    assert_static(
+        &main_of("x: money[USD, EUR] := money(1d, \"USD\")\necho(x)"),
         "SFR-E0048",
     );
     assert_static(
@@ -629,7 +643,9 @@ main {
 
 #[test]
 fn money_errors_are_json_views_of_the_same_diagnostic() {
-    let src = main_of("a := money(1d, \"USD\")\nb := money(1d, \"EUR\")\necho(a + b)");
+    // v0.75: plain `money`, as in `mixing_currencies_is_sfr_e0070`.
+    let src =
+        main_of("a: money := money(1d, \"USD\")\nb: money := money(1d, \"EUR\")\necho(a + b)");
     let report = run_source("test.sfr", &src);
     assert!(!report.ok);
     let d = &report.diagnostics[0];
@@ -758,9 +774,10 @@ fn money_is_not_a_set_value_or_a_match_scrutinee() {
         &main_of("s := {money(1.00d, \"USD\"), money(2.00d, \"USD\")}\necho(s)"),
         "SFR-E0008",
     );
+    // v0.75: the type of a literal amount names its currency.
     assert_eq!(
         d.message,
-        "set values must be `int`, `string`, or `date`, found `money`"
+        "set values must be `int`, `string`, or `date`, found `money[USD]`"
     );
     // v0.42: a `match` on money, with or-, range, and `@` patterns, is one
     // clean error; inside a tuple, money may only be bound.
@@ -778,7 +795,7 @@ echo(r)",
     );
     assert_eq!(
         d.message,
-        "`match` needs an enum, struct, `int`, `string`, `bool`, or tuple value, found `money`"
+        "`match` needs an enum, struct, `int`, `string`, `bool`, or tuple value, found `money[USD]`"
     );
     let d = only_static(
         &main_of(
@@ -794,7 +811,7 @@ echo(r)",
     );
     assert_eq!(
         d.message,
-        "a field of type `money` cannot be matched against a value"
+        "a field of type `money[USD]` cannot be matched against a value"
     );
     assert_run(
         &main_of(

@@ -7,12 +7,155 @@
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
+use crate::currency::{CurrencyCheck, Shape, Step};
 use crate::decimal::{Dec, Rounding};
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::money::{find_currency, Leftover, Money, MoneyError};
 use crate::span::Span;
 
+/// What a walk over a checked value found: where the amount is, from
+/// the value inwards, the currency wanted, and the one found.
+type Wrong = (Vec<Step>, &'static str, &'static str);
+
+/// The first part of `value` that `check` wants in a currency and that is
+/// in another (v0.75). `Err` when the value is not of the type the check
+/// was made for, which the type checker rules out.
+fn wrong_currency_in(value: &Value, check: &CurrencyCheck) -> Result<Option<Wrong>, &'static str> {
+    // Without paths first: nearly every check passes, and a path is only
+    // needed for the one that does not.
+    if walk_shapes(value, check, false)?.is_none() {
+        return Ok(None);
+    }
+    walk_shapes(value, check, true)
+}
+
+/// One walk over `value` along the shapes of `check`, first part first,
+/// with an explicit stack: a value is as deep as the program made it.
+fn walk_shapes(
+    value: &Value,
+    check: &CurrencyCheck,
+    paths: bool,
+) -> Result<Option<Wrong>, &'static str> {
+    let mut pending: Vec<(&Value, usize, Vec<Step>)> = vec![(value, check.root, Vec::new())];
+    while let Some((value, shape, path)) = pending.pop() {
+        let Some(shape) = check.shapes.get(shape) else {
+            return Err("a currency check names a shape it does not have");
+        };
+        let at = |step: &dyn Fn() -> Step| {
+            let mut path = if paths { path.clone() } else { Vec::new() };
+            if paths {
+                path.push(step());
+            }
+            path
+        };
+        match (shape, value) {
+            (Shape::Any, _) => {}
+            (Shape::Money(code), Value::Money(m)) => {
+                if m.code() != *code {
+                    return Ok(Some((path, code, m.code())));
+                }
+            }
+            (Shape::Each(elem), Value::Array(items)) => {
+                for (i, item) in items.iter().enumerate().rev() {
+                    pending.push((item, *elem, at(&|| Step::Element(i))));
+                }
+            }
+            (Shape::Each(elem), Value::Map(map)) => {
+                for (key, item) in map.iter().rev() {
+                    pending.push((item, *elem, at(&|| Step::Value(key.shown()))));
+                }
+            }
+            (Shape::Fields(fields), Value::Struct { fields: values, .. }) => {
+                if fields.len() != values.len() {
+                    return Err("a currency check and a value disagree on the fields");
+                }
+                for ((name, shape), item) in fields.iter().zip(values.iter()).rev() {
+                    pending.push((item, *shape, at(&|| Step::Field(name.clone()))));
+                }
+            }
+            (
+                Shape::Variants(variants),
+                Value::Struct {
+                    shape,
+                    fields: values,
+                },
+            ) => {
+                let Some((_, fields)) = variants.iter().find(|(name, _)| *name == shape.name)
+                else {
+                    return Err("a currency check does not know a variant of the value");
+                };
+                if fields.len() != values.len() {
+                    return Err("a currency check and a value disagree on the fields");
+                }
+                for ((name, shape), item) in fields.iter().zip(values.iter()).rev() {
+                    pending.push((item, *shape, at(&|| Step::Field(name.clone()))));
+                }
+            }
+            _ => return Err("a currency check met a value of another type"),
+        }
+    }
+    Ok(None)
+}
+
 impl Vm<'_> {
+    /// The value on top of the stack, or what it lends, enters a place
+    /// whose type names a currency (v0.75): `SFR-E0108` when a part of
+    /// it is in another.
+    pub(super) fn check_currency(&self, check: &CurrencyCheck, span: Span) -> Rt<()> {
+        let Some(top) = self.stack.last() else {
+            return Err(self.internal(span, "a currency check found no value"));
+        };
+        let value = match top {
+            Value::Ref { scope, name, path } => self
+                .value_at(*scope, name, path)
+                .ok_or_else(|| self.internal(span, "a loan outlived its owner"))?,
+            other => other,
+        };
+        match wrong_currency_in(value, check) {
+            Ok(None) => Ok(()),
+            Ok(Some((path, wanted, found))) => {
+                let (message, fix) = crate::currency::wrong_currency(check, wanted, found, &path);
+                Err(self.diag(ErrorId::WrongCurrency, span, message, Some(fix)))
+            }
+            Err(why) => Err(self.internal(span, why)),
+        }
+    }
+
+    /// The value on top of the stack is an operand or an argument that
+    /// the type checker typed `money[code]`, or with `each` an array of
+    /// them (v0.75). The type checker guarantees the currency, and this
+    /// looks at the amount all the same: if it is in another one, the
+    /// checker was wrong, and the program stops before anything is
+    /// computed from the amount. A value that is not money is left to the
+    /// operation itself.
+    pub(super) fn assert_currency(&self, code: &'static str, each: bool, span: Span) -> Rt<()> {
+        let Some(top) = self.stack.last() else {
+            return Ok(());
+        };
+        let value = match top {
+            Value::Ref { scope, name, path } => match self.value_at(*scope, name, path) {
+                Some(value) => value,
+                None => return Ok(()),
+            },
+            other => other,
+        };
+        let found = match value {
+            Value::Money(m) if !each && m.code() != code => Some(m.code()),
+            Value::Array(items) if each => items.iter().find_map(|item| match item {
+                Value::Money(m) if m.code() != code => Some(m.code()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        match found {
+            None => Ok(()),
+            Some(found) => Err(self.internal(
+                span,
+                &format!("an amount typed `money[{code}]` is in `{found}`, so it was not used"),
+            )),
+        }
+    }
+
     /// `error` as the diagnostic for the operation `what`, such as `+`,
     /// `sort`, or `money`.
     pub(super) fn money_error(&self, error: MoneyError, what: &str, span: Span) -> Box<Diagnostic> {

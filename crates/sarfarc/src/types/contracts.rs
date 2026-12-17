@@ -194,7 +194,7 @@ impl Checker {
         let example = match actual.referent() {
             Type::Int => Some(format!("{text} > 0")),
             Type::Decimal => Some(format!("{text} > 0d")),
-            Type::Money => Some(format!("sign({text}) > 0")),
+            Type::Money(_) => Some(format!("sign({text}) > 0")),
             Type::Array(_) | Type::String => Some(format!("len({text}) > 0")),
             Type::Enum(name, _) if name == "Option" => Some(format!("{text}.is_some()")),
             Type::Enum(name, _) if name == "Result" => Some(format!("{text}.is_ok()")),

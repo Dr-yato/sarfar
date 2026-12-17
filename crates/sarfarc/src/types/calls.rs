@@ -271,6 +271,7 @@ impl Checker {
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
+        let hint_is_soft = std::mem::take(&mut self.hint_is_soft);
         if let Expr::Field { recv, field, .. } = callee {
             if let Some(enum_name) = self.enum_path(recv) {
                 return self.positional_variant(&enum_name, field, args, span);
@@ -406,6 +407,15 @@ impl Checker {
                 subst = hint;
             }
         }
+        self.plain_bounded(&sig, &mut subst, &[]);
+        let names = self.param_names.get(name).cloned().unwrap_or_default();
+        // v0.75: what the expected type fixed is a declaration, unless
+        // that type is only what the call's value is joined with.
+        let fixed: std::collections::HashSet<String> = if hint_is_soft {
+            Default::default()
+        } else {
+            subst.keys().cloned().collect()
+        };
         // A closure that needs a type parameter no argument before it has
         // fixed waits until the other arguments are checked (v0.45), so
         // `apply(fn(x) { x + 1 }, 41)` learns `T` from `41` first.
@@ -418,8 +428,19 @@ impl Checker {
                 } else {
                     // A place is lent where `&T` is wanted (v0.72).
                     self.lend_arg = true;
+                    // v0.75: the place a diagnostic about currencies names.
+                    self.place_hint = Some(super::currency::param_place(name, &names, idx));
+                    // A type parameter with a bound is made plain where
+                    // it is learned; the others may become plain here.
+                    self.widening = sig.bounds.is_empty().then(|| super::Widening {
+                        earlier: sig.params[..idx].to_vec(),
+                        fixed: fixed.clone(),
+                    });
                     let _ = self.check_against(arg, param, &mut subst);
+                    self.widening = None;
+                    self.place_hint = None;
                     self.lend_arg = false;
+                    self.plain_bounded(&sig, &mut subst, &[(param, arg)]);
                 }
             } else {
                 let _ = self.check_loose(arg);
@@ -443,6 +464,10 @@ impl Checker {
             });
         }
         self.check_waiting(waiting, &mut subst);
+        // A closure that waited may have taught the call a type that
+        // names a currency: every argument is looked at again.
+        let all: Vec<(&Type, &Expr)> = sig.params.iter().zip(args.iter()).collect();
+        self.plain_bounded(&sig, &mut subst, &all);
         let mut missing: Vec<String> = vars_of(&sig.ret)
             .into_iter()
             .filter(|v| !subst.contains_key(v))
@@ -460,5 +485,57 @@ impl Checker {
             self.enforce_bounds(name, &sig.bounds, &subst, span);
         }
         substitute(&sig.ret, &subst)
+    }
+
+    /// A type parameter with a trait bound never stands for a type that
+    /// names a currency (v0.75): `T: Twice` is `money` for a `money[EUR]`
+    /// argument. An `impl Twice for money` is written for every currency
+    /// and may return any, so a result typed `T` could not promise euros.
+    /// The argument goes in freely, as `money[EUR]` goes anywhere `money`
+    /// does; what comes back as `T` is plain `money`, checked where it
+    /// enters a place with a currency.
+    ///
+    /// `learned` holds the parameters and the arguments that may just
+    /// have taught the call such a type: where a parameter holds `T`
+    /// inside a `&mut` loan or a function type, its argument cannot be
+    /// passed as the plain type, and that is reported.
+    fn plain_bounded(
+        &mut self,
+        sig: &super::FuncSig,
+        subst: &mut Subst,
+        learned: &[(&Type, &Expr)],
+    ) {
+        let bounded: Vec<&String> = sig
+            .bounds
+            .iter()
+            .map(|(name, _)| name)
+            .filter(|name| subst.get(*name).is_some_and(Type::has_currency))
+            .collect();
+        if bounded.is_empty() {
+            return;
+        }
+        let before: Vec<Type> = learned
+            .iter()
+            .map(|(param, _)| substitute(param, subst))
+            .collect();
+        for name in bounded {
+            if let Some(ty) = subst.get_mut(name) {
+                *ty = ty.without_currency();
+            }
+        }
+        for ((param, arg), before) in learned.iter().zip(before) {
+            let after = substitute(param, subst);
+            if before == after || self.types_by_span.get(&arg.span()) == Some(&Type::Error) {
+                continue;
+            }
+            let mut failed = false;
+            if !self.currency_flow(arg, &before, &after, None, &mut failed) {
+                self.type_mismatch(arg.span(), &after, &before);
+                failed = true;
+            }
+            if failed {
+                self.types_by_span.insert(arg.span(), Type::Error);
+            }
+        }
     }
 }

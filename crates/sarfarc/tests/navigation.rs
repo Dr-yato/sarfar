@@ -1602,12 +1602,13 @@ fn money_built_ins_complete_and_hover_and_its_trait_methods_navigate() {
         let (line, column) = pos_of(MONEY, needle, 0, offset);
         type_at("main.sfr", MONEY, line, column).map(|(_, ty)| ty)
     };
-    assert_eq!(at("money(100.00d", 0).as_deref(), Some("money"));
+    // v0.75: with the currency of the literal code.
+    assert_eq!(at("money(100.00d", 0).as_deref(), Some("money[USD]"));
     assert_eq!(
         at("split(total, 3, Leftover.Spread)", 0).as_deref(),
-        Some("[money]")
+        Some("[money[USD]]")
     );
-    assert_eq!(at("allocate(total", 0).as_deref(), Some("[money]"));
+    assert_eq!(at("allocate(total", 0).as_deref(), Some("[money[USD]]"));
     assert_eq!(at("amount(total)", 0).as_deref(), Some("decimal"));
     assert_eq!(at("currency(total)", 0).as_deref(), Some("string"));
     // A trait method of `money` (v0.29 rules) is found from a call, and

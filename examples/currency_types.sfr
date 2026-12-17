@@ -1,0 +1,77 @@
+// The currency in the type (v0.75). `money[EUR]` is an amount that is always
+// in euros; plain `money` is an amount whose currency is known only while the
+// program runs. Declare `money[EUR]` wherever the currency is known when the
+// code is written, and plain `money` for data that arrives while it runs.
+
+// A marketplace pays its sellers in euros. The declarations say so: nothing
+// under them can be handed, or hand back, an amount in another currency.
+struct Sale {
+    seller: string,
+    gross: money[EUR]
+}
+
+struct Payout {
+    seller: string,
+    fee: money[EUR],
+    net: money[EUR]
+}
+
+payout(sale: &Sale, fee_rate: decimal) -> Payout
+    ensures result.fee + result.net == sale.gross
+{
+    // `mul` keeps the currency of its amount, and so does `-`: no check is
+    // needed, since nothing here can be anything but euros.
+    fee := mul(sale.gross, fee_rate, Rounding.HalfUp)
+    return Payout(seller: sale.seller, fee: fee, net: sale.gross - fee)
+}
+
+total_net(payouts: &[Payout]) -> money[EUR] {
+    mut total: money[EUR] := money(0d, "EUR")
+    for p in payouts {
+        total = total + p.net
+    }
+    return total
+}
+
+// Data from outside has no currency in its type: `parse_money` reads the code
+// from the text. The amount is checked where it enters the `money[EUR]`
+// field, before any arithmetic; dollars are converted first, with a rate the
+// caller supplies, and any other currency is refused.
+sale_from(seller: string, text: string, usd_per_eur: decimal) -> Result[Sale, string] {
+    amount := parse_money(text)?
+    code := currency(amount)
+    if code == "EUR" {
+        return Result.Ok(value: Sale(seller: seller, gross: amount))
+    }
+    if code == "USD" {
+        euros := convert_div(amount, "EUR", usd_per_eur, Rounding.HalfUp)
+        return Result.Ok(value: Sale(seller: seller, gross: euros))
+    }
+    return Result.Err(error: "no rate for {code}")
+}
+
+main {
+    rate := 1.0850d
+    mut payouts: [Payout] := []
+    lines := ["ada|EUR 250.00", "grace|USD 108.50", "alan|EUR 99.99", "kurt|GBP 5.00"]
+    for line in &lines {
+        parts := split(line, "|")
+        match sale_from(parts[0], parts[1], rate) {
+            Ok(value) {
+                p := payout(&value, 0.12d)
+                echo("{p.seller}: fee {p.fee}, net {p.net}")
+                payouts.push(p)
+            }
+            Err(error) {
+                echo("refused: {error}")
+            }
+        }
+    }
+    echo("to pay out: {total_net(&payouts)}")
+
+    // Amounts in several currencies are plain `money`: a list of balances.
+    balances := [money(10d, "EUR"), money(1200d, "JPY"), money(7.5d, "USD")]
+    for b in &balances {
+        echo("{currency(b)}: {amount(b)}")
+    }
+}

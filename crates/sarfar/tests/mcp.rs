@@ -1521,7 +1521,10 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
         assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
     }
     // At run time, the same diagnostics as `sarfar run --output json`.
-    let src = "main {\n    a := money(1.00d, \"USD\")\n    b := money(1.00d, \"EUR\")\n    echo(a + b)\n}\n";
+    // v0.75: plain `money`, whose currency is known only while the program
+    // runs; two amounts whose types name their currencies are `SFR-E0107`
+    // before the run (`check_reports_the_currency_ids_of_v0_75`).
+    let src = "main {\n    a: money := money(1.00d, \"USD\")\n    b: money := money(1.00d, \"EUR\")\n    echo(a + b)\n}\n";
     let dir = temp_dir("money");
     let file = dir.join("mixed.sfr");
     fs::write(&file, src).unwrap();
@@ -1533,6 +1536,60 @@ fn explain_and_run_know_the_money_ids_of_v0_46() {
     let src = "main {\n    echo(money(1.999d, \"USD\"))\n}\n";
     let result = server.call("sarfar_run", json!({"source": src}));
     assert_eq!(first_diagnostic(&result)["id"], "SFR-E0071");
+    server.finish();
+}
+
+#[test]
+fn check_run_and_explain_know_the_currency_ids_of_v0_75() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0107", "two currencies that the types name"),
+        ("SFR-E0108", "an amount in the wrong currency for its place"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert!(out["markdown"].as_str().unwrap().contains("money[EUR]"));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports.
+    let src = "fee(net: money[EUR]) -> money[EUR] {\n    return mul(net, 0.02d, Rounding.HalfUp)\n}\n\nmain {\n    usd := money(10d, \"USD\")\n    echo(fee(usd))\n    echo(usd + money(1d, \"EUR\"))\n}\n";
+    let dir = temp_dir("currency");
+    let file = dir.join("mixed.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0107", "SFR-E0107"]);
+    assert_eq!(diags[0]["expected_type"], "money[EUR]");
+    assert_eq!(diags[0]["actual_type"], "money[USD]");
+    assert!(diags[1]["suggested_fix"].as_str().unwrap().contains(
+        "`usd + convert(money(1d, \"EUR\"), \"USD\", <USD for 1 EUR>, Rounding.HalfUp)`"
+    ));
+    // At run time, the same diagnostic as `sarfar run --output json`.
+    let src = "fee(net: money[EUR]) -> money[EUR] {\n    return mul(net, 0.02d, Rounding.HalfUp)\n}\n\nmain {\n    raw := parse_money(\"USD 10.00\")?\n    echo(fee(raw))\n}\n";
+    let file = dir.join("wrong.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["run", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_run", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result)["diagnostics"], cli["diagnostics"]);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0108");
+    assert_eq!(first_diagnostic(&result)["category"], "runtime");
+    // Hover through the tool shows the currency.
+    let src = "main {\n    net := money(100d, \"EUR\")\n    echo(net)\n}\n";
+    let result = server.call(
+        "sarfar_type_at",
+        json!({"source": src, "line": 3, "column": 10}),
+    );
+    assert_eq!(structured(&result)["type"], "money[EUR]", "{result}");
     server.finish();
 }
 

@@ -170,6 +170,12 @@ pub enum ErrorId {
     /// A clause that would change something, or code that would get
     /// around a contract (v0.74).
     ContractNotAllowed,
+    /// Money in two currencies that the types name meets in one operation,
+    /// or `money[X]` goes where `money[Y]` is wanted (v0.75).
+    CurrencyTypes,
+    /// An amount whose currency is known only while the program runs
+    /// enters a `money[X]` place in another currency (v0.75).
+    WrongCurrency,
 }
 
 impl ErrorId {
@@ -269,6 +275,8 @@ impl ErrorId {
         ErrorId::DateArithmetic,
         ErrorId::ContractBroken,
         ErrorId::ContractNotAllowed,
+        ErrorId::CurrencyTypes,
+        ErrorId::WrongCurrency,
     ];
 
     pub fn code(self) -> &'static str {
@@ -368,6 +376,8 @@ impl ErrorId {
             ErrorId::DateArithmetic => "SFR-E0104",
             ErrorId::ContractBroken => "SFR-E0105",
             ErrorId::ContractNotAllowed => "SFR-E0106",
+            ErrorId::CurrencyTypes => "SFR-E0107",
+            ErrorId::WrongCurrency => "SFR-E0108",
         }
     }
 
@@ -468,6 +478,8 @@ impl ErrorId {
             ErrorId::DateArithmetic => "sfr-e0104",
             ErrorId::ContractBroken => "sfr-e0105",
             ErrorId::ContractNotAllowed => "sfr-e0106",
+            ErrorId::CurrencyTypes => "sfr-e0107",
+            ErrorId::WrongCurrency => "sfr-e0108",
         }
     }
 
@@ -509,6 +521,7 @@ impl ErrorId {
             | ErrorId::NoValue
             | ErrorId::ReturnValue
             | ErrorId::DateArithmetic
+            | ErrorId::CurrencyTypes
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -557,6 +570,7 @@ impl ErrorId {
             | ErrorId::InvalidMoney
             | ErrorId::PlacesLost
             | ErrorId::InvalidDate
+            | ErrorId::WrongCurrency
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
             ErrorId::CapabilityDeclaration
@@ -831,7 +845,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 95);
+        assert_eq!(seen.len(), 97);
     }
 
     #[test]
