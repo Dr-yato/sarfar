@@ -1,0 +1,144 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+struct CalDate {
+    y: int,
+    m: int,
+    d: int
+}
+
+is_leap(y: int) -> bool {
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// Parses "YYYY-MM-DD" and checks that the date exists.
+parse_date(s: string) -> Result[CalDate, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[0]) != 4 || len(parts[1]) != 2 || len(parts[2]) != 2 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if is_digit(parts[0]) == false || is_digit(parts[1]) == false || is_digit(parts[2]) == false {
+        return Result.Err(error: "bad date: " + s)
+    }
+    yy := parse_int(parts[0])?
+    mm := parse_int(parts[1])?
+    dd := parse_int(parts[2])?
+    if mm < 1 || mm > 12 {
+        return Result.Err(error: "bad month in date: " + s)
+    }
+    if dd < 1 || dd > days_in_month(yy, mm) {
+        return Result.Err(error: "bad day in date: " + s)
+    }
+    return Result.Ok(value: CalDate(y: yy, m: mm, d: dd))
+}
+
+// Sortable integer key for a date (borrows the date).
+ordinal(c: &CalDate) -> int {
+    return c.y * 10000 + c.m * 100 + c.d
+}
+
+// Same month and day one year later; day clamped to the month length (borrows the date).
+anniversary(c: &CalDate) -> CalDate {
+    ny := c.y + 1
+    dim := days_in_month(ny, c.m)
+    nd := if c.d > dim { dim } else { c.d }
+    return CalDate(y: ny, m: c.m, d: nd)
+}
+
+// Day count under 30E/360: a 31st counts as the 30th (borrows both dates).
+days360(a: &CalDate, b: &CalDate) -> int {
+    da := if a.d == 31 { 30 } else { a.d }
+    db := if b.d == 31 { 30 } else { b.d }
+    return 360 * (b.y - a.y) + 30 * (b.m - a.m) + (db - da)
+}
+
+// Returns Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    if currency(req.balance) != "EUR" {
+        return Result.Err(error: "balance must be in EUR")
+    }
+    if currency(req.free_amount_left) != "EUR" {
+        return Result.Err(error: "free amount must be in EUR")
+    }
+    zero := money(0d, "EUR")
+    if req.balance < zero {
+        return Result.Err(error: "balance must not be negative")
+    }
+    if req.annual_rate_pct < 0d {
+        return Result.Err(error: "rate must not be negative")
+    }
+
+    last_d := parse_date(req.last_instalment)?
+    repay_d := parse_date(req.repayment_day)?
+    end_d := parse_date(req.term_end)?
+
+    if ordinal(&repay_d) < ordinal(&last_d) {
+        return Result.Err(error: "repayment day is before the last instalment")
+    }
+    if ordinal(&repay_d) >= ordinal(&end_d) {
+        return Result.Err(error: "repayment day is not before the end of the term")
+    }
+
+    // Interest: balance * rate% * days / 360, rounded once to the cent.
+    // Written as balance * (rate_pct * days) / 36000, which is exact.
+    rate := req.annual_rate_pct
+    interest_days := days360(&last_d, &repay_d)
+    interest := prorate(req.balance, rate * to_decimal(interest_days), 36000d, Rounding.HalfUp)
+
+    // Compensation applies only to the part of the balance above the free amount.
+    free := max(req.free_amount_left, zero)
+    excess := max(req.balance - free, zero)
+
+    // Statutory rate: 1% if more than one year is left, else 0.5%.
+    anniv := anniversary(&repay_d)
+    more_than_year := ordinal(&end_d) > ordinal(&anniv)
+    pct := if more_than_year { 1d } else { 0.5d }
+
+    // Cap: interest on the excess from repayment day to term end at the contract rate.
+    remaining_days := days360(&repay_d, &end_d)
+    cap_part := rate * to_decimal(remaining_days)
+
+    // Compare exact values: excess*pct/100 versus excess*cap_part/36000.
+    // Multiplying both sides by 36000 gives excess*pct*360 versus excess*cap_part.
+    excess_amt := amount(excess)
+    fee_num := excess_amt * pct * 360d
+    cap_num := excess_amt * cap_part
+
+    compensation := if fee_num <= cap_num {
+        prorate(excess, pct, 100d, Rounding.HalfUp)
+    } else {
+        prorate(excess, cap_part, 36000d, Rounding.HalfUp)
+    }
+
+    total := req.balance + interest + compensation
+
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: compensation, total: total))
+}

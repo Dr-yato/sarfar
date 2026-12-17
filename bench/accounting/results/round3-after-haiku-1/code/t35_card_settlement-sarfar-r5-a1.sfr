@@ -1,0 +1,43 @@
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut fees: [money] := []
+    mut sales := zero
+    mut refunds := zero
+    mut chargebacks := zero
+    mut total_fees := zero
+    for t in &transactions {
+        mut fee := zero
+        if t.kind == "sale" {
+            pct := mul(t.amount, contract.percent / 100d, Rounding.HalfUp)
+            fee = pct + contract.fixed
+            if fee < contract.minimum {
+                fee = contract.minimum
+            }
+            sales = sales + t.amount
+        } else if t.kind == "refund" {
+            refunds = refunds + t.amount
+        } else {
+            fee = contract.chargeback_fee
+            chargebacks = chargebacks + t.amount
+        }
+        push(&mut fees, fee)
+        total_fees = total_fees + fee
+    }
+    net := sales - refunds - chargebacks - total_fees + carried
+    mut payout := zero
+    mut carried_forward := zero
+    if net < zero {
+        carried_forward = net
+    } else {
+        payout = net
+    }
+    return Settlement(
+        fees: fees,
+        sales: sales,
+        refunds: refunds,
+        chargebacks: chargebacks,
+        total_fees: total_fees,
+        payout: payout,
+        carried_forward: carried_forward
+    )
+}

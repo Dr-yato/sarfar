@@ -1,0 +1,93 @@
+// Prices a batch of customer currency orders at the day's mid rates.
+// Customer rate: mid less 1.50% when the customer buys foreign currency,
+// mid plus 1.00% when the customer sells it, rounded commercially to 4 places.
+
+// Prices one order. `mid` is units of the foreign currency per 1 EUR.
+price_one(o: &Order, mid: decimal) -> Result[PricedOrder, string] {
+    if o.side != "buy" && o.side != "sell" {
+        return Result.Err(error: "order " + to_string(o.number) + ": side must be buy or sell")
+    }
+    if o.currency == "EUR" {
+        return Result.Err(error: "order " + to_string(o.number) + ": foreign currency cannot be EUR")
+    }
+
+    rate := if o.side == "buy" {
+        round_to(mid * 0.985d, 4)
+    } else {
+        round_to(mid * 1.01d, 4)
+    }
+
+    // The currency of the named amount says which amount the customer named.
+    given_cur := currency(o.given)
+    mut foreign := o.given
+    mut eur := o.given
+    if given_cur == o.currency {
+        // Foreign amount named: EUR = foreign / rate.
+        foreign = o.given
+        eur = convert_div(o.given, "EUR", rate, Rounding.HalfUp)
+    } else if given_cur == "EUR" {
+        // EUR amount named: foreign = EUR * rate.
+        eur = o.given
+        foreign = convert(o.given, o.currency, rate, Rounding.HalfUp)
+    } else {
+        return Result.Err(error: "order " + to_string(o.number) + ": amount currency does not match the order")
+    }
+
+    // Value of the foreign amount at the mid rate, rounded to the cent.
+    at_mid := convert_div(foreign, "EUR", mid, Rounding.HalfUp)
+
+    // Margin in our favour: on a buy we receive EUR and pay foreign currency,
+    // on a sell we receive foreign currency and pay EUR.
+    mut margin := eur - at_mid
+    if o.side == "sell" {
+        margin = at_mid - eur
+    }
+
+    min_margin := money(5d, "EUR")
+    mut fee := money(0d, "EUR")
+    if margin < min_margin {
+        fee = min_margin - margin
+    }
+
+    return Result.Ok(value: PricedOrder(
+        number: o.number,
+        rate: rate,
+        foreign: foreign,
+        eur: eur,
+        fee: fee
+    ))
+}
+
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+// `mid_rates` maps a currency code to units of that currency for 1 EUR. Return Result.Err with any message for an error.
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    mut priced: [PricedOrder] := []
+    mut total := money(0d, "EUR")
+    for o in &orders {
+        // Reject the whole batch if any order has no current mid rate.
+        mid := mid_rates.get(o.currency).ok_or("no mid rate for " + o.currency)?
+        p := price_one(o, mid)?
+        total = total + p.fee
+        push(&mut priced, p)
+    }
+    return Result.Ok(value: Batch(orders: priced, total_fees: total))
+}

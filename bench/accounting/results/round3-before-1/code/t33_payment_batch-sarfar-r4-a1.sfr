@@ -1,0 +1,94 @@
+struct Payment {
+    iban: string,       // the beneficiary's account, as it was typed
+    amount: money,      // EUR, above zero
+    reference: string   // the payment reference
+}
+
+struct BatchResult {
+    decisions: [string],     // one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int,
+    released_total: money,   // EUR
+    held_count: int,
+    held_total: money        // EUR
+}
+
+normalize_iban(s: string) -> string {
+    mut out := ""
+    for c in chars(s) {
+        if c != " " && c != "\t" {
+            out = out + upper(c)
+        }
+    }
+    return out
+}
+
+iban_ok(norm: string) -> bool {
+    cs := chars(norm)
+    n := len(cs)
+    if n < 5 {
+        return false
+    }
+    for c in &cs {
+        if !(is_digit(c) || is_alpha(c)) {
+            return false
+        }
+    }
+    mut r := slice(cs, 4, n)
+    for c in slice(cs, 0, 4) {
+        push(&mut r, c)
+    }
+    mut rem := 0
+    for c in &r {
+        if is_digit(c) {
+            rem = (rem * 10 + (char_code(c) - 48)) % 97
+        } else {
+            v := char_code(c) - 65 + 10
+            rem = (rem * 100 + v) % 97
+        }
+    }
+    return rem == 1
+}
+
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    mut decisions: [string] := []
+    mut released_count := 0
+    mut held_count := 0
+    mut released_total := money(0d, "EUR")
+    mut held_total := money(0d, "EUR")
+    mut running := released_today
+    mut seen: Map[string, bool] := {}
+    for p in &payments {
+        norm := normalize_iban(p.iban)
+        amt := p.amount
+        key := norm + "|" + to_string(amt) + "|" + p.reference
+        mut decision := "RELEASE"
+        if !iban_ok(norm) {
+            decision = "BAD_IBAN"
+        } else if seen.has(key) {
+            decision = "DUPLICATE"
+        } else if amt > payment_limit {
+            decision = "OVER_PAYMENT_LIMIT"
+        } else if running + amt > daily_limit {
+            decision = "OVER_DAILY_LIMIT"
+        }
+        if !seen.has(key) {
+            seen.insert(key, true)
+        }
+        if decision == "RELEASE" {
+            running = running + amt
+            released_count = released_count + 1
+            released_total = released_total + amt
+        } else {
+            held_count = held_count + 1
+            held_total = held_total + amt
+        }
+        push(&mut decisions, decision)
+    }
+    return BatchResult(
+        decisions: decisions,
+        released_count: released_count,
+        released_total: released_total,
+        held_count: held_count,
+        held_total: held_total
+    )
+}

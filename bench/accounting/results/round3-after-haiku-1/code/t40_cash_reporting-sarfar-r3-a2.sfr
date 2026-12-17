@@ -1,0 +1,78 @@
+// Cash deposit reporting (AML-57).
+// A deposit at or above the threshold is reported alone. A smaller deposit is
+// checked against the same customer's unreported smaller deposits within the
+// window (the window ends on the new deposit's day). If they reach the
+// threshold together, they are reported as one LINKED report and marked as
+// reported so they never count again.
+
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    n := len(deposits)
+    // reported[i] is true once deposit i has appeared in a report.
+    mut reported: [bool] := []
+    for _ in 0..n {
+        push(&mut reported, false)
+    }
+    // Indices of unreported smaller deposits, in the order they were made.
+    mut pending: [int] := []
+    for i in 0..n {
+        d := &deposits[i]
+        if d.amount >= threshold {
+            push(&mut reports, Report(kind: "SINGLE", customer: d.customer, date: d.date, total: d.amount, deposit_ids: [d.id]))
+            reported[i] = true
+        } else {
+            today := parse_date(d.date).expect("invalid deposit date")
+            // Same customer's pending deposits within the window (days_between < window_days).
+            mut window: [int] := []
+            for j in &pending {
+                e := &deposits[j]
+                if e.customer == d.customer {
+                    a := parse_date(e.date).expect("invalid deposit date")
+                    if days_between(a, today) < window_days {
+                        push(&mut window, j)
+                    }
+                }
+            }
+            push(&mut window, i)
+            mut total := money(0d, "EUR")
+            for j in &window {
+                total = total + deposits[j].amount
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &window {
+                    push(&mut ids, deposits[j].id)
+                    reported[j] = true
+                }
+                push(&mut reports, Report(kind: "LINKED", customer: d.customer, date: d.date, total: total, deposit_ids: ids))
+                // Reported deposits leave the pending list for good.
+                mut kept: [int] := []
+                for k in &pending {
+                    if !reported[k] {
+                        push(&mut kept, k)
+                    }
+                }
+                pending = kept
+            } else {
+                push(&mut pending, i)
+            }
+        }
+    }
+    return reports
+}

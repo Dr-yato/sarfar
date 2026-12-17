@@ -1,0 +1,163 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+// Days in a month of year y (1-12).
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if y % 400 == 0 {
+            return 29
+        }
+        if y % 100 == 0 {
+            return 28
+        }
+        if y % 4 == 0 {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// Parses "YYYY-MM-DD" into its parts, checking that the date exists.
+parse_date(s: string) -> Result[Ymd, string] {
+    parts := split(s, "-")
+    n := len(parts)
+    if n != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[0]) != 4 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[1]) != 2 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[2]) != 2 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if is_digit(parts[0]) == false {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if is_digit(parts[1]) == false {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if is_digit(parts[2]) == false {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if m > 12 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if d < 1 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if d > days_in_month(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: Ymd(y: y, m: m, d: d))
+}
+
+// Sortable number for a date.
+ordinal(a: Ymd) -> int {
+    return a.y * 10000 + a.m * 100 + a.d
+}
+
+// Day count under 30E/360: every month has 30 days, a 31st counts as the 30th.
+days_360(a: Ymd, b: Ymd) -> int {
+    mut d1 := a.d
+    if d1 > 30 {
+        d1 = 30
+    }
+    mut d2 := b.d
+    if d2 > 30 {
+        d2 = 30
+    }
+    return 360 * (b.y - a.y) + 30 * (b.m - a.m) + (d2 - d1)
+}
+
+// Return Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    ls := parse_date(req.last_instalment)?
+    rd := parse_date(req.repayment_day)?
+    te := parse_date(req.term_end)?
+
+    if ordinal(rd) < ordinal(ls) {
+        return Result.Err(error: "repayment day is before the last instalment")
+    }
+    if ordinal(rd) >= ordinal(te) {
+        return Result.Err(error: "repayment day is not before the end of the term")
+    }
+    if currency(req.balance) != "EUR" {
+        return Result.Err(error: "balance must be in EUR")
+    }
+    if currency(req.free_amount_left) != "EUR" {
+        return Result.Err(error: "free amount must be in EUR")
+    }
+    if sign(req.balance) < 0 {
+        return Result.Err(error: "balance must not be negative")
+    }
+    if sign(req.free_amount_left) < 0 {
+        return Result.Err(error: "free amount must not be negative")
+    }
+    if req.annual_rate_pct < 0d {
+        return Result.Err(error: "rate must not be negative")
+    }
+
+    rate := req.annual_rate_pct
+
+    // Interest from the last instalment to the repayment day:
+    // balance * rate / 100 * days / 360, exact, rounded once to the cent.
+    days_paid := days_360(ls, rd)
+    interest := prorate(req.balance, rate * to_decimal(days_paid), 36000d, Rounding.HalfUp)
+
+    // Only the balance above the unused free amount carries compensation.
+    mut excess := money(0d, "EUR")
+    if req.balance > req.free_amount_left {
+        excess = req.balance - req.free_amount_left
+    }
+
+    // Compensation rate: 1% if more than one year (360 days, 30E/360) is left, else 0.5%.
+    days_left := days_360(rd, te)
+    mut comp_pct := 0.5d
+    if days_left > 360 {
+        comp_pct = 1d
+    }
+    comp := prorate(excess, comp_pct, 100d, Rounding.HalfUp)
+
+    // Cap: the interest that would still have been paid on that part until the end of the term.
+    cap := prorate(excess, rate * to_decimal(days_left), 36000d, Rounding.HalfUp)
+
+    mut compensation := comp
+    if cap < comp {
+        compensation = cap
+    }
+
+    total := req.balance + interest + compensation
+
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: compensation, total: total))
+}

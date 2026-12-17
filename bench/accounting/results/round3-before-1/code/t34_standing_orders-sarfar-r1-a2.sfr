@@ -1,0 +1,169 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct Ev {
+    day: int,
+    idx: int,
+    order_id: int,
+    amount: money
+}
+
+digits_to_int(s: string) -> int {
+    mut n := 0
+    for c in chars(s) {
+        n = n * 10 + char_code(c) - 48
+    }
+    return n
+}
+
+days_from_civil(y: int, m: int, d: int) -> int {
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+parse_date(s: string) -> int {
+    parts := split(s, "-")
+    y := digits_to_int(parts[0])
+    m := digits_to_int(parts[1])
+    d := digits_to_int(parts[2])
+    return days_from_civil(y, m, d)
+}
+
+fmt_date(days: int) -> string {
+    z := days + 719468
+    era := z / 146097
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y0 := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    y := if m <= 2 { y0 + 1 } else { y0 }
+    return pad_start(to_string(y), 4, "0") + "-" + pad_start(to_string(m), 2, "0") + "-" + pad_start(to_string(d), 2, "0")
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        leap := (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        return if leap { 29 } else { 28 }
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    start := parse_date(period_start)
+    end := parse_date(period_end)
+    mut evs: [Ev] := []
+
+    for i in 0..len(orders) {
+        fparts := split(orders[i].first_date, "-")
+        fy := digits_to_int(fparts[0])
+        fm := digits_to_int(fparts[1])
+        fd := digits_to_int(fparts[2])
+        has_last := len(orders[i].last_date) > 0
+        mut last := 0
+        if has_last {
+            last = parse_date(orders[i].last_date)
+        }
+        step := if orders[i].frequency == "quarterly" { 3 } else { 1 }
+        base := fy * 12 + fm - 1
+        mut k := 0
+        mut going := true
+        while going {
+            t := base + k * step
+            y := t / 12
+            m := t % 12 + 1
+            dim := days_in_month(y, m)
+            day := if fd < dim { fd } else { dim }
+            due := days_from_civil(y, m, day)
+            if has_last && due > last {
+                going = false
+            } else if due > end {
+                going = false
+            } else {
+                wd := (due + 3) % 7
+                run := if wd == 5 { due + 2 } else if wd == 6 { due + 1 } else { due }
+                if run >= start && run <= end {
+                    push(&mut evs, Ev(day: run, idx: i, order_id: orders[i].order_id, amount: orders[i].amount))
+                }
+                k = k + 1
+            }
+        }
+    }
+
+    sort_by(&mut evs, fn(a: Ev, b: Ev) -> bool {
+        if a.day != b.day {
+            return a.day < b.day
+        }
+        return a.idx < b.idx
+    })
+
+    mut balance := opening_balance
+    mut executed := money(0d, "EUR")
+    mut skipped := money(0d, "EUR")
+    mut result: [Execution] := []
+    mut ci := 0
+    nc := len(credits)
+
+    for j in 0..len(evs) {
+        ed := evs[j].day
+        mut more := true
+        while more {
+            if ci < nc && parse_date(credits[ci].date) <= ed {
+                balance = balance + credits[ci].amount
+                ci = ci + 1
+            } else {
+                more = false
+            }
+        }
+        amt := evs[j].amount
+        if balance >= amt {
+            balance = balance - amt
+            executed = executed + amt
+            push(&mut result, Execution(date: fmt_date(ed), order_id: evs[j].order_id, amount: amt, status: "EXECUTED"))
+        } else {
+            skipped = skipped + amt
+            push(&mut result, Execution(date: fmt_date(ed), order_id: evs[j].order_id, amount: amt, status: "SKIPPED"))
+        }
+    }
+
+    while ci < nc {
+        balance = balance + credits[ci].amount
+        ci = ci + 1
+    }
+
+    return Forecast(executions: result, total_executed: executed, total_skipped: skipped, closing_balance: balance)
+}

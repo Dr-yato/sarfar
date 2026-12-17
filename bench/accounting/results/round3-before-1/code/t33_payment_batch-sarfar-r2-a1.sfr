@@ -1,0 +1,70 @@
+normalize_iban(s: string) -> string {
+    return upper(replace(replace(trim(s), " ", ""), "\t", ""))
+}
+
+valid_iban(norm: string) -> bool {
+    cs := chars(norm)
+    n := len(cs)
+    if n < 5 {
+        return false
+    }
+    mut rem := 0
+    for i in 0..n {
+        idx := (i + 4) % n
+        code := char_code(cs[idx])
+        if code >= 48 && code <= 57 {
+            rem = (rem * 10 + (code - 48)) % 97
+        } else if code >= 65 && code <= 90 {
+            rem = (rem * 100 + (code - 55)) % 97
+        } else {
+            return false
+        }
+    }
+    return rem == 1
+}
+
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    mut decisions: [string] := []
+    mut seen: Map[string, bool] := {}
+    mut day := released_today
+    mut released_count := 0
+    mut held_count := 0
+    mut released_total := money(0d, "EUR")
+    mut held_total := money(0d, "EUR")
+    for p in &payments {
+        norm := normalize_iban(p.iban)
+        amt := p.amount
+        mut decision := "RELEASE"
+        if !valid_iban(norm) {
+            decision = "BAD_IBAN"
+        } else {
+            key := norm + "|" + to_string(amount(amt)) + "|" + p.reference
+            if seen.has(key) {
+                decision = "DUPLICATE"
+            } else {
+                seen.insert(key, true)
+                if amt > payment_limit {
+                    decision = "OVER_PAYMENT_LIMIT"
+                } else if day + amt > daily_limit {
+                    decision = "OVER_DAILY_LIMIT"
+                }
+            }
+        }
+        if decision == "RELEASE" {
+            day = day + amt
+            released_count = released_count + 1
+            released_total = released_total + amt
+        } else {
+            held_count = held_count + 1
+            held_total = held_total + amt
+        }
+        push(&mut decisions, decision)
+    }
+    return BatchResult(
+        decisions: decisions,
+        released_count: released_count,
+        released_total: released_total,
+        held_count: held_count,
+        held_total: held_total
+    )
+}

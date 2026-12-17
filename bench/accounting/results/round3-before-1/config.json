@@ -1,0 +1,24 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t31_interest_accrual",
+  "t32_overdraft_charges",
+  "t33_payment_batch",
+  "t34_standing_orders",
+  "t35_card_settlement",
+  "t36_fx_orders",
+  "t37_account_statement",
+  "t38_early_repayment",
+  "t39_term_deposit",
+  "t40_cash_reporting"
+ ],
+ "langs": [
+  "sarfar",
+  "python"
+ ],
+ "sarfar_card": "sarfar-0.70-text.md",
+ "sarfar": "sarfar 0.70.0",
+ "python": "3.12.3"
+}

@@ -1,0 +1,115 @@
+// Cash deposit reporting (AML-57).
+// A deposit at or above the threshold is reported alone. A smaller deposit is
+// added to the customer's unreported smaller deposits within the window; if they
+// reach the threshold, they are reported together and removed from the pending set.
+
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// Day number of a "YYYY-MM-DD" date (proleptic Gregorian, days since a fixed epoch).
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    mut y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+
+    // Unreported smaller deposits, kept as parallel arrays.
+    mut p_ids: [string] := []
+    mut p_cust: [string] := []
+    mut p_date: [string] := []
+    mut p_amt: [money] := []
+    mut p_day: [int] := []
+
+    for d in &deposits {
+        if d.amount >= threshold {
+            push(&mut reports, Report(
+                kind: "SINGLE",
+                customer: d.customer,
+                date: d.date,
+                total: d.amount,
+                deposit_ids: [d.id]
+            ))
+        } else {
+            day := day_number(d.date)
+            push(&mut p_ids, d.id)
+            push(&mut p_cust, d.customer)
+            push(&mut p_date, d.date)
+            push(&mut p_amt, d.amount)
+            push(&mut p_day, day)
+
+            // Total of this customer's pending deposits inside the window.
+            mut sum := money(0d, "EUR")
+            mut i := 0
+            while i < len(p_ids) {
+                if p_cust[i] == d.customer && day - p_day[i] < window_days {
+                    sum = sum + p_amt[i]
+                }
+                i = i + 1
+            }
+
+            if sum >= threshold {
+                // Collect the in-window deposits for the report; keep the rest pending.
+                mut rep_ids: [string] := []
+                mut keep_ids: [string] := []
+                mut keep_cust: [string] := []
+                mut keep_date: [string] := []
+                mut keep_amt: [money] := []
+                mut keep_day: [int] := []
+                mut j := 0
+                while j < len(p_ids) {
+                    if p_cust[j] == d.customer && day - p_day[j] < window_days {
+                        push(&mut rep_ids, p_ids[j])
+                    } else {
+                        push(&mut keep_ids, p_ids[j])
+                        push(&mut keep_cust, p_cust[j])
+                        push(&mut keep_date, p_date[j])
+                        push(&mut keep_amt, p_amt[j])
+                        push(&mut keep_day, p_day[j])
+                    }
+                    j = j + 1
+                }
+                p_ids = keep_ids
+                p_cust = keep_cust
+                p_date = keep_date
+                p_amt = keep_amt
+                p_day = keep_day
+
+                push(&mut reports, Report(
+                    kind: "LINKED",
+                    customer: d.customer,
+                    date: d.date,
+                    total: sum,
+                    deposit_ids: rep_ids
+                ))
+            }
+        }
+    }
+
+    return reports
+}

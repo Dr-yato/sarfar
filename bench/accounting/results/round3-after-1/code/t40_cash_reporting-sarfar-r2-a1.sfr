@@ -1,0 +1,60 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut pending: [int] := []
+    mut reports: [Report] := []
+    for i in 0..len(deposits) {
+        amt := deposits[i].amount
+        cust := deposits[i].customer
+        dstr := deposits[i].date
+        if amt >= threshold {
+            ids: [string] := [deposits[i].id]
+            reports.push(Report(kind: "SINGLE", customer: cust, date: dstr, total: amt, deposit_ids: ids))
+        } else {
+            d := parse_date(dstr).expect("bad date")
+            mut group: [int] := []
+            mut keep: [int] := []
+            mut total := amt
+            for j in &pending {
+                if deposits[j].customer == cust {
+                    pd := parse_date(deposits[j].date).expect("bad date")
+                    diff := days_between(pd, d)
+                    if diff >= 0 && diff <= window_days - 1 {
+                        group.push(j)
+                        total = total + deposits[j].amount
+                    } else {
+                        keep.push(j)
+                    }
+                } else {
+                    keep.push(j)
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &group {
+                    ids.push(deposits[j].id)
+                }
+                ids.push(deposits[i].id)
+                reports.push(Report(kind: "LINKED", customer: cust, date: dstr, total: total, deposit_ids: ids))
+                pending = keep
+            } else {
+                pending.push(i)
+            }
+        }
+    }
+    return reports
+}

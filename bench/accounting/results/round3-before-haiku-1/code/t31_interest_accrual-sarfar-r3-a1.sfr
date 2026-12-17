@@ -1,0 +1,226 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// Days since 1970-01-01 for a proleptic Gregorian date.
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := if yy >= 0 { yy / 400 } else { (yy - 399) / 400 }
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Date from a day number, packed as year * 10000 + month * 100 + day.
+civil_code(z: int) -> int {
+    zz := z + 719468
+    era := if zz >= 0 { zz / 146097 } else { (zz - 146096) / 146097 }
+    doe := zz - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    mut y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    if m <= 2 {
+        y = y + 1
+    }
+    return y * 10000 + m * 100 + d
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// Parses "YYYY-MM-DD" into a day number.
+date_ord(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[0]) != 4 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[1]) != 2 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if len(parts[2]) != 2 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if d < 1 || d > days_in_month(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: days_from_civil(y, m, d))
+}
+
+// 30E/360 day count from a to b (day numbers); each day-of-month is capped at 30.
+days_360(a: int, b: int) -> int {
+    ca := civil_code(a)
+    cb := civil_code(b)
+    ya := ca / 10000
+    ma := (ca / 100) % 100
+    da := ca % 100
+    yb := cb / 10000
+    mb := (cb / 100) % 100
+    db := cb % 100
+    da2 := if da > 30 { 30 } else { da }
+    db2 := if db > 30 { 30 } else { db }
+    return 360 * (yb - ya) + 30 * (mb - ma) + (db2 - da2)
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unknown day-count convention: " + convention)
+    }
+    if currency(opening_balance) != "EUR" {
+        return Result.Err(error: "opening balance must be in EUR")
+    }
+    opening_dec := amount(opening_balance)
+    if opening_dec < 0d {
+        return Result.Err(error: "opening balance must be 0 or more")
+    }
+
+    first_day := date_ord(period_start)?
+    last_day := date_ord(period_end)?
+    if first_day > last_day {
+        return Result.Err(error: "period start is after period end")
+    }
+    cs := civil_code(first_day)
+    if cs % 100 != 1 {
+        return Result.Err(error: "period start must be the first day of a month")
+    }
+    ce := civil_code(last_day)
+    ey := ce / 10000
+    em := (ce / 100) % 100
+    ed := ce % 100
+    if ed != days_in_month(ey, em) {
+        return Result.Err(error: "period end must be the last day of a month")
+    }
+    last_excl := last_day + 1
+
+    if len(rates) == 0 {
+        return Result.Err(error: "rate table is empty")
+    }
+    mut rate_ords: [int] := []
+    mut rate_vals: [decimal] := []
+    for i in 0..len(rates) {
+        o := date_ord(rates[i].valid_from)?
+        push(&mut rate_ords, o)
+        push(&mut rate_vals, rates[i].rate_pct)
+    }
+
+    mut mv_ords: [int] := []
+    mut mv_amts: [decimal] := []
+    for i in 0..len(movements) {
+        o := date_ord(movements[i].value_date)?
+        if o < first_day || o > last_day {
+            return Result.Err(error: "movement value date is outside the period: " + movements[i].value_date)
+        }
+        if currency(movements[i].amount) != "EUR" {
+            return Result.Err(error: "movements must be in EUR")
+        }
+        push(&mut mv_ords, o)
+        push(&mut mv_amts, amount(movements[i].amount))
+    }
+
+    // Breakpoints where the balance or the rate may change, plus the period bounds.
+    mut pts: [int] := []
+    push(&mut pts, first_day)
+    push(&mut pts, last_excl)
+    for i in 0..len(mv_ords) {
+        push(&mut pts, mv_ords[i])
+    }
+    for i in 0..len(rate_ords) {
+        if rate_ords[i] > first_day && rate_ords[i] < last_excl {
+            push(&mut pts, rate_ords[i])
+        }
+    }
+    sort(&mut pts)
+
+    // Interest is accumulated as an exact numerator: sum of balance * rate * days.
+    mut num := 0d
+    mut days_total := 0
+    for i in 0..len(pts) - 1 {
+        a := pts[i]
+        b := pts[i + 1]
+        if b > a {
+            mut bal := opening_dec
+            for j in 0..len(mv_ords) {
+                if mv_ords[j] <= a {
+                    bal = bal + mv_amts[j]
+                }
+            }
+
+            mut found := false
+            mut best_ord := 0
+            mut rate := 0d
+            for j in 0..len(rate_ords) {
+                if rate_ords[j] <= a {
+                    if found == false || rate_ords[j] >= best_ord {
+                        found = true
+                        best_ord = rate_ords[j]
+                        rate = rate_vals[j]
+                    }
+                }
+            }
+            if found == false {
+                return Result.Err(error: "no rate applies to the start of the period")
+            }
+
+            days := if convention == "30E/360" { days_360(a, b) } else { b - a }
+            num = num + bal * rate * to_decimal(days)
+            days_total = days_total + days
+        }
+    }
+
+    basis := if convention == "ACT/365" { 365 } else { 360 }
+    denom := 100d * to_decimal(basis)
+    raw := num / denom
+    interest_dec := round_to(raw, 2)
+    interest := money(interest_dec, "EUR")
+
+    mut sum_mv := 0d
+    for j in 0..len(mv_amts) {
+        sum_mv = sum_mv + mv_amts[j]
+    }
+    closing_dec := opening_dec + sum_mv + interest_dec
+    closing := money(closing_dec, "EUR")
+
+    return Result.Ok(value: InterestResult(interest_days: days_total, interest: interest, closing_balance: closing))
+}

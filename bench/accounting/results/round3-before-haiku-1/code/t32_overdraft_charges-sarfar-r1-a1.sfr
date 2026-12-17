@@ -1,0 +1,145 @@
+// solution.sfr
+// Overdraft interest and fees for one business current account and one quarter (CA-207).
+
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+is_leap(y: int) -> bool {
+    return ((y % 4) == 0 && (y % 100) != 0) || (y % 400) == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// Returns part `index` (0 = year, 1 = month, 2 = day) of a "YYYY-MM-DD" string.
+date_part(s: string, index: int) -> int {
+    parts := split(s, "-")
+    return parse_int(parts[index]).expect("invalid date")
+}
+
+format_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad_start(to_string(m), 2, "0") + "-" + pad_start(to_string(d), 2, "0")
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    limit := amount(terms.limit)
+    rate_within := terms.rate_within_pct
+    rate_over := terms.rate_over_pct
+    fee := amount(terms.fee_per_day)
+    cap := amount(terms.fee_cap_month)
+    zero := 0d
+
+    mut y := date_part(quarter_start, 0)
+    mut mo := date_part(quarter_start, 1)
+    mut dd := date_part(quarter_start, 2)
+    ey := date_part(quarter_end, 0)
+    em := date_part(quarter_end, 1)
+    ed := date_part(quarter_end, 2)
+
+    mut bal := amount(opening_balance)
+    mut idx := 0
+    mut finished := false
+    mut days_od := 0
+    mut days_over := 0
+    mut month_over := 0
+    mut sum_within := zero
+    mut sum_over := zero
+    mut fees := zero
+
+    while finished == false {
+        day_str := format_date(y, mo, dd)
+
+        // A day with bookings carries its own closing balance; other days keep the last one.
+        if idx < len(balances) {
+            if balances[idx].date == day_str {
+                bal = amount(balances[idx].balance)
+                idx = idx + 1
+            }
+        }
+
+        if bal < zero {
+            days_od = days_od + 1
+            od := zero - bal
+            mut within_part := od
+            mut over_part := zero
+            if od > limit {
+                days_over = days_over + 1
+                month_over = month_over + 1
+                within_part = limit
+                over_part = od - limit
+            }
+            // Interest numerators: amount * percent per year, summed over all days.
+            sum_within = sum_within + within_part * rate_within
+            sum_over = sum_over + over_part * rate_over
+        }
+
+        is_last := (y == ey && mo == em && dd == ed)
+
+        // At the end of each calendar month (or the quarter), apply the monthly fee cap.
+        if dd == days_in_month(y, mo) || is_last {
+            raw := to_decimal(month_over) * fee
+            fees = fees + min(raw, cap)
+            month_over = 0
+        }
+
+        if is_last {
+            finished = true
+        } else {
+            dd = dd + 1
+            if dd > days_in_month(y, mo) {
+                dd = 1
+                mo = mo + 1
+                if mo > 12 {
+                    mo = 1
+                    y = y + 1
+                }
+            }
+        }
+    }
+
+    // Actual days on a 360-day year: percent / 100 / 360 = divide by 36000.
+    interest_within := money(round_to(sum_within / 36000d, 2), "EUR")
+    interest_over := money(round_to(sum_over / 36000d, 2), "EUR")
+    fee_total := money(round_to(fees, 2), "EUR")
+
+    return Charges(
+        days_overdrawn: days_od,
+        days_over_limit: days_over,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fee_total,
+        total: interest_within + interest_over + fee_total
+    )
+}

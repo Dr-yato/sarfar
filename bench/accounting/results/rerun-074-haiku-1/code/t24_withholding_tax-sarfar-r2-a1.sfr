@@ -1,0 +1,65 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    mut dates: [date] := []
+    for p in &payments {
+        push(&mut dates, parse_date(p.date).expect("bad payment date"))
+    }
+
+    zero := money(0d, "EUR")
+    threshold := money(2400d, "EUR")
+    mut out: [Payout] := []
+
+    for i in 0..len(payments) {
+        // Fees this supplier was already paid earlier in the same calendar year.
+        mut prior := zero
+        for j in 0..i {
+            if payments[j].supplier == payments[i].supplier && year(dates[j]) == year(dates[i]) {
+                prior = prior + payments[j].fee
+            }
+        }
+
+        // Only the part of the fee above the threshold is subject to withholding.
+        total_after := prior + payments[i].fee
+        over_after := max(total_after - threshold, zero)
+        over_before := max(prior - threshold, zero)
+        taxable := over_after - over_before
+
+        // A certificate covers both its first and last day.
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == payments[i].supplier {
+                first_day := parse_date(c.valid_from).expect("bad certificate date")
+                last_day := parse_date(c.valid_until).expect("bad certificate date")
+                if dates[i] >= first_day && dates[i] <= last_day {
+                    exempt = true
+                }
+            }
+        }
+
+        withheld := if exempt { zero } else { mul(taxable, 0.15d, Rounding.HalfUp) }
+        transferred := payments[i].fee + payments[i].vat - withheld
+
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+
+    return out
+}

@@ -1,0 +1,74 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+// Commission under the banded plan, for a net sales amount given as a decimal.
+// Rounded commercially to the cent, then capped at 12,000.00.
+commission_of(sales: decimal) -> decimal {
+    s := max(sales, 0d)
+    base1 := min(s, 100000d)
+    base2 := max(min(s, 250000d) - 100000d, 0d)
+    base3 := max(s - 250000d, 0d)
+    raw := base1 * 0.02d + base2 * 0.035d + base3 * 0.05d
+    c := round_to(raw, 2)
+    return min(c, 12000d)
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    sales_total := amount(sum(sales, zero))
+    bf := amount(brought_forward)
+
+    mut same_returns := 0d
+    mut totals: Map[string, money] := {}
+    for r in &returns {
+        if r.sold_in == quarter {
+            same_returns = same_returns + amount(r.amount)
+        } else {
+            prev := totals.get(r.sold_in).unwrap_or(zero)
+            totals.insert(r.sold_in, prev + r.amount)
+        }
+    }
+
+    net := sales_total - same_returns
+    commission := commission_of(net)
+
+    mut clawback := 0d
+    for k, v in &totals {
+        prior := amount(earlier_sales.get(k).unwrap_or(zero))
+        paid := commission_of(prior)
+        recalculated := commission_of(prior - amount(v))
+        clawback = clawback + (paid - recalculated)
+    }
+
+    deductions := bf + clawback
+    mut payout := 0d
+    mut carried := 0d
+    if commission >= deductions {
+        payout = commission - deductions
+    } else {
+        carried = deductions - commission
+    }
+
+    return Statement(
+        net_sales: money(net, "EUR"),
+        commission: money(commission, "EUR"),
+        clawback: money(clawback, "EUR"),
+        payout: money(payout, "EUR"),
+        carried_forward: money(carried, "EUR")
+    )
+}

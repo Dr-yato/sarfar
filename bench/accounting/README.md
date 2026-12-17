@@ -26,6 +26,11 @@ This benchmark measures how safely an AI model writes money and accounting logic
 
 Results and the analysis are in `RESULTS.md`.
 
+## The third round (SARFAR 0.74, banking tasks)
+
+`RESULTS-ROUND3.md` reports it. Tasks t31 to t40 (suite `holdout2`) were written for it; the SARFAR arms
+use `cards/sarfar-0.70-text.md` and `cards/sarfar-0.74.md`.
+
 ## The rerun (after SARFAR 0.68 to 0.70)
 
 `RESULTS-RERUN.md` reports it. Tasks t21 to t30 (suite `holdout`) were written for it. To compare two

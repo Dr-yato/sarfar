@@ -1,0 +1,121 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+to_i(s: string) -> int {
+    match parse_int(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+next_day(date: string) -> string {
+    parts := split(date, "-")
+    mut y := to_i(parts[0])
+    mut m := to_i(parts[1])
+    mut d := to_i(parts[2])
+    if d < days_in_month(y, m) {
+        d = d + 1
+    } else {
+        d = 1
+        if m == 12 {
+            m = 1
+            y = y + 1
+        } else {
+            m = m + 1
+        }
+    }
+    return to_string(y) + "-" + pad_start(to_string(m), 2, "0") + "-" + pad_start(to_string(d), 2, "0")
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    zero := money(0d, "EUR")
+    mut bal := opening_balance
+    mut idx := 0
+    mut date := quarter_start
+    mut done := false
+    mut days_od := 0
+    mut days_ol := 0
+    mut sum_within := zero
+    mut sum_over := zero
+    mut fees := zero
+    mut cur_month := ""
+    mut month_fee := zero
+
+    while !done {
+        if idx < len(balances) && balances[idx].date == date {
+            bal = balances[idx].balance
+            idx = idx + 1
+        }
+        month := slice(chars(date), 0, 7)
+        mkey := join(month, "")
+        if mkey != cur_month {
+            cur_month = mkey
+            month_fee = zero
+        }
+        if bal < zero {
+            days_od = days_od + 1
+            od := zero - bal
+            sum_within = sum_within + min(od, terms.limit)
+            if od > terms.limit {
+                days_ol = days_ol + 1
+                sum_over = sum_over + (od - terms.limit)
+                candidate := month_fee + terms.fee_per_day
+                newfee := min(candidate, terms.fee_cap_month)
+                fees = fees + (newfee - month_fee)
+                month_fee = newfee
+            }
+        }
+        if date == quarter_end {
+            done = true
+        } else {
+            date = next_day(date)
+        }
+    }
+
+    interest_within := prorate(sum_within, terms.rate_within_pct, 36000d, Rounding.HalfUp)
+    interest_over := prorate(sum_over, terms.rate_over_pct, 36000d, Rounding.HalfUp)
+    total := interest_within + interest_over + fees
+    return Charges(
+        days_overdrawn: days_od,
+        days_over_limit: days_ol,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

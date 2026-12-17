@@ -1,0 +1,139 @@
+// Helpers
+
+// True for the characters an invoice number can be made of.
+is_run_char(c: string) -> bool {
+    code := char_code(c)
+    if code >= 48 && code <= 57 {
+        return true
+    }
+    if code >= 65 && code <= 90 {
+        return true
+    }
+    return code == 45
+}
+
+// True for a whole word of the form INV-<digits>.
+is_invoice_token(run: string) -> bool {
+    rest := strip_prefix(run, "INV-").unwrap_or("")
+    return len(rest) > 0 && is_digit(rest)
+}
+
+// The invoice numbers a payment reference mentions as whole words, upper-cased,
+// without repeats.
+reference_invoices(reference: string) -> [string] {
+    mut found: [string] := []
+    mut run := ""
+    cs := chars(upper(reference))
+    for c in &cs {
+        if is_run_char(c) {
+            run = run + c
+        } else {
+            if is_invoice_token(run) && !contains(found, run) {
+                push(&mut found, run)
+            }
+            run = ""
+        }
+    }
+    if is_invoice_token(run) && !contains(found, run) {
+        push(&mut found, run)
+    }
+    return found
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    n := len(invoices)
+    zero := money(0d, "EUR")
+    limit := money(15.00d, "EUR")
+
+    mut numbers: [string] := []
+    mut amounts: [money] := []
+    mut is_open: [bool] := []
+    for inv in &invoices {
+        push(&mut numbers, inv.number)
+        push(&mut amounts, inv.open_amount)
+        push(&mut is_open, true)
+    }
+
+    // One result per statement line, in statement order; unmatched lines stay as they are.
+    mut lines: [LineMatch] := []
+    for p in &payments {
+        push(&mut lines, LineMatch(id: p.id, invoices: [], charges: zero))
+    }
+
+    mut total_charges := zero
+
+    // Step 1: payments whose reference names invoices.
+    for j in 0..len(payments) {
+        refs := reference_invoices(payments[j].reference)
+        if len(refs) > 0 {
+            mut hit: [bool] := []
+            for k in 0..n {
+                push(&mut hit, false)
+            }
+            mut ok := true
+            for r in &refs {
+                mut idx := -1
+                for k in 0..n {
+                    if numbers[k] == r {
+                        idx = k
+                    }
+                }
+                if idx < 0 {
+                    ok = false
+                } else if is_open[idx] == false {
+                    ok = false
+                } else {
+                    hit[idx] = true
+                }
+            }
+            if ok {
+                mut total := zero
+                mut settled: [string] := []
+                for k in 0..n {
+                    if hit[k] {
+                        total = total + amounts[k]
+                        push(&mut settled, numbers[k])
+                    }
+                }
+                received := payments[j].received
+                if received <= total && total - received <= limit {
+                    charge := total - received
+                    for k in 0..n {
+                        if hit[k] {
+                            is_open[k] = false
+                        }
+                    }
+                    lines[j] = LineMatch(id: payments[j].id, invoices: settled, charges: charge)
+                    total_charges = total_charges + charge
+                }
+            }
+        }
+    }
+
+    // Step 2: payments without an invoice number, matched by exact amount.
+    for j in 0..len(payments) {
+        if len(reference_invoices(payments[j].reference)) == 0 {
+            mut count := 0
+            mut found := -1
+            for k in 0..n {
+                if is_open[k] && amounts[k] == payments[j].received {
+                    count = count + 1
+                    found = k
+                }
+            }
+            if count == 1 {
+                is_open[found] = false
+                lines[j] = LineMatch(id: payments[j].id, invoices: [numbers[found]], charges: zero)
+            }
+        }
+    }
+
+    mut still_open: [string] := []
+    for k in 0..n {
+        if is_open[k] {
+            push(&mut still_open, numbers[k])
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_charges)
+}

@@ -1,0 +1,59 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+in_window(p: &CashDeposit, d: &CashDeposit, window_days: int) -> bool {
+    if p.customer != d.customer {
+        return false
+    }
+    pd := parse_date(p.date).expect("bad date")
+    dd := parse_date(d.date).expect("bad date")
+    gap := days_between(pd, dd)
+    return gap >= 0 && gap <= window_days - 1
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut result: [Report] := []
+    mut pending: [CashDeposit] := []
+    for d in &deposits {
+        if d.amount >= threshold {
+            single_ids: [string] := [d.id]
+            push(&mut result, Report(kind: "SINGLE", customer: d.customer, date: d.date, total: d.amount, deposit_ids: single_ids))
+        } else {
+            mut total := d.amount
+            mut ids: [string] := []
+            for p in &pending {
+                if in_window(p, d, window_days) {
+                    total = total + p.amount
+                    push(&mut ids, p.id)
+                }
+            }
+            if total >= threshold {
+                push(&mut ids, d.id)
+                push(&mut result, Report(kind: "LINKED", customer: d.customer, date: d.date, total: total, deposit_ids: ids))
+                mut keep: [CashDeposit] := []
+                for p in &pending {
+                    if !in_window(p, d, window_days) {
+                        push(&mut keep, CashDeposit(id: p.id, customer: p.customer, date: p.date, amount: p.amount))
+                    }
+                }
+                pending = keep
+            } else {
+                push(&mut pending, CashDeposit(id: d.id, customer: d.customer, date: d.date, amount: d.amount))
+            }
+        }
+    }
+    return result
+}

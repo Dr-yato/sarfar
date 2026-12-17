@@ -1,0 +1,58 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+to_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut out: [Report] := []
+    mut pending: [int] := []
+    for i in 0..len(deposits) {
+        amt := deposits[i].amount
+        cust := deposits[i].customer
+        dt := deposits[i].date
+        did := deposits[i].id
+        if amt >= threshold {
+            ids: [string] := [did]
+            push(&mut out, Report(kind: "SINGLE", customer: cust, date: dt, total: amt, deposit_ids: ids))
+        } else {
+            start := add_days(to_day(dt), 0 - (window_days - 1))
+            mut group: [string] := []
+            mut rest: [int] := []
+            mut total := amt
+            for j in &pending {
+                if deposits[j].customer == cust && to_day(deposits[j].date) >= start {
+                    push(&mut group, deposits[j].id)
+                    total = total + deposits[j].amount
+                } else {
+                    push(&mut rest, j)
+                }
+            }
+            if total >= threshold {
+                push(&mut group, did)
+                push(&mut out, Report(kind: "LINKED", customer: cust, date: dt, total: total, deposit_ids: group))
+                pending = rest
+            } else {
+                push(&mut pending, i)
+            }
+        }
+    }
+    return out
+}

@@ -1,0 +1,92 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+num_of(s: string) -> int {
+    t := if starts_with(s, "0") && len(s) > 1 { strip_prefix(s, "0").unwrap_or(s) } else { s }
+    return parse_int(t).expect("bad number")
+}
+
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    y0 := num_of(parts[0])
+    m := num_of(parts[1])
+    d := num_of(parts[2])
+    y := if m <= 2 { y0 - 1 } else { y0 }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    zero := money(0d, "EUR")
+    mut inperiod: [Entry] := []
+    mut late_credits := zero
+    mut late_all := zero
+    for e in &entries {
+        if e.booking_date <= period_end {
+            if e.value_date > period_end {
+                late_all = late_all + e.amount
+                if sign(e.amount) > 0 {
+                    late_credits = late_credits + e.amount
+                }
+            }
+            if e.booking_date >= period_start {
+                push(&mut inperiod, Entry(reference: e.reference, booking_date: e.booking_date, value_date: e.value_date, amount: e.amount))
+            }
+        }
+    }
+    sort_by(&mut inperiod, fn(a: Entry, b: Entry) -> bool { a.booking_date < b.booking_date })
+
+    mut balance := opening_balance
+    mut lines: [StatementLine] := []
+    for e in &inperiod {
+        balance = balance + e.amount
+        push(&mut lines, StatementLine(reference: e.reference, amount: e.amount, balance: balance))
+    }
+
+    mut open := zero
+    end_day := day_number(period_end)
+    for h in &holds {
+        if h.authorised <= period_end {
+            collected := h.settled != "" && h.settled <= period_end
+            if !collected {
+                if end_day - day_number(h.authorised) <= 7 {
+                    open = open + h.amount
+                }
+            }
+        }
+    }
+
+    value_dated := balance - late_all
+    available := balance + overdraft_limit - open - late_credits
+    return Statement(lines: lines, booked_balance: balance, value_dated_balance: value_dated, open_holds: open, available: available)
+}

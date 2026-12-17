@@ -1,0 +1,23 @@
+{
+ "model": "claude-haiku-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t21_payroll_net_pay",
+  "t22_deferred_revenue",
+  "t23_bank_reconciliation",
+  "t24_withholding_tax",
+  "t25_sales_commission",
+  "t26_loan_schedule",
+  "t27_fx_revaluation",
+  "t28_inventory_fifo",
+  "t29_per_diem",
+  "t30_refund_allocation"
+ ],
+ "langs": [
+  "sarfar"
+ ],
+ "sarfar_card": "sarfar-0.74.md",
+ "sarfar": "sarfar 0.74.0",
+ "python": "3.12.3"
+}

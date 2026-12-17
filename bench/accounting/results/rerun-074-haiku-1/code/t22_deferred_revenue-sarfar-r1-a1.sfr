@@ -1,0 +1,83 @@
+// Release schedule for one prepaid subscription invoice (ticket GL-164).
+
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Number of days of the period [ps, pe] that fall within the month [ms, me].
+days_in_period(ms: date, me: date, ps: date, pe: date) -> int {
+    lo := if ms < ps { ps } else { ms }
+    hi := if me < pe { me } else { pe }
+    if hi < lo {
+        return 0
+    }
+    return days_between(lo, hi) + 1
+}
+
+// "YYYY-MM" label for the month containing d.
+month_label(d: date) -> string {
+    mon := to_string(month(d))
+    return to_string(year(d)) + "-" + pad_start(mon, 2, "0")
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start_d := parse_date(period_start).expect("bad period start")
+    end_d := parse_date(period_end).expect("bad period end")
+    total_days := days_between(start_d, end_d) + 1
+
+    // Months run up to the end of the period, or up to the month of the last service day.
+    mut stop_d := end_d
+    mut refund := money(0d, "EUR")
+    if last_service_day != "" {
+        mut ld := parse_date(last_service_day).expect("bad last service day")
+        if ld > end_d {
+            ld = end_d
+        }
+        if ld < start_d {
+            ld = start_d
+        }
+        served := days_between(start_d, ld) + 1
+        unused := total_days - served
+        refund = prorate(invoice, unused, total_days, Rounding.HalfUp)
+        stop_d = ld
+    }
+
+    // Revenue to be spread over the months: invoice less any refund.
+    revenue := invoice - refund
+
+    // Collect the calendar months and the number of service days in each.
+    mut labels: [string] := []
+    mut day_counts: [int] := []
+    mut cur := start_of_month(start_d)
+    while cur <= stop_d {
+        me := end_of_month(cur)
+        push(&mut labels, month_label(cur))
+        push(&mut day_counts, days_in_period(cur, me, start_d, end_d))
+        cur = add_months(cur, 1, MonthEnd.Clamp)
+    }
+
+    // Each month gets its rounded share of the invoice; the last month gets the remainder.
+    mut months: [MonthRevenue] := []
+    mut acc := money(0d, "EUR")
+    n := len(labels)
+    for i in 0..n {
+        share := if i == n - 1 {
+            revenue - acc
+        } else {
+            prorate(invoice, day_counts[i], total_days, Rounding.HalfUp)
+        }
+        acc = acc + share
+        push(&mut months, MonthRevenue(month: labels[i], revenue: share))
+    }
+
+    return Schedule(months: months, refund: refund)
+}

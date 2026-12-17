@@ -1,0 +1,224 @@
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+// Days since 1970-01-01 (proleptic Gregorian).
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = yy - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mut mp := 0
+    if m > 2 {
+        mp = m - 3
+    } else {
+        mp = m + 9
+    }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+civil_from_days(z0: int) -> Ymd {
+    z := z0 + 719468
+    era := z / 146097
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    mut m := 0
+    if mp < 10 {
+        m = mp + 3
+    } else {
+        m = mp - 9
+    }
+    mut year := y
+    if m <= 2 {
+        year = year + 1
+    }
+    return Ymd(y: year, m: m, d: d)
+}
+
+// 0 = Sunday, 1 = Monday, ..., 6 = Saturday. 1970-01-01 was a Thursday.
+weekday_of(z: int) -> int {
+    return ((z + 4) % 7 + 7) % 7
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_date(s: string) -> Ymd {
+    parts := split(s, "-")
+    y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    return Ymd(y: y, m: m, d: d)
+}
+
+date_num(s: string) -> int {
+    p := parse_date(s)
+    return days_from_civil(p.y, p.m, p.d)
+}
+
+format_date(z: int) -> string {
+    c := civil_from_days(z)
+    return pad_start(to_string(c.y), 4, "0") + "-" + pad_start(to_string(c.m), 2, "0") + "-" + pad_start(to_string(c.d), 2, "0")
+}
+
+// True when day z is a scheduled due date of the order.
+is_due(z: int, first_mi: int, first_day: int, step: int, last_num: int) -> bool {
+    c := civil_from_days(z)
+    mi := c.y * 12 + (c.m - 1)
+    if mi < first_mi {
+        return false
+    }
+    if (mi - first_mi) % step != 0 {
+        return false
+    }
+    mut expected := first_day
+    dim := days_in_month(c.y, c.m)
+    if dim < expected {
+        expected = dim
+    }
+    if c.d != expected {
+        return false
+    }
+    if z > last_num {
+        return false
+    }
+    return true
+}
+
+// True when the bank runs the order on day z (a working day).
+// A weekend due date is run on the following Monday.
+runs_on(z: int, first_mi: int, first_day: int, step: int, last_num: int) -> bool {
+    w := weekday_of(z)
+    if w == 0 || w == 6 {
+        return false
+    }
+    if is_due(z, first_mi, first_day, step, last_num) {
+        return true
+    }
+    if w == 1 {
+        if is_due(z - 1, first_mi, first_day, step, last_num) {
+            return true
+        }
+        if is_due(z - 2, first_mi, first_day, step, last_num) {
+            return true
+        }
+    }
+    return false
+}
+
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    start_num := date_num(period_start)
+    end_num := date_num(period_end)
+
+    // Precompute primitive per-order values.
+    mut first_mi: [int] := []
+    mut first_day: [int] := []
+    mut steps: [int] := []
+    mut last_nums: [int] := []
+    for i in 0..len(orders) {
+        fp := parse_date(orders[i].first_date)
+        push(&mut first_mi, fp.y * 12 + (fp.m - 1))
+        push(&mut first_day, fp.d)
+        mut st := 1
+        if orders[i].frequency == "quarterly" {
+            st = 3
+        }
+        push(&mut steps, st)
+        mut ln := 1000000000
+        if orders[i].last_date != "" {
+            ln = date_num(orders[i].last_date)
+        }
+        push(&mut last_nums, ln)
+    }
+
+    mut credit_days: [int] := []
+    for j in 0..len(credits) {
+        push(&mut credit_days, date_num(credits[j].date))
+    }
+
+    mut balance := opening_balance
+    mut total_executed := money(0d, "EUR")
+    mut total_skipped := money(0d, "EUR")
+    mut executions: [Execution] := []
+
+    mut z := start_num
+    while z <= end_num {
+        // Money booked on a day is available for that day's orders.
+        for j in 0..len(credits) {
+            if credit_days[j] == z {
+                balance = balance + credits[j].amount
+            }
+        }
+        // Orders that run today, in list order.
+        for i in 0..len(orders) {
+            if runs_on(z, first_mi[i], first_day[i], steps[i], last_nums[i]) {
+                amt := orders[i].amount
+                if balance >= amt {
+                    balance = balance - amt
+                    total_executed = total_executed + amt
+                    push(&mut executions, Execution(date: format_date(z), order_id: orders[i].order_id, amount: amt, status: "EXECUTED"))
+                } else {
+                    total_skipped = total_skipped + amt
+                    push(&mut executions, Execution(date: format_date(z), order_id: orders[i].order_id, amount: amt, status: "SKIPPED"))
+                }
+            }
+        }
+        z = z + 1
+    }
+
+    return Forecast(executions: executions, total_executed: total_executed, total_skipped: total_skipped, closing_balance: balance)
+}

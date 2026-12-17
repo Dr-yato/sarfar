@@ -1,0 +1,101 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    closing := parse_date(closing_date)?
+    limit := add_years(closing, 1, MonthEnd.Clamp)
+    zero := money(0d, "EUR")
+
+    mut results: [ItemResult] := []
+    mut item_codes: [string] := []
+    mut codes: [string] := []
+
+    for item in &items {
+        cur := currency(item.amount)
+        if closing_rates.has(cur) == false {
+            return Result.Err(error: "no closing rate for " + cur)
+        }
+        rate := closing_rates.get(cur).unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "closing rate for " + cur + " must be above zero")
+        }
+
+        value_eur := convert_div(item.amount, "EUR", rate, Rounding.HalfUp)
+        due := parse_date(item.due)?
+        due_ok := due <= limit
+
+        // Positive means a gain, negative a loss.
+        mut d := value_eur - item.booked_eur
+        if item.kind == "payable" {
+            d = item.booked_eur - value_eur
+        }
+
+        mut stands := value_eur
+        mut shown := d
+        if d > zero {
+            if due_ok == false {
+                // Gains on items due later than one year are not shown.
+                stands = item.booked_eur
+                shown = zero
+            }
+        }
+
+        push(&mut results, ItemResult(number: item.number, value_eur: stands, difference: shown))
+        push(&mut item_codes, cur)
+        if contains(codes, cur) == false {
+            push(&mut codes, cur)
+        }
+    }
+
+    sort(&mut codes)
+
+    mut currencies: [CurrencyResult] := []
+    mut total_g := zero
+    mut total_l := zero
+
+    for code in &codes {
+        mut g := zero
+        mut l := zero
+        for i in 0..len(results) {
+            if item_codes[i] == code {
+                d := results[i].difference
+                if d > zero {
+                    g = g + d
+                } else if d < zero {
+                    l = l + d
+                }
+            }
+        }
+        total_g = total_g + g
+        total_l = total_l + l
+        push(&mut currencies, CurrencyResult(currency: code, gains: g, losses: l))
+    }
+
+    return Result.Ok(value: Revaluation(items: results, currencies: currencies, total_gains: total_g, total_losses: total_l))
+}

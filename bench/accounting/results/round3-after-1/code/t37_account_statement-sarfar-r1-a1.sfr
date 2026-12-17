@@ -1,0 +1,107 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+to_d(s: string) -> date {
+    return parse_date(s).expect("bad date")
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    ps := to_d(period_start)
+    pe := to_d(period_end)
+    zero := money(0d, "EUR")
+
+    mut idx: [int] := []
+    for i in 0..len(entries) {
+        d := to_d(entries[i].booking_date)
+        if d >= ps && d <= pe {
+            push(&mut idx, i)
+        }
+    }
+
+    mut a := 1
+    while a < len(idx) {
+        mut b := a
+        mut going := true
+        while going {
+            if b == 0 {
+                going = false
+            } else if to_d(entries[idx[b - 1]].booking_date) > to_d(entries[idx[b]].booking_date) {
+                tmp := idx[b - 1]
+                idx[b - 1] = idx[b]
+                idx[b] = tmp
+                b = b - 1
+            } else {
+                going = false
+            }
+        }
+        a = a + 1
+    }
+
+    mut bal := opening_balance
+    mut lines: [StatementLine] := []
+    for k in 0..len(idx) {
+        amt := entries[idx[k]].amount
+        bal = bal + amt
+        ref := entries[idx[k]].reference
+        push(&mut lines, StatementLine(reference: ref, amount: amt, balance: bal))
+    }
+
+    mut future_all := zero
+    mut future_credits := zero
+    for i in 0..len(entries) {
+        bd := to_d(entries[i].booking_date)
+        vd := to_d(entries[i].value_date)
+        if bd <= pe && vd > pe {
+            amt := entries[i].amount
+            future_all = future_all + amt
+            if amt > zero {
+                future_credits = future_credits + amt
+            }
+        }
+    }
+
+    mut open := zero
+    for i in 0..len(holds) {
+        au := to_d(holds[i].authorised)
+        mut is_open := au <= pe && add_days(au, 7) >= pe
+        if is_open && holds[i].settled != "" {
+            if to_d(holds[i].settled) <= pe {
+                is_open = false
+            }
+        }
+        if is_open {
+            open = open + holds[i].amount
+        }
+    }
+
+    vdb := bal - future_all
+    avail := bal + overdraft_limit - open - future_credits
+
+    return Statement(lines: lines, booked_balance: bal, value_dated_balance: vdb, open_holds: open, available: avail)
+}

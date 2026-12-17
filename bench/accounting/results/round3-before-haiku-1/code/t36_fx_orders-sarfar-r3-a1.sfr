@@ -1,0 +1,77 @@
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+// `mid_rates` maps a currency code to units of that currency for 1 EUR. Return Result.Err with any message for an error.
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    mut priced: [PricedOrder] := []
+    mut total := money(0d, "EUR")
+    min_margin := money(5d, "EUR")
+
+    for o in &orders {
+        code := o.currency
+
+        if mid_rates.has(code) == false {
+            return Result.Err(error: "no mid rate for " + code)
+        }
+        mid := mid_rates.get(code).unwrap_or(0d)
+        if mid <= 0d {
+            return Result.Err(error: "invalid mid rate for " + code)
+        }
+
+        // Customer buys foreign currency: mid less 1.50%. Customer sells it: mid plus 1.00%.
+        mut factor := 0d
+        if o.side == "buy" {
+            factor = 0.985d
+        } else if o.side == "sell" {
+            factor = 1.01d
+        } else {
+            return Result.Err(error: "unknown side: " + o.side)
+        }
+        rate := round_to(mid * factor, 4)
+
+        // The amount named by the customer decides which amount is computed.
+        given_code := currency(o.given)
+        mut foreign := money(0d, code, Rounding.HalfUp)
+        mut eur := money(0d, "EUR", Rounding.HalfUp)
+        if given_code == code {
+            foreign = o.given
+            eur = money(amount(o.given) / rate, "EUR", Rounding.HalfUp)
+        } else if given_code == "EUR" {
+            eur = o.given
+            foreign = money(amount(o.given) * rate, code, Rounding.HalfUp)
+        } else {
+            return Result.Err(error: "order " + to_string(o.number) + ": amount must be in " + code + " or EUR")
+        }
+
+        // Margin: the EUR amount against the foreign amount's value at the mid rate.
+        value_mid := money(amount(foreign) / mid, "EUR", Rounding.HalfUp)
+        margin := if o.side == "buy" { eur - value_mid } else { value_mid - eur }
+
+        mut fee := money(0d, "EUR", Rounding.HalfUp)
+        if margin < min_margin {
+            fee = min_margin - margin
+        }
+        total = total + fee
+
+        push(&mut priced, PricedOrder(number: o.number, rate: rate, foreign: foreign, eur: eur, fee: fee))
+    }
+
+    return Result.Ok(value: Batch(orders: priced, total_fees: total))
+}

@@ -1,0 +1,79 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+to_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic(error) }
+    }
+    return date(1970, 1, 1)
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    mut sel: [Entry] := []
+    for e in &entries {
+        if e.booking_date >= period_start && e.booking_date <= period_end {
+            push(&mut sel, clone(e))
+        }
+    }
+    sort_by(&mut sel, fn(a: Entry, b: Entry) -> bool { a.booking_date < b.booking_date })
+
+    zero := money(0d, "EUR")
+    mut running := opening_balance
+    mut value_dated := opening_balance
+    mut future_credits := zero
+    mut lines: [StatementLine] := []
+    for e in &sel {
+        running = running + e.amount
+        push(&mut lines, StatementLine(reference: e.reference, amount: e.amount, balance: running))
+        if e.value_date > period_end {
+            value_dated = value_dated
+            future_credits = future_credits + (if e.amount > zero { e.amount } else { zero })
+        } else {
+            value_dated = value_dated + e.amount
+        }
+    }
+
+    end_day := to_day(period_end)
+    mut open_total := zero
+    for h in &holds {
+        if h.authorised <= period_end {
+            collected := h.settled != "" && h.settled <= period_end
+            if !collected {
+                age := days_between(to_day(h.authorised), end_day)
+                if age <= 7 {
+                    open_total = open_total + h.amount
+                }
+            }
+        }
+    }
+
+    avail := running + overdraft_limit - open_total - future_credits
+    return Statement(lines: lines, booked_balance: running, value_dated_balance: value_dated, open_holds: open_total, available: avail)
+}

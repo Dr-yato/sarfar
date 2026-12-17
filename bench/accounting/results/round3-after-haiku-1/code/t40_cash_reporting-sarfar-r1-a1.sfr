@@ -1,0 +1,61 @@
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut dates: [date] := []
+    mut reported: [bool] := []
+    for d in &deposits {
+        push(&mut dates, parse_date(d.date).expect("bad date"))
+        push(&mut reported, false)
+    }
+
+    mut reports: [Report] := []
+    mut pending: [int] := []
+
+    for i in 0..len(deposits) {
+        d := &deposits[i]
+        if d.amount >= threshold {
+            push(&mut reports, Report(
+                kind: "SINGLE",
+                customer: d.customer,
+                date: d.date,
+                total: d.amount,
+                deposit_ids: [d.id]
+            ))
+        } else {
+            push(&mut pending, i)
+
+            mut group: [int] := []
+            mut total := money(0d, "EUR")
+            for j in &pending {
+                e := &deposits[j]
+                if e.customer == d.customer && days_between(dates[j], dates[i]) < window_days {
+                    push(&mut group, j)
+                    total = total + e.amount
+                }
+            }
+
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &group {
+                    push(&mut ids, deposits[j].id)
+                    reported[j] = true
+                }
+                push(&mut reports, Report(
+                    kind: "LINKED",
+                    customer: d.customer,
+                    date: d.date,
+                    total: total,
+                    deposit_ids: ids
+                ))
+
+                mut next: [int] := []
+                for j in &pending {
+                    if reported[j] == false {
+                        push(&mut next, j)
+                    }
+                }
+                pending = next
+            }
+        }
+    }
+
+    return reports
+}

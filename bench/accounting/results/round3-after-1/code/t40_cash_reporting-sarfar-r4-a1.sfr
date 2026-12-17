@@ -1,0 +1,61 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+to_day(s: string) -> date {
+    return parse_date(s).unwrap_or_else(fn(e: string) -> date { date(1970, 1, 1) })
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    mut pending: [int] := []
+    for i in 0..len(deposits) {
+        if deposits[i].amount >= threshold {
+            ids: [string] := [deposits[i].id]
+            push(&mut reports, Report(kind: "SINGLE", customer: deposits[i].customer, date: deposits[i].date, total: deposits[i].amount, deposit_ids: ids))
+        } else {
+            d := to_day(deposits[i].date)
+            cust := deposits[i].customer
+            mut group: [int] := []
+            mut total := deposits[i].amount
+            for j in &pending {
+                if deposits[j].customer == cust {
+                    if days_between(to_day(deposits[j].date), d) < window_days {
+                        push(&mut group, j)
+                        total = total + deposits[j].amount
+                    }
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &group {
+                    push(&mut ids, deposits[j].id)
+                }
+                push(&mut ids, deposits[i].id)
+                push(&mut reports, Report(kind: "LINKED", customer: cust, date: deposits[i].date, total: total, deposit_ids: ids))
+                mut rest: [int] := []
+                for j in &pending {
+                    if !contains(group, j) {
+                        push(&mut rest, j)
+                    }
+                }
+                pending = rest
+            } else {
+                push(&mut pending, i)
+            }
+        }
+    }
+    return reports
+}

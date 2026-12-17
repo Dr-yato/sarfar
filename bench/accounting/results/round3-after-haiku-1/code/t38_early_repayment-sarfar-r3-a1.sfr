@@ -1,0 +1,50 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+// Return Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last_paid := parse_date(req.last_instalment)?
+    repay := parse_date(req.repayment_day)?
+    term := parse_date(req.term_end)?
+
+    if repay < last_paid {
+        return Result.Err(error: "repayment day is before the last instalment")
+    }
+    if repay >= term {
+        return Result.Err(error: "repayment day is not before the end of the term")
+    }
+
+    zero := money(0d, "EUR")
+    free := max(req.free_amount_left, zero)
+    excess := max(req.balance - free, zero)
+
+    // Interest from the last instalment to the repayment day, 30E/360, rounded once.
+    interest_days := day_count(last_paid, repay, DayCount.Thirty360European)
+    interest := prorate(req.balance, to_decimal(interest_days) * req.annual_rate_pct, 36000d, Rounding.HalfUp)
+
+    // Early repayment compensation on the part above the free amount.
+    one_year_later := add_years(repay, 1, MonthEnd.Clamp)
+    pct := if term > one_year_later { 0.01d } else { 0.005d }
+    raw := mul(excess, pct, Rounding.HalfUp)
+
+    // Cap: interest the customer would still have paid on that part to the end of the term.
+    left_days := day_count(repay, term, DayCount.Thirty360European)
+    cap := prorate(excess, to_decimal(left_days) * req.annual_rate_pct, 36000d, Rounding.HalfUp)
+
+    comp := min(raw, cap)
+    total := req.balance + interest + comp
+
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: comp, total: total))
+}

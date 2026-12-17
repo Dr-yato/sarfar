@@ -1,0 +1,111 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+struct Dated {
+    key: date,
+    value: date,
+    reference: string,
+    amount: money
+}
+
+// Entries booked inside the period, sorted by booking date.
+// sort_by is stable, so entries on the same day keep their input order.
+// The entries are borrowed, so the caller can still use them afterwards.
+period_items(entries: &[Entry], ps: date, pe: date) -> [Dated] {
+    mut out: [Dated] := []
+    for e in &entries {
+        b := parse_date(e.booking_date).expect("bad booking date")
+        if b >= ps && b <= pe {
+            v := parse_date(e.value_date).expect("bad value date")
+            push(&mut out, Dated(key: b, value: v, reference: e.reference, amount: e.amount))
+        }
+    }
+    sort_by(&mut out, fn(p: Dated, q: Dated) -> bool { p.key < q.key })
+    return out
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    ps := parse_date(period_start).expect("bad period start")
+    pe := parse_date(period_end).expect("bad period end")
+
+    // Running balance over the entries booked in the period.
+    items := period_items(&entries, ps, pe)
+    mut lines: [StatementLine] := []
+    mut running := opening_balance
+    for it in &items {
+        running = running + it.amount
+        push(&mut lines, StatementLine(reference: it.reference, amount: it.amount, balance: running))
+    }
+
+    // Entries already in the booked balance (booked on or before the period end)
+    // whose value date is after the period end.
+    mut future_value := money(0d, "EUR")
+    mut future_credits := money(0d, "EUR")
+    for e in &entries {
+        b := parse_date(e.booking_date).expect("bad booking date")
+        v := parse_date(e.value_date).expect("bad value date")
+        if b <= pe && v > pe {
+            future_value = future_value + e.amount
+            if sign(e.amount) > 0 {
+                future_credits = future_credits + e.amount
+            }
+        }
+    }
+
+    // Card holds open at the end of the period.
+    mut open_holds := money(0d, "EUR")
+    for h in &holds {
+        a := parse_date(h.authorised).expect("bad authorisation date")
+        elapsed := days_between(a, pe)
+        if elapsed >= 0 {
+            if h.settled == "" {
+                if elapsed <= 7 {
+                    open_holds = open_holds + h.amount
+                }
+            } else {
+                s := parse_date(h.settled).expect("bad settlement date")
+                if s > pe {
+                    open_holds = open_holds + h.amount
+                }
+            }
+        }
+    }
+
+    booked := running
+    value_dated := booked - future_value
+    available := booked + overdraft_limit - open_holds - future_credits
+
+    return Statement(
+        lines: lines,
+        booked_balance: booked,
+        value_dated_balance: value_dated,
+        open_holds: open_holds,
+        available: available
+    )
+}

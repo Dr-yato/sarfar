@@ -1,0 +1,89 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+struct Date {
+    y: int,
+    m: int,
+    d: int
+}
+
+parse_date(s: string) -> Result[Date, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: Date(y: y, m: m, d: d))
+}
+
+date_key(y: int, m: int, d: int) -> int {
+    return y * 10000 + m * 100 + d
+}
+
+days360(y1: int, m1: int, d1: int, y2: int, m2: int, d2: int) -> int {
+    mut a := d1
+    mut b := d2
+    if a > 30 {
+        a = 30
+    }
+    if b > 30 {
+        b = 30
+    }
+    return 360 * (y2 - y1) + 30 * (m2 - m1) + (b - a)
+}
+
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    rep := parse_date(req.repayment_day)?
+    end := parse_date(req.term_end)?
+
+    last_key := date_key(last.y, last.m, last.d)
+    rep_key := date_key(rep.y, rep.m, rep.d)
+    end_key := date_key(end.y, end.m, end.d)
+
+    if rep_key < last_key {
+        return Result.Err(error: "repayment day before last instalment")
+    }
+    if rep_key >= end_key {
+        return Result.Err(error: "not an early repayment")
+    }
+
+    rate := req.annual_rate_pct
+    days_i := days360(last.y, last.m, last.d, rep.y, rep.m, rep.d)
+    interest := prorate(req.balance, rate * to_decimal(days_i), 36000d, Rounding.HalfUp)
+
+    zero := money(0d, "EUR")
+    excess := req.balance - req.free_amount_left
+    mut comp := zero
+    if excess > zero {
+        one_year_key := date_key(rep.y + 1, rep.m, rep.d)
+        mut pct := 0.5d
+        if end_key > one_year_key {
+            pct = 1d
+        }
+        base := prorate(excess, pct, 100d, Rounding.HalfUp)
+        days_r := days360(rep.y, rep.m, rep.d, end.y, end.m, end.d)
+        cap := prorate(excess, rate * to_decimal(days_r), 36000d, Rounding.HalfUp)
+        comp = min(base, cap)
+    }
+
+    total := req.balance + interest + comp
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: comp, total: total))
+}

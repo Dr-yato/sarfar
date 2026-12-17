@@ -1,0 +1,76 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Index of the calendar month containing d (year * 12 + month - 1).
+month_index(d: date) -> int {
+    return year(d) * 12 + month(d) - 1
+}
+
+// "YYYY-MM" label for a year and month number.
+month_label(y: int, m: int) -> string {
+    return to_string(y) + "-" + pad_start(to_string(m), 2, "0")
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    ps := parse_date(period_start).expect("bad period start")
+    pe := parse_date(period_end).expect("bad period end")
+    total_days := days_between(ps, pe) + 1
+
+    mut refund := money(0d, "EUR")
+    mut revenue := invoice
+    mut last_index := month_index(pe)
+
+    if last_service_day != "" {
+        ld := parse_date(last_service_day).expect("bad last service day")
+        served := days_between(ps, ld) + 1
+        unused := total_days - served
+        refund = prorate(invoice, unused, total_days, Rounding.HalfUp)
+        revenue = invoice - refund
+        last_index = month_index(ld)
+    }
+
+    mut months: [MonthRevenue] := []
+    mut acc := money(0d, "EUR")
+    mut k := month_index(ps)
+
+    while k <= last_index {
+        y := k / 12
+        m := k % 12 + 1
+        first := date(y, m, 1)
+        last := end_of_month(first)
+
+        // Overlap of this calendar month with the service period.
+        mut a := ps
+        if ps < first {
+            a = first
+        }
+        mut b := pe
+        if last < pe {
+            b = last
+        }
+        days := days_between(a, b) + 1
+
+        // The final month takes what is left, so the months add up exactly.
+        share := if k == last_index {
+            revenue - acc
+        } else {
+            prorate(invoice, days, total_days, Rounding.HalfUp)
+        }
+
+        acc = acc + share
+        push(&mut months, MonthRevenue(month: month_label(y, m), revenue: share))
+        k = k + 1
+    }
+
+    return Schedule(months: months, refund: refund)
+}

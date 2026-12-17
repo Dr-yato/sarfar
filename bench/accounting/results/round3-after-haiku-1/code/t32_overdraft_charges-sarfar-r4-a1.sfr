@@ -1,0 +1,104 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// True when the balance date `s` ("YYYY-MM-DD") falls on or before day `d`.
+on_or_before(s: string, d: date) -> bool {
+    bd := parse_date(s).expect("bad balance date")
+    return bd <= d
+}
+
+// Fees of one calendar month: fee per day times the days over the limit, never above the cap.
+month_fee(days: int, fee_per_day: money, cap: money) -> money {
+    raw := fee_per_day * days
+    return min(raw, cap)
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    zero := money(0d, "EUR")
+    start := parse_date(quarter_start).expect("bad quarter start")
+    end_d := parse_date(quarter_end).expect("bad quarter end")
+    n := len(balances)
+
+    mut current := opening_balance
+    mut k := 0
+    mut d := start
+    mut days_overdrawn := 0
+    mut days_over_limit := 0
+    mut within_prod := 0d      // sum of (EUR amount x percent) over the days, exact
+    mut over_prod := 0d
+    mut cur_month := 0         // year * 100 + month of the days being counted
+    mut month_over := 0        // days over the limit in cur_month
+    mut fees := zero
+
+    while d <= end_d {
+        // Carry the last closing balance forward; apply every booking dated on or before this day.
+        while k < n && on_or_before(balances[k].date, d) {
+            current = balances[k].balance
+            k = k + 1
+        }
+
+        // Close out the previous calendar month when a new month starts.
+        key := year(d) * 100 + month(d)
+        if key != cur_month {
+            fees = fees + month_fee(month_over, terms.fee_per_day, terms.fee_cap_month)
+            month_over = 0
+            cur_month = key
+        }
+
+        if current < zero {
+            days_overdrawn = days_overdrawn + 1
+            od := zero - current
+            mut within_part := od
+            mut over_part := zero
+            if od > terms.limit {
+                within_part = terms.limit
+                over_part = od - terms.limit
+                days_over_limit = days_over_limit + 1
+                month_over = month_over + 1
+            }
+            within_prod = within_prod + amount(within_part) * terms.rate_within_pct
+            over_prod = over_prod + amount(over_part) * terms.rate_over_pct
+        }
+
+        d = add_days(d, 1)
+    }
+
+    // Close out the last month of the quarter.
+    fees = fees + month_fee(month_over, terms.fee_per_day, terms.fee_cap_month)
+
+    // Interest = amount x percent / 100 x days / 360 = (amount x percent) / 36000, rounded once to the cent.
+    interest_within := money(div(within_prod, 36000d, 2, Rounding.HalfUp), "EUR", Rounding.HalfUp)
+    interest_over := money(div(over_prod, 36000d, 2, Rounding.HalfUp), "EUR", Rounding.HalfUp)
+    total := interest_within + interest_over + fees
+
+    return Charges(
+        days_overdrawn: days_overdrawn,
+        days_over_limit: days_over_limit,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

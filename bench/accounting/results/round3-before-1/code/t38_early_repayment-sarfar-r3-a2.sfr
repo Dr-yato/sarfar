@@ -1,0 +1,80 @@
+struct PayoffRequest {
+    balance: money,
+    annual_rate_pct: decimal,
+    last_instalment: string,
+    repayment_day: string,
+    term_end: string,
+    free_amount_left: money
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+parse_date(s: string) -> Result[[int], string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: [y, m, d])
+}
+
+days360(a: &[int], b: &[int]) -> int {
+    d1 := min(a[2], 30)
+    d2 := min(b[2], 30)
+    return 360 * (b[0] - a[0]) + 30 * (b[1] - a[1]) + (d2 - d1)
+}
+
+encode(a: &[int]) -> int {
+    return a[0] * 10000 + a[1] * 100 + a[2]
+}
+
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    rep := parse_date(req.repayment_day)?
+    end := parse_date(req.term_end)?
+    if encode(&rep) < encode(&last) {
+        return Result.Err(error: "repayment before last instalment")
+    }
+    if encode(&rep) >= encode(&end) {
+        return Result.Err(error: "not an early repayment")
+    }
+    rate := req.annual_rate_pct
+    bal := req.balance
+    free := req.free_amount_left
+
+    days1 := days360(&last, &rep)
+    interest := prorate(bal, to_decimal(days1) * rate, 36000d, Rounding.HalfUp)
+
+    mut excess := bal - bal
+    if bal > free {
+        excess = bal - free
+    }
+
+    mut comp := bal - bal
+    if sign(excess) > 0 {
+        days2 := days360(&rep, &end)
+        one_year := rep[0] * 10000 + 10000 + rep[1] * 100 + rep[2]
+        mut pct := 0.005d
+        if encode(&end) > one_year {
+            pct = 0.01d
+        }
+        e := amount(excess)
+        c1 := e * pct
+        c2 := e * (to_decimal(days2) * rate) / 36000d
+        c := min(c1, c2)
+        comp = money(c, "EUR", Rounding.HalfUp)
+    }
+
+    total := bal + interest + comp
+    q := PayoffQuote(interest: interest, compensation: comp, total: total)
+    return Result.Ok(value: q)
+}

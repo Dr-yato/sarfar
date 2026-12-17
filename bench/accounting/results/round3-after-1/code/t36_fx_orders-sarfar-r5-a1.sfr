@@ -1,0 +1,54 @@
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+// `mid_rates` maps a currency code to units of that currency for 1 EUR. Return Result.Err with any message for an error.
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    mut priced: [PricedOrder] := []
+    mut fees: [money] := []
+    zero := money(0d, "EUR")
+    five := money(5d, "EUR")
+    for o in &orders {
+        if !mid_rates.has(o.currency) {
+            return Result.Err(error: "no mid rate for " + o.currency)
+        }
+        mid := mid_rates.get(o.currency).unwrap_or(0d)
+        factor := if o.side == "buy" { 0.985d } else { 1.01d }
+        rate := round_to(mid * factor, 4, Rounding.HalfUp)
+        given := o.given
+        eur_named := currency(given) == "EUR"
+        foreign := if eur_named {
+            convert(given, o.currency, rate, Rounding.HalfUp)
+        } else {
+            given
+        }
+        eur := if eur_named {
+            given
+        } else {
+            convert_div(given, "EUR", rate, Rounding.HalfUp)
+        }
+        mid_value := convert_div(foreign, "EUR", mid, Rounding.HalfUp)
+        margin := if o.side == "buy" { eur - mid_value } else { mid_value - eur }
+        fee := if margin < five { five - margin } else { zero }
+        push(&mut fees, fee)
+        push(&mut priced, PricedOrder(number: o.number, rate: rate, foreign: foreign, eur: eur, fee: fee))
+    }
+    total := sum(fees, zero)
+    return Result.Ok(value: Batch(orders: priced, total_fees: total))
+}

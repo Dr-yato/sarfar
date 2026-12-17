@@ -1,0 +1,127 @@
+struct OrderLine {
+    unit_price: money,     // EUR, including VAT
+    quantity: int,         // units ordered
+    vat_rate: int,         // 19 or 7
+    returned_before: int,  // units of this line sent back on earlier returns of the order
+    returned_now: int      // units of this line coming back now (may be 0)
+}
+
+struct Payment {
+    method: string,          // "card", "gift_card" or "store_credit"; each at most once per order
+    paid: money,             // EUR paid with this method for the order
+    refunded_before: money   // EUR already refunded to this method for earlier returns
+}
+
+struct Refund {
+    to_payments: [money],    // refunded to each payment, in the order of `payments`
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+// `shipping` is what the customer paid for shipping, in EUR including VAT (EUR 0.00 if free).
+// Return Result.Err with any message for an error.
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    zero := money(0d, "EUR")
+
+    if currency(shipping) != "EUR" {
+        return Result.Err(error: "shipping must be in EUR")
+    }
+
+    for line in &lines {
+        if line.quantity < 0 {
+            return Result.Err(error: "negative quantity")
+        }
+        if line.returned_before < 0 {
+            return Result.Err(error: "negative returned_before")
+        }
+        if line.returned_now < 0 {
+            return Result.Err(error: "negative returned_now")
+        }
+        if line.vat_rate != 19 && line.vat_rate != 7 {
+            return Result.Err(error: "VAT rate must be 19 or 7")
+        }
+        if line.returned_before + line.returned_now > line.quantity {
+            return Result.Err(error: "more units sent back than the order still has")
+        }
+        if currency(line.unit_price) != "EUR" {
+            return Result.Err(error: "unit price must be in EUR")
+        }
+    }
+
+    for p in &payments {
+        if currency(p.paid) != "EUR" {
+            return Result.Err(error: "payment must be in EUR")
+        }
+        if currency(p.refunded_before) != "EUR" {
+            return Result.Err(error: "refunded amount must be in EUR")
+        }
+    }
+
+    // Shipping is refunded only when this return completes the order.
+    mut complete_before := true
+    mut complete_now := true
+    for line in &lines {
+        if line.returned_before != line.quantity {
+            complete_before = false
+        }
+        if line.returned_before + line.returned_now != line.quantity {
+            complete_now = false
+        }
+    }
+    mut ship_due := false
+    if complete_now && complete_before == false {
+        ship_due = true
+    }
+
+    // Gross refunded per VAT rate.
+    mut gross_19 := zero
+    mut gross_7 := zero
+    for line in &lines {
+        g := line.unit_price * line.returned_now
+        if line.vat_rate == 19 {
+            gross_19 = gross_19 + g
+        } else {
+            gross_7 = gross_7 + g
+        }
+    }
+    if ship_due {
+        gross_19 = gross_19 + shipping
+    }
+    gross_total := gross_19 + gross_7
+
+    // VAT correction: gross × rate / (100 + rate), rounded commercially to the cent.
+    vat_19 := prorate(gross_19, 19, 119, Rounding.HalfUp)
+    vat_7 := prorate(gross_7, 7, 107, Rounding.HalfUp)
+
+    // Refund order: card first, then gift card, then store credit.
+    mut to_payments: [money] := []
+    for i in 0..len(payments) {
+        push(&mut to_payments, zero)
+    }
+
+    mut remaining := gross_total
+    for method in ["card", "gift_card", "store_credit"] {
+        for i in 0..len(payments) {
+            if payments[i].method == method {
+                avail := max(payments[i].paid - payments[i].refunded_before, zero)
+                take := min(remaining, avail)
+                to_payments[i] = take
+                remaining = remaining - take
+            }
+        }
+    }
+
+    if remaining > zero {
+        return Result.Err(error: "refund is larger than what was paid")
+    }
+
+    return Result.Ok(value: Refund(
+        to_payments: to_payments,
+        gross_19: gross_19,
+        vat_19: vat_19,
+        gross_7: gross_7,
+        vat_7: vat_7
+    ))
+}

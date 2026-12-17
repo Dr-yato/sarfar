@@ -1,0 +1,76 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// Converts a "YYYY-MM-DD" string to a date. The inputs are assumed valid.
+iso_date(s: string) -> date {
+    return parse_date(s).expect("invalid date")
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    mut out: [Payout] := []
+    zero := money(0d, "EUR")
+    threshold := money(2400d, "EUR")
+    rate := 0.15d
+    n := len(payments)
+
+    for i in 0..n {
+        p_date := iso_date(payments[i].date)
+        p_year := year(p_date)
+        supplier := payments[i].supplier
+        fee := payments[i].fee
+
+        // Fees already paid to this supplier earlier in the same calendar year.
+        mut prior := zero
+        for j in 0..i {
+            if payments[j].supplier == supplier && year(iso_date(payments[j].date)) == p_year {
+                prior = prior + payments[j].fee
+            }
+        }
+
+        // The part of this fee that lies above the 2,400.00 threshold.
+        after := prior + fee
+        mut portion := zero
+        if after <= threshold {
+            portion = zero
+        } else if prior >= threshold {
+            portion = fee
+        } else {
+            portion = after - threshold
+        }
+
+        // Exempt if a certificate for this supplier covers the payment date (inclusive).
+        mut exempt := false
+        for cert in &certificates {
+            if cert.supplier == supplier && p_date >= iso_date(cert.valid_from) && p_date <= iso_date(cert.valid_until) {
+                exempt = true
+            }
+        }
+
+        mut withheld := zero
+        if exempt == false {
+            withheld = mul(portion, rate, Rounding.HalfUp)
+        }
+
+        transferred := fee + payments[i].vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+
+    return out
+}

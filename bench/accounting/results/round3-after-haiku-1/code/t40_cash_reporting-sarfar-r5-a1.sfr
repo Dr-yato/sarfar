@@ -1,0 +1,69 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+to_date(s: string) -> date {
+    return parse_date(s).expect("invalid date")
+}
+
+// True when `earlier` belongs to the same customer and its day lies within the
+// window of `window_days` calendar days that ends on the day of `later`.
+in_window(earlier: &CashDeposit, later: &CashDeposit, window_days: int) -> bool {
+    if earlier.customer != later.customer {
+        return false
+    }
+    gap := days_between(to_date(earlier.date), to_date(later.date))
+    return gap >= 0 && gap < window_days
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    mut pending: [int] := []
+    for i in 0..len(deposits) {
+        cur := &deposits[i]
+        if cur.amount >= threshold {
+            push(&mut reports, Report(kind: "SINGLE", customer: cur.customer, date: cur.date, total: cur.amount, deposit_ids: [cur.id]))
+        } else {
+            push(&mut pending, i)
+            mut total := cur.amount
+            for p in &pending {
+                if p != i {
+                    other := &deposits[p]
+                    if in_window(other, cur, window_days) {
+                        total = total + other.amount
+                    }
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                mut kept: [int] := []
+                for p in &pending {
+                    if p != i {
+                        other := &deposits[p]
+                        if in_window(other, cur, window_days) {
+                            push(&mut ids, other.id)
+                        } else {
+                            push(&mut kept, p)
+                        }
+                    }
+                }
+                push(&mut ids, cur.id)
+                push(&mut reports, Report(kind: "LINKED", customer: cur.customer, date: cur.date, total: total, deposit_ids: ids))
+                pending = kept
+            }
+        }
+    }
+    return reports
+}

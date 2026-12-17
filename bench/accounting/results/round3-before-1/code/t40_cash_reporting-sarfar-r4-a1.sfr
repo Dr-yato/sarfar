@@ -1,0 +1,73 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+day_num(s: string) -> int {
+    parts := split(s, "-")
+    mut y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut out: [Report] := []
+    n := len(deposits)
+    mut used: [bool] := []
+    mut days: [int] := []
+    for i in 0..n {
+        push(&mut used, false)
+        push(&mut days, day_num(deposits[i].date))
+    }
+    for i in 0..n {
+        amt := deposits[i].amount
+        cust := deposits[i].customer
+        if amt >= threshold {
+            used[i] = true
+            mut ids: [string] := []
+            push(&mut ids, deposits[i].id)
+            push(&mut out, Report(kind: "SINGLE", customer: cust, date: deposits[i].date, total: amt, deposit_ids: ids))
+        } else {
+            lo := days[i] - (window_days - 1)
+            mut total := amt
+            mut idxs: [int] := []
+            for j in 0..i {
+                if !used[j] && deposits[j].customer == cust && days[j] >= lo && days[j] <= days[i] {
+                    total = total + deposits[j].amount
+                    push(&mut idxs, j)
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for k in &idxs {
+                    push(&mut ids, deposits[k].id)
+                    used[k] = true
+                }
+                push(&mut ids, deposits[i].id)
+                used[i] = true
+                push(&mut out, Report(kind: "LINKED", customer: cust, date: deposits[i].date, total: total, deposit_ids: ids))
+            }
+        }
+    }
+    return out
+}

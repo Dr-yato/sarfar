@@ -1,0 +1,80 @@
+// Fee for one sale: percentage part (rounded commercially to the cent) plus the fixed part,
+// raised to the contract minimum if it comes to less.
+fee_for_sale(contract: Contract, amount: money) -> money {
+    pct := prorate(amount, contract.percent, 100d, Rounding.HalfUp)
+    mut fee := pct + contract.fixed
+    if fee < contract.minimum {
+        fee = contract.minimum
+    }
+    return fee
+}
+
+struct Contract {
+    percent: decimal,      // 1.40 means 1.40%
+    fixed: money,          // per sale, EUR; 0 if none
+    minimum: money,        // per sale, EUR; 0 if none
+    chargeback_fee: money  // EUR
+}
+
+struct Transaction {
+    reference: string,
+    kind: string,     // "sale", "refund" or "chargeback"
+    amount: money     // EUR, always positive
+}
+
+struct Settlement {
+    fees: [money],    // one per transaction, in the order given
+    sales: money,
+    refunds: money,
+    chargebacks: money,
+    total_fees: money,
+    payout: money,
+    carried_forward: money
+}
+
+// `carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount.
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut sales := zero
+    mut refunds := zero
+    mut chargebacks := zero
+    mut total_fees := zero
+    mut fees: [money] := []
+
+    for t in &transactions {
+        mut fee := zero
+        if t.kind == "sale" {
+            fee = fee_for_sale(contract, t.amount)
+            sales = sales + t.amount
+        } else if t.kind == "refund" {
+            // no fee on a refund
+            refunds = refunds + t.amount
+        } else if t.kind == "chargeback" {
+            fee = contract.chargeback_fee
+            chargebacks = chargebacks + t.amount
+        } else {
+            panic("unknown transaction kind: " + t.kind)
+        }
+        push(&mut fees, fee)
+        total_fees = total_fees + fee
+    }
+
+    net := sales - refunds - chargebacks - total_fees + carried
+
+    mut payout := net
+    mut carried_forward := zero
+    if net < zero {
+        payout = zero
+        carried_forward = net
+    }
+
+    return Settlement(
+        fees: fees,
+        sales: sales,
+        refunds: refunds,
+        chargebacks: chargebacks,
+        total_fees: total_fees,
+        payout: payout,
+        carried_forward: carried_forward
+    )
+}

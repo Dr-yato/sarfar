@@ -1,0 +1,69 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+later_date(a: date, b: date) -> date {
+    if a < b {
+        return b
+    }
+    return a
+}
+
+earlier_date(a: date, b: date) -> date {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+month_label(d: date) -> string {
+    return to_string(year(d)) + "-" + pad_start(to_string(month(d)), 2, "0")
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    first_day := parse_date(period_start).expect("invalid period start")
+    final_day := parse_date(period_end).expect("invalid period end")
+    cancelled := last_service_day != ""
+    total_days := days_between(first_day, final_day) + 1
+
+    mut refund := money(0d, "EUR")
+    mut target := invoice
+    mut stop_day := final_day
+    if cancelled {
+        last_day := parse_date(last_service_day).expect("invalid last service day")
+        served := days_between(first_day, last_day) + 1
+        refund = prorate(invoice, total_days - served, total_days, Rounding.HalfUp)
+        target = invoice - refund
+        stop_day = last_day
+    }
+
+    mut months: [MonthRevenue] := []
+    mut sum_so_far := money(0d, "EUR")
+    mut cur := start_of_month(first_day)
+    while cur <= stop_day {
+        month_end := end_of_month(cur)
+        is_last := month_end >= stop_day
+        lo := later_date(first_day, cur)
+        hi := earlier_date(final_day, month_end)
+        n := days_between(lo, hi) + 1
+        rev := if is_last {
+            target - sum_so_far
+        } else {
+            prorate(invoice, n, total_days, Rounding.HalfUp)
+        }
+        push(&mut months, MonthRevenue(month: month_label(cur), revenue: rev))
+        sum_so_far = sum_so_far + rev
+        cur = start_of_month(add_days(month_end, 1))
+    }
+
+    return Schedule(months: months, refund: refund)
+}

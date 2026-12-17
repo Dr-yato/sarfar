@@ -1,0 +1,92 @@
+struct Payment {
+    iban: string,       // the beneficiary's account, as it was typed
+    amount: money,      // EUR, above zero
+    reference: string   // the payment reference
+}
+
+struct BatchResult {
+    decisions: [string],     // one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int,
+    released_total: money,   // EUR
+    held_count: int,
+    held_total: money        // EUR
+}
+
+normalize_iban(raw: string) -> string {
+    return upper(replace(replace(trim(raw), " ", ""), "\t", ""))
+}
+
+valid_iban(s: string) -> bool {
+    if len(s) < 5 {
+        return false
+    }
+    cs := chars(s)
+    mut order: [string] := []
+    for i in 4..len(cs) {
+        push(&mut order, cs[i])
+    }
+    for i in 0..4 {
+        push(&mut order, cs[i])
+    }
+    mut r := 0
+    for i in 0..len(order) {
+        code := char_code(order[i])
+        if code >= 48 && code <= 57 {
+            r = (r * 10 + code - 48) % 97
+        } else if code >= 65 && code <= 90 {
+            r = (r * 100 + code - 55) % 97
+        } else {
+            return false
+        }
+    }
+    return r == 1
+}
+
+// `payment_limit` is the limit for a single payment and `daily_limit` the limit for one day, both in EUR.
+// `released_today` is what was already released today before this batch, in EUR (0 or more).
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    mut decisions: [string] := []
+    mut seen: Map[string, bool] := {}
+    mut day := released_today
+    mut released_count := 0
+    mut held_count := 0
+    mut released_total := money(0d, "EUR")
+    mut held_total := money(0d, "EUR")
+
+    for p in &payments {
+        iban := normalize_iban(p.iban)
+        amt := p.amount
+        key := iban + "|" + to_string(amount(amt)) + "|" + p.reference
+        is_dup := seen.has(key)
+        seen.insert(key, true)
+
+        mut decision := "RELEASE"
+        if !valid_iban(iban) {
+            decision = "BAD_IBAN"
+        } else if is_dup {
+            decision = "DUPLICATE"
+        } else if amt > payment_limit {
+            decision = "OVER_PAYMENT_LIMIT"
+        } else if day + amt > daily_limit {
+            decision = "OVER_DAILY_LIMIT"
+        }
+
+        if decision == "RELEASE" {
+            day = day + amt
+            released_count = released_count + 1
+            released_total = released_total + amt
+        } else {
+            held_count = held_count + 1
+            held_total = held_total + amt
+        }
+        push(&mut decisions, decision)
+    }
+
+    return BatchResult(
+        decisions: decisions,
+        released_count: released_count,
+        released_total: released_total,
+        held_count: held_count,
+        held_total: held_total
+    )
+}

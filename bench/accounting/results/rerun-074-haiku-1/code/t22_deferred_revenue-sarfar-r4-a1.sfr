@@ -1,0 +1,64 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+ym_label(d: date) -> string {
+    return to_string(year(d)) + "-" + pad_start(to_string(month(d)), 2, "0")
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    p_start := parse_date(period_start).expect("bad period_start")
+    p_end := parse_date(period_end).expect("bad period_end")
+    total := days_between(p_start, p_end) + 1
+
+    mut cancelled := false
+    mut last_day := p_end
+    if last_service_day != "" {
+        l := parse_date(last_service_day).expect("bad last_service_day")
+        if l < p_end {
+            cancelled = true
+            last_day = l
+        }
+    }
+
+    mut refund := money(0d, "EUR")
+    mut revenue_total := invoice
+    if cancelled {
+        unused := days_between(last_day, p_end)
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        revenue_total = invoice - refund
+    }
+
+    mut months: [MonthRevenue] := []
+    mut cursor := start_of_month(p_start)
+    mut earlier := money(0d, "EUR")
+    mut going := true
+    while going {
+        mo_end := end_of_month(cursor)
+        ms := if p_start > cursor { p_start } else { cursor }
+        me := if p_end < mo_end { p_end } else { mo_end }
+        days_here := days_between(ms, me) + 1
+        is_final := me == p_end || (cancelled && last_day <= me)
+        if is_final {
+            rev := revenue_total - earlier
+            push(&mut months, MonthRevenue(month: ym_label(cursor), revenue: rev))
+            going = false
+        } else {
+            share := prorate(invoice, days_here, total, Rounding.HalfUp)
+            push(&mut months, MonthRevenue(month: ym_label(cursor), revenue: share))
+            earlier = earlier + share
+            cursor = start_of_month(add_days(mo_end, 1))
+        }
+    }
+
+    return Schedule(months: months, refund: refund)
+}

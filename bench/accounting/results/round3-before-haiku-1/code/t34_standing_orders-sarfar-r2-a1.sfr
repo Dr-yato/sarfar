@@ -1,0 +1,195 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct Candidate {
+    day: int,
+    order_id: int,
+    amount: money
+}
+
+// Day number (days since 1970-01-01) of a civil date. Years are positive.
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Civil date text "YYYY-MM-DD" of a day number.
+civil_text(z0: int) -> string {
+    z := z0 + 719468
+    era := z / 146097
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    y0 := yoe + era * 400
+    y := if m <= 2 { y0 + 1 } else { y0 }
+    return to_string(y) + "-" + pad_start(to_string(m), 2, "0") + "-" + pad_start(to_string(d), 2, "0")
+}
+
+// Day number of a "YYYY-MM-DD" string.
+parse_date_days(s: string) -> int {
+    parts := split(s, "-")
+    y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    return days_from_civil(y, m, d)
+}
+
+// Monday = 0 ... Saturday = 5, Sunday = 6.
+weekday_index(days: int) -> int {
+    mut w := (days + 3) % 7
+    if w < 0 {
+        w = w + 7
+    }
+    return w
+}
+
+month_length(y: int, m: int) -> int {
+    if m == 2 {
+        if y % 400 == 0 {
+            return 29
+        }
+        if y % 100 == 0 {
+            return 28
+        }
+        if y % 4 == 0 {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 {
+        return 30
+    }
+    if m == 6 {
+        return 30
+    }
+    if m == 9 {
+        return 30
+    }
+    if m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// opening_balance is the balance in EUR at the start of the period, 0 or more.
+// period_start and period_end are the first and the last day of the period ("YYYY-MM-DD").
+// credits are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    start_days := parse_date_days(period_start)
+    end_days := parse_date_days(period_end)
+
+    // Build every run of every order that falls inside the period.
+    mut cands: [Candidate] := []
+    for o in &orders {
+        fparts := split(o.first_date, "-")
+        fy := parse_int(fparts[0]).expect("bad first date")
+        fm := parse_int(fparts[1]).expect("bad first date")
+        fd := parse_int(fparts[2]).expect("bad first date")
+        step := if o.frequency == "quarterly" { 3 } else { 1 }
+        mut last_days := 999999999
+        if o.last_date != "" {
+            last_days = parse_date_days(o.last_date)
+        }
+        mut k := 0
+        mut going := true
+        while going {
+            total := fy * 12 + (fm - 1) + k * step
+            y := total / 12
+            mo := (total % 12) + 1
+            dim := month_length(y, mo)
+            d := if fd < dim { fd } else { dim }
+            due_day := days_from_civil(y, mo, d)
+            if due_day > end_days + 2 {
+                going = false
+            } else {
+                if due_day <= last_days {
+                    wd := weekday_index(due_day)
+                    off := if wd == 5 { 2 } else { if wd == 6 { 1 } else { 0 } }
+                    run_day := due_day + off
+                    if run_day >= start_days && run_day <= end_days {
+                        push(&mut cands, Candidate(day: run_day, order_id: o.order_id, amount: o.amount))
+                    }
+                }
+                k = k + 1
+            }
+        }
+    }
+
+    // Stable sort by run day: same-day runs keep the order of the list.
+    sort_by(&mut cands, fn(a: Candidate, b: Candidate) -> bool { a.day < b.day })
+
+    // Credit days and amounts, with a sentinel so the credit loop never runs past the end.
+    mut credit_days: [int] := []
+    mut credit_amts: [money] := []
+    mut n_credits := 0
+    for cr in &credits {
+        push(&mut credit_days, parse_date_days(cr.date))
+        push(&mut credit_amts, cr.amount)
+        n_credits = n_credits + 1
+    }
+    push(&mut credit_days, 999999999)
+    push(&mut credit_amts, money(0d, "EUR"))
+
+    mut balance := opening_balance
+    mut total_exec := money(0d, "EUR")
+    mut total_skip := money(0d, "EUR")
+    mut executions: [Execution] := []
+    mut ci := 0
+
+    for c in &cands {
+        // Credits booked on or before this day are available for it.
+        while credit_days[ci] <= c.day {
+            balance = balance + credit_amts[ci]
+            ci = ci + 1
+        }
+        date_text := civil_text(c.day)
+        if balance >= c.amount {
+            balance = balance - c.amount
+            total_exec = total_exec + c.amount
+            push(&mut executions, Execution(date: date_text, order_id: c.order_id, amount: c.amount, status: "EXECUTED"))
+        } else {
+            total_skip = total_skip + c.amount
+            push(&mut executions, Execution(date: date_text, order_id: c.order_id, amount: c.amount, status: "SKIPPED"))
+        }
+    }
+
+    // Credits booked after the last execution still count toward the closing balance.
+    while ci < n_credits {
+        balance = balance + credit_amts[ci]
+        ci = ci + 1
+    }
+
+    return Forecast(executions: executions, total_executed: total_exec, total_skipped: total_skip, closing_balance: balance)
+}

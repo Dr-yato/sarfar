@@ -1,0 +1,121 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+// Converts a "YYYY-MM-DD" date to a day number (days since a fixed epoch),
+// so dates can be compared and day differences can be computed.
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    mut yy := parse_int(parts[0]).expect("bad date")
+    mm := parse_int(parts[1]).expect("bad date")
+    dd := parse_int(parts[2]).expect("bad date")
+    if mm <= 2 {
+        yy = yy - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if mm > 2 { mm - 3 } else { mm + 9 }
+    doy := (153 * mp + 2) / 5 + dd - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    start_day := day_number(period_start)
+    end_day := day_number(period_end)
+    zero := money(0d, "EUR")
+    n := len(entries)
+
+    // Sort keys for entries booked inside the period: booking day * 1000000 + entry index.
+    // Sorting ascending orders by booking date and keeps the original
+    // core-system order for entries booked on the same day.
+    mut keys: [int] := []
+    for i in 0..n {
+        bd := day_number(entries[i].booking_date)
+        if bd >= start_day && bd <= end_day {
+            push(&mut keys, bd * 1000000 + i)
+        }
+    }
+    sort(&mut keys)
+
+    mut lines: [StatementLine] := []
+    mut running := opening_balance
+    for k in &keys {
+        idx := k % 1000000
+        amt := entries[idx].amount
+        running = running + amt
+        push(&mut lines, StatementLine(reference: entries[idx].reference, amount: amt, balance: running))
+    }
+
+    // Entries already in the booked balance at the end of the period
+    // (booked on or before the last day) whose value date is after the
+    // last day. These come out of the value-dated balance, and future
+    // credits also come out of the available balance.
+    mut value_adj := zero
+    mut future_credits := zero
+    for i in 0..n {
+        bd := day_number(entries[i].booking_date)
+        vd := day_number(entries[i].value_date)
+        if bd <= end_day && vd > end_day {
+            amt := entries[i].amount
+            value_adj = value_adj + amt
+            if amt > zero {
+                future_credits = future_credits + amt
+            }
+        }
+    }
+
+    // Card holds open at the end of the last day of the period:
+    // authorised on or before that day, no more than seven days earlier,
+    // and not yet collected by then.
+    mut holds_open := zero
+    for h in &holds {
+        ad := day_number(h.authorised)
+        if ad <= end_day && end_day - ad <= 7 {
+            mut still_open := false
+            if h.settled == "" {
+                still_open = true
+            } else {
+                if day_number(h.settled) > end_day {
+                    still_open = true
+                }
+            }
+            if still_open {
+                holds_open = holds_open + h.amount
+            }
+        }
+    }
+
+    return Statement(
+        lines: lines,
+        booked_balance: running,
+        value_dated_balance: running - value_adj,
+        open_holds: holds_open,
+        available: running + overdraft_limit - holds_open - future_credits
+    )
+}
