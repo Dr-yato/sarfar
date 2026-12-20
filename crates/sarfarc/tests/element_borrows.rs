@@ -214,7 +214,7 @@ pair(a: &mut int, b: &int) -> int {
     return 0
 }
 
-take(a: &mut int, b: int) -> int {
+two(a: &mut int, b: &mut int) -> int {
     return 0
 }
 ";
@@ -222,8 +222,11 @@ take(a: &mut int, b: int) -> int {
         &format!("{pair}\nmain {{\n    mut xs := [1, 2]\n    pair(&mut xs[0], &xs[1])\n}}\n"),
         "SFR-E0035",
     );
+    // Two elements are still one array. (A plain read of `xs[1]` next to
+    // `&mut xs[0]` as the first argument is fine since v0.72: it is copied
+    // before the callee runs; see `friction.rs`.)
     assert_static(
-        &format!("{pair}\nmain {{\n    mut xs := [1, 2]\n    take(&mut xs[0], xs[1])\n}}\n"),
+        &format!("{pair}\nmain {{\n    mut xs := [1, 2]\n    two(&mut xs[0], &mut xs[1])\n}}\n"),
         "SFR-E0035",
     );
 }

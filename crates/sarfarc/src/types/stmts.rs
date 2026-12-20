@@ -47,7 +47,11 @@ impl Checker {
         let mut tail: Option<Type> = None;
         let mut has_tail = false;
         for (i, stmt) in block.stmts.iter().enumerate() {
-            if always || stopped {
+            // A `return` or a `panic(...)` written after every path has
+            // already returned (v0.72) is accepted: it can never run, and
+            // nothing it says is lost. Anything else there is dead code.
+            let closing = always && !stopped && self.is_closing(stmt);
+            if (always || stopped) && !closing {
                 self.emit(
                     ErrorId::Unreachable,
                     stmt.span(),
@@ -236,6 +240,13 @@ impl Checker {
                 false
             }
             Stmt::Return { value, span, .. } => {
+                // A bare `return` (v0.72) belongs to a function that
+                // returns nothing; anywhere else a value is missing.
+                let bare = value.is_nothing();
+                if bare && (self.inferring().is_some() || ret.is_some_and(|r| !r.is_nothing())) {
+                    self.bare_return(ret, *span);
+                    return true;
+                }
                 // Inside a closure whose result type is inferred (v0.45).
                 if let Some(learned) = self.inferring() {
                     self.infer_return(value, learned);
@@ -251,7 +262,14 @@ impl Checker {
                             None,
                             None,
                         );
-                        let _ = self.check_expr(value, None);
+                        if !bare {
+                            let _ = self.check_expr(value, None);
+                        }
+                    }
+                    Some(expected) if expected.is_nothing() => {
+                        if !bare {
+                            self.return_with_value(value, *span);
+                        }
                     }
                     Some(expected) if expected.is_ref() => {
                         self.allow_borrow = true;
@@ -341,13 +359,24 @@ impl Checker {
                 body,
                 ..
             } => {
-                let borrowed = match iter {
+                let mut borrowed = match iter {
                     Expr::Borrow { mutable, .. } => Some(*mutable),
                     _ => None,
                 };
                 self.allow_borrow = borrowed.is_some();
                 let iter_ty = self.check_expr(iter, None);
                 self.allow_borrow = false;
+                // `for x in xs` where `xs` is a borrow, or a place inside
+                // one (v0.72): nothing can be moved out of it, so the loop
+                // borrows it, exactly as `for x in &xs` does. A range is
+                // copied, borrowed or not.
+                if borrowed.is_none()
+                    && matches!(iter_ty, Type::Array(_) | Type::Map(..) | Type::Set(_))
+                    && self.rooted_in_borrow(iter)
+                {
+                    borrowed = Some(false);
+                    self.lends.insert(iter.span());
+                }
                 // The place a `&mut` source lends, as written, for fixes.
                 let place = match iter {
                     Expr::Borrow {
@@ -557,7 +586,10 @@ impl Checker {
             // A call of `panic` never returns (v0.35): it ends the block
             // like `return`.
             Stmt::Expr { expr, .. } => {
+                // The one place a call that returns nothing may be (v0.72).
+                self.stmt_call = true;
                 let _ = self.check_expr(expr, None);
+                self.stmt_call = false;
                 self.is_panic_call(expr)
             }
             Stmt::Block { body, .. } => self.check_block(body, ret, Vec::new()),
@@ -804,6 +836,67 @@ impl Checker {
             Some(fix),
             Some("&mut".into()),
             Some("&".into()),
+        );
+    }
+
+    /// A statement that only leaves the function: a `return`, or a call
+    /// of `panic` (v0.72).
+    fn is_closing(&self, stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Return { .. } => true,
+            Stmt::Expr { expr, .. } => self.is_panic_call(expr),
+            _ => false,
+        }
+    }
+
+    /// `SFR-E0102` (v0.72): a `return` without a value where the function,
+    /// or the closure, returns one.
+    fn bare_return(&mut self, ret: Option<&Type>, span: Span) {
+        let in_closure = !self.lambdas.borrow().is_empty();
+        let (what, fix) = match ret.filter(|_| !in_closure) {
+            Some(ty) => {
+                let name = self.current_fn.clone().unwrap_or_default();
+                (
+                    format!("`{name}` returns `{ty}`, so `return` needs a value"),
+                    format!("Write `return <value>` with a value of type `{ty}`. Only a function declared without `-> {ty}` returns nothing."),
+                )
+            }
+            None => (
+                "a closure always has a value, so `return` needs one".to_string(),
+                "Write `return <value>`, or end the closure's body with the value. To do something for each element without a result, use a `for` loop.".to_string(),
+            ),
+        };
+        self.emit(
+            ErrorId::ReturnValue,
+            span,
+            what,
+            Some(fix),
+            ret.map(Type::to_string),
+            Some("nothing".into()),
+        );
+    }
+
+    /// `SFR-E0102` (v0.72): `return value` in a function that returns
+    /// nothing. The fix names the declaration that would return it.
+    fn return_with_value(&mut self, value: &Expr, span: Span) {
+        let ty = self.check_expr(value, None);
+        let name = self.current_fn.clone().unwrap_or_default();
+        let ret = if ty == Type::Error || ty.is_ref() {
+            "type".to_string()
+        } else {
+            ty.to_string()
+        };
+        let declared = match self.headers.get(&name) {
+            Some(header) => format!("`{header} -> {ret} {{ ... }}`"),
+            None => format!("`-> {ret}` after its parameters"),
+        };
+        self.emit(
+            ErrorId::ReturnValue,
+            span,
+            format!("`{name}` is declared without `->`, so it returns nothing and `return` takes no value"),
+            Some(format!("Declare what it returns, {declared}, or write a bare `return`.")),
+            Some("nothing".into()),
+            (ty != Type::Error).then(|| ty.to_string()),
         );
     }
 

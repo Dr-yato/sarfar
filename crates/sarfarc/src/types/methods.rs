@@ -114,6 +114,7 @@ impl Checker {
             key.clone(),
             method.params.iter().map(|p| p.name.clone()).collect(),
         );
+        self.headers.insert(key.clone(), super::header(method));
         let bounds = method
             .bounds
             .iter()
@@ -319,6 +320,11 @@ impl Checker {
             // A range (v0.58) is used through built-in functions, as an
             // array is.
             Type::Range => {
+                if let Some(ty) =
+                    self.builtin_method(recv, &recv_ty, field, *field_span, args, span)
+                {
+                    return Some(Err(ty));
+                }
                 let r = crate::pretty::expr_text(recv);
                 self.emit(
                     ErrorId::NoSuchField,
@@ -333,7 +339,12 @@ impl Checker {
             }
             other => {
                 let other = other.to_string();
-                self.no_method(&other, field, *field_span, args);
+                if let Some(ty) =
+                    self.builtin_method(recv, &recv_ty, field, *field_span, args, span)
+                {
+                    return Some(Err(ty));
+                }
+                self.no_method_of(recv, &recv_ty, &other, field, *field_span, args);
                 return Some(Err(Type::Error));
             }
         };
@@ -344,7 +355,12 @@ impl Checker {
                 self.pretyped.insert(recv.span(), recv_ty);
                 return Some(Err(self.synth_apply(callee, args, span)));
             }
-            self.no_method(&type_name, field, *field_span, args);
+            // A built-in written as a method (v0.72): a declared method,
+            // found above, always wins.
+            if let Some(ty) = self.builtin_method(recv, &recv_ty, field, *field_span, args, span) {
+                return Some(Err(ty));
+            }
+            self.no_method_of(recv, &recv_ty, &type_name, field, *field_span, args);
             return Some(Err(Type::Error));
         }
         if !self.self_methods.contains(&key) {
@@ -368,6 +384,195 @@ impl Checker {
             args,
             span,
         ))
+    }
+
+    /// `recv.name(args)` where the type of `recv` declares no method
+    /// `name` and `name` is a built-in function whose first parameter
+    /// accepts `recv` (v0.72): the call `name(recv, args)`, checked as
+    /// that call is, and recorded as its rewrite. A built-in that changes
+    /// its first argument (`push`, `pop`, `sort`, `reverse`) lends the
+    /// receiver as `&mut`, as a `self: &mut T` method does, so the
+    /// receiver must be a `mut` place. Returns the call's type, or `None`
+    /// when `name` is no such built-in: one the program declares a
+    /// function or type over is not the built-in anywhere.
+    pub(super) fn builtin_method(
+        &mut self,
+        recv: &Expr,
+        recv_ty: &Type,
+        field: &str,
+        field_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Type> {
+        let which = Builtin::from_name(field)?;
+        if self.functions.contains_key(field)
+            || self.structs.contains_key(field)
+            || self.enums.contains_key(field)
+            || !super::builtins::is_method_of(which, recv_ty.referent())
+        {
+            return None;
+        }
+        // The same counts as the call `name(recv, args)`: a call that
+        // leaves out only its rounding (v0.70), or `ratio`'s places and
+        // rounding (v0.71), is checked as that call and is `SFR-E0098`.
+        let fewest = which.fewest_args();
+        let most = which.max_arity();
+        if args.len() + 1 < fewest || args.len() + 1 > most {
+            let known = [Some(recv_ty.referent().clone())];
+            let (params, _) = super::builtin_signature(which, &known, false);
+            let rest: Vec<String> = params
+                .iter()
+                .skip(1)
+                .map(|(name, ty)| format!("{name}: {ty}"))
+                .collect();
+            self.emit(
+                ErrorId::Arity,
+                span,
+                format!(
+                    "`{field}` expects {} argument(s) after the receiver, found {}",
+                    if most > which.arity() {
+                        format!("{} or {}", which.arity() - 1, most - 1)
+                    } else {
+                        params.len().saturating_sub(1).to_string()
+                    },
+                    args.len()
+                ),
+                Some(format!(
+                    "As a method, the built-in `{field}` takes its first argument before the dot: `{}.{field}({})`.",
+                    crate::pretty::expr_text(recv),
+                    rest.join(", ")
+                )),
+                None,
+                None,
+            );
+            self.check_args_untyped(args);
+            return Some(Type::Error);
+        }
+        // A built-in that changes its receiver needs one with a name
+        // (`SFR-E0032`): what it did to a temporary would be lost.
+        let named = place_parts(recv).is_some_and(|(root, _, _)| {
+            self.lookup(root).is_some() || self.consts.contains_key(root)
+        });
+        if !which.reads_only() && !named && self.borrow_ret(recv).is_none() {
+            let text = crate::pretty::expr_text(recv);
+            let written: Vec<String> = args.iter().map(crate::pretty::expr_text).collect();
+            self.emit(
+                ErrorId::BorrowPosition,
+                recv.span(),
+                format!("`{field}` changes its receiver, which must be a named `mut` value, not `{text}`"),
+                Some(format!(
+                    "Bind the value first, `mut tmp := {text}`, then call `tmp.{field}({})`.",
+                    written.join(", ")
+                )),
+                Some("name".into()),
+                None,
+            );
+            self.check_args_untyped(args);
+            return Some(Type::Error);
+        }
+        // A built-in that reads its first argument reads the receiver,
+        // also one a call returned as a borrow: the value is copied out.
+        // One that changes it takes a `&mut` loan: a returned borrow is
+        // passed on as it is, as to a method, and a place is lent.
+        let (receiver, seen) = match self.borrow_ret(recv) {
+            _ if which.reads_only() => (recv.clone(), recv_ty.clone()),
+            Some(Type::Ref(_)) => (recv.clone(), Type::Ref(Box::new(recv_ty.clone()))),
+            Some(Type::RefMut(_)) => (recv.clone(), Type::RefMut(Box::new(recv_ty.clone()))),
+            _ => (
+                Expr::Borrow {
+                    mutable: true,
+                    expr: Box::new(recv.clone()),
+                    // As for a method's receiver: `recv.name` is never
+                    // typed itself, so its span is free for the borrow.
+                    span: Span::new(recv.span().start, field_span.end),
+                },
+                recv_ty.clone(),
+            ),
+        };
+        self.pretyped.insert(recv.span(), seen);
+        let mut all = Vec::with_capacity(args.len() + 1);
+        all.push(receiver);
+        all.extend(args.iter().cloned());
+        let ty = self.synth_builtin(which, &all, span, None);
+        self.pretyped.remove(&recv.span());
+        self.rewrites
+            .insert(span, plain_call(field.to_string(), field_span, all, span));
+        Some(ty)
+    }
+
+    /// `SFR-E0040` for `recv.name(args)` on a value. When `name` is a
+    /// function that would take `recv` first, the fix is that call as it
+    /// would be written (v0.72); when it is the program's own function
+    /// over a built-in's name, the fix says what took the built-in away.
+    pub(super) fn no_method_of(
+        &mut self,
+        recv: &Expr,
+        recv_ty: &Type,
+        type_name: &str,
+        field: &str,
+        span: Span,
+        args: &[Expr],
+    ) {
+        let Some(sig) = self.functions.get(field).cloned() else {
+            return self.no_method(type_name, field, span, args);
+        };
+        let fix = match self.plain_call_text(recv, recv_ty, field, &sig, args) {
+            Some(call) => format!(
+                "`{field}` is a function, not a method of `{type_name}`: call it as `{call}`."
+            ),
+            None => {
+                let declared = self
+                    .headers
+                    .get(field)
+                    .cloned()
+                    .unwrap_or_else(|| field.to_string());
+                let hidden = if Builtin::from_name(field).is_some() {
+                    format!(" It takes the place of the built-in `{field}` everywhere in the program, so `{field}` has no method form: give the function another name to have the built-in back.")
+                } else {
+                    String::new()
+                };
+                format!("`{field}` is the function `{declared}`, not a method of `{type_name}`, and it does not take a `{type_name}` and {} more argument(s).{hidden}", args.len())
+            }
+        };
+        self.emit(
+            ErrorId::NoSuchField,
+            span,
+            format!("type `{type_name}` has no method or associated function `{field}`"),
+            Some(fix),
+            None,
+            Some(field.to_string()),
+        );
+        self.check_args_untyped(args);
+    }
+
+    /// `name(recv, args)` as it would be written, when the function `sig`
+    /// takes that many arguments and its first parameter accepts `recv`:
+    /// by value, as a place lent to a `&T`, or as `&mut recv`.
+    fn plain_call_text(
+        &self,
+        recv: &Expr,
+        recv_ty: &Type,
+        name: &str,
+        sig: &FuncSig,
+        args: &[Expr],
+    ) -> Option<String> {
+        let first = sig.params.first()?;
+        if sig.params.len() != args.len() + 1 {
+            return None;
+        }
+        let mut subst = super::generics::Subst::new();
+        if !super::generics::unify(first.referent(), recv_ty.referent(), &mut subst) {
+            return None;
+        }
+        let text = crate::pretty::expr_text(recv);
+        let receiver = match first {
+            Type::RefMut(_) => format!("&mut {text}"),
+            Type::Ref(_) if !self.is_lendable(recv) => return None,
+            _ => text,
+        };
+        let mut written = vec![receiver];
+        written.extend(args.iter().map(crate::pretty::expr_text));
+        Some(format!("{name}({})", written.join(", ")))
     }
 
     /// The arity check and the plain call for `recv.name(args)`, where `key`
@@ -527,7 +732,7 @@ impl Checker {
         self.check_args_untyped(args);
     }
 
-    fn check_args_untyped(&mut self, args: &[Expr]) {
+    pub(super) fn check_args_untyped(&mut self, args: &[Expr]) {
         for arg in args {
             let _ = self.check_loose(arg);
         }

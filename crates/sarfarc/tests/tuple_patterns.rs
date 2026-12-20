@@ -987,14 +987,20 @@ main {
 
 #[test]
 fn taking_apart_a_borrow_moves_out_of_it() {
-    // As for `x := p` and `for v in p`: copy with `clone`, or loop over `&p`.
+    // As for `x := p`: copy with `clone`. A `for` loop over a borrow
+    // borrows it since v0.72, with or without `&`, and binds copies.
     assert_static(
         "pair(p: &(int, string)) -> int {\n    (n, _) := p\n    return n\n}\n\nmain {\n    t := (1, \"a\")\n    echo(pair(&t))\n}\n",
         "SFR-E0034",
     );
+    assert_run(
+        "sum(ps: &[(int, int)]) -> int {\n    mut total := 0\n    for (a, b) in ps {\n        total = total + a + b\n    }\n    return total\n}\n\nmain {\n    ps := [(1, 2)]\n    echo(sum(&ps))\n    echo(ps)\n}\n",
+        "3\n[(1, 2)]\n",
+    );
+    // An owned array of tuples is still moved by its loop.
     assert_static(
-        "sum(ps: &[(int, int)]) -> int {\n    mut total := 0\n    for (a, b) in ps {\n        total = total + a + b\n    }\n    return total\n}\n\nmain {\n    ps := [(1, 2)]\n    echo(sum(&ps))\n}\n",
-        "SFR-E0034",
+        "main {\n    ps := [(1, 2)]\n    for (a, b) in ps {\n        echo(a + b)\n    }\n    echo(ps)\n}\n",
+        "SFR-E0028",
     );
     assert_run(
         "\

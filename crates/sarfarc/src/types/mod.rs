@@ -42,7 +42,7 @@ use crate::run_options::Interface;
 use crate::span::Span;
 use money::money_fix;
 
-pub(crate) use builtins::{builtin_forms, builtin_signature};
+pub(crate) use builtins::{builtin_forms, builtin_signature, is_method_of as builtin_is_method_of};
 use std::collections::HashSet;
 
 /// Diagnostics plus the type of every expression, in postorder.
@@ -180,6 +180,12 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         bound_capture: None,
         const_init: None,
         division: division::Division::default(),
+        lends: HashSet::new(),
+        read_borrows: HashSet::new(),
+        lend_arg: false,
+        stmt_call: false,
+        headers: HashMap::new(),
+        current_fn: None,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -194,7 +200,13 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
     for (span, ty) in std::mem::take(&mut cx.fn_value_types) {
         cx.types_by_span.insert(span, ty);
     }
-    let rewritten = desugar::rewrite_program(program, &cx.rewrites, &cx.unit_patterns);
+    let rewritten = desugar::rewrite_program(
+        program,
+        &cx.rewrites,
+        &cx.unit_patterns,
+        &cx.lends,
+        &cx.read_borrows,
+    );
     let lowered = cx.lower(&rewritten);
     TypeCheck {
         diagnostics: cx.diagnostics,
@@ -347,6 +359,28 @@ struct Checker {
     /// What the fixes of `SFR-E0099` need (v0.71): constants that are
     /// decimal literals, and locals that are only a refused quotient.
     division: division::Division,
+    /// Places lent without a written `&` (v0.72), by span: an argument of
+    /// type `T` where the parameter is `&T`, and the source of a `for`
+    /// loop over a borrow. The rewrite writes the `&`, so the move checker
+    /// and the interpreter see the borrow as if it had been written.
+    lends: HashSet<Span>,
+    /// `&place` arguments of built-ins that only read them (v0.72), by
+    /// the span of the borrow: the rewrite drops the `&`, and the move
+    /// checker and the interpreter see a read of the place.
+    read_borrows: HashSet<Span>,
+    /// Set right before checking a call argument (v0.72): a place of type
+    /// `T` there is lent where `&T` is expected. `check_expr` consumes it.
+    lend_arg: bool,
+    /// Set right before checking an expression statement (v0.72), the one
+    /// place a call of a function that returns nothing may be written.
+    /// `check_expr` consumes it.
+    stmt_call: bool,
+    /// Each declared function as its declaration starts, by its key:
+    /// `post(acct: int, delta: money)`, for the fixes of `SFR-E0101` and
+    /// `SFR-E0102` (v0.72).
+    headers: HashMap<String, String>,
+    /// The key of the function whose body is checked (v0.72).
+    current_fn: Option<String>,
 }
 
 impl Checker {
@@ -454,6 +488,7 @@ impl Checker {
                             .iter()
                             .map(|b| (b.param.clone(), b.trait_name.clone()))
                             .collect();
+                        self.headers.insert(func.name.clone(), header(func));
                         self.functions.insert(
                             func.name.clone(),
                             FuncSig {
@@ -558,8 +593,12 @@ impl Checker {
         self.param_scope = Some(self.scopes.len() - 1);
         let ret = self.resolve_type(&func.ret, func.name_span);
         let outer_ret = self.current_ret.replace(ret.clone());
+        let outer_fn = self.current_fn.replace(func.name.clone());
         let returns = self.check_block(&func.body, Some(&ret), Vec::new());
-        if !returns {
+        self.current_fn = outer_fn;
+        // A function declared without `-> type` returns nothing (v0.72),
+        // also at the end of its body.
+        if !returns && !ret.is_nothing() {
             self.emit(
                 ErrorId::MissingReturn,
                 func.name_span,
@@ -593,6 +632,8 @@ impl Checker {
 
     fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
         let mixed = self.mixed_hint.take();
+        let lend_arg = std::mem::take(&mut self.lend_arg);
+        let stmt_call = std::mem::take(&mut self.stmt_call);
         // A method receiver is checked once, before its call is rewritten;
         // checking the rewritten call reuses that type (see `methods.rs`).
         let actual = match self.pretyped.remove(&expr.span()) {
@@ -602,8 +643,25 @@ impl Checker {
             }
             None => self.synth(expr, expected),
         };
+        // A call of a function that returns nothing has no value (v0.72):
+        // it is a statement, and anywhere else `SFR-E0101`.
+        if actual.is_nothing() {
+            if !stmt_call {
+                self.no_value(expr);
+                self.record_type(expr, &Type::Error);
+                return Type::Error;
+            }
+            self.record_type(expr, &actual);
+            return actual;
+        }
         let ty = if let Some(exp) = expected {
             if actual != Type::Error && *exp != Type::Error && actual != *exp {
+                // A place of type `T` is lent where a parameter wants `&T`
+                // (v0.72), as if `&` had been written.
+                if lend_arg && self.lends_place(expr, exp, &actual) {
+                    self.record_type(expr, &actual);
+                    return exp.clone();
+                }
                 // A value converts to a `dyn` where one is expected (v0.56).
                 // The expression keeps its own type, so it is moved or
                 // copied as that type; the place it goes has the `dyn`.
@@ -1345,6 +1403,93 @@ impl Checker {
         );
     }
 
+    /// Whether `expr`, of type `actual`, is a place that is lent where the
+    /// shared borrow `expected` is wanted (v0.72), and if so records the
+    /// loan. A place is what `&` may be written on: a local, a parameter,
+    /// or a constant, with any fields and indexes after it. `&mut` is
+    /// never implicit, a temporary is not a place, and a range's fields
+    /// are not places (`SFR-E0032` for `&r.start`).
+    fn lends_place(&mut self, expr: &Expr, expected: &Type, actual: &Type) -> bool {
+        let Type::Ref(inner) = expected else {
+            return false;
+        };
+        if actual != inner.as_ref() && !self.converts(actual, inner) {
+            return false;
+        }
+        if !self.is_lendable(expr) {
+            return false;
+        }
+        self.lends.insert(expr.span());
+        true
+    }
+
+    /// A place a shared borrow may be taken of without writing `&`
+    /// (v0.72): the rules of [`Self::synth_borrow`] for `&place`.
+    fn is_lendable(&self, expr: &Expr) -> bool {
+        let Some((root, _, _)) = place_parts(expr) else {
+            return false;
+        };
+        if self.lookup(root).is_none() && !self.consts.contains_key(root) {
+            return false;
+        }
+        if let Expr::Field { recv, .. } = expr {
+            let of_range = self
+                .types_by_span
+                .get(&recv.span())
+                .is_some_and(|ty| *ty.referent() == Type::Range);
+            if of_range {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether `expr` is a place that starts from a borrow (v0.72): a `&T`
+    /// or `&mut T` parameter, a borrow local, or the variable of a
+    /// borrowing loop, with any fields and indexes after it. Nothing can
+    /// be moved out of such a place, so a `for` loop over it borrows.
+    fn rooted_in_borrow(&self, expr: &Expr) -> bool {
+        place_parts(expr)
+            .and_then(|(root, _, _)| self.lookup(root))
+            .is_some_and(|binding| binding.ty.is_ref())
+    }
+
+    /// `SFR-E0101` (v0.72): the value of a call of a function that
+    /// returns nothing is used.
+    fn no_value(&mut self, expr: &Expr) {
+        let (name, key) = match self.plain(expr) {
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Name { name, .. } => (name.clone(), Some(name.clone())),
+                _ => (crate::pretty::expr_text(callee), None),
+            },
+            _ => ("this function".to_string(), None),
+        };
+        let shown = if key.is_some() {
+            format!("`{name}`")
+        } else {
+            name
+        };
+        self.emit(
+            ErrorId::NoValue,
+            expr.span(),
+            format!("{shown} returns nothing, so this call has no value"),
+            Some(self.returns_nothing_fix(key.as_deref())),
+            Some("a value".into()),
+            Some("nothing".into()),
+        );
+    }
+
+    /// The fix of `SFR-E0101`: the declaration to change, when it is known.
+    fn returns_nothing_fix(&self, key: Option<&str>) -> String {
+        let declared = match key.and_then(|key| self.headers.get(key)) {
+            Some(header) => format!(
+                "`{header} -> int {{ ... }}` with the type it should return in place of `int`"
+            ),
+            None => "`-> type` after its parameters".to_string(),
+        };
+        format!("A function declared without `-> type` returns nothing, so its call is a statement on a line of its own. To use a result, declare one, {declared}, and `return` a value on every path.")
+    }
+
     fn emit(
         &mut self,
         id: ErrorId,
@@ -1362,4 +1507,20 @@ impl Checker {
                 .with_types(expected, actual),
         );
     }
+}
+
+/// A function as its declaration starts, without the result:
+/// `post(acct: int, delta: money)`, or `note[T: Show](x: &T)` (v0.72).
+fn header(func: &Function) -> String {
+    let params: Vec<String> = func
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, p.ty))
+        .collect();
+    format!(
+        "{}{}({})",
+        declared_name(&func.name),
+        crate::pretty::bounded_type_params(&func.type_params, &func.bounds),
+        params.join(", ")
+    )
 }

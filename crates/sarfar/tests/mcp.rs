@@ -3072,3 +3072,64 @@ fn explain_knows_the_env_refusal() {
     assert!(text.contains("allow-env"), "{text}");
     server.finish();
 }
+
+#[test]
+fn check_and_explain_know_the_ids_of_v0_72() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0101", "the value of a function that returns nothing"),
+        (
+            "SFR-E0102",
+            "`return` and its function disagree about a value",
+        ),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["id"], id);
+        assert_eq!(out["title"], title);
+        let heading = format!("### {id} — {title}");
+        assert!(out["markdown"].as_str().unwrap().starts_with(&heading));
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // `sarfar_check` reports what `sarfar check --output json` reports.
+    let src = "post(xs: &mut [int], n: int) {\n    xs.push(n)\n    return n\n}\n\nmain {\n    mut xs := [1]\n    total := post(&mut xs, 2)\n    echo(total)\n}\n";
+    let dir = temp_dir("nothing");
+    let file = dir.join("post.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0102", "SFR-E0101"]);
+    for d in diags {
+        let fix = d["suggested_fix"].as_str().unwrap();
+        assert!(
+            fix.contains("`post(xs: &mut [int], n: int) -> int { ... }`"),
+            "{d}"
+        );
+    }
+    // The shapes v0.72 accepts check and run through the server too: a
+    // function without a result, a built-in as a method, a lent place, a
+    // loop over a borrow, a read next to a `&mut` receiver, and a final
+    // `return`.
+    let fixed = "post(xs: &mut [int], n: int) {\n    xs.push(n + xs.len())\n}\n\ntotal(xs: &[int]) -> int {\n    mut sum := 0\n    for x in xs {\n        sum = sum + x\n    }\n    if sum > 0 {\n        return sum\n    } else {\n        return 0\n    }\n    return 0\n}\n\nmain {\n    mut xs := [1]\n    post(&mut xs, 2)\n    echo(total(xs))\n    echo(len(&xs))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "4\n2\n");
+    // The fix of SFR-E0029 names the borrow and the clone.
+    let moved = "struct Tier {\n    limit: int\n}\n\nmain {\n    tiers := [Tier(limit: 7)]\n    t := tiers[0]\n    echo(t.limit)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": moved}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0029");
+    let fix = d["suggested_fix"].as_str().unwrap();
+    assert!(
+        fix.contains("`t := &tiers[0]`") && fix.contains("`t := clone(tiers[0])`"),
+        "{fix}"
+    );
+    server.finish();
+}

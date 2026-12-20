@@ -52,6 +52,27 @@ impl Checker {
         if which.is_set() {
             return self.synth_set_builtin(which, args);
         }
+        // `len(&key)` (v0.72): a built-in that only reads its arguments
+        // reads a place through `&` as it reads the place itself.
+        let read: Vec<Expr>;
+        let args = if which.reads_only() && args.iter().any(|a| matches!(a, Expr::Borrow { .. })) {
+            // The call as it should be written, for the fix of a `&mut`.
+            let fixed: Vec<String> = args
+                .iter()
+                .map(|arg| match arg {
+                    Expr::Borrow { expr, .. } => expr_text(expr),
+                    other => expr_text(other),
+                })
+                .collect();
+            let fixed = format!("{name}({})", fixed.join(", "));
+            read = args
+                .iter()
+                .map(|arg| self.read_borrow(which, arg, &fixed))
+                .collect();
+            &read[..]
+        } else {
+            args
+        };
         match which {
             Builtin::Len => {
                 let ty = self.check_expr(&args[0], None);
@@ -541,6 +562,44 @@ impl Checker {
         }
     }
 
+    /// An argument of the reading built-in `which` as it is checked and
+    /// run (v0.72): `&place` is the place itself, since reading through a
+    /// borrow is reading the value. The rewrite drops the `&`, so the move
+    /// checker sees a read. `&mut place` is `SFR-E0032`: the built-in
+    /// changes nothing, and the fix is `fixed`, the whole call without
+    /// its borrows. What is not a place is left for [`Self::synth_borrow`]
+    /// to report.
+    fn read_borrow(&mut self, which: Builtin, arg: &Expr, fixed: &str) -> Expr {
+        let Expr::Borrow {
+            mutable,
+            expr: inner,
+            span,
+        } = arg
+        else {
+            return arg.clone();
+        };
+        if !self.is_lendable(inner) {
+            return arg.clone();
+        }
+        if *mutable {
+            let name = which.name();
+            let place = expr_text(inner);
+            self.emit(
+                ErrorId::BorrowPosition,
+                *span,
+                format!("`{name}` only reads its argument, so it takes no `&mut` borrow"),
+                Some(format!(
+                    "Write `{fixed}`: `{name}` reads `{place}` and changes nothing, so it takes the value itself, or `&{place}`."
+                )),
+                Some("a value, or a `&` borrow".into()),
+                Some("&mut borrow".into()),
+            );
+            return Expr::Error { span: *span };
+        }
+        self.read_borrows.insert(*span);
+        (**inner).clone()
+    }
+
     /// Accept an array or a string (or a borrow of one) for a reading built-in.
     pub(super) fn expect_sequence(&mut self, arg: &Expr, ty: &Type, name: &str) -> bool {
         match ty.referent() {
@@ -927,6 +986,48 @@ fn as_decimal(arg: &Expr) -> String {
     match arg {
         Expr::Int { value, .. } => format!("{value}d"),
         other => format!("to_decimal({})", expr_text(other)),
+    }
+}
+
+/// Whether the built-in `which` can be written as a method of a value of
+/// type `ty` (v0.72), `xs.push(v)` for `push(&mut xs, v)`: its first
+/// parameter accepts `ty`. The built-ins that are not about a first
+/// argument have no method form: `print`, `panic`, `assert`, `assert_eq`,
+/// `args`, `read_line`, and the file and environment built-ins, whose
+/// calls `@allow` finds by name.
+pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
+    use Builtin::*;
+    let number = matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money);
+    let exact = matches!(ty, Type::Int | Type::Decimal | Type::Money);
+    match which {
+        Len | Contains => matches!(ty, Type::Array(_) | Type::String | Type::Range),
+        Slice => matches!(ty, Type::Array(_) | Type::String),
+        Push | Pop | Sort | Reverse => matches!(ty, Type::Array(_)),
+        ToString => !matches!(ty, Type::Error),
+        Split => matches!(ty, Type::String | Type::Money),
+        Join => matches!(ty, Type::Array(elem) if **elem == Type::String),
+        Trim | TrimStart | TrimEnd | Chars | Upper | Lower | StartsWith | EndsWith | Replace
+        | ParseInt | ParseFloat | ParseDecimal | ParseMoney | ParseIntBase | Find | LastFind
+        | Lines | Words | PadStart | PadEnd | PadCenter | Repeated | StripPrefix | StripSuffix
+        | CharCode | IsDigit | IsAlpha | IsSpace => *ty == Type::String,
+        Abs | Min | Max => number,
+        Pow => matches!(ty, Type::Int | Type::Float),
+        Sign | GroupDigits => exact,
+        ToFloat => matches!(ty, Type::Int | Type::Decimal),
+        ToInt | ToFixed => matches!(ty, Type::Float | Type::Decimal),
+        Floor | Ceil | Round | Sqrt => *ty == Type::Float,
+        ToDecimal | ToBase | FromCharCode => *ty == Type::Int,
+        RoundTo => matches!(ty, Type::Decimal | Type::Money),
+        Money => *ty == Type::Decimal,
+        Amount | Currency | Allocate | Convert | ConvertDiv | Prorate | Ratio => *ty == Type::Money,
+        // v0.71: `mul` and `div` of two decimals, with places.
+        Mul | Div => matches!(ty, Type::Money | Type::Decimal),
+        Step | ToArray => *ty == Type::Range,
+        Print | Panic | Assert | AssertEq | Args | ReadLine | ReadFile | WriteFile | Env => false,
+        MapInsert | MapRemove | MapGet | MapHas | MapLen | MapKeys | MapValues | SetInsert
+        | SetRemove | SetHas | SetLen | SetValues | SetUnion | SetIntersection | SetDifference => {
+            false
+        }
     }
 }
 

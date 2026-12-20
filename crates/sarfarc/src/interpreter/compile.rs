@@ -49,10 +49,20 @@ pub(super) fn compile_function(
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> CompiledFn {
+    let mut code = compile_block(&func.body, types, user_fns, false, lambdas);
+    // A function declared without `-> type` (v0.72) returns nothing when
+    // its body ends: the empty tuple a bare `return` gives, which the
+    // call statement drops.
+    if func.ret.is_nothing() {
+        code.push(Op::MakeTuple(0));
+        code.push(Op::Return {
+            span: func.name_span,
+        });
+    }
     CompiledFn {
         name: func.name.clone(),
         params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code: compile_block(&func.body, types, user_fns, false, lambdas),
+        code,
     }
 }
 

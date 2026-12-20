@@ -542,9 +542,12 @@ fn a_range_has_three_read_only_fields() {
         "bump(n: &mut int) -> int {\n    n = n + 1\n    return n\n}\n\nmain {\n    mut r := 0..3\n    echo(bump(&mut r.end))\n}\n",
         "SFR-E0032",
     );
-    let d = only(&main_of("r := 0..3\necho(r.len())"), "SFR-E0040");
+    // A range has no methods of its own; since v0.72 the built-ins that
+    // take a range first can be written as methods.
+    let d = only(&main_of("r := 0..3\necho(r.size())"), "SFR-E0040");
     let fix = d.suggested_fix.unwrap_or_default();
     assert!(fix.contains("len(r)"), "{fix}");
+    assert_run(&main_of("r := 0..3\necho(r.len())"), "3\n");
 }
 
 #[test]

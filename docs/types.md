@@ -30,7 +30,7 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 
 ### Borrow types
 
-A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument must be written as a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Passing an owned `x` where `&T` is expected is `SFR-E0008`, and its suggested fix spells out `&x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). `len(x)` (v0.8) takes an array or a string (or a borrow of one) and has type `int`. v0.10 adds `contains(xs: [T], v: T) -> bool`, `slice(x, int, int)` with the type of `x` for an array or string, `push(&mut [T], T) -> int`, and `pop(&mut [T]) -> T`. See the built-in table in `docs/grammar.md`.
+A parameter `p: &T` or `p: &mut T` reads as a `T`: `p + 1`, `p[i]`, `p == q`, `"{p}"`, and `clone(p)` type-check as if `p` were a `T`. The argument is a borrow of the same kind: `&x` for `&T`, `&mut x` for `&mut T`. Since v0.72 a place `x` of type `T` passed where `&T` is expected is lent as `&x` without the `&` written (a value without a name is still `SFR-E0008`); `&mut x` is always written, and passing an owned `x` where `&mut T` is expected is `SFR-E0008`, whose suggested fix spells out `&mut x`. `&mut x` also needs `x` to be `mut` or a `&mut` parameter (`SFR-E0033`). `len(x)` (v0.8) takes an array or a string (or a borrow of one) and has type `int`. v0.10 adds `contains(xs: [T], v: T) -> bool`, `slice(x, int, int)` with the type of `x` for an array or string, `push(&mut [T], T) -> int`, and `pop(&mut [T]) -> T`. See the built-in table in `docs/grammar.md`.
 
 A call to a function returning `&T` has type `T` where it is read, and `&T` where it is passed straight to a `&T` parameter, returned again, or bound with `:=` and no annotation (a borrow local). Placement rules are `SFR-E0031` and `SFR-E0032`; move and aliasing rules are in `docs/memory-safety.md`.
 
@@ -105,7 +105,7 @@ Function parameters and the return type are written by the programmer. They are 
 | --- | --- |
 | `if cond` | `cond` must be `bool` (`SFR-E0026`) |
 | `repeat count` | `count` must be `int` (`SFR-E0027`). A negative value is runtime `SFR-E0022` |
-| `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type. Over a `range` (v0.58), `x` is an `int`; two names, or `&mut`, over a range value are `SFR-E0011` |
+| `for x in expr` | `expr` must be an array (`SFR-E0011`). `x` is an immutable binding of the element type; since v0.72, when `expr` is a borrow or a place inside one, of `&T` for elements of type `T`, as over `&expr`. Over a `range` (v0.58), `x` is an `int`; two names, or `&mut`, over a range value are `SFR-E0011` |
 | `for (a, b) in expr` | The element must be a tuple of that many elements (`SFR-E0008`). Each name is an immutable binding of its element's owned type, also over `&expr` (v0.37). Elements are names, `_`, tuple patterns, and struct patterns (v0.66); a literal, a range, or a variant of an enum with other variants there is `SFR-E0092` (v0.66; `SFR-E0043` before), and an or-pattern or `name @` is `SFR-E0043` |
 | `for Point(x, y) in expr` | v0.66: the element must be that struct, or an enum whose one variant the pattern names (`SFR-E0043` otherwise). Each field named gets its field's owned type, immutable; a field left out is not bound. The parts are limited as in `for (a, b)` |
 | `for k, v in m` | Over a map (v0.33): `k` is an immutable binding of the key type; `v` is the value type `V` over `m`, `&V` over `&m`, and, since v0.51, `&mut V` over `&mut m`, which can be assigned and lent as `&mut`. One name over `&mut m` (`for k in &mut m`), and a set looped over as `&mut s`, are `SFR-E0011` |
@@ -116,7 +116,8 @@ Function parameters and the return type are written by the programmer. They are 
 | `name.f... = expr` | Any mix of `[i]` and `.f` after a `mut` name or a `&mut` borrow. Each step must fit the type at that level (`SFR-E0011`, `SFR-E0040`). `expr` has the innermost type |
 | `echo(expr)` | `expr` may be any type |
 | `match e { ... }` | `e` is an enum or a borrow of one, an `int`, `string`, or `bool` (v0.27), a tuple (v0.37), or a struct (v0.66), whose arms are `Point(field: pattern, ...)` with the struct's declared name (`SFR-E0043` for another name, a variant, or a literal arm), `Point` alone, a name, or `_`. Arm bindings have the owned field or element type; a name arm or a `name @` binding (v0.42) has the owned type of the value it binds. Range patterns (v0.42) need an `int` value and `int` literal bounds (`SFR-E0043`). The alternatives of an or-pattern (v0.42) bind the same names at the same types (`SFR-E0065`), also inside tuple patterns. Exhaustive unless `else` (`SFR-E0043`, `SFR-E0044`) |
-| Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck |
+| Expression statement | The expression is typechecked and its value is discarded. A call still has to typecheck. The only place a call of a function that returns nothing may be written (v0.72) |
+| `return` | `return expr` in a function declared with `-> type`: `expr` must have that type. A bare `return` in a function declared without `->` (v0.72). Either one in the other kind of function, and a bare `return` in a closure, is `SFR-E0102` |
 
 ### Branch types (v0.22)
 
@@ -247,6 +248,19 @@ Typing. `mul` and `div` take `money`, then a `decimal` or an `int`, then a `Roun
 Which currency a value has, whether a divisor is zero, and whether a result fits are known only when the program runs: `SFR-E0070`, `SFR-E0019`, and `SFR-E0020` stop it there. The exact product that `mul`, `div`, `prorate`, `convert`, and `convert_div` round must fit in about 38 digits, like the result; a larger one is `SFR-E0020`, never a wrapped amount.
 
 `Rounding` and `Leftover` are ordinary enum types: a parameter, a field, a constant, a map value, or a `match` subject may be one, `==` compares them, and `impl Rounding { ... }` adds methods. They are reserved like `Option` (`SFR-E0007`), and unlike every other enum their values are copied, not moved, because they hold nothing: `r := Rounding.HalfUp` can be passed to any number of calls, and read out of a borrowed struct. So that a copied type is always the type its name says, a type parameter cannot be named `money`, `Rounding`, or `Leftover` (`SFR-E0007`). The built-ins read their arguments, as every built-in that does not change one. `mul`, `div`, `prorate`, `ratio`, `sign`, and `convert_div` are built-ins like `len`: a function, local, parameter, field, or method of your own may have the name, and the function is then called instead.
+
+### Less friction (v0.72)
+
+Typing rules of the eight changes described in `grammar.md` ("Less friction where it protects nothing").
+
+- **Functions without a result.** A function declared without `-> type` has no result type. Its call type-checks only as an expression statement; anywhere a value is expected it is `SFR-E0101`, and so is the function named as a value, since every function type has a result. In its body `return` takes no value, and the body need not return (`SFR-E0015` does not apply). An `impl` must declare a trait's method with or without a result as the trait does (`SFR-E0056`).
+- **Lent arguments.** Where a parameter has type `&T` and the argument is a place of type `T` (or of a type that converts to a `dyn` `T`), the argument is typed as the borrow `&place`. For a generic parameter `&[T]`, `T` is learned from the place's own type. The checks of a written `&place` apply: the root is a local, a parameter, or a constant, and a range's field is not a place.
+- **`for` over a borrow.** When the source is a place whose root is a borrow, and its type is an array, a map, or a set, the loop is typed as the loop over `&source`: the variable has type `&T`, a map's value `&V`.
+- **Built-ins as methods.** `recv.name(args)` is typed as `name(recv, args)` when `name` is a built-in whose first parameter accepts the type of `recv` and that type declares no method `name`; for `push`, `pop`, `sort`, and `reverse` as `name(&mut recv, args)`. The result type is the built-in's.
+- **Borrows read by built-ins.** An argument `&place` of a built-in that only reads its arguments is typed as `place`.
+- **A final `return`.** A `return` or `panic` after every path has returned is checked like any other and is not `SFR-E0017`.
+
+Hover shows `nothing` on a call of a function without a result, and its signature without `->`. Signature help shows a built-in called as a method with its own parameters, the first of which is the value before the dot, and completion after a dot offers the built-ins that take an array, a string, a number, or `money` first, each with the call it stands for.
 
 ## What this pass does not do
 

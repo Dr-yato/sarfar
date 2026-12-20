@@ -775,7 +775,10 @@ impl Checker {
             self.allow_borrow = true;
             match params.get(i) {
                 Some(param) => {
+                    // A place is lent where `&T` is wanted (v0.72).
+                    self.lend_arg = true;
                     let _ = self.check_expr(arg, Some(param));
+                    self.lend_arg = false;
                 }
                 None => {
                     let _ = self.check_loose(arg);

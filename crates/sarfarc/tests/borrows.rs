@@ -417,13 +417,18 @@ main {
 ",
         "SFR-E0034",
     );
+    // `for x in xs` over a borrow loops over the borrow since v0.72 (see
+    // `friction.rs`); its element is then a borrow, and keeping one that
+    // is not copied still moves it out.
     assert_static(
         "\
-each(xs: &[int]) -> int {
+each(xs: &[[int]]) -> [[int]] {
+    out: [[int]] := []
+    mut all := out
     for x in xs {
-        echo(x)
+        push(&mut all, x)
     }
-    return 0
+    return all
 }
 
 main {
@@ -464,18 +469,54 @@ main {
 ",
         "SFR-E0035",
     );
+    // Since v0.72 an argument after a `&mut` first argument may read the
+    // value (the read is done before the callee runs), but the value is
+    // still not moved next to the loan, and a `&mut` loan that is not the
+    // first argument is still the only mention.
     assert_static(
         "\
 set(a: &mut [int], n: int) -> int {
     return 0
 }
 
+size(xs: [int]) -> int {
+    return len(xs)
+}
+
 main {
     mut xs := [1]
-    echo(set(&mut xs, xs[0]))
+    echo(set(&mut xs, size(xs)))
 }
 ",
         "SFR-E0035",
+    );
+    assert_static(
+        "\
+set(n: int, a: &mut [int]) -> int {
+    return 0
+}
+
+main {
+    mut xs := [1]
+    echo(set(xs[0], &mut xs))
+}
+",
+        "SFR-E0035",
+    );
+    assert_run(
+        "\
+set(a: &mut [int], n: int) -> int {
+    a[0] = n + 1
+    return a[0]
+}
+
+main {
+    mut xs := [1]
+    echo(set(&mut xs, xs[0]))
+    echo(xs)
+}
+",
+        "2\n[2]\n",
     );
     assert_static(
         "\
@@ -573,7 +614,58 @@ main {
 
 #[test]
 fn passing_an_owner_where_a_borrow_is_expected_suggests_the_borrow() {
+    // Since v0.72 a place is lent where `&T` is expected, so the borrow
+    // that still has to be written is `&mut`.
     let report = assert_static(
+        "\
+shout(s: &mut string) -> string {
+    s = \"{s}!\"
+    return s
+}
+
+main {
+    mut title := \"hi\"
+    echo(shout(title))
+}
+",
+        "SFR-E0008",
+    );
+    let diag = &report.diagnostics[0];
+    assert_eq!(diag.expected_type.as_deref(), Some("&mut string"));
+    assert_eq!(diag.actual_type.as_deref(), Some("string"));
+    assert!(
+        diag.suggested_fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("&mut title"),
+        "{:?}",
+        diag.suggested_fix
+    );
+    // A value without a name is not lent: the fix says to name it.
+    let report = assert_static(
+        "\
+shout(s: &string) -> string {
+    return \"{s}!\"
+}
+
+main {
+    echo(shout(\"hi\" + \"!\"))
+}
+",
+        "SFR-E0008",
+    );
+    let diag = &report.diagnostics[0];
+    assert_eq!(diag.expected_type.as_deref(), Some("&string"));
+    assert!(
+        diag.suggested_fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("`&name`"),
+        "{:?}",
+        diag.suggested_fix
+    );
+    // The place itself is lent, and stays usable.
+    assert_run(
         "\
 shout(s: &string) -> string {
     return \"{s}!\"
@@ -582,20 +674,10 @@ shout(s: &string) -> string {
 main {
     title := \"hi\"
     echo(shout(title))
+    echo(title)
 }
 ",
-        "SFR-E0008",
-    );
-    let diag = &report.diagnostics[0];
-    assert_eq!(diag.expected_type.as_deref(), Some("&string"));
-    assert_eq!(diag.actual_type.as_deref(), Some("string"));
-    assert!(
-        diag.suggested_fix
-            .as_deref()
-            .unwrap_or("")
-            .contains("&title"),
-        "{:?}",
-        diag.suggested_fix
+        "hi!\nhi\n",
     );
 }
 

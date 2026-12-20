@@ -4,9 +4,9 @@
 
 **A programming language designed to be fast, safe, simple, and AI-native. Early prototype, written in Rust.**
 
-> **Status: v0.71 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
+> **Status: v0.72 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code yet. There is no LLVM backend. The [benchmarks](docs/benchmarks.md) measure the interpreter prototype against optimized Rust, not native SARFAR code. The [roadmap](docs/roadmap.md) lists what comes next.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1896 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 1971 tests passing
 
 ---
 
@@ -75,7 +75,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this README comes from actually running `sarfar` 0.71.0.
+All of the output shown in this README comes from actually running `sarfar` 0.72.0.
 
 ## Install and build from source
 
@@ -109,7 +109,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 
 ## CLI usage
 
-| Command | What it does in v0.71 |
+| Command | What it does in v0.72 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18), and so are environment variables (v0.67); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -119,7 +119,7 @@ The `msrv` step installs Rust 1.82 with `rustup` if it is missing. [CONTRIBUTING
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](docs/packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](docs/editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](docs/mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.71.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.72.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.
@@ -137,7 +137,7 @@ error[SFR-E0024]: cannot read `caf�.sfr`: the path is not valid UTF-8
 
 ## Language tour
 
-Every snippet below was run against v0.71. The full EBNF is in [docs/grammar.md](docs/grammar.md).
+Every snippet below was run against v0.72. The full EBNF is in [docs/grammar.md](docs/grammar.md).
 
 ### Variables and mutation
 
@@ -4280,7 +4280,7 @@ The state after a loop now also counts the case where the loop runs zero times: 
 
 ### Borrowing
 
-Lend a value with `&x` (read-only) or `&mut x` (read and write) instead of moving it. A function takes a borrow with a `&T` or `&mut T` parameter, and `for x in &xs` loops without consuming `xs`. Reading an element such as `names[0]` never moves it.
+Lend a value with `&x` (read-only) or `&mut x` (read and write) instead of moving it. A function takes a borrow with a `&T` or `&mut T` parameter, and `for x in &xs` loops without consuming `xs`. Since v0.72 a place passed where a parameter is `&T` is lent without the `&`, and `for x in xs` over a borrow borrows (see "Less friction where it protects nothing" below). Reading an element such as `names[0]` never moves it.
 
 [`examples/borrows.sfr`](examples/borrows.sfr)
 
@@ -4436,6 +4436,157 @@ A closure passed straight to a call that changes a `mut` local around it (v0.62)
 
 Full rules: [docs/memory-safety.md](docs/memory-safety.md#borrows).
 
+### Less friction where it protects nothing
+
+Since v0.72 eight shapes that AI models kept writing in the accounting benchmark are accepted, or get a fix that names what to write, because the rule that refused them prevented no mistake:
+
+- `for x in xs` where `xs` is a borrow loops over the borrow, as `for x in &xs` does;
+- a place of type `T` passed where a parameter is `&T` is lent, as if `&` were written (never `&mut`);
+- a built-in can be written as a method of its first argument: `xs.push(v)`, `xs.len()`, `s.trim()`, `m.mul(rate, Rounding.HalfUp)`;
+- a function declared without `-> type` returns nothing: its call is a statement, and a bare `return` leaves it;
+- a final `return` or `panic` after every path has already returned is accepted;
+- the arguments of a call are evaluated before a `&mut` first argument is used, so `m.insert(k, m.get(k).unwrap_or(zero) + v)` compiles;
+- `len(&key)` and the other built-ins that only read take `&place`;
+- `t := plan.tiers[i]` is still refused (`SFR-E0029`), and its fix now offers `&plan.tiers[i]` as well as the clone.
+
+What can go wrong is still refused, and the rules and why they are sound are rules 24 and 25 of [docs/memory-safety.md](docs/memory-safety.md). [`examples/friction.sfr`](examples/friction.sfr):
+
+```sfr
+// Less friction where it protects nothing (v0.72). Each shape below was
+// refused before v0.72, and none of the rules that refused it prevented a
+// mistake. What can go wrong is still refused: see the end of the file.
+
+struct Payment {
+    payee: string,
+    amount: money
+}
+
+struct Ledger {
+    balances: Map[string, money],
+    exempt: [string]
+}
+
+// A place is lent where a parameter wants `&T`, and a built-in may be
+// written as a method: `certs.contains(...)` is `contains(certs, ...)`.
+is_exempt(p: &Payment, certs: &[string]) -> bool {
+    return certs.contains(p.payee)
+}
+
+// A function without `-> type` returns nothing. Its call is a statement,
+// and a bare `return` leaves it early.
+post(balances: &mut Map[string, money], p: &Payment) {
+    if sign(p.amount) == 0 {
+        return
+    }
+    zero := money(0.00d, p.amount.currency())
+    // The arguments are values of their own before `insert` runs, so one
+    // of them may read the map that `insert` changes.
+    balances.insert(p.payee, balances.get(p.payee).unwrap_or(zero) + p.amount)
+}
+
+// `for p in payments` over a borrow loops over the borrow, and `p`, a
+// borrow of each payment, is lent on to `is_exempt` and `post`.
+withhold(ledger: &mut Ledger, payments: &[Payment], rate: decimal) -> [money] {
+    mut withheld: [money] := []
+    for p in payments {
+        post(&mut ledger.balances, p)
+        if is_exempt(p, ledger.exempt) {
+            continue
+        }
+        withheld.push(p.amount.mul(rate, Rounding.HalfUp))
+    }
+    return withheld
+}
+
+// A final `return` after every path has already returned is accepted.
+band(amount: money) -> string {
+    if amount.amount() >= 1000d {
+        return "large"
+    } else {
+        return "small"
+    }
+    return "none"
+}
+
+// `&key` as an argument of a built-in that only reads it.
+weigh(key: &[int]) -> int {
+    mut total := 0
+    for i in 0..len(&key) {
+        total = total + key[i] * (i + 1)
+    }
+    return total
+}
+
+main {
+    mut payments: [Payment] := []
+    payments.push(Payment(payee: "ada", amount: money(1200.00d, "EUR")))
+    payments.push(Payment(payee: "bob", amount: money(80.50d, "EUR")))
+    payments.push(Payment(payee: "ada", amount: money(0.00d, "EUR")))
+    payments.push(Payment(payee: "bob", amount: money(19.50d, "EUR")))
+    mut ledger := Ledger(balances: {}, exempt: ["ada"])
+    withheld := withhold(&mut ledger, payments, 0.15d)
+    echo(withheld)
+    echo(ledger.balances)
+    echo(payments.len())
+    for p in &payments {
+        echo("{p.payee.upper()} {band(p.amount)}")
+    }
+    mut codes := "  eur, usd ,gbp ".trim().split(",")
+    codes.push("chf")
+    codes.sort()
+    echo(codes.len())
+    key := [3, 1, 2]
+    echo(weigh(key))
+
+    // Still refused, because these can go wrong:
+    //   total := post(&mut ledger.balances, payments[0])  SFR-E0101: no value
+    //   withhold(ledger, payments, 0.15d)                 SFR-E0008: write `&mut ledger`
+    //   p := payments[0]                                  SFR-E0029: `&payments[0]` or a clone
+    //   codes.push(codes)                                 SFR-E0008, and a move next to the loan
+}
+```
+
+```console
+$ sarfar run examples/friction.sfr
+[EUR 12.08, EUR 2.93]
+{"ada": EUR 1200.00, "bob": EUR 100.00}
+4
+ADA large
+BOB small
+ADA small
+BOB small
+4
+11
+```
+
+Using the value of a function that returns nothing is the new `SFR-E0101`, and a `return` that disagrees with its function about a value the new `SFR-E0102`. [`no_value.sfr`](scripts/readme-files/no_value.sfr):
+
+```sfr
+log(line: string) {
+    echo("log: {line}")
+}
+
+main {
+    log("start")
+    done := log("end")
+    echo(done)
+}
+```
+
+```console
+$ sarfar run no_value.sfr
+error[SFR-E0101]: `log` returns nothing, so this call has no value
+  --> no_value.sfr:7:13
+  |
+7 |     done := log("end")
+  |             ^^^^^^^^^^
+  |
+  = expected type: a value
+  = actual type: nothing
+  = suggested fix: A function declared without `-> type` returns nothing, so its call is a statement on a line of its own. To use a result, declare one, `log(line: string) -> int { ... }` with the type it should return in place of `int`, and `return` a value on every path.
+  = docs: docs/diagnostics.md#sfr-e0101
+```
+
 ## Structured diagnostics for AI agents
 
 Add `--output json` to `check` or `run` to get diagnostics an agent can parse directly. Each one has a stable ID, a category, a span (1-based, end column exclusive), the source snippet, expected and actual types, a suggested fix, and a link to its documentation.
@@ -4556,8 +4707,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.71.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.71.0"}}}
+sarfar mcp 0.72.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.72.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
@@ -4642,7 +4793,7 @@ What these numbers are, and are not:
 │       │   ├── diagnostics.rs
 │       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
 │       │   └── span.rs
-│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs, env.rs, string_values.rs, return_paths.rs, rounding.rs, division.rs (data/: rounding-vectors.txt and limit-vectors.txt, from Python's `decimal`)
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs, env.rs, string_values.rs, return_paths.rs, rounding.rs, division.rs (data/: rounding-vectors.txt and limit-vectors.txt, from Python's `decimal`), friction.rs
 ├── docs                       design docs and verification transcripts
 ├── examples                   runnable programs
 │   └── errors                 programs that intentionally fail
@@ -4720,6 +4871,7 @@ What these numbers are, and are not:
 | `money`: an exact amount in a currency from a fixed table of 33 ISO 4217 codes, `money(19.99d, "USD")`, `parse_money`, `+ - *` and comparisons within one currency, `split` / `allocate` whose parts add up exactly, `convert` with a given rate, `SFR-E0070` for two currencies and `SFR-E0071` for an invalid amount (v0.46) | ✅ Implemented and tested (no money literals or constants, no exchange rates, no currencies beyond the table) |
 | Money arithmetic that names its rounding: `Rounding` and `Leftover` in the prelude, `mul`, `div`, `prorate`, `ratio`, `sign`, `convert_div`, and rounding forms of `money`, `round_to`, `convert`, and `split`, each rounding once; `money * decimal` is `SFR-E0097`, a rounding call without its rounding `SFR-E0098` (v0.70) | ✅ Implemented and tested (tested against Python's `decimal`; no money literals) |
 | Division that says how it rounds: decimal `/` only by a divisor whose quotients end (`100d`, `4d`, `0.5d`), else `SFR-E0099` with a `prorate` or `div` fix; `div` and `mul` of two decimals with places, `ratio(a, b, places, r)`, `to_int(d, r)`, `to_fixed(d, places, r)`; a product or quotient past 18 places is `SFR-E0100`; 256-bit intermediates (v0.71) | ✅ Implemented and tested (tested against Python's `decimal`; `int / int` unchanged) |
+| Less friction where it protects nothing: `for x in xs` over a borrow, a place lent where `&T` is expected, built-ins as methods (`xs.push(v)`, `m.mul(d, r)`), functions without `-> type` (`SFR-E0101`, `SFR-E0102`), a final `return` after every path returned, arguments evaluated before a `&mut` first argument (v0.72) | ✅ Implemented and tested (`&mut` is never implicit; a value without a name is not lent) |
 | Database, HTTP, auth, Enterprise framework, ERP example | 🗓️ Planned |
 | LSP: diagnostics, formatting, hover (`sarfar lsp`, v0.21); go to definition, completion, and document symbols (v0.39); find references and rename, with prepare rename (v0.43); unsaved imports open in the editor and workspaces behind a symbolic link (v0.47); navigation through import aliases (v0.53); workspace symbols, signature help, signatures in the outline, and completion in a call opened on an earlier line (v0.57); dependency imports (v0.59); every form of a built-in whose parameters follow its first argument (v0.63) | ✅ Implemented and tested (references and rename reach only open files and their imports) |
 | MCP server (`sarfar mcp`, v0.44): `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain` over stdio, with schemas, a step limit, and imports and files only where the call grants them; `sarfar_symbols`, `sarfar_type_at`, `sarfar_definition`, and `sarfar_references`, read-only, with unsaved `files` under `root` (v0.57); a `root` that is a package uses its `sarfar.toml` and reports its lock without writing it (v0.59) | ✅ Implemented and tested (tools only: no resources, prompts, progress, or cancelling a running call) |
@@ -4736,7 +4888,7 @@ What these numbers are, and are not:
 6. 🚧 Reproducible benchmarks (a first suite, of the interpreter, in v0.49), package manager (local packages and a lockfile in v0.59), then 1.0
 7. 🗓️ Enterprise track (decimal, DB, HTTP, auth, framework, ERP) and the AI-native track
 
-The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), [v0.65](docs/v0.65-verification.md), [v0.66](docs/v0.66-verification.md), [v0.67](docs/v0.67-verification.md), [v0.68](docs/v0.68-verification.md), [v0.69](docs/v0.69-verification.md), [v0.70](docs/v0.70-verification.md), and [v0.71](docs/v0.71-verification.md).
+The full phase list is in [docs/roadmap.md](docs/roadmap.md). Verification transcripts for each release are in [v0.1](docs/v0.1-verification.md), [v0.2](docs/v0.2-verification.md), [v0.3](docs/v0.3-verification.md), [v0.4](docs/v0.4-verification.md), [v0.5](docs/v0.5-verification.md), [v0.6](docs/v0.6-verification.md), [v0.7](docs/v0.7-verification.md), [v0.8](docs/v0.8-verification.md), [v0.9](docs/v0.9-verification.md), [v0.10](docs/v0.10-verification.md), [v0.11](docs/v0.11-verification.md), [v0.12](docs/v0.12-verification.md), [v0.13](docs/v0.13-verification.md), [v0.14](docs/v0.14-verification.md), [v0.15](docs/v0.15-verification.md), [v0.16](docs/v0.16-verification.md), [v0.17](docs/v0.17-verification.md), [v0.18](docs/v0.18-verification.md), [v0.19](docs/v0.19-verification.md), [v0.20](docs/v0.20-verification.md), [v0.21](docs/v0.21-verification.md), [v0.22](docs/v0.22-verification.md), [v0.23](docs/v0.23-verification.md), [v0.24](docs/v0.24-verification.md), [v0.25](docs/v0.25-verification.md), [v0.26](docs/v0.26-verification.md), [v0.27](docs/v0.27-verification.md), [v0.28](docs/v0.28-verification.md), [v0.29](docs/v0.29-verification.md), [v0.30](docs/v0.30-verification.md), [v0.31](docs/v0.31-verification.md), [v0.32](docs/v0.32-verification.md), [v0.33](docs/v0.33-verification.md), [v0.34](docs/v0.34-verification.md), [v0.35](docs/v0.35-verification.md), [v0.36](docs/v0.36-verification.md), [v0.37](docs/v0.37-verification.md), [v0.38](docs/v0.38-verification.md), [v0.39](docs/v0.39-verification.md), [v0.40](docs/v0.40-verification.md), [v0.41](docs/v0.41-verification.md), [v0.42](docs/v0.42-verification.md), [v0.43](docs/v0.43-verification.md), [v0.44](docs/v0.44-verification.md), [v0.45](docs/v0.45-verification.md), [v0.46](docs/v0.46-verification.md), [v0.47](docs/v0.47-verification.md), [v0.48](docs/v0.48-verification.md), [v0.49](docs/v0.49-verification.md), [v0.50](docs/v0.50-verification.md), [v0.51](docs/v0.51-verification.md), [v0.52](docs/v0.52-verification.md), [v0.53](docs/v0.53-verification.md), [v0.54](docs/v0.54-verification.md), [v0.55](docs/v0.55-verification.md), [v0.56](docs/v0.56-verification.md), [v0.57](docs/v0.57-verification.md), [v0.58](docs/v0.58-verification.md), [v0.59](docs/v0.59-verification.md), [v0.60](docs/v0.60-verification.md), [v0.61](docs/v0.61-verification.md), [v0.62](docs/v0.62-verification.md), [v0.63](docs/v0.63-verification.md), [v0.64](docs/v0.64-verification.md), [v0.65](docs/v0.65-verification.md), [v0.66](docs/v0.66-verification.md), [v0.67](docs/v0.67-verification.md), [v0.68](docs/v0.68-verification.md), [v0.69](docs/v0.69-verification.md), [v0.70](docs/v0.70-verification.md), [v0.71](docs/v0.71-verification.md), and [v0.72](docs/v0.72-verification.md).
 
 ## Documentation
 

@@ -1319,17 +1319,6 @@ main {
 "#,
         ),
         (
-            "b13_receiver_apply_copy",
-            "SFR-E0035",
-            false,
-            r#"main {
-    mut c := C(n: 0, xs: [])
-    echo(c.apply(c.get))
-    echo(c.n)
-}
-"#,
-        ),
-        (
             "b14_receiver_apply_take",
             "SFR-E0035",
             false,
@@ -1754,6 +1743,21 @@ fn safe_programs_among_the_integration_attacks_run_with_copy_semantics() {
 }
 "#,
             "1\n[2, 4, 7]\n7\n",
+        ),
+        // Refused as `SFR-E0035` until v0.71. Since v0.72 an argument may
+        // read what the receiver lends as `&mut`: `c.get` takes its copy
+        // of `c` before `apply` runs, so it sees `n` as 0, not the 100
+        // that `apply` writes. Nothing is aliased.
+        (
+            "b13_receiver_apply_copy",
+            false,
+            r#"main {
+    mut c := C(n: 0, xs: [])
+    echo(c.apply(c.get))
+    echo(c.n)
+}
+"#,
+            "101\n100\n",
         ),
         (
             "c1_copy_then_change",

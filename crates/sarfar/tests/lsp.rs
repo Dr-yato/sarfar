@@ -3566,3 +3566,146 @@ fn decimal_division_hovers_helps_and_reports_like_check() {
     );
     client.finish();
 }
+
+#[test]
+fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
+    // v0.72: a function without a result, built-ins as methods, lent
+    // places, and a loop over a borrow, in the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/friction.sfr";
+    let text = "post(xs: &mut [int], n: int) {\n    xs.push(n)\n}\n\ntotal(xs: &[int]) -> int {\n    mut sum := 0\n    for x in xs {\n        sum = sum + x\n    }\n    return sum\n}\n\nmain {\n    mut nums := [1]\n    post(&mut nums, 2)\n    size := nums.len()\n    echo(total(nums) + size)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // The call of a function without a result, a built-in called as a
+    // method, the variable of a loop over a borrow, and a lent place.
+    assert!(hover("post(&mut nums", 1).contains("nothing"));
+    assert!(hover("nums.len()", 6).contains("int"));
+    assert!(hover("x in xs", 0).contains("&int"));
+    assert!(hover("total(nums)", 7).contains("[int]"));
+    // The outline shows the declaration without `->`.
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let details: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .filter_map(|s| s["detail"].as_str())
+        .collect();
+    assert_eq!(
+        details,
+        [
+            "post(xs: &mut [int], n: int)",
+            "total(xs: &[int]) -> int",
+            "main"
+        ]
+    );
+    // After `nums.`, the built-ins that take an array first; inside
+    // `nums.push(`, the built-in's parameters, the first of which is the
+    // value before the dot.
+    let mut complete = |line: &str| {
+        let partial = text.replace("    size := nums.len()", line);
+        assert!(partial != text);
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+        );
+        let _ = client.diagnostics_for(uri);
+        let position = json!({"line": 15, "character": line.encode_utf16().count()});
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let labels: Vec<String> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect();
+        let help = client.request(
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        (labels, help["result"].clone())
+    };
+    let (labels, _) = complete("    size := nums.");
+    assert_eq!(
+        labels,
+        [
+            "len",
+            "push",
+            "pop",
+            "contains",
+            "slice",
+            "to_string",
+            "sort",
+            "reverse"
+        ]
+    );
+    let (_, help) = complete("    nums.push(");
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "push(xs: &mut [int], value: int) -> int"
+    );
+    assert_eq!(help["activeParameter"], 1);
+    let (_, help) = complete("    post(&mut nums, ");
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "post(xs: &mut [int], n: int)"
+    );
+    assert_eq!(help["activeParameter"], 1);
+    // A built-in called as a method cannot be renamed, like any built-in.
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": text}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "push(n)", 0, 1)}),
+    );
+    assert_eq!(reply["result"], Value::Null, "{reply}");
+    let reply = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": lsp_pos(text, "push(n)", 0, 1),
+            "newName": "append"
+        }),
+    );
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("built-in"),
+        "{reply}"
+    );
+    // Using the value of `post` is published as `check` reports it.
+    let wrong = text.replace("    post(&mut nums, 2)", "    echo(post(&mut nums, 2))");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": wrong}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0101"], "{diags:?}");
+    assert!(
+        diags[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("post(xs: &mut [int], n: int) -> int"),
+        "{diags:?}"
+    );
+    client.finish();
+}

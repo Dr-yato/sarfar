@@ -548,10 +548,21 @@ fn an_arm_cannot_touch_a_value_a_loop_has_lent_out() {
 }
 
 #[test]
-fn a_call_cannot_borrow_what_one_of_its_arms_reads() {
+fn a_call_cannot_borrow_what_one_of_its_arms_changes() {
+    // What an `if` argument does to a name counts against the other
+    // arguments. A second `&mut` loan in an arm is a conflict; a read is
+    // fine since v0.72, when the `&mut` loan is the first argument.
     assert_static(
-        "main {\n    mut xs := [1]\n    push(&mut xs, if true { len(xs) } else { 0 })\n}\n",
+        "main {\n    mut xs := [1]\n    push(&mut xs, if true { pop(&mut xs) } else { 0 })\n}\n",
         "SFR-E0035",
+    );
+    assert_static(
+        "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    mut xs := [1]\n    push(&mut xs, if true { size(xs) } else { 0 })\n}\n",
+        "SFR-E0035",
+    );
+    assert_run(
+        "main {\n    mut xs := [1]\n    push(&mut xs, if true { len(xs) } else { 0 })\n    echo(xs)\n}\n",
+        "[1, 1]\n",
     );
 }
 

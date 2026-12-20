@@ -102,6 +102,19 @@ impl Checker {
             return Type::Error;
         };
         let noun = self.fn_noun(key);
+        // Every function value has a result (v0.72: `SFR-E0101`).
+        if sig.ret.is_nothing() {
+            let fix = self.returns_nothing_fix(Some(key));
+            self.emit(
+                ErrorId::NoValue,
+                span,
+                format!("`{key}` returns nothing, so it cannot be used as a value"),
+                Some(format!("A function value always has a result, so only a function with a `-> type` can be one. To run `{key}` for each element, call it in a `for` loop. {fix}")),
+                Some("a function with a result".into()),
+                Some("nothing".into()),
+            );
+            return Type::Error;
+        }
         if !sig.bounds.is_empty() {
             self.emit(
                 ErrorId::NotAFunction,

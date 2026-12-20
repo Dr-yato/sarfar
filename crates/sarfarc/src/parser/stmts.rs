@@ -361,8 +361,13 @@ impl Parser<'_> {
 
     pub(super) fn parse_return(&mut self) -> Stmt {
         let start = self.peek().span.start;
-        self.bump();
-        let value = self.parse_expr();
+        let keyword = self.bump().span;
+        // A bare `return` (v0.72), in a function that returns nothing.
+        let value = if self.at(Tk::Newline) || self.at(Tk::RBrace) || self.at(Tk::Eof) {
+            Expr::nothing(Span::new(keyword.end, keyword.end))
+        } else {
+            self.parse_expr()
+        };
         Stmt::Return {
             value,
             span: Span::new(start, self.prev_span.end),

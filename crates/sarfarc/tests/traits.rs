@@ -1397,6 +1397,46 @@ fn a_loan_through_a_trait_method_conflicts_like_any_other() {
 trait Counter {
     bump(self: &mut Self, by: int) -> int
     value(self: &Self) -> int
+    absorb(self: &mut Self, other: &Self) -> int
+}
+
+struct C {
+    n: int
+}
+
+impl Counter for C {
+    bump(self: &mut C, by: int) -> int {
+        self.n = self.n + by
+        return self.n
+    }
+
+    value(self: &C) -> int {
+        return self.n
+    }
+
+    absorb(self: &mut C, other: &C) -> int {
+        self.n = self.n + other.n
+        return self.n
+    }
+}
+
+run[T: Counter](x: &mut T) -> int {
+    return x.absorb(&x)
+}
+
+main {
+    echo(1)
+}
+",
+        "SFR-E0035",
+    );
+    // Reading the receiver for an argument is fine since v0.72: the
+    // argument is a value of its own before `bump` runs.
+    assert_run(
+        "\
+trait Counter {
+    bump(self: &mut Self, by: int) -> int
+    value(self: &Self) -> int
 }
 
 struct C {
@@ -1419,10 +1459,12 @@ run[T: Counter](x: &mut T) -> int {
 }
 
 main {
-    echo(1)
+    mut c := C(n: 3)
+    echo(run(&mut c))
+    echo(c)
 }
 ",
-        "SFR-E0035",
+        "6\nC(n: 6)\n",
     );
 }
 

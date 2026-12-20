@@ -228,6 +228,18 @@ impl Checker {
         ))
     }
 
+    /// `SFR-E0033`'s fix for the variable of a loop over something that
+    /// cannot be lent as `&mut`, a `&T` parameter or a borrow of one
+    /// (v0.72): a copy to change. `None` when `declared` is no loop
+    /// variable.
+    pub(super) fn loop_copy_fix(&self, name: &str, declared: Span) -> Option<String> {
+        self.loop_vars.get(&declared)?;
+        Some(format!(
+            "`{name}` is a loop variable that only reads what the loop borrows, which cannot be lent as `&mut` here. Change a copy instead: `mut {} := clone({name})`.",
+            self.fresh_name(name)
+        ))
+    }
+
     /// `name2`, `name3`, ...: the first that names nothing in scope.
     fn fresh_name(&self, name: &str) -> String {
         (2..)

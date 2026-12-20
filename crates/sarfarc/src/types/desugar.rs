@@ -15,11 +15,15 @@ pub(super) fn rewrite_program(
     program: &Program,
     calls: &HashMap<Span, Expr>,
     units: &HashSet<Span>,
+    lends: &HashSet<Span>,
+    reads: &HashSet<Span>,
 ) -> Program {
     let rw = Rewriter {
         calls,
         rename: None,
         units: Some(units),
+        lends: Some(lends),
+        reads: Some(reads),
     };
     let mut items = Vec::with_capacity(program.items.len());
     for item in &program.items {
@@ -79,6 +83,13 @@ pub(super) struct Rewriter<'a> {
     /// Names in patterns that are unit variants (v0.31); see
     /// [`Rewriter::bindings`].
     units: Option<&'a HashSet<Span>>,
+    /// Places lent without a written `&` (v0.72), by span: a call
+    /// argument where the parameter is `&T`, and the source of a `for`
+    /// loop over a borrow. Each gets its `&` written here.
+    lends: Option<&'a HashSet<Span>>,
+    /// `&place` arguments that a reading built-in reads (v0.72), by the
+    /// span of the borrow.
+    reads: Option<&'a HashSet<Span>>,
 }
 
 impl<'a> Rewriter<'a> {
@@ -88,6 +99,37 @@ impl<'a> Rewriter<'a> {
             calls,
             rename: Some(rename),
             units: None,
+            lends: None,
+            reads: None,
+        }
+    }
+
+    /// `expr` in a place where a borrow may be written, a call argument or
+    /// a `for` source: with a `&` in front when the type checker lent it
+    /// without one (v0.72). The borrow has the span of the place it lends.
+    ///
+    /// And the other way round: `&place` as an argument of a built-in that
+    /// only reads it is the read of `place` (v0.72), so the `&` is dropped.
+    fn lent(&self, expr: &Expr) -> Expr {
+        if let Expr::Borrow {
+            mutable: false,
+            expr: place,
+            span,
+        } = expr
+        {
+            if self.reads.is_some_and(|r| r.contains(span)) {
+                return self.expr(place);
+            }
+        }
+        let out = self.expr(expr);
+        let implicit = self.lends.is_some_and(|l| l.contains(&expr.span()));
+        if !implicit || matches!(out, Expr::Borrow { .. }) {
+            return out;
+        }
+        Expr::Borrow {
+            mutable: false,
+            span: expr.span(),
+            expr: Box::new(out),
         }
     }
 
@@ -259,7 +301,7 @@ impl<'a> Rewriter<'a> {
                 name_span: *name_span,
                 index: index.clone(),
                 pattern: pattern.clone(),
-                iter: self.expr(iter),
+                iter: self.lent(iter),
                 body: self.block(body),
                 span: *span,
             },
@@ -360,7 +402,7 @@ impl<'a> Rewriter<'a> {
                     },
                     _ => boxed(callee),
                 },
-                args: args.iter().map(|a| self.expr(a)).collect(),
+                args: args.iter().map(|a| self.lent(a)).collect(),
                 span: *span,
             },
             Expr::Index { recv, index, span } => Expr::Index {
@@ -488,7 +530,7 @@ impl<'a> Rewriter<'a> {
             },
             Expr::Apply { callee, args, span } => Expr::Apply {
                 callee: boxed(callee),
-                args: args.iter().map(|a| self.expr(a)).collect(),
+                args: args.iter().map(|a| self.lent(a)).collect(),
                 span: *span,
             },
             Expr::Int { .. }

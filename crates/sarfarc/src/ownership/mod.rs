@@ -54,6 +54,9 @@ enum Touch {
     Move,
     Shared,
     Exclusive,
+    /// Assigned, or assigned into, by a statement inside the argument
+    /// (v0.72), such as `xs = [1]` in a branch of an `if` used as a value.
+    Write,
 }
 
 struct Mention {
@@ -65,6 +68,20 @@ struct Mention {
     span: Span,
     /// The loan of a closure that changes the binding (v0.62).
     by_closure: bool,
+    /// The mention was made inside a call, nested in the argument, that
+    /// returns an owned value (v0.72). A loan made there is over before
+    /// the call this mention is recorded for begins: nothing owned holds
+    /// a borrow.
+    ended: bool,
+}
+
+/// What a non-copy part of a stored value is moved into (v0.72), for the
+/// fix of `SFR-E0029`.
+enum MoveSite {
+    /// `name := place`, without `mut` or a type: a borrow local compiles.
+    Let(String),
+    /// `for pattern in place`: a loop over `&place` compiles.
+    For(String),
 }
 
 /// Where a closure that changes a capture (v0.62) is written.
@@ -102,6 +119,9 @@ struct CallCx {
     floor: usize,
     arg: usize,
     mentions: Vec<Mention>,
+    /// The call returns `&T` or `&mut T`, which carries the loans of its
+    /// arguments into the call around it (rule 12).
+    returns_borrow: bool,
 }
 
 /// A move of a binding declared outside the innermost loop (v0.69). It is
@@ -188,6 +208,9 @@ pub fn check_moves(
         loops: Vec::new(),
         order: 0,
         reported: HashSet::new(),
+        move_site: None,
+        writing: false,
+        name_site: None,
     };
     for item in &program.items {
         match item {
@@ -268,6 +291,15 @@ struct Checker<'a> {
     /// The `order` of each move in a loop already reported as `SFR-E0030`,
     /// so a move that goes round by several paths is reported once.
     reported: HashSet<usize>,
+    /// Set right before checking the initializer of a `:=` or the source
+    /// of a `for` loop (v0.72); `expr` consumes it.
+    move_site: Option<MoveSite>,
+    /// Set while the root of an assignment into a place is used (v0.72).
+    writing: bool,
+    /// What the name being used is moved into, when it is the whole
+    /// initializer of a `:=` or the whole source of a `for` loop (v0.72),
+    /// for the fix of `SFR-E0034`.
+    name_site: Option<MoveSite>,
 }
 
 impl Checker<'_> {
@@ -290,6 +322,13 @@ impl Checker<'_> {
     fn stmts_mode(&mut self, stmts: &[Stmt], tail: Option<Mode>) {
         let depth = self.scopes.len() - 1;
         for (i, stmt) in stmts.iter().enumerate() {
+            // A `return` or a `panic(...)` after every path has already
+            // ended (v0.72) never runs, and the type checker accepts it:
+            // there is nothing to check, and a value an earlier `return`
+            // moved is not used again.
+            if self.ended && self.is_closing(stmt) {
+                continue;
+            }
             let before = self.loop_borrows.len();
             match (tail, stmt) {
                 (Some(mode), Stmt::Expr { expr, .. }) if i + 1 == stmts.len() => {
@@ -328,7 +367,16 @@ impl Checker<'_> {
 
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
-            Stmt::Let { name, ty, init, .. } => {
+            Stmt::Let {
+                name,
+                ty,
+                init,
+                mutable,
+                ..
+            } => {
+                if ty.is_none() && !mutable {
+                    self.move_site = Some(MoveSite::Let(name.clone()));
+                }
                 self.expr(init, Mode::Move);
                 // A value converted to a `dyn` (v0.56) keeps its own type
                 // where it is written, so `s: dyn Label := n` copies the
@@ -383,6 +431,10 @@ impl Checker<'_> {
             } => {
                 self.expr(value, Mode::Move);
                 self.forbid_loop_borrowed(name, *name_span, "assign to");
+                // Inside a call argument, the assignment is a use of the
+                // binding the other arguments must not hold a loan of
+                // (v0.72).
+                self.mention(name, Touch::Write, *name_span);
                 self.reinit(name);
             }
             Stmt::PlaceAssign {
@@ -401,7 +453,9 @@ impl Checker<'_> {
                     }
                 }
                 self.expr(value, Mode::Move);
+                self.writing = true;
                 self.use_name(name, *name_span, Mode::Read);
+                self.writing = false;
                 self.forbid_loop_borrowed(name, *name_span, "assign into");
             }
             Stmt::Echo { value, .. } => self.expr(value, Mode::Read),
@@ -467,6 +521,14 @@ impl Checker<'_> {
                         }
                     },
                     _ => {
+                        let names = match pattern {
+                            Some(pattern) => crate::pretty::pattern_text(pattern),
+                            None => name.clone(),
+                        };
+                        self.move_site = Some(MoveSite::For(match index {
+                            Some((index, _)) => format!("{index}, {names}"),
+                            None => names,
+                        }));
                         self.expr(iter, Mode::Move);
                         None
                     }
@@ -664,6 +726,7 @@ impl Checker<'_> {
     }
 
     fn expr(&mut self, expr: &Expr, mode: Mode) {
+        let site = self.move_site.take();
         match expr {
             Expr::Error { .. }
             | Expr::Int { .. }
@@ -693,10 +756,14 @@ impl Checker<'_> {
                     }
                 }
             }
-            Expr::Name { name, span } => self.use_name(name, *span, mode),
+            Expr::Name { name, span } => {
+                self.name_site = site;
+                self.use_name(name, *span, mode);
+                self.name_site = None;
+            }
             Expr::Clone { expr, .. } => match expr.as_ref() {
-                Expr::Index { recv, index, .. } => self.part(expr, recv, Some(index), true),
-                Expr::Field { recv, .. } => self.part(expr, recv, None, true),
+                Expr::Index { recv, index, .. } => self.part(expr, recv, Some(index), true, None),
+                Expr::Field { recv, .. } => self.part(expr, recv, None, true, None),
                 _ => self.expr(expr, Mode::Read),
             },
             Expr::Unary { expr, .. } => self.expr(expr, Mode::Read),
@@ -752,11 +819,30 @@ impl Checker<'_> {
             }
             // Reading built-ins (`len`, `contains`, `slice`) read every argument.
             // `push` and `pop` take `&mut` and are checked like any call.
+            // The call returns an owned value: a loan made inside it is
+            // over when it returns (v0.72).
             Expr::Call { callee, args, .. }
                 if builtin_target(callee, &self.user_fns).is_some_and(Builtin::reads_only) =>
             {
-                for arg in args {
+                self.calls.push(CallCx {
+                    floor: self.scopes.len(),
+                    arg: 0,
+                    mentions: Vec::new(),
+                    returns_borrow: false,
+                });
+                for (i, arg) in args.iter().enumerate() {
+                    if let Some(cx) = self.calls.last_mut() {
+                        cx.arg = i;
+                    }
                     self.expr(arg, Mode::Read);
+                }
+                // Each argument is read into a value of its own, left to
+                // right, so a later argument that changes what an earlier
+                // one read (`contains(xs, pop(&mut xs))`) would leave the
+                // built-in working on the value as it was: the arguments
+                // are checked against each other as any call's are.
+                if let Some(cx) = self.calls.pop() {
+                    self.call_conflicts(&cx.mentions, args);
                 }
             }
             Expr::Call { callee, args, span } => {
@@ -782,9 +868,9 @@ impl Checker<'_> {
             // A read of a stored element or field copies it and leaves the
             // owner whole.
             Expr::Index { recv, index, .. } => {
-                self.part(expr, recv, Some(index), mode == Mode::Read)
+                self.part(expr, recv, Some(index), mode == Mode::Read, site)
             }
-            Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read),
+            Expr::Field { recv, .. } => self.part(expr, recv, None, mode == Mode::Read, site),
             Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 for elem in elems {
                     self.expr(elem, Mode::Move);
@@ -811,6 +897,7 @@ impl Checker<'_> {
             floor: self.scopes.len(),
             arg: 0,
             mentions: Vec::new(),
+            returns_borrow: callee.is_some_and(|name| self.borrow_fns.contains(name)),
         });
         for (i, arg) in args.iter().enumerate() {
             if let Some(cx) = self.calls.last_mut() {
@@ -835,7 +922,7 @@ impl Checker<'_> {
             }
         }
         if let Some(cx) = self.calls.pop() {
-            self.call_conflicts(&cx.mentions);
+            self.call_conflicts(&cx.mentions, args);
         }
     }
 
@@ -960,7 +1047,14 @@ impl Checker<'_> {
 
     /// An element (`recv[index]`) or a field (`recv.f`, no index) of `recv`.
     /// Moving a non-copy part out of a stored value is `SFR-E0029`.
-    fn part(&mut self, whole: &Expr, recv: &Expr, index: Option<&Expr>, allow_non_copy: bool) {
+    fn part(
+        &mut self,
+        whole: &Expr,
+        recv: &Expr,
+        index: Option<&Expr>,
+        allow_non_copy: bool,
+        site: Option<MoveSite>,
+    ) {
         // `Enum.Variant` has a type name, not a binding, as its receiver: it is
         // a fresh value.
         let bound = root_name(recv).is_some_and(|name| self.resolve(name).is_some());
@@ -973,12 +1067,23 @@ impl Checker<'_> {
             if !allow_non_copy && !elem.is_copy() && elem != Type::Error {
                 let root = root_name(recv).unwrap_or("the value");
                 let text = crate::pretty::expr_text(whole);
+                // Where a borrow compiles, it is offered first (v0.72):
+                // it reads the part in place and copies nothing.
+                let how = match site {
+                    Some(MoveSite::Let(name)) => format!(
+                        "Borrow it with `{name} := &{text}` to read it in place (`{root}` cannot be changed while `{name}` is in use), or copy it with `{name} := clone({text})`."
+                    ),
+                    Some(MoveSite::For(names)) => format!(
+                        "Loop over a borrow with `for {names} in &{text}`, or over a copy with `for {names} in clone({text})`."
+                    ),
+                    None => format!("Copy it with `clone({text})`."),
+                };
                 self.emit(
                     ErrorId::MoveOutOfIndex,
                     whole.span(),
                     format!("cannot move a value of type `{elem}` out of `{root}`"),
                     Some(format!(
-                        "Copy it with `clone({text})`. Only parts of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
+                        "{how} Only parts of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, or a function) are copied out of a stored array or struct implicitly."
                     )),
                     Some("a copied type".into()),
                     Some(elem.to_string()),
@@ -1036,6 +1141,8 @@ impl Checker<'_> {
             Mode::Borrow { mutable: true } => Touch::Exclusive,
             Mode::Borrow { mutable: false } => Touch::Shared,
             Mode::Move if !copy => Touch::Move,
+            // The root of `name[i] = v` or `name.f = v` (v0.72).
+            _ if self.writing => Touch::Write,
             _ => Touch::Read,
         };
         self.mention(name, touch, span);
@@ -1070,13 +1177,24 @@ impl Checker<'_> {
             return;
         }
         if ty.is_ref() {
+            // Where the value goes decides what can be written instead
+            // (v0.72): a borrow only where one is taken.
+            let fix = match self.name_site.take() {
+                Some(MoveSite::Let(local)) => format!(
+                    "Keep borrowing it with `{local} := &{name}`, or take an owned copy with `{local} := clone({name})`."
+                ),
+                Some(MoveSite::For(names)) => format!(
+                    "Loop over the borrow with `for {names} in &{name}`, or over an owned copy with `for {names} in clone({name})`."
+                ),
+                None => format!(
+                    "Use `clone({name})` for an owned copy. The value is taken here, so a borrow of it cannot go in its place."
+                ),
+            };
             self.emit(
                 ErrorId::MoveOutOfBorrow,
                 span,
                 format!("cannot move `{name}` because it is borrowed, not owned"),
-                Some(format!(
-                    "Use `clone({name})` for an owned copy, or pass it on as `&{name}`."
-                )),
+                Some(fix),
                 Some(ty.referent().to_string()),
                 Some(ty.to_string()),
             );
@@ -1187,6 +1305,16 @@ impl Checker<'_> {
     fn leave_function(&mut self) {
         self.pending.clear();
         self.ended = true;
+    }
+
+    /// A statement that only leaves the function: a `return`, or a call
+    /// of the built-in `panic` (v0.72).
+    fn is_closing(&self, stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Return { .. } => true,
+            Stmt::Expr { expr, .. } => self.is_panic(expr),
+            _ => false,
+        }
     }
 
     /// A `panic(...)` call of the built-in, not a function or local of

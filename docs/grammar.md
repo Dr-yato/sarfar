@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.71)
+# SARFAR grammar (v0.72)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -75,7 +75,7 @@ import_name  = ident, [ "as", ident ] ;              (* v0.60 *)
 path         = ident, [ ".", ident ] ;                  (* `alias.Name`, v0.53 *)
 test         = "test", string, block ;                  (* a plain, non-empty string, v0.24 *)
 trait        = "trait", ident, "{", { newline }, { signature, { newline } }, "}" ;   (* v0.23 *)
-signature    = ident, "(", [ param list ], ")", "->", type, [ block ] ;          (* a block: default, v0.29 *)
+signature    = ident, "(", [ param list ], ")", [ "->", type ], [ block ] ;      (* a block: default, v0.29; no "->": returns nothing, v0.72 *)
 impl         = "impl", [ path, "for" ], impl type, "{", { newline }, { function, { newline } }, "}" ;
 impl type    = path | "int" | "float" | "string" | "bool" ;   (* built-in types: trait impls only, v0.29; `money` is an ident, v0.46 *)
 main         = "main", block ;
@@ -87,7 +87,7 @@ enum         = "enum", ident, [ type params ], "{", { newline },
                variant, { { newline }, ",", { newline }, variant },
                { newline }, "}" ;
 variant      = ident, [ "(", field decl, { ",", field decl }, ")" ] ;
-function     = ident, [ type params ], "(", [ param list ], ")", "->", type, block ;
+function     = ident, [ type params ], "(", [ param list ], ")", [ "->", type ], block ;   (* no "->": returns nothing, v0.72 *)
 type params  = "[", type param, { ",", type param }, "]" ;          (* v0.16 *)
 type param   = ident, [ ":", path, { "+", path } ] ;                 (* a bound: functions only, v0.23 *)
 param list   = param, { ",", param } ;
@@ -126,7 +126,7 @@ assign       = ident, "=", expr
              | ident, step, { step }, "=", expr ;
 step         = "[", expr, "]" | ".", ident ;
 echo         = "echo", "(", expr, ")" ;
-return       = "return", expr ;
+return       = "return", [ expr ] ;                  (* bare: in a function that returns nothing, v0.72 *)
 if           = "if", expr, block, [ "else", ( if | block ) ] ;
 repeat       = "repeat", expr, block ;
 while        = "while", expr, block ;
@@ -144,7 +144,7 @@ range        = addition, [ ( ".." | "..=" ), addition ] ;      (* a value: v0.58
 addition     = multiplication, { ( "+" | "-" ), multiplication } ;
 multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
 unary        = ( "-" | "!" ), unary | borrow | postfix ;
-borrow       = "&", [ "mut" ], unary ;         (* call arguments and for sources only *)
+borrow       = "&", [ "mut" ], unary ;         (* call arguments, for sources, local initializers, returned borrows *)
 postfix      = primary, { call | index | field | "?" } ;      (* "?" since v0.17 *)
 call         = "(", [ arg list | field list ], ")" ;
 index        = "[", expr, "]" ;
@@ -426,7 +426,7 @@ main {
 
 `impl T { ... }` attaches functions to a struct or enum `T` declared anywhere in the file. A type may have several `impl` blocks. A function whose first parameter is named `self` is a **method**. `self` has type `T`, `&T`, or `&mut T` (`SFR-E0045` otherwise), and the method is called on a value: `p.dist2()`. Any other function in the block is an **associated function**, called on the type: `Point.origin()`. Variants, methods, and associated functions of one type share a namespace (`SFR-E0007`). An unknown method is `SFR-E0040`. An `impl` for an unknown type is `SFR-E0039`.
 
-`value.m(args)` means `T.m(receiver, args)`, and that form may also be written directly: `Point.shift(&mut p, 3)`. The `self` type decides the receiver. `self: &T` lends the value (`&p`), `self: &mut T` lends it mutably (`&mut p`, so `p` must be `mut`), and `self: T` moves it. Every borrow rule applies to the receiver as to any argument, so `p.shift(p.x)` is `SFR-E0035`: write `dx := p.x` first. A borrowing method needs a named receiver or a returned borrow. `Point.origin().dist2()` is `SFR-E0032`; bind the value first. A method taking `self: T` accepts any value, including a temporary.
+`value.m(args)` means `T.m(receiver, args)`, and that form may also be written directly: `Point.shift(&mut p, 3)`. The `self` type decides the receiver. `self: &T` lends the value (`&p`), `self: &mut T` lends it mutably (`&mut p`, so `p` must be `mut`), and `self: T` moves it. Every borrow rule applies to the receiver as to any argument, so `p.absorb(&p)` is `SFR-E0035`. An argument that only reads the receiver, `p.shift(p.x)`, is fine since v0.72: it is a value of its own before `shift` runs (`SFR-E0035` until v0.71). A borrowing method needs a named receiver or a returned borrow. `Point.origin().dist2()` is `SFR-E0032`; bind the value first. A method taking `self: T` accepts any value, including a temporary.
 
 `impl` is a reserved word since v0.14. `self` is an ordinary name.
 ## Generics (v0.16)
@@ -1084,6 +1084,8 @@ echo(total(&nums))
 for x in &nums { ... }
 ```
 
+Since v0.72 some borrows need not be written: a place passed where a parameter is `&T` is lent, and `for x in xs` over a borrow loops over the borrow; and a built-in that only reads its arguments takes `&place` for any of them. `&mut` is always written. See "Less friction where it protects nothing (v0.72)".
+
 The rules for what a borrow allows are in `docs/memory-safety.md`.
 
 ## Types and operators
@@ -1285,6 +1287,8 @@ A `block` statement is a bare `{ ... }`. Its bindings, and any loans held by the
 ## Built-in functions
 
 A function, struct, or enum you declare yourself with one of these names takes precedence over the built-in.
+
+Since v0.72 a built-in may be written as a method of its first argument, `xs.push(v)` for `push(&mut xs, v)` and `s.trim()` for `trim(s)`, when the value's type declares no method of that name, and a built-in that only reads its arguments takes `&place` for any of them, `len(&xs)`. See "Less friction where it protects nothing (v0.72)".
 
 | Call | Result | Notes |
 | --- | --- | --- |
@@ -1532,6 +1536,56 @@ A step is a function rather than loop syntax such as `for i in 0..10 step 2`. Th
 
 There are no ranges of anything but `int`s (`0.0..1.0` and `"a".."z"` are `SFR-E0008`), no ranges as map keys or set values, no `match` on a range (`SFR-E0043`; match on `r.start` or test `contains(r, n)`), and no trait implementations for `range` (`SFR-E0039`): keep the range in a struct, which can implement the trait.
 
-## What v0.71 leaves out
+## Less friction where it protects nothing (v0.72)
 
-The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result, no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+Eight shapes that AI models kept writing in the accounting benchmark, each refused by a rule that prevented no mistake. Six are now accepted, with the checks the longer form gets; two get a fix that names what to write. Nothing that was accepted before means something else now.
+
+```sfr
+struct Payment {
+    payee: string,
+    cents: int
+}
+
+is_exempt(p: &Payment, certs: &[string]) -> bool {
+    return certs.contains(p.payee)             // contains(certs, p.payee)
+}
+
+post(totals: &mut Map[string, int], p: &Payment) {    // no `->`: returns nothing
+    if p.cents == 0 {
+        return
+    }
+    totals.insert(p.payee, totals.get(p.payee).unwrap_or(0) + p.cents)
+}
+
+taxed(payments: &[Payment], certs: &[string]) -> int {
+    mut sum := 0
+    for p in payments {                        // loops over the borrow
+        if !is_exempt(p, certs) {              // `p` and `certs` are lent
+            sum = sum + p.cents
+        }
+    }
+    return sum
+}
+```
+
+**1. A `for` loop over a borrow borrows.** `for x in xs` (and `for i, x in xs`, and the pattern forms) where `xs` is a borrow, or a place inside one, loops over the borrow exactly as `for x in &xs` does: a `&T` or `&mut T` parameter, a borrow local, the variable of a borrowing loop, or fields and indexes of one (`for line in inv.lines` with `inv: &Invoice`). The same holds for a map or a set behind a borrow. `x` is then a borrow of each element, `xs` is frozen while the loop runs (`SFR-E0035`), and moving `x` out is `SFR-E0034`. Over a `&mut` borrow the loop still only reads; write `for x in &mut xs` to change the elements. `for x in xs` on an owned array still moves it, and `for t in plan.tiers` on an owned `plan` is still `SFR-E0029`, whose fix is now `for t in &plan.tiers`.
+
+**2. A place is lent where a parameter wants `&T`.** An argument of type `T` that is a place (a local, a parameter, or a constant, with any fields and indexes: `p`, `inv.lines`, `rows[0]`) is lent as a shared borrow when the parameter is `&T`, as if `&` were written: `is_exempt(p, certs)`. It works for functions, methods, generic functions (`first(xs)` for `first[T](xs: &[T])`, `map(xs, f)`), function values, and a `&dyn Trait` parameter, and the loan gets every check a written `&p` gets: it cannot sit next to a move or a `&mut` loan of the same value in the call, it cannot be returned out of the function that owns the value (`SFR-E0036`), and a borrow local made from it freezes the owner. `&mut` is never implicit: a `&mut T` parameter needs `&mut x` written (`SFR-E0008`, with that as the fix), because a change to the caller's value should be visible where it is asked for. A value without a name is not lent (`SFR-E0008`: bind it first).
+
+**3. Built-ins as methods.** `recv.name(args)`, where the type of `recv` declares no method `name` and `name` is a built-in function whose first parameter accepts `recv`, means `name(recv, args)`: `xs.len()`, `xs.contains(v)`, `xs.slice(0, 2)`, `parts.join(",")`, `s.trim()`, `s.split(",")`, `s.starts_with(p)`, `n.abs()`, `m.amount()`, `price.mul(rate, Rounding.HalfUp)`, `a.div(b, 2, Rounding.HalfUp)` of two decimals (the longer forms of v0.71 are methods too, with the same counts and the same `SFR-E0098` when the rounding is left out), `r.len()`, `x.to_string()`. When the built-in changes its first argument (`push`, `pop`, `sort`, `reverse`), the receiver is lent as `&mut` for the call, as to a `self: &mut T` method, so it must be a `mut` place (`SFR-E0033`; `SFR-E0032` for a value without a name): `xs.push(v)` is `push(&mut xs, v)`. A declared method always wins: a method of the type's `impl`, a trait method of a built-in type, and the map and set methods (`m.len()`). The arguments are checked as the plain call's are, so `price.mul(rate)` is still `SFR-E0098`. A local with the name of a built-in does not hide the method form. A value of a type parameter or a `dyn` type has only the methods of its bounds or traits: write `to_string(x)` there. Not methods: `print`, `panic`, `assert`, `assert_eq`, `args`, `read_line`, and `read_file`, `write_file`, and `env`, which `@allow` checks by name; a built-in whose first parameter does not accept the value (`n.push(1)`); and a name the program declares as a function or a type, which is then not the built-in anywhere (`SFR-E0040`, whose fix is the plain call when the name is a function). A file reached only through an import alias or an import list keeps its own namespace (v0.53), so a `len` it declares takes the plain name `len` inside that file only and does not take the method form away. The functions of the prelude (`map`, `filter`, `count`, ...) are functions, not built-ins, and have no method form. The formatter keeps what was written.
+
+**4. A function without `-> type` returns nothing.** `post(totals: &mut Map[string, int], p: &Payment) { ... }` is a function, a method, or a trait's method (with or without a default body) declared without a result. Its body may end without `return`, and may leave early with a bare `return`. Its call is a statement on a line of its own; using the call as a value, or naming the function as a value, is `SFR-E0101`. `return value` inside it, and a bare `return` in a function declared with `-> type` or in a closure, are `SFR-E0102`. A function type always names a result (`fn(int) -> int`), and a closure always has a value. A built-in never returns nothing: `push` still returns the new length.
+
+**5. A final `return` or `panic` after every path has returned.** A statement that is itself only `return ...` or `panic(...)`, written after every path through the block has already returned or panicked (a last `return 0` after an `if` / `else` that returns in both branches), is accepted without a diagnostic. It never runs; it is still type-checked. Any other statement there is `SFR-E0017`, and so is any statement after `break` or `continue`.
+
+**6. Arguments are evaluated before a `&mut` first argument is used.** When a call's first argument, or its method's receiver, is a `&mut` loan of `x`, a later argument may read `x` into a value of its own: `m.insert(k, m.get(k).unwrap_or(zero) + v)`, `xs.push(xs.len())`, `push(&mut xs, xs[0])`, `acct.deposit(acct.fee())`. Every argument is evaluated before the callee runs, and a read is finished when its argument is. The other way round is refused, for built-ins too: in `xs.contains(xs.pop())` the array is read first and changed after, so `contains` would answer for the array as it was; write `changed := xs.pop()` first. Still `SFR-E0035`: a move of `x`, a second `&mut`, a borrow of `x` that is itself passed to the call (`f(&mut x, &x)`), a borrow a nested call returns, a closure that changes `x`, and any other mention when the `&mut` loan is not the first argument. See `memory-safety.md`.
+
+**7. `&x` as an argument of a built-in that reads it.** `len(&key)`, `contains(&xs, v)`, `slice(&xs, 0, 2)`, `join(&parts, ",")`, and the other built-ins that only read their arguments take `&place` and read the place, so `for i in 0..len(&key)` is accepted wherever a call may be written. `&mut place` there is `SFR-E0032`, and so is a borrow where the value would be kept (`push(&mut rows, &row)`, `echo(&x)`, `[&x]`).
+
+**8. Reading a struct out of a borrowed list** is still `SFR-E0029`: `t := plan.tiers[i]` would move the element out. Its fix now offers both `t := &plan.tiers[i]`, a borrow that reads it in place, and `t := clone(plan.tiers[i])`.
+
+**Decision record: functions without a result.** `function` is a core form (see `CONTRIBUTING.md`), so the change is written down. Until v0.71 every function declared `-> type`; a function that only changes what it is lent had to invent a result (`-> int` and `return 0`), and models wrote the declaration without one in 3 of 100 first attempts of the benchmark. The form is additive: `name(params) {` was a syntax error, so no program changes meaning. The alternatives were a written unit type (`-> ()` or `-> nothing`), which adds a type that can be stored, passed, and compared for no use, and making such a function return `int` 0, which lets a caller read a value nobody meant. "Returns nothing" is held inside the compiler as the tuple of no elements, which cannot be written as a type or a value; the type checker refuses every use of it, so no binding, element, or type argument has that type, and the interpreter drops it where the call statement ends.
+
+## What v0.72 leaves out
+
+The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result and no function types without one (a declared function may have none since v0.72), no implicit `&mut` and no lending of a value without a name (v0.72 lends a place where `&T` is wanted), no method form of the prelude's functions (`xs.map(f)`; v0.72 gives the built-ins one), no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

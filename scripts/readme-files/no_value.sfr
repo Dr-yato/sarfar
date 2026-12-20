@@ -1,0 +1,9 @@
+log(line: string) {
+    echo("log: {line}")
+}
+
+main {
+    log("start")
+    done := log("end")
+    echo(done)
+}
