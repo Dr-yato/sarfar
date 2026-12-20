@@ -94,7 +94,7 @@ A value *holds* a secret when its type is `secret[T]` or contains one: an elemen
 | `s.len()` and every method form but `s.mask(n)` | read: `SFR-E0117`; `s.reveal()` is `SFR-E0040`, whose fix is the call `reveal(s)` |
 | `==`, `!=`, `contains(xs, s)`, `assert_eq(a, b)` of two secrets of one type | accepted |
 | `len(xs)`, `push`, `pop`, `slice`, `reverse` of an array of secrets (`len(m)` of a map is `SFR-E0008` with or without secrets in it: a map's size is `m.len()`); a map's `insert`, `get`, `has`, `remove`, `len`, `keys`, `values` with secret values | accepted: they read the array or the map, not the secrets |
-| `args()`, `read_line()`, a set's `len`, `values`, `union`, `intersection`, `difference` | accepted: they take no secret (a set never holds one) |
+| `args()`, `read_line()`, `read_input()` (v0.78), a set's `len`, `values`, `union`, `intersection`, `difference` | accepted: they take no secret (a set never holds one) |
 | `to_json(v)`, `to_json_numbers(v)` (v0.77), also as `v.to_json()` | shown: `SFR-E0117`. JSON text is plain, so a secret is never written into it. For a struct with secret fields the fix writes out the struct without them; for a secret itself it is `to_json(reveal(s))` |
 | `from_json(s)` with a secret as the text | read: `SFR-E0117` |
 | `from_json(text)` and `T.from_json(text)` into a type that holds a `secret[T]` | accepted: the value in the document is read as a `T` and is a secret on arrival (see "JSON" below) |
@@ -139,6 +139,14 @@ main {
 - **The text is not a secret.** The document a program reads is a plain `string` until it is decoded: a program that echoes the text it read shows what is in it, as it would for any file. Decode first and keep the value; and a decode `Err` that a program prints shows at most 24 characters of the document in one piece, none of them from a secret field.
 
 The canary corpus has three programs for this (`json_decode.sfr`, `json_invariant.sfr`, `json_tests.sfr`): each builds a document that holds the canary, decodes it into secret fields of the right and of the wrong type, breaks an invariant and a contract about it, and prints every result and every error, through every route.
+
+## Calls of entries (v0.78)
+
+A host passes an account number to a rule as an argument of a call (`calling.md`). A parameter declared `secret[T]`, or a struct with such a field, is decoded as `from_json` decodes it: read as a `T` and a secret from the moment it exists, so the function can mask it, compare it, and pass it on, but not print it.
+
+- A refusal of the arguments (`SFR-E0122`) names the place of the secret and what was expected, and shows `<secret>` for what stood there; a `requires` the arguments break shows `<secret>` for the value of a secret parameter.
+- An entry whose result type holds a secret does not compile (`SFR-E0117`, at the function's name), in any position: a field, an element, an `Option`, either side of a `Result`. The fix writes out the struct to return without the secret fields; a file that must send a secret declares `@allow(reveal)` and returns `reveal(...)` of it, a plain value. What a call writes is `to_json` of the result, whose net in the interpreter refuses a value that holds a secret all the same.
+- The canary corpus has `entry_calls.sfr`, whose `// call:` lines pass the canary as a secret argument in every shape (decoded, in the wrong shape, breaking an invariant and a `requires`, through an `ensures` and an `Err`), and the tests make each call through the library, `sarfar call` in human and JSON output, and the `sarfar_call` tool, and assert that no byte of what comes back holds it.
 
 ## `@allow(reveal)`
 

@@ -503,6 +503,15 @@ impl Analysis {
         };
         for item in &self.program.items {
             match item {
+                // An entry (v0.78) says so, with or without a
+                // contract: a host may call it.
+                Item::Function(f) if f.name_span == decl && f.entry.is_some() => {
+                    let mut out = format!("@entry {}", function_signature(f));
+                    for clause in &f.contracts {
+                        out.push_str(&format!("\n    {}", clause.text()));
+                    }
+                    return Some(out);
+                }
                 Item::Function(f) if f.name_span == decl => {
                     return lines(function_signature(f), &[], "", &f.contracts);
                 }
@@ -2268,7 +2277,7 @@ fn signature(
 }
 
 /// A function's signature, under the name it was declared with.
-fn function_signature(f: &Function) -> String {
+pub(crate) fn function_signature(f: &Function) -> String {
     signature(
         declared_name(&f.name),
         &f.type_params,

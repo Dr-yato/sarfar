@@ -7,6 +7,7 @@
 
 mod lsp;
 mod mcp;
+mod strict;
 mod uri;
 
 use std::collections::HashMap;
@@ -124,6 +125,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         },
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
+        "call" => cmd_call(&args[1..]),
         "lock" => cmd_lock(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
         other => Err(format!("unknown command `{other}`")),
@@ -160,6 +162,16 @@ COMMANDS:
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
         --output human|json              Report format
+    call <file> <function> [options]     Call an @entry function with its arguments as one JSON
+                                         object, and print its result as JSON (docs/calling.md)
+        --args JSON                      The arguments: {{"name": value, ...}} (default {{}})
+        --args-file FILE                 Read the arguments from FILE
+        --args-stdin                     Read the arguments from standard input
+        --numbers                        Write decimals and amounts as JSON numbers (to_json_numbers)
+        --list                           List the file's entries, their types and contracts
+        --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...]
+                                         As for run
+        --output human|json              Result and diagnostics format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
     lock                                 Write the package's sarfar.lock again, after a dependency
@@ -169,7 +181,7 @@ COMMANDS:
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain, and symbols, types,
                                          definitions, and references (docs/mcp.md)
-    build                                Not implemented in v0.77
+    build                                Not implemented in v0.78
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -178,8 +190,10 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.77
+    2    usage error, or a command that is not implemented in v0.78
     3    input/output error (missing file, unreadable path, scaffold conflict)
+    4    call: the function returned the Err of its Result
+    5    call: refused for what the caller passed (not an entry, or arguments refused)
 
 Human output is the default. `--output json` prints the same diagnostics as
 JSON on stdout. See docs/diagnostics.md."#
@@ -187,9 +201,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.77");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.78");
     eprintln!(
-        "note: v0.77 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.78 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -281,10 +295,288 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         declared: Vec::new(),
         // Paths start from where the command runs.
         files_dir: None,
+        entry_arguments: None,
     };
     let report = run_source_with(&file, &source, &options);
     let lock = lock(report.ok);
     Ok(emit(&with_lock(report, lock), output))
+}
+
+/// `sarfar call <file> <function>` (v0.78): call an `@entry`
+/// function with its arguments as one JSON object, and print its result
+/// as JSON: the result alone on stdout, so a host can read it; what the
+/// program writes with `echo`, and diagnostics, on stderr. `--list`
+/// prints the file's entries instead.
+fn cmd_call(args: &[String]) -> Result<i32, String> {
+    let mut positional = Vec::new();
+    let mut arguments: Option<(String, String)> = None;
+    let mut numbers = false;
+    let mut list = false;
+    let mut output = Output::Human;
+    let mut read = Access::Denied;
+    let mut write = Access::Denied;
+    let mut env = EnvAccess::Denied;
+    let mut index = 0;
+    let given = |flag: &str, value: String, arguments: &mut Option<(String, String)>| {
+        if let Some((first, _)) = arguments {
+            return Err(format!(
+                "`{flag}` and `{first}` both give the arguments; give them once"
+            ));
+        }
+        *arguments = Some((flag.to_string(), value));
+        Ok(())
+    };
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--args" || arg == "--args-file" {
+            index += 1;
+            let value = args
+                .get(index)
+                .ok_or_else(|| format!("missing value for {arg}"))?;
+            given(arg, value.clone(), &mut arguments)?;
+        } else if let Some(value) = arg.strip_prefix("--args=") {
+            given("--args", value.to_string(), &mut arguments)?;
+        } else if let Some(value) = arg.strip_prefix("--args-file=") {
+            given("--args-file", value.to_string(), &mut arguments)?;
+        } else if arg == "--args-stdin" {
+            given(arg, String::new(), &mut arguments)?;
+        } else if arg == "--numbers" {
+            once("--numbers", numbers)?;
+            numbers = true;
+        } else if arg == "--list" {
+            once("--list", list)?;
+            list = true;
+        } else if arg == "--output" {
+            index += 1;
+            let value = args
+                .get(index)
+                .ok_or_else(|| "missing value for --output".to_string())?;
+            output = parse_output(value)?;
+        } else if let Some(value) = arg.strip_prefix("--output=") {
+            output = parse_output(value)?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-read") {
+            grant(&mut read, rest, "--allow-read")?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-write") {
+            grant(&mut write, rest, "--allow-write")?;
+        } else if let Some(rest) = arg.strip_prefix("--allow-env") {
+            grant_env(&mut env, rest)?;
+        } else if arg.starts_with('-') {
+            return Err(format!("unknown option `{arg}`"));
+        } else {
+            positional.push(arg.clone());
+        }
+        index += 1;
+    }
+    let file = positional
+        .first()
+        .ok_or_else(|| "missing file (`sarfar call <file> <function> --args JSON`)".to_string())?
+        .clone();
+    let function = match (positional.get(1), list) {
+        (Some(_), true) => return Err("`--list` takes the file alone, not a function".to_string()),
+        (None, false) => {
+            return Err(format!(
+                "missing function (`sarfar call {file} <function> --args JSON`; `sarfar call {file} --list` lists the entries)"
+            ))
+        }
+        (function, _) => function.cloned(),
+    };
+    if let Some(extra) = positional.get(2) {
+        return Err(format!("unexpected argument `{extra}`"));
+    }
+    if list && (arguments.is_some() || numbers) {
+        return Err("`--list` runs nothing, so it takes no arguments or `--numbers`".to_string());
+    }
+    // Whatever cannot be read is reported in the shape of the command's
+    // report (v0.78): a call's, with status `cannot_be_read`, or a list.
+    let cannot = |diagnostic: Diagnostic| match &function {
+        Some(function) => emit_call(
+            &sarfarc::entry::CallReport::cannot_be_read(function, vec![diagnostic]),
+            output,
+        ),
+        None => emit_entries(
+            &sarfarc::entry::EntriesReport {
+                ok: false,
+                entries: Vec::new(),
+                diagnostics: vec![diagnostic],
+            },
+            output,
+        ),
+    };
+    let source = match read_source(&file) {
+        Ok(source) => source,
+        Err(report) => return Ok(cannot(report.diagnostics[0].clone())),
+    };
+    let options = RunOptions {
+        read,
+        write,
+        env,
+        // The program has no standard input of its own: `--args-stdin`
+        // may read it.
+        stdin: Input::Text(String::new()),
+        ..RunOptions::default()
+    };
+    let Some(function) = function.clone() else {
+        return Ok(emit_entries(
+            &sarfarc::entries_source_with(&file, &source, &options),
+            output,
+        ));
+    };
+    let limit = sarfarc::MAX_ARGUMENT_BYTES as u64;
+    let too_large = |bytes: u64| {
+        emit_call(
+            &sarfarc::call_source_too_large(&file, &source, &function, bytes, &options),
+            output,
+        )
+    };
+    let text = match arguments {
+        None => "{}".to_string(),
+        Some((flag, value)) if flag == "--args" => value,
+        Some((flag, path)) if flag == "--args-file" => {
+            let unreadable = |message: String| io_diagnostic(&path, &message);
+            let meta = match fs::metadata(&path) {
+                Ok(meta) => meta,
+                Err(err) => return Ok(cannot(unreadable(err.to_string()))),
+            };
+            if !meta.is_file() {
+                return Ok(cannot(unreadable("not a regular file".to_string())));
+            }
+            if meta.len() > limit {
+                return Ok(too_large(meta.len()));
+            }
+            match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => return Ok(cannot(unreadable(err.to_string()))),
+            }
+        }
+        Some(_) => {
+            let mut bytes = Vec::new();
+            let read = std::io::Read::read_to_end(
+                &mut std::io::Read::take(std::io::stdin(), limit + 1),
+                &mut bytes,
+            );
+            if let Err(err) = read {
+                return Ok(cannot(io_diagnostic("<stdin>", &err.to_string())));
+            }
+            if bytes.len() as u64 > limit {
+                // How much more there is is not read: at least this.
+                return Ok(too_large(bytes.len() as u64));
+            }
+            match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(err) => {
+                    let mut diagnostic = io_diagnostic(
+                        "<stdin>",
+                        &format!(
+                            "the arguments on standard input are not UTF-8 (the byte at offset {})",
+                            err.utf8_error().valid_up_to()
+                        ),
+                    );
+                    diagnostic.suggested_fix =
+                        Some("Send the arguments as UTF-8 JSON text.".to_string());
+                    return Ok(cannot(diagnostic));
+                }
+            }
+        }
+    };
+    let report = sarfarc::call_source_with(&file, &source, &function, &text, &options, numbers);
+    Ok(emit_call(&report, output))
+}
+
+/// A call's report as JSON text: its fields, with `result` the exact
+/// text `to_json` wrote (v0.78: not read back and written again, so the
+/// fields keep their declared order and every number its digits).
+/// `exit_code` is added for `sarfar_call`.
+pub(crate) fn call_json(
+    report: &sarfarc::entry::CallReport,
+    exit_code: Option<i32>,
+    lock: Option<&LockNote>,
+    pretty: bool,
+) -> String {
+    #[derive(serde::Serialize)]
+    struct Out<'a> {
+        ok: bool,
+        status: sarfarc::entry::CallStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        function: &'a str,
+        result: Option<Box<serde_json::value::RawValue>>,
+        stdout: &'a str,
+        diagnostics: &'a [Diagnostic],
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        capabilities: &'a [Capability],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lock: Option<&'a LockNote>,
+    }
+    let out = Out {
+        ok: report.ok,
+        status: report.status,
+        exit_code,
+        function: &report.function,
+        result: report
+            .result
+            .as_ref()
+            .and_then(|text| serde_json::value::RawValue::from_string(text.clone()).ok()),
+        stdout: &report.stdout,
+        diagnostics: &report.diagnostics,
+        capabilities: &report.capabilities,
+        lock,
+    };
+    let text = if pretty {
+        serde_json::to_string_pretty(&out)
+    } else {
+        serde_json::to_string(&out)
+    };
+    text.unwrap_or_else(|_| "null".to_string())
+}
+
+fn emit_call(report: &sarfarc::entry::CallReport, output: Output) -> i32 {
+    match output {
+        // The program's own output, then the result: stdout holds the
+        // result alone.
+        Output::Human => {
+            let out = match &report.result {
+                Some(result) => format!("{result}\n"),
+                None => String::new(),
+            };
+            let mut err = report.stdout.clone();
+            if !report.diagnostics.is_empty() {
+                err.push_str(&render_human(&report.diagnostics));
+            }
+            write_streams(&out, &err);
+        }
+        Output::Json => write_streams(&format!("{}\n", call_json(report, None, None, true)), ""),
+    }
+    report.exit_code()
+}
+
+fn emit_entries(report: &sarfarc::entry::EntriesReport, output: Output) -> i32 {
+    match output {
+        Output::Human => {
+            let mut out = String::new();
+            for entry in &report.entries {
+                out.push_str(&format!("@entry {}\n", entry.signature));
+                for clause in &entry.contracts {
+                    out.push_str(&format!("    {clause}\n"));
+                }
+            }
+            if report.ok && report.entries.is_empty() {
+                out.push_str("no entries: no function of this file is marked `@entry`\n");
+            }
+            write_streams(&out, &render_human(&report.diagnostics));
+        }
+        Output::Json => match serde_json::to_string_pretty(report) {
+            Ok(json) => write_streams(&format!("{json}\n"), ""),
+            Err(err) => {
+                eprintln!("error: failed to encode JSON: {err}");
+                return 2;
+            }
+        },
+    }
+    if report.ok {
+        0
+    } else {
+        report_exit_code(&Report::failure("", report.diagnostics.clone()))
+    }
 }
 
 /// `sarfar test <file|dir>` (v0.24, directories since v0.40): check the
@@ -1135,13 +1427,15 @@ fn read_source(path: &str) -> Result<String, Report> {
 fn emit(report: &Report, output: Output) -> i32 {
     match output {
         Output::Human => {
-            print!("{}", report.stdout);
-            if !report.diagnostics.is_empty() {
-                eprint!("{}", render_human(&report.diagnostics));
-            }
+            let err = if report.diagnostics.is_empty() {
+                String::new()
+            } else {
+                render_human(&report.diagnostics)
+            };
+            write_streams(&report.stdout, &err);
         }
         Output::Json => match serde_json::to_string_pretty(report) {
-            Ok(json) => println!("{json}"),
+            Ok(json) => write_streams(&format!("{json}\n"), ""),
             Err(err) => {
                 eprintln!("error: failed to encode JSON diagnostics: {err}");
                 return 2;
@@ -1149,4 +1443,14 @@ fn emit(report: &Report, output: Output) -> i32 {
         },
     }
     report_exit_code(report)
+}
+
+/// The one place a command's report is written (v0.78): `text` on
+/// standard output, `errors` on standard error. `emit`, and `sarfar
+/// call`'s `emit_call` and `emit_entries`, all write through it.
+fn write_streams(text: &str, errors: &str) {
+    print!("{text}");
+    if !errors.is_empty() {
+        eprint!("{errors}");
+    }
 }

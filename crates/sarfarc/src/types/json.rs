@@ -25,7 +25,7 @@ use crate::span::Span;
 
 /// What a call does with its type, for the words of `SFR-E0114`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Use {
+pub(super) enum Use {
     Decode,
     Encode,
 }
@@ -56,19 +56,19 @@ struct Inside {
 }
 
 /// A struct written out without some of its fields, for a fix.
-struct Plain {
-    name: String,
-    decl: String,
+pub(super) struct Plain {
+    pub(super) name: String,
+    pub(super) decl: String,
     fields: Vec<(String, Type)>,
     /// The invariants that name a removed field, as written.
-    left_out: Vec<String>,
+    pub(super) left_out: Vec<String>,
 }
 
 impl Plain {
     /// The fields of the literal that builds the struct, or the struct
     /// it stands for, from the value `from`: a field that is not copied
     /// is cloned, so the value stays whole.
-    fn copied(&self, from: &str) -> String {
+    pub(super) fn copied(&self, from: &str) -> String {
         let fields: Vec<String> = self
             .fields
             .iter()
@@ -83,7 +83,7 @@ impl Plain {
         fields.join(", ")
     }
 
-    fn rules_left_out(&self) -> String {
+    pub(super) fn rules_left_out(&self) -> String {
         let rules: Vec<String> = self.left_out.iter().map(|r| format!("`{r}`")).collect();
         format!("the rule {}", rules.join(" and the rule "))
     }
@@ -214,7 +214,9 @@ impl Walk<'_> {
                     .collect();
                 let shown = declared_name(name).to_string();
                 let fields = self.fields(name, &shown, &fields);
-                self.shapes[own] = Shape::Struct(Record::new(name.clone(), shown, fields));
+                let mut record = Record::new(name.clone(), shown, fields);
+                record.ty = ty.to_string();
+                self.shapes[own] = Shape::Struct(record);
                 own
             }
             Type::Enum(name, args) => {
@@ -246,6 +248,7 @@ impl Walk<'_> {
                     .map(|(i, v)| (v.display.clone(), i))
                     .collect();
                 self.shapes[own] = Shape::Enum {
+                    ty: ty.to_string(),
                     display,
                     variants,
                     by_name,
@@ -301,7 +304,12 @@ impl Checker {
     /// The codec of `ty` for the call at `span`, with the default values
     /// it names, or `SFR-E0114` for the first part of `ty` that JSON
     /// cannot carry.
-    fn json_codec(&mut self, ty: &Type, span: Span, usage: Use) -> Option<(Codec, Vec<Expr>)> {
+    pub(super) fn json_codec(
+        &mut self,
+        ty: &Type,
+        span: Span,
+        usage: Use,
+    ) -> Option<(Codec, Vec<Expr>)> {
         let mut walk = Walk {
             cx: self,
             usage,
@@ -393,7 +401,7 @@ impl Checker {
     /// the fields `removed`: the other fields with their defaults, and
     /// the invariants that name none of the removed fields. `None` for a
     /// generic struct, a variant, or a struct with no other field.
-    fn plain_struct(&self, owner: &str, shown: &str, removed: &[&str]) -> Option<Plain> {
+    pub(super) fn plain_struct(&self, owner: &str, shown: &str, removed: &[&str]) -> Option<Plain> {
         let generic = self
             .type_params
             .get(owner)

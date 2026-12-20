@@ -80,6 +80,10 @@ pub enum Shape {
     Enum {
         /// The enum as declared, for messages.
         display: String,
+        /// The type as the program writes it, type arguments and all
+        /// (`Result[int, string]`, `lib.Status`): what a schema names it
+        /// by (v0.78).
+        ty: String,
         variants: Vec<Record>,
         by_name: HashMap<String, usize>,
     },
@@ -95,6 +99,10 @@ pub struct Record {
     pub display: String,
     pub fields: Vec<Field>,
     pub by_name: HashMap<String, usize>,
+    /// For a struct, the type as the program writes it, with its type
+    /// arguments (`Page[Line]`): what a schema names it by (v0.78). The
+    /// run-time name for a variant.
+    pub ty: String,
 }
 
 impl Record {
@@ -105,6 +113,7 @@ impl Record {
             .map(|(i, field)| (field.name.clone(), i))
             .collect();
         Record {
+            ty: name.clone(),
             name,
             display,
             fields,
@@ -190,6 +199,8 @@ pub enum EncodeError {
 /// was found, with the line and column in the text. It quotes at most a
 /// short piece of the text.
 pub fn decode(text: &str, codec: &Codec) -> Result<Tree, String> {
+    let secret = secret_shapes(codec);
+    let quiet = secret.iter().any(|&held| held);
     let mut parser = Parser {
         text,
         bytes: text.as_bytes(),
@@ -197,6 +208,8 @@ pub fn decode(text: &str, codec: &Codec) -> Result<Tree, String> {
         depth: 0,
         codec,
         path: Vec::new(),
+        secret,
+        quiet,
     };
     let result = parser.document();
     result.map_err(|fail| parser.message(&fail))
@@ -237,6 +250,48 @@ struct Parser<'a> {
     depth: u32,
     codec: &'a Codec,
     path: Vec<Seg>,
+    /// Which shapes hold a `secret[T]`, at any depth (v0.78).
+    secret: Vec<bool>,
+    /// The type holds a secret somewhere (v0.78): no message quotes any
+    /// value of the document, since a document that is malformed near a
+    /// secret's value would otherwise show it before the reader knows the
+    /// place is a secret's. Keys, which name places, are still shown.
+    quiet: bool,
+}
+
+/// What a quiet message writes in place of a value of the document.
+const NOT_SHOWN: &str = "<not shown>";
+
+/// Which shapes of `codec` hold a `secret[T]`, at any depth: a fixed
+/// point over the table, since a shape may hold itself.
+fn secret_shapes(codec: &Codec) -> Vec<bool> {
+    let mut held = vec![false; codec.shapes.len()];
+    loop {
+        let mut changed = false;
+        for (i, shape) in codec.shapes.iter().enumerate() {
+            if held[i] {
+                continue;
+            }
+            let now = match shape {
+                Shape::Secret(_) => true,
+                Shape::Array(e) | Shape::Set(e) | Shape::Option(e) => held[*e],
+                Shape::Tuple(parts) => parts.iter().any(|p| held[*p]),
+                Shape::Map { key, value } => held[*key] || held[*value],
+                Shape::Struct(record) => record.fields.iter().any(|f| held[f.shape]),
+                Shape::Enum { variants, .. } => variants
+                    .iter()
+                    .any(|v| v.fields.iter().any(|f| held[f.shape])),
+                _ => false,
+            };
+            if now {
+                held[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return held;
+        }
+    }
 }
 
 /// Most characters of the text a message quotes in one piece.
@@ -265,7 +320,7 @@ fn piece(text: &str) -> String {
 /// can change how the rest of the line reads (the bidirectional marks and
 /// overrides, zero-width characters, the byte order mark, line and
 /// paragraph separators, tags). A fixed list, not a Unicode table.
-fn unprintable(c: char) -> bool {
+pub(crate) fn unprintable(c: char) -> bool {
     c.is_control()
         || matches!(
             c as u32,
@@ -382,6 +437,17 @@ impl<'a> Parser<'a> {
         let Some(first) = rest.chars().next() else {
             return "the end of the text".into();
         };
+        if self.quiet {
+            return match first {
+                '{' => "an object",
+                '[' => "an array",
+                '"' => "a string",
+                '-' | '0'..='9' => "a number",
+                c if c.is_ascii_alphabetic() => "a word",
+                _ => "a character",
+            }
+            .into();
+        }
         let word = |rest: &str| -> String {
             rest.chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '+' | '.' | '_'))
@@ -401,6 +467,8 @@ impl<'a> Parser<'a> {
                     depth: 0,
                     codec: self.codec,
                     path: Vec::new(),
+                    secret: Vec::new(),
+                    quiet: false,
                 };
                 match probe.string() {
                     Ok(inside) => format!("the string {}", quoted(&inside)),
@@ -442,6 +510,37 @@ impl<'a> Parser<'a> {
     fn expected<T>(&self, what: &str) -> Parsed<T> {
         let found = self.found();
         self.fail(self.pos, format!("expected {what}, found {found}"))
+    }
+
+    /// "expected X, found Y" for a value of `shape`: a shape that holds a
+    /// secret shows `<secret>` for what stands there (v0.78).
+    fn expected_shape<T>(&self, shape: usize) -> Parsed<T> {
+        let what = self.wanted(shape);
+        if self.secret.get(shape).copied().unwrap_or(false) {
+            return self.fail(
+                self.pos,
+                format!("expected {what}, found <secret>: the value holds a secret, and nothing of it is shown"),
+            );
+        }
+        self.expected(&what)
+    }
+
+    /// A value of the document as a message quotes it, or nothing of it
+    /// in a quiet decode (v0.78).
+    fn piece(&self, text: &str) -> String {
+        if self.quiet {
+            NOT_SHOWN.to_string()
+        } else {
+            piece(text)
+        }
+    }
+
+    fn quoted(&self, text: &str) -> String {
+        if self.quiet {
+            NOT_SHOWN.to_string()
+        } else {
+            quoted(text)
+        }
     }
 
     /// What a shape reads, for a message.
@@ -543,14 +642,14 @@ impl<'a> Parser<'a> {
             }
             Shape::Int => {
                 let Some(num) = self.number()? else {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 };
                 if !num.frac.is_empty() || num.exp.is_some() {
                     return self.fail(
                         num.at,
                         format!(
                             "expected an int, found the number {}: an int is written without a point or an exponent",
-                            piece(num.raw)
+                            self.piece(num.raw)
                         ),
                     );
                 }
@@ -560,14 +659,14 @@ impl<'a> Parser<'a> {
                         num.at,
                         format!(
                             "the number {} is outside the 64-bit range of an int",
-                            piece(num.raw)
+                            self.piece(num.raw)
                         ),
                     ),
                 }
             }
             Shape::Float => {
                 let Some(num) = self.number()? else {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 };
                 // A number that is not zero does not become zero: one
                 // too small for a float is refused like one too large.
@@ -581,7 +680,7 @@ impl<'a> Parser<'a> {
                         num.at,
                         format!(
                             "the number {} is too small for a float: it would become 0",
-                            piece(num.raw)
+                            self.piece(num.raw)
                         ),
                     ),
                     Ok(x) if x.is_finite() => Ok(Tree::Float(x)),
@@ -589,7 +688,7 @@ impl<'a> Parser<'a> {
                         num.at,
                         format!(
                             "the number {} is outside the range of a float",
-                            piece(num.raw)
+                            self.piece(num.raw)
                         ),
                     ),
                 }
@@ -599,7 +698,7 @@ impl<'a> Parser<'a> {
             Shape::Date => {
                 let at = self.pos;
                 if self.peek() != Some(b'"') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 let text = self.string()?;
                 match Date::parse(&text) {
@@ -608,14 +707,14 @@ impl<'a> Parser<'a> {
                         at,
                         format!(
                             "expected a date string such as \"2026-12-15\" (YYYY-MM-DD, a day the calendar has), found the string {}",
-                            quoted(&text)
+                            self.quoted(&text)
                         ),
                     ),
                 }
             }
             Shape::Str => {
                 if self.peek() != Some(b'"') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 Ok(Tree::Str(self.string()?))
             }
@@ -625,12 +724,12 @@ impl<'a> Parser<'a> {
                 } else if self.word("false") {
                     Ok(Tree::Bool(false))
                 } else {
-                    self.expected(&self.wanted(shape))
+                    self.expected_shape(shape)
                 }
             }
             Shape::Array(elem) => {
                 if self.peek() != Some(b'[') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 let mut items = Vec::new();
                 let elem = *elem;
@@ -644,7 +743,7 @@ impl<'a> Parser<'a> {
             }
             Shape::Set(elem) => {
                 if self.peek() != Some(b'[') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 let mut seen = BTreeSet::new();
                 let elem = *elem;
@@ -672,7 +771,7 @@ impl<'a> Parser<'a> {
             }
             Shape::Tuple(parts) => {
                 if self.peek() != Some(b'[') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 let at = self.pos;
                 let mut items = Vec::with_capacity(parts.len());
@@ -703,7 +802,7 @@ impl<'a> Parser<'a> {
             }
             Shape::Map { key, value } => {
                 if self.peek() != Some(b'{') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 let by_date = matches!(codec.shapes[*key], Shape::Date);
                 let value = *value;
@@ -717,7 +816,7 @@ impl<'a> Parser<'a> {
                                     at,
                                     format!(
                                     "expected a date as the key, such as \"2026-12-15\", found {}",
-                                    quoted(&name)
+                                    parser.quoted(&name)
                                 ),
                                 )
                             }
@@ -744,7 +843,7 @@ impl<'a> Parser<'a> {
             }
             Shape::Struct(record) => {
                 if self.peek() != Some(b'{') {
-                    return self.expected(&self.wanted(shape));
+                    return self.expected_shape(shape);
                 }
                 Ok(Tree::Struct(self.record(record)?))
             }
@@ -752,6 +851,7 @@ impl<'a> Parser<'a> {
                 display,
                 variants,
                 by_name,
+                ..
             } => self.variant(shape, display, variants, by_name),
         }
     }
@@ -923,7 +1023,7 @@ impl<'a> Parser<'a> {
                 at,
                 format!(
                     "unknown variant {} of `{display}`: expected {}",
-                    quoted(name),
+                    parser.quoted(name),
                     parser.wanted(shape)
                 ),
             )
@@ -942,7 +1042,7 @@ impl<'a> Parser<'a> {
                             "the variant `{}` of `{display}` has fields: expected {{\"{}\": {{...}}}}, found the string {}",
                             variant.display,
                             variant.display,
-                            quoted(&name)
+                            self.quoted(&name)
                         ),
                     );
                 }
@@ -995,7 +1095,7 @@ impl<'a> Parser<'a> {
                 self.close();
                 Ok(Tree::Variant(index, fields))
             }
-            _ => self.expected(&self.wanted(shape)),
+            _ => self.expected_shape(shape),
         }
     }
 
@@ -1013,6 +1113,8 @@ impl<'a> Parser<'a> {
                 depth: 0,
                 codec: self.codec,
                 path: Vec::new(),
+                secret: Vec::new(),
+                quiet: self.quiet,
             };
             let num = match inner.number() {
                 Ok(Some(num)) if inner.pos == text.len() => num,
@@ -1021,29 +1123,29 @@ impl<'a> Parser<'a> {
                         at,
                         format!(
                             "expected a decimal, found the string {}: a decimal in a string is written like a JSON number, such as \"19.99\" or \"-0.5\"",
-                            quoted(&text)
+                            self.quoted(&text)
                         ),
                     )
                 }
             };
             return match decimal_of(&num) {
                 Ok(dec) => Ok((at, dec)),
-                Err(why) => self.fail(at, format!("the number {} {why}", piece(num.raw))),
+                Err(why) => self.fail(at, format!("the number {} {why}", self.piece(num.raw))),
             };
         }
         match self.number()? {
             Some(num) => match decimal_of(&num) {
                 Ok(dec) => Ok((num.at, dec)),
-                Err(why) => self.fail(num.at, format!("the number {} {why}", piece(num.raw))),
+                Err(why) => self.fail(num.at, format!("the number {} {why}", self.piece(num.raw))),
             },
-            None => self.expected(&self.wanted(shape)),
+            None => self.expected_shape(shape),
         }
     }
 
     /// An amount of money: an object with exactly `amount` and `currency`.
     fn money(&mut self, shape: usize, wanted: Option<&'static str>) -> Parsed<Tree> {
         if self.peek() != Some(b'{') {
-            return self.expected(&self.wanted(shape));
+            return self.expected_shape(shape);
         }
         let start = self.pos;
         let mut amount: Option<(usize, Dec)> = None;
@@ -1105,7 +1207,7 @@ impl<'a> Parser<'a> {
                 code_at,
                 format!(
                     "unknown currency {}: expected an ISO 4217 code of SARFAR's table, such as \"EUR\"",
-                    quoted(&code)
+                    self.quoted(&code)
                 ),
             );
         };
@@ -1128,12 +1230,12 @@ impl<'a> Parser<'a> {
                 let why = match error {
                     MoneyError::TooManyPlaces { places, .. } => format!(
                         "the amount {} is finer than the minor unit of {}, which has {places} decimal places: nothing is rounded",
-                        piece(&amount.to_text()),
+                        self.piece(&amount.to_text()),
                         known.code
                     ),
                     _ => format!(
                         "the amount {} is too large for money",
-                        piece(&amount.to_text())
+                        self.piece(&amount.to_text())
                     ),
                 };
                 self.fail(amount_at, why)
@@ -1173,7 +1275,7 @@ impl<'a> Parser<'a> {
                 at,
                 format!(
                     "the number {} has a leading zero, which JSON does not allow",
-                    piece(&self.text[at..pos])
+                    self.piece(&self.text[at..pos])
                 ),
             );
         }
@@ -1187,7 +1289,7 @@ impl<'a> Parser<'a> {
                     at,
                     format!(
                         "the number {} has no digit after its point",
-                        piece(&self.text[at..pos])
+                        self.piece(&self.text[at..pos])
                     ),
                 );
             }
@@ -1205,7 +1307,7 @@ impl<'a> Parser<'a> {
                     at,
                     format!(
                         "the number {} has no digit in its exponent",
-                        piece(&self.text[at..pos])
+                        self.piece(&self.text[at..pos])
                     ),
                 );
             }

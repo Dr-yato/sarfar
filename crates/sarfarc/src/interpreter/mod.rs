@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.77.
+//! Interpreter for SARFAR v0.78.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -72,6 +72,9 @@ pub fn recursion_limit() -> u32 {
 pub struct ExecOutput {
     pub stdout: String,
     pub diagnostics: Vec<Diagnostic>,
+    /// The JSON text of the result of a call of an entry (v0.78),
+    /// when the call returned. `None` for every other run.
+    pub result: Option<String>,
 }
 
 pub fn execute(
@@ -93,9 +96,38 @@ pub fn execute(
                 Span::point(1, 1),
                 "interpreter started without a main block",
             )],
+            result: None,
         };
     };
     prepared.run(file, source, main_index, options)
+}
+
+/// Run a call of an `@entry` function (v0.78): the code the
+/// compiler wrote for it is the last `test` block of `program`, after the
+/// program's own. The constants are computed first, as for `main`.
+pub fn execute_entry(
+    file: &str,
+    source: &str,
+    program: &Program,
+    types: &HashMap<Span, Type>,
+    checks: &crate::currency::CurrencyChecks,
+    json: &crate::json::Codecs,
+    options: &RunOptions,
+) -> ExecOutput {
+    let prepared = Prepared::new(program, types, checks, json);
+    let Some((_, index)) = prepared.tests.last() else {
+        return ExecOutput {
+            stdout: String::new(),
+            diagnostics: vec![internal(
+                file,
+                source,
+                Span::point(1, 1),
+                "a call of an entry has no code to run",
+            )],
+            result: None,
+        };
+    };
+    prepared.run(file, source, *index, options)
 }
 
 /// One `test` block's run (v0.24).
@@ -364,6 +396,7 @@ impl Prepared {
                     span,
                     "a currency check was not compiled, so the program was not run",
                 )],
+                result: None,
             };
         }
         let mut vm = Vm {
@@ -404,6 +437,7 @@ impl Prepared {
                 return ExecOutput {
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
+                    result: None,
                 };
             }
             vm.frames = vec![Frame {
@@ -424,12 +458,14 @@ impl Prepared {
             Ok(()) => ExecOutput {
                 stdout: vm.stdout,
                 diagnostics: Vec::new(),
+                result: vm.io.result,
             },
             Err(diag) => {
                 let diag = vm.in_contract(*diag);
                 ExecOutput {
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
+                    result: None,
                 }
             }
         }

@@ -611,6 +611,11 @@ impl Parser<'_> {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }
 
+    /// The token `n` places after the next one.
+    fn peek_at(&self, n: usize) -> &Token {
+        &self.tokens[(self.pos + n).min(self.tokens.len() - 1)]
+    }
+
     fn bump(&mut self) -> Token {
         let tok = self.peek().clone();
         if !matches!(tok.kind, TokenKind::Eof) && self.pos + 1 < self.tokens.len() {

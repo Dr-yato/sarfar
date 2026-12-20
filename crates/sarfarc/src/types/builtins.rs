@@ -1413,7 +1413,8 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         ParseDate => *ty == Type::String,
         IsLeapYear => *ty == Type::Int,
         Date => false,
-        Print | Panic | Assert | AssertEq | Args | ReadLine | ReadFile | WriteFile | Env => false,
+        Print | Panic | Assert | AssertEq | Args | ReadLine | ReadInput | ReadFile | WriteFile
+        | Env | EntryInput | EntryOutput => false,
         // v0.76: `s.mask(4)` is `mask(s, 4)`. `reveal` is always written
         // as the call `reveal(s)`, one spelling a reviewer searches for,
         // and takes its argument as `secret(v)` does; `redact(v)` is a
@@ -1558,6 +1559,14 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         // Input and output (v0.18).
         Builtin::Args => (Vec::new(), strings()),
         Builtin::ReadLine => (Vec::new(), Type::Enum("Option".into(), vec![string()])),
+        // All of standard input (v0.78).
+        Builtin::ReadInput => (
+            Vec::new(),
+            Type::Enum("Result".into(), vec![string(), string()]),
+        ),
+        // A call of an entry (v0.78): only the compiler's code.
+        Builtin::EntryInput => (Vec::new(), string()),
+        Builtin::EntryOutput => (vec![string()], Type::nothing()),
         Builtin::ReadFile => (
             vec![string()],
             Type::Enum("Result".into(), vec![string(), string()]),

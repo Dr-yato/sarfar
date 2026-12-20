@@ -107,6 +107,14 @@ impl Printer {
             }
             Item::Trait(decl) => self.print_trait(decl),
             Item::Function(func) => {
+                // `@entry` on a line of its own (v0.78). A comment
+                // after it, or between it and the function, goes above it.
+                if let Some(mark) = func.entry {
+                    self.lift_trailing(mark.start.line);
+                    self.hoist_between(mark.start.line, func.span.start.line);
+                    self.write_indent();
+                    self.out.push_str("@entry\n");
+                }
                 let header = format!(
                     "{}{}{}({}){}",
                     pub_prefix(func.public),
@@ -748,7 +756,11 @@ fn item_bounds(item: &Item) -> (u32, u32) {
         Item::Main(main) => (main.span.start.line, last_line(main.body.span)),
         Item::Const(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Test(test) => (test.span.start.line, last_line(test.body.span)),
-        Item::Function(func) => (func.span.start.line, last_line(func.span)),
+        Item::Function(func) => (
+            func.entry
+                .map_or(func.span.start.line, |mark| mark.start.line),
+            last_line(func.span),
+        ),
         Item::Struct(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Enum(decl) => (decl.span.start.line, last_line(decl.span)),
         Item::Impl(block) => (block.span.start.line, last_line(block.span)),

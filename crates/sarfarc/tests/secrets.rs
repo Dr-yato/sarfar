@@ -689,6 +689,8 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("find", "x := find(s, \"0\")", "SFR-E0117"),
     ("args", "x := len(args())", "ok"),
     ("read_line", "x := read_line()", "ok"),
+    // This version: all of standard input; it takes no secret.
+    ("read_input", "x := read_input()", "ok"),
     ("print", "x := print(s)", "SFR-E0117"),
     ("read_file", "x := read_file(s)", "SFR-E0117"),
     ("write_file", "x := write_file(\"out.txt\", s)", "SFR-E0117"),
@@ -924,6 +926,7 @@ const NO_METHOD_FORM: &[&str] = &[
     "assert_eq",
     "args",
     "read_line",
+    "read_input",
     "read_file",
     "write_file",
     "env",

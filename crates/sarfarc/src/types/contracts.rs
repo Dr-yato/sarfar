@@ -308,6 +308,7 @@ impl Checker {
                 },
                 span: method.span,
                 public: false,
+                entry: None,
             };
             let names = vec!["Self".to_string()];
             let saved_bounds = self.bounds_scope.len();

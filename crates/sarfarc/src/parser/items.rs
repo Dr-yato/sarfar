@@ -70,6 +70,10 @@ impl Parser<'_> {
         if self.at(Tk::Const) {
             return Some(Item::Const(self.parse_const()));
         }
+        // `@entry` before a top-level function (v0.78).
+        if self.at(Tk::At) && self.entry_follows() {
+            return self.parse_entry();
+        }
         // `@` starts an item only as `@allow(...)` (v0.52). Patterns, the
         // other place `@` appears, are never at the top level.
         if self.at(Tk::At) {
@@ -468,6 +472,70 @@ impl Parser<'_> {
         Some(names)
     }
 
+    /// `@` followed by the word `entry` (v0.78).
+    pub(super) fn entry_follows(&self) -> bool {
+        matches!(&self.peek_at(1).kind, TokenKind::Ident(name) if name == "entry")
+    }
+
+    /// `@entry`, then on the next line a top-level function, `pub` or
+    /// not (v0.78): a function a host may call with JSON
+    /// arguments. The mark on anything else is `SFR-E0120`; `entry` is an
+    /// ordinary name everywhere else.
+    fn parse_entry(&mut self) -> Option<Item> {
+        let start = self.bump().span;
+        let word = self.bump().span;
+        let mark = start.merge(word);
+        self.skip_nl();
+        let item = self.parse_item();
+        match item {
+            Some(Item::Function(mut func)) => {
+                if func.entry.is_some() {
+                    self.error_id(
+                        mark,
+                        ErrorId::EntryMark,
+                        format!("`{}` is marked `@entry` twice", func.name),
+                        Some("Write `@entry` once, on the line before the function.".into()),
+                    );
+                }
+                func.entry = Some(mark);
+                Some(Item::Function(func))
+            }
+            // `@allow` declares something for the whole file; it is
+            // written before the mark, not between it and its function.
+            Some(Item::Allow(decl)) => {
+                self.error_id(
+                    mark,
+                    ErrorId::EntryMark,
+                    "`@entry` marks the function after it, and `@allow(...)` stands between them",
+                    Some(format!("Write `{}` first, on a line of its own, and `@entry` on the line just before the function.", decl.text())),
+                );
+                Some(Item::Allow(decl))
+            }
+            Some(other) => {
+                let what = match &other {
+                    Item::Main(_) => "`main`",
+                    Item::Struct(_) => "a struct",
+                    Item::Enum(_) => "an enum",
+                    Item::Impl(_) => "an `impl` block",
+                    Item::Trait(_) => "a trait",
+                    Item::Import(_) => "an `import`",
+                    Item::Test(_) => "a test",
+                    Item::Const(_) => "a constant",
+                    Item::Allow(_) => "`@allow`",
+                    Item::Function(_) => "a function",
+                };
+                self.error_id(
+                    mark,
+                    ErrorId::EntryMark,
+                    format!("`@entry` marks a top-level function, not {what}"),
+                    Some("Remove `@entry` here. A host calls a top-level function with JSON arguments: write `@entry` on its own line just before one, such as `vat(net: money[EUR], rate: decimal) -> money[EUR] { ... }`.".into()),
+                );
+                Some(other)
+            }
+            None => None,
+        }
+    }
+
     /// `@allow(read)` or `@allow(write: "dir/")` (v0.52), or `@allow(env)`
     /// and `@allow(env: "NAME")` (v0.67). `allow`, `read`, `write`, and
     /// `env` are ordinary names everywhere else. One capability per
@@ -478,8 +546,8 @@ impl Parser<'_> {
         if !matches!(&word.kind, TokenKind::Ident(name) if name == "allow") {
             self.error(
                 word.span,
-                "expected `allow` after `@`: the only declaration is `@allow(...)`",
-                Some("Declare file access with `@allow(read)`, `@allow(read: \"data/\")`, `@allow(write)`, or `@allow(write: \"out/\")`, and environment variables with `@allow(env)` or `@allow(env: \"HOME\")`.".into()),
+                "expected `allow` or `entry` after `@`: the only marks are `@allow(...)` and `@entry`",
+                Some("Mark a function a host may call with `@entry` on the line before it. Declare file access with `@allow(read)`, `@allow(read: \"data/\")`, `@allow(write)`, or `@allow(write: \"out/\")`, and environment variables with `@allow(env)` or `@allow(env: \"HOME\")`.".into()),
             );
             return None;
         }
@@ -566,6 +634,23 @@ impl Parser<'_> {
 
     /// `pub` before a field or a method (v0.53): one error, then go on
     /// as if it were not there.
+    /// `@entry` before a method (v0.78): only a top-level
+    /// function can be called by a host, so what is called is found by
+    /// its name alone, never through a type or a trait.
+    fn reject_member_entry(&mut self) {
+        if !(self.at(Tk::At) && self.entry_follows()) {
+            return;
+        }
+        let mark = self.bump().span.merge(self.bump().span);
+        self.skip_nl();
+        self.error_id(
+            mark,
+            ErrorId::EntryMark,
+            "`@entry` marks a top-level function, not a method",
+            Some("Remove `@entry` here, and write it on its own line before a top-level function that calls the method, `name(value: Type, ...) -> ... { return value.method(...) }`. A host calls an entry by its name alone, never through a type or a trait.".into()),
+        );
+    }
+
     fn reject_member_pub(&mut self, why: &str) {
         let is_pub = matches!(&self.peek().kind, TokenKind::Ident(name) if name == "pub")
             && matches!(
@@ -646,6 +731,7 @@ impl Parser<'_> {
         }
         self.skip_nl();
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            self.reject_member_entry();
             self.reject_member_pub("an `impl`'s methods go wherever its type goes");
             if !self.at(Tk::Ident) {
                 self.error_here(
@@ -723,6 +809,7 @@ impl Parser<'_> {
             body,
             span,
             public: false,
+            entry: None,
         }
     }
 

@@ -8,7 +8,8 @@ The script builds nothing: pass the binary to test, normally the release build
 (`cargo build --release` first).
 
 Which files: `--readme` may be given more than once. The default is DEFAULT_FILES
-below: README.md, docs/tour.md, docs/agents.md, and docs/cli.md. A new Markdown
+below: README.md, docs/tour.md, docs/agents.md, docs/cli.md, and (v0.78)
+docs/calling.md. A new Markdown
 file that holds console transcripts is added to that list.
 
 What counts as a transcript: every ```console block, and every plain ``` block
@@ -47,7 +48,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FILES = ["README.md", "docs/tour.md", "docs/agents.md", "docs/cli.md"]
+DEFAULT_FILES = [
+    "README.md",
+    "docs/tour.md",
+    "docs/agents.md",
+    "docs/cli.md",
+    "docs/calling.md",
+]
 FILES = ROOT / "scripts" / "readme-files"
 EXAMPLES = ROOT / "examples"
 TIMEOUT_SECONDS = 120

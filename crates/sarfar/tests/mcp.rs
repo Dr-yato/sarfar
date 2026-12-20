@@ -19,7 +19,7 @@ mod canary;
 const LATEST_LEGACY: &str = "2025-11-25";
 /// The current revision, which has no handshake.
 const MODERN: &str = "2026-07-28";
-const TOOLS: [&str; 9] = [
+const TOOLS: [&str; 11] = [
     "sarfar_check",
     "sarfar_run",
     "sarfar_test",
@@ -30,6 +30,9 @@ const TOOLS: [&str; 9] = [
     "sarfar_type_at",
     "sarfar_definition",
     "sarfar_references",
+    // Calling a function (v0.78).
+    "sarfar_call",
+    "sarfar_entries",
 ];
 
 struct Server {
@@ -112,6 +115,14 @@ impl Server {
         let reply = self.read();
         assert_eq!(reply["id"], json!(id), "{reply}");
         reply
+    }
+
+    /// The next line from the server as text, exactly (v0.78).
+    fn read_text(&mut self) -> String {
+        let mut line = String::new();
+        let read = self.out.read_line(&mut line).unwrap();
+        assert!(read > 0, "the server closed stdout");
+        line
     }
 
     /// The next line from the server, which must be one JSON-RPC message.
@@ -421,7 +432,7 @@ fn tools_list_gives_every_tool_its_schemas() {
         }
         // The navigation tools (v0.57) also take other files' texts, and
         // all but `sarfar_symbols` a position.
-        let navigates = TOOLS[5..].contains(&name);
+        let navigates = TOOLS[5..9].contains(&name);
         assert_eq!(props.contains_key("files"), navigates, "{name}");
         if navigates {
             assert_eq!(props["files"]["type"], "object", "{name}");
@@ -440,8 +451,14 @@ fn tools_list_gives_every_tool_its_schemas() {
             );
             continue;
         }
-        assert_eq!(input["required"], json!(["source"]), "{name}");
-        let runs = name == "sarfar_run" || name == "sarfar_test";
+        // `sarfar_call` (v0.78) also names the function.
+        let required = if name == "sarfar_call" {
+            json!(["source", "function"])
+        } else {
+            json!(["source"])
+        };
+        assert_eq!(input["required"], required, "{name}");
+        let runs = name == "sarfar_run" || name == "sarfar_test" || name == "sarfar_call";
         for key in ["max_steps", "allow_read", "allow_write", "allow_env"] {
             assert_eq!(props.contains_key(key), runs, "{name}.{key}");
         }
@@ -3541,4 +3558,275 @@ fn check_run_and_explain_know_typed_json_of_v0_77() {
     );
     assert_eq!(structured(&result)["type"], "Result[P, string]", "{result}");
     server.finish();
+}
+
+// ------------------------------------------------ calling a function (v0.78)
+
+const CALLING: &str = include_str!("../../../examples/calling.sfr");
+
+#[test]
+fn sarfar_call_calls_an_entry_with_json_arguments_as_data() {
+    let mut server = Server::ready();
+    let args = json!({"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"});
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "path": "calling.sfr", "function": "vat", "arguments": args}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let s = structured(&result);
+    assert_eq!(s["status"], "returned");
+    assert_eq!(s["exit_code"], 0);
+    assert_eq!(s["result"], json!({"amount": "19.00", "currency": "EUR"}));
+    // The arguments as text: read by SARFAR's strict reader, so a key
+    // written twice is refused.
+    let text =
+        r#"{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19", "rate": "0.07"}"#;
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "vat", "arguments": text}),
+    );
+    assert_eq!(result["isError"], true);
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0122");
+    assert!(
+        d["message"].as_str().unwrap().contains("written twice"),
+        "{d}"
+    );
+    // Every digit of a number in the arguments reaches the decoder: no
+    // binary float on the way. 0.1 + 0.2 is computed exactly.
+    let src = "@entry\nadd(a: decimal, b: decimal) -> decimal {\n    return a + b\n}\n";
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": src, "function": "add", "arguments": {"a": 0.1, "b": 0.2}}),
+    );
+    assert_eq!(structured(&result)["result"], "0.3", "{result}");
+    // The object as the client wrote it reaches SARFAR's reader: the
+    // request line is sent by hand, since a test client's own JSON reader
+    // would round the numbers first.
+    let line = format!(
+        r#"{{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{{"name":"sarfar_call","arguments":{{"source":{},"function":"add","numbers":true,"arguments":{{"a": 12345678901234567.25, "b": 0.000000000000000001}}}}}}}}"#,
+        serde_json::to_string(src).unwrap()
+    );
+    server.send_line(&line);
+    let reply = server.read_text();
+    assert!(
+        reply.contains("\"result\":12345678901234567.250000000000000001"),
+        "{reply}"
+    );
+    // A wrong currency, a broken `requires`, not an entry: refused, and
+    // the exit code `sarfar call` would give.
+    let usd = json!({"net": {"amount": "100.00", "currency": "USD"}, "rate": "0.19"});
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "vat", "arguments": usd}),
+    );
+    assert_eq!(structured(&result)["status"], "refused");
+    assert_eq!(structured(&result)["exit_code"], 5);
+    let high = json!({"net": {"amount": "100.00", "currency": "EUR"}, "rate": "1.5"});
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "vat", "arguments": high}),
+    );
+    assert!(first_diagnostic(&result)["message"]
+        .as_str()
+        .unwrap()
+        .contains("do not meet `requires rate >= 0d && rate <= 1d`"));
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "paid_total", "arguments": {}}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0121");
+    // A step limit, as for sarfar_run.
+    let spin = "@entry\nspin() -> int {\n    while true {\n    }\n    return 0\n}\n";
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": spin, "function": "spin", "max_steps": 1000}),
+    );
+    assert_eq!(structured(&result)["status"], "failed");
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0064");
+    // Bad arguments of the tool itself.
+    let result = server.call("sarfar_call", json!({"source": CALLING}));
+    assert!(argument_error(&result).contains("`function` is required"));
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "vat", "arguments": [1]}),
+    );
+    assert!(argument_error(&result).contains("`arguments` must be an object"));
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": CALLING, "function": "vat", "input": "x"}),
+    );
+    assert!(argument_error(&result).contains("unknown argument `input`"));
+    server.finish();
+}
+
+#[test]
+fn sarfar_entries_lists_what_may_be_called_and_under_which_rules() {
+    let mut server = Server::ready();
+    let result = server.call(
+        "sarfar_entries",
+        json!({"source": CALLING, "path": "calling.sfr"}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let entries = &structured(&result)["entries"];
+    assert_eq!(entries.as_array().unwrap().len(), 3);
+    assert_eq!(entries[0]["name"], "vat");
+    assert_eq!(
+        entries[0]["contracts"][0],
+        "requires rate >= 0d && rate <= 1d"
+    );
+    assert_eq!(
+        entries[0]["parameters"][0]["schema"]["properties"]["currency"]["const"],
+        "EUR"
+    );
+    assert_eq!(entries[0]["result"]["type"], "money[EUR]");
+    assert_eq!(
+        entries[1]["parameters"][1]["schema"]["$defs"]["Invoice"]["required"],
+        json!(["number", "open"])
+    );
+    // `sarfar_symbols` and `sarfar_check` see the mark too.
+    let symbols = server.call("sarfar_symbols", json!({"source": CALLING}));
+    let vat = structured(&symbols)["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "vat")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        vat["signature"],
+        "@entry vat(net: money[EUR], rate: decimal) -> money[EUR]"
+    );
+    let bad = "@entry\nbump(n: &mut int) {\n    n = n + 1\n}\n";
+    let checked = server.call("sarfar_check", json!({"source": bad}));
+    assert_eq!(first_diagnostic(&checked)["id"], "SFR-E0120");
+    server.finish();
+}
+
+#[test]
+fn sarfar_run_takes_standard_input_and_arguments_as_data() {
+    let mut server = Server::ready();
+    let src = "main {\n    echo(args())\n    echo(read_line())\n    echo(read_input())\n}\n";
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": src, "input": "first\nsecond\n", "args": ["a", "b"]}),
+    );
+    assert_eq!(
+        structured(&result)["stdout"],
+        "[\"a\", \"b\"]\nOption.Some(value: \"first\")\nResult.Ok(value: \"second\\n\")\n"
+    );
+    let result = server.call("sarfar_run", json!({"source": src, "args": [1]}));
+    assert!(argument_error(&result).contains("`args` must be a list of strings"));
+    server.finish();
+}
+
+#[test]
+fn no_call_through_the_server_shows_the_canary() {
+    let mut server = Server::ready();
+    let mut calls = 0;
+    for program in canary::corpus() {
+        for (function, arguments) in canary::calls(&program) {
+            // The string route, malformed documents included, and the
+            // object route for those that are JSON (v0.78 review).
+            let mut routes = vec![json!(arguments)];
+            if let Ok(object) = serde_json::from_str::<Value>(&arguments) {
+                routes.push(object);
+            }
+            for route in routes {
+                let result = server.call(
+                    "sarfar_call",
+                    json!({"source": program.source, "path": program.name, "function": function, "arguments": route}),
+                );
+                canary::assert_absent(&result.to_string(), &format!("{} {function}", program.name));
+                calls += 1;
+            }
+        }
+        let listed = server.call("sarfar_entries", json!({"source": program.source}));
+        canary::assert_absent(&listed.to_string(), &program.name);
+    }
+    assert!(calls >= 10);
+    server.finish();
+}
+
+#[test]
+fn a_key_written_twice_in_a_request_is_refused_for_every_tool() {
+    // v0.78 review: `serde_json` keeps the last of a repeated key, and a
+    // proxy that keeps the first sees another request.
+    let mut server = Server::ready();
+    let src = serde_json::to_string(CALLING).unwrap();
+    let params = [
+        format!(r#"{{"name":"sarfar_call","arguments":{{"source":{src},"function":"vat","arguments":{{"net":{{"amount":"1.00","currency":"USD","currency":"EUR"}},"rate":"0.19"}}}}}}"#),
+        format!(r#"{{"name":"sarfar_call","arguments":{{"source":{src},"function":"vat","arguments":{{"x":1,"x":2}}}}}}"#),
+        format!(r#"{{"name":"sarfar_call","arguments":{{"source":{src},"function":"vat","function":"apply_payment"}}}}"#),
+        r#"{"name":"sarfar_run","arguments":{"source":"main {\n}\n","allow_write":false,"allow_write":true}}"#.to_string(),
+        r#"{"name":"sarfar_run","arguments":{"source":"main {\n}\n","max_steps":1,"max_steps":1000}}"#.to_string(),
+        r#"{"name":"sarfar_check","name":"sarfar_run","arguments":{"source":"main {\n}\n"}}"#.to_string(),
+    ];
+    for (n, params) in params.iter().enumerate() {
+        let id = 500 + n;
+        server.send_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{params}}}"#
+        ));
+        let reply = server.read();
+        assert_eq!(reply["id"], json!(id), "{reply}");
+        assert_eq!(reply["error"]["code"], -32600, "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("written twice"),
+            "{reply}"
+        );
+    }
+    // Nesting past what the JSON-RPC reader reads keeps the request's id.
+    let deep = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+    server.send_line(&format!(
+        r#"{{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{{"name":"sarfar_call","arguments":{{"source":"","function":"f","arguments":{{"x":{deep}}}}}}}}}"#
+    ));
+    let reply = server.read();
+    assert_eq!(reply["id"], 77, "{reply}");
+    assert_eq!(reply["error"]["code"], -32700, "{reply}");
+    server.finish();
+}
+
+#[test]
+fn a_result_is_the_exact_text_on_stdout_in_json_and_over_mcp() {
+    // v0.78 review: the result was read back and written again, with
+    // fields sorted and floats rewritten.
+    let src = "struct Z {\n    zeta: float,\n    alpha: decimal,\n    mid: Map[string, int]\n}\n\nenum E {\n    B(y: int, a: int),\n    A\n}\n\n@entry\nf(z: Z, e: E) -> (Z, E, [float]) {\n    return (z, e, [1e300, 0.1, -2.5])\n}\n";
+    let args = r#"{"z": {"zeta": 1e300, "alpha": "123456789012345678.901234567890", "mid": {"b": 1, "a": 2}}, "e": {"B": {"y": 1, "a": 2}}}"#;
+    let dir = std::env::temp_dir().join(format!("sarfar-mcp-exact-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("exact.sfr");
+    std::fs::write(&file, src).unwrap();
+    let run = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+            .arg("call")
+            .arg(&file)
+            .args(["f", "--args", args])
+            .args(extra)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let stdout = run(&[]);
+    let expected = stdout.trim_end().to_string();
+    assert!(
+        expected.starts_with(r#"[{"zeta":1e300,"alpha":"123456789012345678.901234567890""#),
+        "{expected}"
+    );
+    let json = run(&["--output", "json"]);
+    assert!(json.contains(&format!("\"result\": {expected},")), "{json}");
+    let mut server = Server::ready();
+    server.send_line(&format!(
+        r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"sarfar_call","arguments":{{"source":{},"function":"f","arguments":{args}}}}}}}"#,
+        serde_json::to_string(src).unwrap()
+    ));
+    let reply = server.read_text();
+    let structured = format!(
+        "\"structuredContent\":{{\"ok\":true,\"status\":\"returned\",\"exit_code\":0,\"function\":\"f\",\"result\":{expected},"
+    );
+    assert!(reply.contains(&structured), "{reply}");
+    server.finish();
+    let _ = std::fs::remove_dir_all(&dir);
 }

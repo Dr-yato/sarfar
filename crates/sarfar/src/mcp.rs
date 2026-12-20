@@ -75,7 +75,7 @@ const CACHE_TTL_MS: u64 = 3_600_000;
 const DIAGNOSTICS_MD: &str = include_str!("../../../docs/diagnostics.md");
 
 /// What the server tells the model about itself.
-const INSTRUCTIONS: &str = "Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.";
+const INSTRUCTIONS: &str = "Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, `input` as its standard input, and no file access unless the call grants it; sarfar_call calls one of its `@entry` functions with the arguments as a JSON object and returns the result as JSON, and sarfar_entries lists those functions with their parameter types, JSON Schemas, and contracts; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.";
 
 /// Serve until stdin ends. Returns the process exit code.
 pub fn serve() -> i32 {
@@ -103,9 +103,43 @@ pub fn serve() -> i32 {
 /// One message per line. `Value`'s `Display` is compact JSON, which never
 /// contains a raw newline.
 fn send(message: &Value) {
+    let mut text = message.to_string();
+    // A result that must go out as the exact text it is (v0.78): the
+    // value holds a marker string, replaced here by that text.
+    for (marker, raw) in RAW.with(|raw| std::mem::take(&mut *raw.borrow_mut())) {
+        if let Ok(quoted) = serde_json::to_string(&marker) {
+            text = text.replacen(&quoted, &raw, 1);
+        }
+    }
     let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{message}");
+    let _ = writeln!(out, "{text}");
     let _ = out.flush();
+}
+
+thread_local! {
+    /// The texts to put in place of their markers when the reply is sent.
+    static RAW: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The exact text of `params.arguments.arguments` of the `tools/call`
+    /// being answered, as the client sent it (v0.78): the arguments of a
+    /// `sarfar_call`.
+    static RAW_ARGUMENTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A marker no program and no client can write: random per process.
+fn raw_marker(raw: String) -> Value {
+    use std::hash::{BuildHasher, Hasher};
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let nonce = *NONCE.get_or_init(|| {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    });
+    RAW.with(|all| {
+        let mut all = all.borrow_mut();
+        let marker = format!("\u{1}sarfar-raw-{nonce:016x}-{}", all.len());
+        all.push((marker.clone(), raw));
+        Value::String(marker)
+    })
 }
 
 #[derive(Default)]
@@ -152,14 +186,63 @@ impl Server {
         if text.is_empty() {
             return None;
         }
+        // A strict first reading (v0.78): a key written twice is refused,
+        // and the text of each value is kept.
+        let strict = crate::strict::parse(text);
+        let id_of = |node: &crate::strict::Node| -> Value {
+            node.get("id")
+                .and_then(|id| {
+                    let (from, to) = id.span();
+                    serde_json::from_slice::<Value>(&text[from..to]).ok()
+                })
+                .filter(|id| id.is_string() || id.is_number())
+                .unwrap_or(Value::Null)
+        };
+        if let Some(node) = &strict {
+            if let Some((key, place)) = node.duplicate() {
+                let id = match node {
+                    crate::strict::Node::Object(..) => id_of(node),
+                    _ => Value::Null,
+                };
+                let place = if place.is_empty() {
+                    "the message".to_string()
+                } else {
+                    format!("`{place}`")
+                };
+                return Some(error_response(
+                    id,
+                    RpcError::new(
+                        INVALID_REQUEST,
+                        format!("Invalid Request: the key {} is written twice in {place}; write each key once, since readers disagree about which one counts", serde_json::to_string(&key).unwrap_or_default()),
+                    ),
+                ));
+            }
+        }
         let message: Value = match serde_json::from_slice(text) {
             Ok(message) => message,
             Err(err) => {
+                // A request the strict reading read, which is deeper than
+                // `serde_json` reads (128 levels), keeps its id.
+                let id = match &strict {
+                    Some(node @ crate::strict::Node::Object(..)) => id_of(node),
+                    _ => Value::Null,
+                };
                 return Some(error_response(
-                    Value::Null,
+                    id,
                     RpcError::new(PARSE_ERROR, format!("Parse error: {err}")),
-                ))
+                ));
             }
+        };
+        let raw_arguments = |node: Option<&crate::strict::Node>| {
+            node.and_then(|n| n.get("params"))
+                .and_then(|p| p.get("arguments"))
+                .and_then(|a| a.get("arguments"))
+                .and_then(|a| {
+                    let (from, to) = a.span();
+                    std::str::from_utf8(&text[from..to])
+                        .ok()
+                        .map(str::to_string)
+                })
         };
         match message {
             // A JSON-RPC batch, which the 2025-03-26 revision allows.
@@ -170,11 +253,22 @@ impl Server {
             Value::Array(items) => {
                 let replies: Vec<Value> = items
                     .iter()
-                    .filter_map(|item| self.handle_message(item))
+                    .enumerate()
+                    .filter_map(|(i, item)| {
+                        let node = match &strict {
+                            Some(crate::strict::Node::Array(nodes, _)) => nodes.get(i),
+                            _ => None,
+                        };
+                        RAW_ARGUMENTS.with(|raw| *raw.borrow_mut() = raw_arguments(node));
+                        self.handle_message(item)
+                    })
                     .collect();
                 (!replies.is_empty()).then_some(Value::Array(replies))
             }
-            message => self.handle_message(&message),
+            message => {
+                RAW_ARGUMENTS.with(|raw| *raw.borrow_mut() = raw_arguments(strict.as_ref()));
+                self.handle_message(&message)
+            }
         }
     }
 
@@ -381,6 +475,8 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         "sarfar_type_at" => tool_type_at,
         "sarfar_definition" => tool_definition,
         "sarfar_references" => tool_references,
+        "sarfar_call" => tool_call,
+        "sarfar_entries" => tool_entries,
         _ => return Err(RpcError::invalid_params(format!("Unknown tool: {name}"))),
     };
     // A bug in the compiler must not take the server down with it. The
@@ -392,7 +488,21 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         )
     })?;
     Ok(match outcome {
-        Ok(Outcome { structured, failed }) => json!({
+        Ok(Outcome {
+            structured,
+            failed,
+            raw: Some(raw),
+        }) => {
+            let _ = structured;
+            json!({
+                "content": [{"type": "text", "text": raw.clone()}],
+                "structuredContent": raw_marker(raw),
+                "isError": failed
+            })
+        }
+        Ok(Outcome {
+            structured, failed, ..
+        }) => json!({
             "content": [{"type": "text", "text": structured.to_string()}],
             "structuredContent": structured,
             "isError": failed
@@ -409,6 +519,9 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
 struct Outcome {
     structured: Value,
     failed: bool,
+    /// The structured content as exact JSON text, for a result that must
+    /// not be read back and written again (v0.78: `sarfar_call`).
+    raw: Option<String>,
 }
 
 fn tool_check(arguments: &Map<String, Value>) -> Result<Outcome, String> {
@@ -416,13 +529,30 @@ fn tool_check(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let mut report = check_source_with(&args.path, &args.source, &args.options);
     report.lock = lock_note(&args.options.imports).map(Box::new);
     Ok(Outcome {
+        raw: None,
         failed: !report.ok,
         structured: json!(report),
     })
 }
 
 fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
-    let args = Args::read(arguments, RUN_KEYS)?;
+    let mut args = Args::read(arguments, &[RUN_KEYS, &["input", "args"]].concat())?;
+    // Standard input and arguments (v0.78): data the call passes,
+    // as text, never source.
+    if let Some(input) = string(arguments, "input")? {
+        args.options.stdin = Input::Text(input);
+    }
+    if let Some(list) = arguments.get("args") {
+        args.options.args = list
+            .as_array()
+            .and_then(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .ok_or("`args` must be a list of strings, what `args()` returns")?;
+    }
     let mut report = run_source_with(&args.path, &args.source, &args.options);
     let exit_code = report_exit_code(&report);
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
@@ -436,8 +566,72 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         structured["lock"] = json!(lock);
     }
     Ok(Outcome {
+        raw: None,
         failed: !report.ok,
         structured,
+    })
+}
+
+/// `sarfar_call` (v0.78): call one `@entry` function of the source with
+/// `arguments`, a JSON object passed on as data, never as source text.
+/// An object reaches SARFAR's strict reader as the exact text the client
+/// sent (`RAW_ARGUMENTS`); a string is that text itself. A key written
+/// twice was refused before, for the whole request.
+fn tool_call(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let args = Args::read(
+        arguments,
+        &[RUN_KEYS, &["function", "arguments", "numbers"]].concat(),
+    )?;
+    let function = string(arguments, "function")?
+        .ok_or("`function` is required: the name of an `@entry` function of `source`")?;
+    let text = match arguments.get("arguments") {
+        None | Some(Value::Null) => "{}".to_string(),
+        Some(Value::String(text)) => text.clone(),
+        // The object as the client wrote it (v0.78), for SARFAR's strict
+        // reader: every digit of every number, and no key settled twice.
+        Some(value @ Value::Object(_)) => RAW_ARGUMENTS
+            .with(|raw| raw.borrow().clone())
+            .unwrap_or_else(|| value.to_string()),
+        Some(_) => {
+            return Err(
+                "`arguments` must be an object with one key for each parameter, or the JSON text of one"
+                    .to_string(),
+            )
+        }
+    };
+    let numbers = match arguments.get("numbers") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("`numbers` must be true or false".to_string()),
+    };
+    let mut report = sarfarc::call_source_with(
+        &args.path,
+        &args.source,
+        &function,
+        &text,
+        &args.options,
+        numbers,
+    );
+    report.stdout = cap_output(std::mem::take(&mut report.stdout));
+    let lock = lock_note(&args.options.imports);
+    let text = crate::call_json(&report, Some(report.exit_code()), lock.as_ref(), false);
+    Ok(Outcome {
+        failed: !report.ok,
+        structured: Value::Null,
+        raw: Some(text),
+    })
+}
+
+/// `sarfar_entries` (v0.78): the `@entry` functions of the
+/// source, with their parameters' and results' types and JSON Schemas
+/// and their contracts.
+fn tool_entries(arguments: &Map<String, Value>) -> Result<Outcome, String> {
+    let args = Args::read(arguments, &[])?;
+    let report = sarfarc::entries_source_with(&args.path, &args.source, &args.options);
+    Ok(Outcome {
+        raw: None,
+        failed: !report.ok,
+        structured: json!(report),
     })
 }
 
@@ -493,6 +687,7 @@ fn tool_test(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         test.stdout = cap_output(std::mem::take(&mut test.stdout));
     }
     Ok(Outcome {
+        raw: None,
         failed: !report.ok,
         structured: json!(report),
     })
@@ -502,6 +697,7 @@ fn tool_fmt(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let args = Args::read(arguments, &[])?;
     Ok(match format_source(&args.path, &args.source) {
         Ok(formatted) => Outcome {
+            raw: None,
             failed: false,
             structured: json!({
                 "ok": true,
@@ -511,6 +707,7 @@ fn tool_fmt(arguments: &Map<String, Value>) -> Result<Outcome, String> {
             }),
         },
         Err(report) => Outcome {
+            raw: None,
             failed: true,
             structured: json!({
                 "ok": false,
@@ -534,6 +731,7 @@ fn tool_explain(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         ));
     };
     Ok(Outcome {
+        raw: None,
         failed: false,
         structured: json!({
             "id": id,
@@ -556,6 +754,7 @@ fn tool_symbols(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     Ok(
         match file_symbols_with(&nav.path, &nav.source, &nav.open, &nav.imports) {
             Some(symbols) => Outcome {
+                raw: None,
                 failed: false,
                 structured: json!({
                     "ok": true,
@@ -564,6 +763,7 @@ fn tool_symbols(arguments: &Map<String, Value>) -> Result<Outcome, String> {
                 }),
             },
             None => Outcome {
+                raw: None,
                 failed: true,
                 structured: json!({
                     "ok": false,
@@ -592,6 +792,7 @@ fn tool_type_at(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     );
     let diagnostics = nav.load_problems(found.is_some());
     Ok(Outcome {
+        raw: None,
         failed: !diagnostics.is_empty(),
         structured: match found {
             Some((span, ty)) => {
@@ -615,6 +816,7 @@ fn tool_definition(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     );
     let diagnostics = nav.load_problems(found.is_some());
     Ok(Outcome {
+        raw: None,
         failed: !diagnostics.is_empty(),
         structured: json!({
             "found": found.is_some(),
@@ -644,6 +846,7 @@ fn tool_references(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     );
     let diagnostics = nav.load_problems(!found.is_empty());
     Ok(Outcome {
+        raw: None,
         failed: !diagnostics.is_empty(),
         structured: json!({
             "references": found.iter().map(|loc| nav.location(loc)).collect::<Vec<_>>(),
@@ -916,6 +1119,7 @@ impl Args {
                 interface: Interface::Mcp,
                 declared: Vec::new(),
                 files_dir,
+                entry_arguments: None,
             },
         })
     }
@@ -1225,8 +1429,20 @@ fn tools() -> Value {
         {
             "name": "sarfar_run",
             "title": "Run a SARFAR program",
-            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program gets no standard input and no arguments, stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
-            "inputSchema": object(run_props("the program"), &["source"]),
+            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
+            "inputSchema": object({
+                let mut props = run_props("the program");
+                props["input"] = json!({
+                    "type": "string",
+                    "description": "The program's standard input, read with `read_line()` and `read_input()`. Default: none."
+                });
+                props["args"] = json!({
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "What `args()` returns. Default: none."
+                });
+                props
+            }, &["source"]),
             "outputSchema": with_lock(output(json!({
                 "ok": {"type": "boolean"},
                 "exit_code": {"type": "integer"},
@@ -1359,6 +1575,72 @@ fn tools() -> Value {
                 "diagnostics": load_problems
             })),
             "annotations": reads_only("Find SARFAR references")
+        },
+        {
+            "name": "sarfar_call",
+            "title": "Call a SARFAR entry",
+            "description": "Call one `@entry` function of a SARFAR program with its arguments as a JSON object, one key for each parameter, and return its result as JSON. The arguments are data: they are decoded strictly into the parameters' declared types (an unknown, missing, or repeated key, a wrong currency, an amount finer than its currency, a broken invariant are refused, SFR-E0122), then the function's `requires` clauses are checked (one that does not hold is the caller's fault, SFR-E0122), and only then does its body run; its `ensures` are checked on the result. `status` is `returned`, `returned_err` (the function returned the `Err` of its `Result`), `refused` (SFR-E0121 or SFR-E0122: fix the call), `failed` (the program stopped: fix the program), `does_not_check`, or `does_not_start`. Permissions and the step limit are those of sarfar_run; the program gets no standard input. List what may be called with sarfar_entries.",
+            "inputSchema": object({
+                let mut props = run_props("the call");
+                props["function"] = json!({
+                    "type": "string",
+                    "description": "The name of an `@entry` function of `source` (not of a file it imports)."
+                });
+                props["arguments"] = json!({
+                    "anyOf": [{"type": "object"}, {"type": "string"}],
+                    "description": "One key for each parameter, each value as `from_json` reads the parameter's type (docs/json.md): an amount is {\"amount\": \"19.99\", \"currency\": \"EUR\"}, a decimal \"19.99\" or 19.99, a date \"2026-12-15\". An `Option` parameter may be left out. A string is read as the JSON text of the object, by SARFAR's strict reader, which also refuses a key written twice. Default {}."
+                });
+                props["numbers"] = json!({
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Write decimals and amounts of the result as JSON numbers (to_json_numbers) instead of strings."
+                });
+                props
+            }, &["source", "function"]),
+            "outputSchema": with_lock(output(json!({
+                "ok": {"type": "boolean"},
+                "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "does_not_check", "does_not_start"]},
+                "exit_code": {"type": "integer", "description": "What `sarfar call` exits with: 0 returned, 4 returned_err, 5 refused, 1 otherwise."},
+                "function": {"type": "string"},
+                "result": {"description": "The result as JSON, as `to_json` writes it, every digit of a number kept; null for a function that returns nothing, and null when the call did not return. A `Result` is {\"Ok\": {\"value\": ...}} or {\"Err\": {\"error\": ...}}."},
+                "stdout": {"type": "string", "description": "What the program wrote with `echo` and `print` during the call."},
+                "diagnostics": diagnostics
+            }))),
+            "annotations": runs_code("Call a SARFAR entry")
+        },
+        {
+            "name": "sarfar_entries",
+            "title": "List SARFAR entries",
+            "description": "List the `@entry` functions of a SARFAR program, the functions sarfar_call may call: each with its signature, its parameters with their types, whether each is required, and a JSON Schema of the value each takes, its result's type and schema, and its `requires` and `ensures` clauses as text: the rules a call must meet and the function keeps. isError is true when the program does not check; then `entries` is empty.",
+            "inputSchema": object(source_props(), &["source"]),
+            "outputSchema": output(json!({
+                "ok": {"type": "boolean"},
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "signature": {"type": "string"},
+                            "file": {"type": "string"},
+                            "span": span.clone(),
+                            "parameters": {"type": "array", "items": {"type": "object", "properties": {
+                                "name": {"type": "string"},
+                                "type": {"type": "string"},
+                                "required": {"type": "boolean"},
+                                "lent": {"type": "boolean"},
+                                "schema": {"type": "object"}
+                            }, "required": ["name", "type", "required", "lent", "schema"]}},
+                            "result": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"type": {"type": "string"}, "schema": {"type": "object"}}, "required": ["type", "schema"]}]},
+                            "returns_result": {"type": "boolean"},
+                            "contracts": {"type": "array", "items": {"type": "string"}}
+                        },
+                        "required": ["name", "signature", "file", "span", "parameters", "result", "returns_result", "contracts"]
+                    }
+                },
+                "diagnostics": diagnostics
+            })),
+            "annotations": reads_only("List SARFAR entries")
         }
     ])
 }

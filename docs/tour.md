@@ -57,11 +57,11 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.77.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.78.0.
 
 ## Language tour
 
-Every snippet below was run against v0.77. The full EBNF is in [docs/grammar.md](grammar.md).
+Every snippet below was run against v0.78. The full EBNF is in [docs/grammar.md](grammar.md).
 
 ### Variables and mutation
 
@@ -5276,3 +5276,151 @@ error[SFR-E0114]: `Job` cannot be read from JSON: field `run` of `Job` is a func
 ```
 
 Nothing a program declares can be named `from_json`, `to_json`, or `to_json_numbers` (`SFR-E0007`), so these calls mean the built-in wherever they are written. Every rule, the error format, what a consumer must know (an `int` is a JSON number, which a float parser damages above 2^53), and the text an AI model is given are in [docs/json.md](json.md).
+
+### Calling a function
+
+Since v0.78 a host system calls a rule instead of running a program: an ERP asks for the VAT of a net amount, or for a payment applied to open invoices. A person marks the function a host may call with `@entry`; nothing else can be called. `sarfar call FILE FUNCTION --args JSON` (and the MCP tool `sarfar_call`) decodes one JSON object, a key for each parameter, into the declared parameter types by the rules of typed JSON, checks the function's `requires` on the decoded values, calls it, checks its `ensures`, and prints the result with `to_json`, alone on standard output. The arguments are data, never source text, and nothing of the function runs on arguments that are wrong. [`examples/calling.sfr`](../examples/calling.sfr):
+
+```sfr
+// Rules a host system calls (docs/calling.md): an ERP passes the arguments
+// as one JSON object and reads the result as JSON.
+//
+//   sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}'
+//   sarfar call examples/calling.sfr --list
+//
+// The arguments are decoded into the declared types before any code runs:
+// an amount in dollars, half a cent, or an invoice with nothing open is
+// refused (SFR-E0122), and so are arguments that break a `requires`.
+
+struct Invoice {
+    number: string,
+    open: money[EUR]
+    invariant sign(open) > 0
+}
+
+struct Allocation {
+    number: string,
+    paid: money[EUR]
+}
+
+struct Applied {
+    allocations: [Allocation],
+    unapplied: money[EUR]
+}
+
+// The VAT of a net amount, rounded half up to the cent.
+@entry
+vat(net: money[EUR], rate: decimal) -> money[EUR]
+    requires rate >= 0d && rate <= 1d
+    ensures sign(result) == sign(net) || sign(result) == 0
+{
+    return mul(net, rate, Rounding.HalfUp)
+}
+
+// A payment applied to open invoices in the order given; what is left
+// over is returned as unapplied, never dropped.
+@entry
+apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
+    requires sign(payment) > 0
+    requires len(invoices) > 0
+    ensures result.unapplied + paid_total(&result.allocations) == payment
+{
+    mut left := payment
+    mut out: [Allocation] := []
+    for invoice in &invoices {
+        paid := min(left, invoice.open)
+        if sign(paid) > 0 {
+            push(&mut out, Allocation(number: invoice.number, paid: paid))
+        }
+        left = left - paid
+    }
+    return Applied(allocations: out, unapplied: left)
+}
+
+paid_total(allocations: &[Allocation]) -> money[EUR] {
+    mut total := money(0d, "EUR")
+    for a in allocations {
+        total = total + a.paid
+    }
+    return total
+}
+
+// The last four characters of an account a host passes: the account is a
+// secret inside the function, so no code here can print it whole.
+@entry
+account_tail(account: secret[string]) -> string {
+    return mask(account, 4)
+}
+```
+
+A good call prints the result:
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}'
+{"amount":"19.00","currency":"EUR"}
+```
+
+An amount in another currency than the parameter's type names is refused before any code runs. The refusal is the caller's fault: `SFR-E0122`, category `call`, exit code 5. The path starts at the object, so `$.net` is the parameter `net`:
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "USD"}, "rate": "0.19"}'
+error[SFR-E0122]: the arguments of `vat` are refused: $.net.currency: expected an amount in EUR, found one in USD: nothing is converted (line 1, column 42)
+  --> examples/calling.sfr:29:5
+   |
+29 | vat(net: money[EUR], rate: decimal) -> money[EUR]
+   |     ^^^^^^^^^^^^^^^
+   |
+   = expected type: money[EUR]
+   = suggested fix: Pass one JSON object with one key for each parameter of `vat` and nothing else, each value as `from_json` reads its type (docs/json.md): `{"net": <money[EUR]>, "rate": <decimal>}`. Nothing of `vat` ran.
+   = docs: docs/diagnostics.md#sfr-e0122
+```
+
+A `requires` the arguments break is the caller's fault too, and names the rule and the values it read; an `ensures` the result breaks stays `SFR-E0105`, the program's:
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "1.5"}'
+error[SFR-E0122]: the arguments of `vat` do not meet `requires rate >= 0d && rate <= 1d` (line 30): rate = 1.5
+  --> examples/calling.sfr:30:5
+   |
+30 |     requires rate >= 0d && rate <= 1d
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Pass arguments for which `rate >= 0d && rate <= 1d` holds. The rule is part of the declaration of `vat` and is checked on every call before its body runs: nothing of `vat` ran.
+   = docs: docs/diagnostics.md#sfr-e0122
+```
+
+A parameter declared `secret[string]` is decoded as a secret: the function can mask it, and no message shows it, also when the document is malformed where it stands:
+
+```console
+$ sarfar call examples/calling.sfr account_tail --args '{"account": "DE89370400440532013000"}'
+"****3000"
+```
+
+```console
+$ sarfar call examples/calling.sfr account_tail --args '{"account": DE89370400440532013000}'
+error[SFR-E0122]: the arguments of `account_tail` are refused: $.account: expected a string, found <secret>: this value is read as a secret, and nothing of it is shown (line 1, column 13)
+  --> examples/calling.sfr:67:14
+   |
+67 | account_tail(account: secret[string]) -> string {
+   |              ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = expected type: secret[string]
+   = suggested fix: Pass one JSON object with one key for each parameter of `account_tail` and nothing else, each value as `from_json` reads its type (docs/json.md): `{"account": <secret[string]>}`. Nothing of `account_tail` ran.
+   = docs: docs/diagnostics.md#sfr-e0122
+```
+
+`--list` (and the tool `sarfar_entries`, with JSON Schemas) says what may be called, under which rules:
+
+```console
+$ sarfar call examples/calling.sfr --list
+@entry vat(net: money[EUR], rate: decimal) -> money[EUR]
+    requires rate >= 0d && rate <= 1d
+    ensures sign(result) == sign(net) || sign(result) == 0
+@entry apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
+    requires sign(payment) > 0
+    requires len(invoices) > 0
+    ensures result.unapplied + paid_total(&result.allocations) == payment
+@entry account_tail(account: secret[string]) -> string
+```
+
+A function returning `Result` gives `{"Ok":{"value":...}}` or `{"Err":{"error":...}}`, and an `Err` exits with 4. The contract between a host and a file, the status of each outcome, and what is and is not guaranteed are in [docs/calling.md](calling.md).

@@ -34,15 +34,16 @@ dependencies = [
 
 [[package]]
 name = "sarfar"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "sarfarc",
+ "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "sarfar-bench"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "sarfarc",
  "serde",
@@ -51,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "sarfarc"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "serde",
  "serde_json",

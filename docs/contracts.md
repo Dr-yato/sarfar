@@ -241,6 +241,10 @@ main {
 
 A decoded value that breaks its rule is the `Err` of the decode, not the stop of `SFR-E0105`. The stop is for a program that built a wrong value itself; here the program was handed wrong data, which it must be able to refuse and report, and the value does not exist either way. `Line.from_json(text)?` in `main`, or `.expect(...)`, stops the program for whoever wants that.
 
+## Rules of a function a host calls (v0.78)
+
+An `@entry` function (`calling.md`) is called by a host with JSON arguments, and its contract is the contract with that host. Its `requires` clauses are checked on the decoded arguments before its body runs, as for any call; one that does not hold is reported as the caller's fault, `SFR-E0122` with category `call` and exit code 5 for `sarfar call`, in words a host can show: the rule, its line, and the value of each parameter it reads (`<secret>` for a secret). Its `ensures` clauses are checked on the result, and one that does not hold is the program's fault, `SFR-E0105`, as everywhere: the result is never written. A `requires` of a function the entry calls is the program's too, `SFR-E0105`: the entry called it wrongly. `sarfar call FILE --list` and the `sarfar_entries` tool list every entry's clauses as text, so an integration can show a user the rules before it calls.
+
 ## How to choose rules
 
 - **Write what the ticket says in one line.** "The months must add up exactly to the invoice", "the instalment is never more than a regular one", "the refund is never negative". If the sentence is in the ticket, it belongs in the declaration.

@@ -91,3 +91,20 @@ pub fn assert_present(output: &str, what: &str) {
         "{what} should show the revealed secret:\n{output}"
     );
 }
+
+/// The calls of the `@entry` functions of a corpus program (this
+/// version), from its lines `// call: FUNCTION ARGUMENTS`, with
+/// `$CANARY` in the arguments replaced by [`CANARY`]: the secret reaches
+/// the program as an argument of a call, in a parameter declared
+/// `secret[T]`, and must not come back in anything the call returns.
+pub fn calls(program: &Program) -> Vec<(String, String)> {
+    program
+        .source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("// call: "))
+        .map(|rest| {
+            let (function, arguments) = rest.split_once(' ').expect("// call: FUNCTION ARGUMENTS");
+            (function.to_string(), arguments.replace("$CANARY", CANARY))
+        })
+        .collect()
+}
