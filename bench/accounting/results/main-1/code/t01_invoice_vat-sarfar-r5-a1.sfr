@@ -1,0 +1,40 @@
+struct Line {
+    qty: int,
+    unit_price: money,
+    discount_pct: decimal,
+    vat_rate: int
+}
+
+struct Totals {
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// Every unit_price is in `currency`. Return all three totals in `currency`.
+invoice_totals(lines: [Line], currency: string) -> Totals {
+    zs := to_string(amount(money(0d, currency)))
+    places := if len(zs) > 1 { len(zs) - 2 } else { 0 }
+    mut by_rate: Map[int, decimal] := {}
+    mut net := 0d
+    for l in &lines {
+        raw := amount(l.unit_price) * to_decimal(l.qty) * (100d - l.discount_pct) * 0.01d
+        line_net := round_to(raw, places)
+        net = net + line_net
+        cur := by_rate.get(l.vat_rate).unwrap_or(0d)
+        by_rate.insert(l.vat_rate, cur + line_net)
+    }
+    mut vat := 0d
+    for rate, total in &by_rate {
+        v := round_to(total * to_decimal(rate) * 0.01d, places)
+        vat = vat + v
+    }
+    net_r := round_to(net, places)
+    vat_r := round_to(vat, places)
+    gross_r := round_to(net_r + vat_r, places)
+    return Totals(
+        net: money(net_r, currency),
+        vat: money(vat_r, currency),
+        gross: money(gross_r, currency)
+    )
+}

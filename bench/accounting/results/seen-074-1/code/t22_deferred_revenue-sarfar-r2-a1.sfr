@@ -1,0 +1,70 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+month_label(d: date) -> string {
+    return to_string(year(d)) + "-" + pad_start(to_string(month(d)), 2, "0")
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start := parse_date(period_start).expect("bad start")
+    end := parse_date(period_end).expect("bad end")
+    total := days_between(start, end) + 1
+    cancelled := last_service_day != ""
+    mut refund := money(0d, "EUR")
+    mut cancel_month := start
+    if cancelled {
+        last := parse_date(last_service_day).expect("bad last day")
+        mut unused := days_between(last, end)
+        if unused < 0 {
+            unused = 0
+        }
+        if unused > total {
+            unused = total
+        }
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        cancel_month = start_of_month(last)
+    }
+    target := invoice - refund
+    last_period_month := start_of_month(end)
+    first_month := start_of_month(start)
+
+    mut months: [MonthRevenue] := []
+    mut allocated := money(0d, "EUR")
+    mut i := 0
+    mut done := false
+    while !done {
+        cur := add_months(first_month, i, MonthEnd.Clamp)
+        if cur > end {
+            done = true
+        } else if cancelled && cur > cancel_month {
+            done = true
+        } else {
+            is_final := cur == last_period_month || (cancelled && cur == cancel_month)
+            mut rev := money(0d, "EUR")
+            if is_final {
+                rev = target - allocated
+                done = true
+            } else {
+                eom := end_of_month(cur)
+                s := if start > cur { start } else { cur }
+                e := if end < eom { end } else { eom }
+                days := days_between(s, e) + 1
+                rev = prorate(invoice, days, total, Rounding.HalfUp)
+            }
+            allocated = allocated + rev
+            push(&mut months, MonthRevenue(month: month_label(cur), revenue: rev))
+            i = i + 1
+        }
+    }
+    return Schedule(months: months, refund: refund)
+}

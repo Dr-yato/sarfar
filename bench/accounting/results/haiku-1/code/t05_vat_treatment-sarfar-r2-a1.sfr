@@ -1,0 +1,139 @@
+struct InvoiceLine {
+    net: money,       // EUR
+    category: string  // "standard" or "reduced"
+}
+
+struct VatResult {
+    treatment: string,
+    net_19: money,
+    net_7: money,
+    net_0: money,
+    vat_19: money,
+    vat_7: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// Money amount in EUR to whole cents (exact, since EUR has 2 minor units).
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// Whole cents to an exact EUR money value.
+money_from_cents(c: int) -> money {
+    return money(to_decimal(c) * 0.01d, "EUR")
+}
+
+// Division rounding half away from zero (commercial rounding).
+round_div(n: int, d: int) -> int {
+    if n >= 0 {
+        return (n + d / 2) / d
+    }
+    return -((-n + d / 2) / d)
+}
+
+// German VAT in cents on a net amount in cents, at a whole-percent rate.
+vat_cents(net_c: int, pct: int) -> int {
+    return round_div(net_c * pct, 100)
+}
+
+// True if the ISO 3166 alpha-2 code is an EU member state.
+is_eu(code: string) -> bool {
+    members := ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
+                "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT",
+                "NL", "PL", "PT", "RO", "SE", "SI", "SK"]
+    return contains(members, code)
+}
+
+// `country` is the customer's ISO 3166 alpha-2 code. `vat_id` is "" when the customer
+// gave none; a non-empty one has already been validated. `shipping` is a net EUR amount
+// (possibly 0). Every amount in the result is in EUR.
+vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: money) -> VatResult {
+    code := upper(country)
+
+    // Sum goods net value per rate category, in cents.
+    mut std_c := 0
+    mut red_c := 0
+    mut has_std := false
+    mut has_red := false
+    for line in &lines {
+        c := cents_of(line.net)
+        if line.category == "reduced" {
+            red_c = red_c + c
+            has_red = true
+        } else {
+            std_c = std_c + c
+            has_std = true
+        }
+    }
+
+    // Split shipping between rates in proportion to goods value, rounding each part
+    // down, and give leftover cents to the part with the larger goods value.
+    ship_c := cents_of(shipping)
+    goods := std_c + red_c
+    mut ship_std := 0
+    mut ship_red := 0
+    if has_std && has_red && goods > 0 {
+        ship_std = ship_c * std_c / goods
+        ship_red = ship_c * red_c / goods
+        leftover := ship_c - ship_std - ship_red
+        if std_c >= red_c {
+            ship_std = ship_std + leftover
+        } else {
+            ship_red = ship_red + leftover
+        }
+    } else if has_red && !has_std {
+        ship_red = ship_c
+    } else {
+        ship_std = ship_c
+    }
+
+    std_net := std_c + ship_std
+    red_net := red_c + ship_red
+    total_goods_net := std_c + red_c + ship_c
+
+    // Treatment.
+    eu := is_eu(clone(code))
+    mut treatment := "EXPORT"
+    if code == "DE" {
+        treatment = "GERMAN_VAT"
+    } else if eu {
+        if vat_id != "" {
+            treatment = "REVERSE_CHARGE"
+        } else {
+            treatment = "GERMAN_VAT"
+        }
+    }
+
+    // Amounts per rate and VAT.
+    mut n19 := 0
+    mut n7 := 0
+    mut n0 := 0
+    mut v19 := 0
+    mut v7 := 0
+    if treatment == "GERMAN_VAT" {
+        n19 = std_net
+        n7 = red_net
+        v19 = vat_cents(std_net, 19)
+        v7 = vat_cents(red_net, 7)
+    } else {
+        n0 = total_goods_net
+    }
+
+    total_net := n19 + n7 + n0
+    total_vat := v19 + v7
+    gross := total_net + total_vat
+
+    return VatResult(
+        treatment: treatment,
+        net_19: money_from_cents(n19),
+        net_7: money_from_cents(n7),
+        net_0: money_from_cents(n0),
+        vat_19: money_from_cents(v19),
+        vat_7: money_from_cents(v7),
+        net: money_from_cents(total_net),
+        vat: money_from_cents(total_vat),
+        gross: money_from_cents(gross)
+    )
+}

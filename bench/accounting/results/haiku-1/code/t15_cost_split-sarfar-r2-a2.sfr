@@ -1,0 +1,86 @@
+struct CostShare {
+    code: string,
+    percent: decimal,  // e.g. 33.33
+    vat_exempt: bool   // true for the training academy's cost centres
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+// Splits an amount (decimal, 2 places) by a key percentage, rounded
+// half away from zero to the cent.
+round_part(total: decimal, pct: decimal) -> decimal {
+    return round_to(total * pct / 100d, 2)
+}
+
+// `net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+// Every amount in the result is in EUR. Return Result.Err with any message for an error.
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string] {
+    if currency(net) != "EUR" || currency(vat) != "EUR" {
+        return Result.Err(error: "invoice amounts must be in EUR")
+    }
+    if len(key) == 0 {
+        return Result.Err(error: "cost key is empty")
+    }
+
+    mut pct_total := 0d
+    for share in &key {
+        pct_total = pct_total + share.percent
+    }
+    if pct_total != 100d {
+        return Result.Err(error: "cost key percentages must add up to 100")
+    }
+
+    net_total := amount(net)
+    vat_total := amount(vat)
+
+    mut net_parts: [decimal] := []
+    mut vat_parts: [decimal] := []
+    mut net_sum := 0d
+    mut vat_sum := 0d
+    // Index of the largest percentage; the first one in the key wins ties.
+    mut big := 0
+    mut big_pct := key[0].percent
+
+    for i, share in &key {
+        if share.percent > big_pct {
+            big = i
+            big_pct = share.percent
+        }
+        n := round_part(net_total, share.percent)
+        v := round_part(vat_total, share.percent)
+        push(&mut net_parts, n)
+        push(&mut vat_parts, v)
+        net_sum = net_sum + n
+        vat_sum = vat_sum + v
+    }
+
+    // Rounding differences go on the largest share so the parts add up exactly.
+    net_parts[big] = net_parts[big] + (net_total - net_sum)
+    vat_parts[big] = vat_parts[big] + (vat_total - vat_sum)
+
+    mut bookings: [Booking] := []
+    mut recoverable := 0d
+    for i, share in &key {
+        net_share := money(net_parts[i], "EUR")
+        vat_share := money(vat_parts[i], "EUR")
+        mut cost := net_share
+        if share.vat_exempt {
+            cost = net_share + vat_share
+        } else {
+            recoverable = recoverable + vat_parts[i]
+        }
+        push(&mut bookings, Booking(code: clone(share.code), net: net_share, vat: vat_share, cost: cost))
+    }
+
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: money(round_to(recoverable, 2), "EUR")))
+}

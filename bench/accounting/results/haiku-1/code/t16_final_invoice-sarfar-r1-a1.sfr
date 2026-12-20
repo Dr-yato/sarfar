@@ -1,0 +1,61 @@
+struct Deposit {
+    net: money,   // as printed on the deposit invoice
+    vat: money,   // as printed on the deposit invoice
+    paid: money   // money received on this deposit invoice so far (0 if unpaid)
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+// `vat_pct` is the VAT rate of the final invoice in percent (19 means 19%). All amounts
+// are in EUR. Return Result.Err with any message when the final invoice must be rejected.
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    // Contract VAT, rounded commercially (half away from zero) to the cent.
+    net_dec := amount(contract_net)
+    vat_dec := round_to(net_dec * vat_pct / 100d, 2)
+    vat := money(vat_dec, "EUR")
+    gross := contract_net + vat
+
+    // Sum the deposit invoices exactly as printed; VAT is not recomputed.
+    mut deposits_net := money(0d, "EUR")
+    mut deposits_vat := money(0d, "EUR")
+    mut received := money(0d, "EUR")
+    for d in &deposits {
+        deposits_net = deposits_net + d.net
+        deposits_vat = deposits_vat + d.vat
+        received = received + d.paid
+    }
+
+    // Deposits must not exceed the contract net.
+    if deposits_net > contract_net {
+        return Result.Err(error: "deposit invoices exceed the contract net")
+    }
+
+    // Remaining amounts; remaining VAT may be negative after a rate cut.
+    remaining_net := contract_net - deposits_net
+    remaining_vat := vat - deposits_vat
+
+    // Customer owes the contract gross less what has actually been received.
+    amount_due := gross - received
+
+    return Result.Ok(value: FinalInvoice(
+        net: contract_net,
+        vat: vat,
+        gross: gross,
+        deposits_net: deposits_net,
+        deposits_vat: deposits_vat,
+        remaining_net: remaining_net,
+        remaining_vat: remaining_vat,
+        received: received,
+        amount_due: amount_due
+    ))
+}

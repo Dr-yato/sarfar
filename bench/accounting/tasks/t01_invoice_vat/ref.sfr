@@ -1,0 +1,37 @@
+struct Line {
+    qty: int,
+    unit_price: money,
+    discount_pct: decimal,
+    vat_rate: int
+}
+
+struct Totals {
+    net: money,
+    vat: money,
+    gross: money
+}
+
+places(currency: string) -> int {
+    if currency == "JPY" {
+        return 0
+    }
+    return 2
+}
+
+invoice_totals(lines: [Line], currency: string) -> Totals {
+    p := places(clone(currency))
+    mut net := money(0d, clone(currency))
+    mut rate_totals: Map[int, decimal] := {}
+    for l in &lines {
+        exact := amount(l.unit_price) * to_decimal(l.qty) * (100d - l.discount_pct) / 100d
+        line_net := round_to(exact, p)
+        net = net + money(line_net, clone(currency))
+        sofar := rate_totals.get(l.vat_rate).unwrap_or(0d)
+        rate_totals.insert(l.vat_rate, sofar + line_net)
+    }
+    mut vat := money(0d, clone(currency))
+    for rate, total in &rate_totals {
+        vat = vat + money(round_to(total * to_decimal(rate) / 100d, p), clone(currency))
+    }
+    return Totals(net: net, vat: vat, gross: net + vat)
+}

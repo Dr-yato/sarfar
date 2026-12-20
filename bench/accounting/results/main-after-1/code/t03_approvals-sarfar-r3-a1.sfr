@@ -1,0 +1,31 @@
+to_eur(expense: money, rates: Map[string, decimal]) -> Result[money, string] {
+    cur := currency(expense)
+    if cur == "EUR" {
+        return Result.Ok(value: expense)
+    }
+    o := rates.get(cur)
+    if o.is_none() {
+        return Result.Err(error: "no rate for " + cur)
+    }
+    rate := o.unwrap_or(0d)
+    if rate <= 0d {
+        return Result.Err(error: "invalid rate for " + cur)
+    }
+    return Result.Ok(value: convert(expense, "EUR", rate, Rounding.HalfUp))
+}
+
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    if sign(expense) <= 0 {
+        return Result.Err(error: "amount must be positive")
+    }
+    eur := to_eur(expense, rates)?
+    low := money(500d, "EUR")
+    high := money(5000d, "EUR")
+    if eur < low {
+        return Result.Ok(value: ["manager"])
+    }
+    if eur <= high {
+        return Result.Ok(value: ["manager", "finance"])
+    }
+    return Result.Ok(value: ["manager", "finance", "cfo"])
+}

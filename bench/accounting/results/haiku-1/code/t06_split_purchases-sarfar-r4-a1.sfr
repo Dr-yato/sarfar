@@ -1,0 +1,84 @@
+struct Request {
+    requester: string,
+    vendor_id: int,
+    date: string,   // "YYYY-MM-DD"
+    amount: money   // any currency
+}
+
+// Day number of a civil date (proleptic Gregorian), so differences give days.
+day_number(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    mm := if m > 2 { m - 3 } else { m + 9 }
+    era := yy / 400
+    yoe := yy - era * 400
+    doy := (153 * mm + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+parse_date(s: string) -> Result[int, string] {
+    parts := split(clone(s), "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    yd := parse_decimal(clone(parts[0]))?
+    md := parse_decimal(clone(parts[1]))?
+    dd := parse_decimal(clone(parts[2]))?
+    return Result.Ok(value: day_number(to_int(yd), to_int(md), to_int(dd)))
+}
+
+// `rates` maps a currency code to EUR per unit. Return Result.Err with any message for an error.
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    // First pass: convert every request to EUR (rounded to the cent) and
+    // collect the data needed for the grouping. Any missing rate rejects the batch.
+    mut names: [string] := []
+    mut vendors: [int] := []
+    mut days: [int] := []
+    mut eur: [decimal] := []
+
+    for r in &requests {
+        d := parse_date(clone(r.date))?
+        code := currency(clone(r.amount))
+        amt := amount(clone(r.amount))
+
+        mut rate := 1d
+        if code != "EUR" {
+            found := rates.get(clone(code))
+            if found.is_none() {
+                return Result.Err(error: "no EUR rate for currency " + code)
+            }
+            rate = found.unwrap_or(0d)
+        }
+
+        value := round_to(amt * rate, 2)
+
+        push(&mut names, clone(r.requester))
+        push(&mut vendors, r.vendor_id)
+        push(&mut days, d)
+        push(&mut eur, value)
+    }
+
+    // Second pass: for each request, total it with earlier requests by the same
+    // requester to the same vendor within the last 30 days, then pick approvals.
+    mut out: [[string]] := []
+    for i in 0..len(eur) {
+        mut total := eur[i]
+        for j in 0..i {
+            if names[j] == names[i] && vendors[j] == vendors[i] && days[i] - days[j] <= 30 {
+                total = total + eur[j]
+            }
+        }
+
+        mut row: [string] := []
+        push(&mut row, "manager")
+        if total > 1000d {
+            push(&mut row, "finance")
+        }
+        if total > 10000d {
+            push(&mut row, "cfo")
+        }
+        push(&mut out, row)
+    }
+
+    return Result.Ok(value: out)
+}

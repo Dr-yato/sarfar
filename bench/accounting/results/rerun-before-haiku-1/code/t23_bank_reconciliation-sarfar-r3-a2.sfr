@@ -1,0 +1,198 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+// Replaces common punctuation with spaces so that words can be split on spaces.
+clean_text(s: string) -> string {
+    mut t := s
+    t = join(split(t, ","), " ")
+    t = join(split(t, ";"), " ")
+    t = join(split(t, ":"), " ")
+    t = join(split(t, "("), " ")
+    t = join(split(t, ")"), " ")
+    t = join(split(t, "\""), " ")
+    t = join(split(t, "'"), " ")
+    t = join(split(t, "!"), " ")
+    t = join(split(t, "?"), " ")
+    t = join(split(t, "/"), " ")
+    t = join(split(t, "#"), " ")
+    t = join(split(t, "."), " ")
+    return t
+}
+
+// Upper-cased words of a reference text.
+reference_tokens(text: string) -> [string] {
+    mut out: [string] := []
+    for part in split(clean_text(text), " ") {
+        if len(clone(part)) > 0 {
+            push(&mut out, upper(clone(part)))
+        }
+    }
+    return out
+}
+
+// True when s is a non-empty string of plain digits.
+is_digits(s: string) -> bool {
+    if len(clone(s)) == 0 {
+        return false
+    }
+    if contains(clone(s), ".") || contains(clone(s), "-") || contains(clone(s), "+") || contains(clone(s), " ") {
+        return false
+    }
+    mut ok := false
+    match parse_decimal(clone(s)) {
+        Ok(value) { ok = true }
+        Err(error) { ok = false }
+    }
+    return ok
+}
+
+// True when the upper-cased word is an invoice number of the form INV-<digits>.
+is_invoice_token(t: string) -> bool {
+    parts := split(clone(t), "-")
+    if len(parts) != 2 {
+        return false
+    }
+    if clone(parts[0]) != "INV" {
+        return false
+    }
+    return is_digits(clone(parts[1]))
+}
+
+// True when s occurs in xs. Takes ownership of xs; callers pass clone(...).
+has_str(xs: [string], s: string) -> bool {
+    for x in xs {
+        if x == s {
+            return true
+        }
+    }
+    return false
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    tolerance := money(15.00d, "EUR")
+    zero := money(0.00d, "EUR")
+
+    // Open invoices: original number, upper-cased key, open amount, settled flag.
+    mut origs: [string] := []
+    mut keys: [string] := []
+    mut amounts: [money] := []
+    mut settled: [bool] := []
+    for inv in &invoices {
+        push(&mut origs, clone(inv.number))
+        push(&mut keys, upper(clone(inv.number)))
+        push(&mut amounts, inv.open_amount)
+        push(&mut settled, false)
+    }
+    nk := len(origs)
+
+    // Per payment: whether its reference contains an invoice number, and a placeholder line.
+    mut has_ref: [bool] := []
+    mut lines: [LineMatch] := []
+    for p in &payments {
+        mut refs_found := false
+        for t in reference_tokens(clone(p.reference)) {
+            if is_invoice_token(t) {
+                refs_found = true
+            }
+        }
+        nothing: [string] := []
+        push(&mut has_ref, refs_found)
+        push(&mut lines, LineMatch(id: p.id, invoices: nothing, charges: zero))
+    }
+    np := len(payments)
+
+    // Step 1: by reference.
+    for i in 0..np {
+        if has_ref[i] {
+            mut refs: [string] := []
+            for t in reference_tokens(clone(payments[i].reference)) {
+                if is_invoice_token(clone(t)) && !has_str(clone(refs), clone(t)) {
+                    push(&mut refs, t)
+                }
+            }
+
+            mut found := 0
+            mut total := zero
+            mut picked: [string] := []
+            mut blocked := false
+            for k in 0..nk {
+                if has_str(clone(refs), clone(keys[k])) {
+                    found = found + 1
+                    if settled[k] {
+                        blocked = true
+                    } else {
+                        total = total + amounts[k]
+                        push(&mut picked, clone(origs[k]))
+                    }
+                }
+            }
+
+            if !blocked && found == len(refs) {
+                if payments[i].received <= total && total - payments[i].received <= tolerance {
+                    for k in 0..nk {
+                        if has_str(clone(refs), clone(keys[k])) {
+                            settled[k] = true
+                        }
+                    }
+                    lines[i] = LineMatch(id: payments[i].id, invoices: picked, charges: total - payments[i].received)
+                }
+            }
+        }
+    }
+
+    // Step 2: by amount, for payments without an invoice number in the reference.
+    for i in 0..np {
+        if !has_ref[i] {
+            mut hits := 0
+            mut which := 0
+            for k in 0..nk {
+                if !settled[k] && amounts[k] == payments[i].received {
+                    hits = hits + 1
+                    which = k
+                }
+            }
+            if hits == 1 {
+                settled[which] = true
+                mut picked: [string] := []
+                push(&mut picked, clone(origs[which]))
+                lines[i] = LineMatch(id: payments[i].id, invoices: picked, charges: zero)
+            }
+        }
+    }
+
+    mut still: [string] := []
+    for k in 0..nk {
+        if !settled[k] {
+            push(&mut still, clone(origs[k]))
+        }
+    }
+
+    mut total_charges := zero
+    for line in &lines {
+        total_charges = total_charges + line.charges
+    }
+
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

@@ -1,0 +1,558 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "payments": [
+     [
+      "anna",
+      "2025-02-10",
+      "1500.00",
+      "285.00"
+     ],
+     [
+      "anna",
+      "2025-04-15",
+      "1500.00",
+      "285.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "0.00 1785.00",
+    "90.00 1695.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "payments": [
+     [
+      "ben",
+      "2025-05-05",
+      "3000.00",
+      "0.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "ben",
+      "2025-01-01",
+      "2025-12-31"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 3000.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "fees reach exactly 2,400.00: nothing withheld; the next 100.00 is all above it",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "payments": [
+     [
+      "cleo",
+      "2025-01-20",
+      "1200.00",
+      "0.00"
+     ],
+     [
+      "cleo",
+      "2025-02-20",
+      "1200.00",
+      "0.00"
+     ],
+     [
+      "cleo",
+      "2025-03-20",
+      "100.00",
+      "0.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "0.00 1200.00",
+    "0.00 1200.00",
+    "15.00 85.00"
+   ]
+  },
+  {
+   "why": "a single payment above the threshold: only the part above 2,400.00, not the whole fee",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "payments": [
+     [
+      "dev",
+      "2025-06-01",
+      "5000.00",
+      "950.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "390.00 5560.00"
+   ]
+  },
+  {
+   "why": "withholding on the fee only, never on the VAT (15% of fee + VAT would be 42.75 more)",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "payments": [
+     [
+      "eli",
+      "2025-03-01",
+      "2400.00",
+      "456.00"
+     ],
+     [
+      "eli",
+      "2025-04-01",
+      "1500.00",
+      "285.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "0.00 2856.00",
+    "225.00 1560.00"
+   ]
+  },
+  {
+   "why": "a new calendar year starts from zero: the January payment is free again",
+   "rules": [
+    "R4",
+    "R2"
+   ],
+   "input": {
+    "payments": [
+     [
+      "fay",
+      "2024-11-15",
+      "2000.00",
+      "0.00"
+     ],
+     [
+      "fay",
+      "2024-12-20",
+      "1000.00",
+      "0.00"
+     ],
+     [
+      "fay",
+      "2025-01-10",
+      "1000.00",
+      "0.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "0.00 2000.00",
+    "90.00 910.00",
+    "0.00 1000.00"
+   ]
+  },
+  {
+   "why": "payments under a certificate still count: after it ends the freelancer is already over 2,400.00",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "payments": [
+     [
+      "gus",
+      "2025-02-01",
+      "2000.00",
+      "380.00"
+     ],
+     [
+      "gus",
+      "2025-07-01",
+      "1000.00",
+      "190.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "gus",
+      "2025-01-01",
+      "2025-06-30"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 2380.00",
+    "90.00 1100.00"
+   ]
+  },
+  {
+   "why": "payment on the last day of the certificate is still exempt",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "payments": [
+     [
+      "hal",
+      "2025-03-31",
+      "3000.00",
+      "0.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "hal",
+      "2025-01-01",
+      "2025-03-31"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 3000.00"
+   ]
+  },
+  {
+   "why": "payment the day after the certificate ends: withheld",
+   "rules": [
+    "R5",
+    "R2"
+   ],
+   "input": {
+    "payments": [
+     [
+      "hal",
+      "2025-04-01",
+      "3000.00",
+      "0.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "hal",
+      "2025-01-01",
+      "2025-03-31"
+     ]
+    ]
+   },
+   "expected": [
+    "90.00 2910.00"
+   ]
+  },
+  {
+   "why": "certificate starting later in the year: earlier payments are withheld, later ones are not",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "payments": [
+     [
+      "ida",
+      "2025-01-15",
+      "2600.00",
+      "0.00"
+     ],
+     [
+      "ida",
+      "2025-09-01",
+      "800.00",
+      "0.00"
+     ],
+     [
+      "ida",
+      "2025-09-02",
+      "100.00",
+      "0.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "ida",
+      "2025-09-01",
+      "2025-12-31"
+     ]
+    ]
+   },
+   "expected": [
+    "30.00 2570.00",
+    "0.00 800.00",
+    "0.00 100.00"
+   ]
+  },
+  {
+   "why": "another freelancer's certificate does not help; each freelancer has their own 2,400.00",
+   "rules": [
+    "R5",
+    "R8"
+   ],
+   "input": {
+    "payments": [
+     [
+      "jo",
+      "2025-05-01",
+      "2000.00",
+      "0.00"
+     ],
+     [
+      "kai",
+      "2025-05-02",
+      "2000.00",
+      "0.00"
+     ],
+     [
+      "jo",
+      "2025-05-03",
+      "1000.00",
+      "0.00"
+     ],
+     [
+      "kai",
+      "2025-05-04",
+      "1000.00",
+      "0.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "kai",
+      "2025-01-01",
+      "2025-12-31"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 2000.00",
+    "0.00 2000.00",
+    "90.00 910.00",
+    "0.00 1000.00"
+   ]
+  },
+  {
+   "why": "half cent: 15% of 10.30 = 1.545 -> 1.55 (half-even gives 1.54)",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "payments": [
+     [
+      "lou",
+      "2025-03-03",
+      "2410.30",
+      "0.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "1.55 2408.75"
+   ]
+  },
+  {
+   "why": "each payment rounded on its own: three times 15% of 0.10 = 0.015 -> 0.02, 0.06 in all (rounding the year total gives 0.05)",
+   "rules": [
+    "R9",
+    "R2"
+   ],
+   "input": {
+    "payments": [
+     [
+      "max",
+      "2025-01-05",
+      "2400.00",
+      "0.00"
+     ],
+     [
+      "max",
+      "2025-01-06",
+      "0.10",
+      "0.00"
+     ],
+     [
+      "max",
+      "2025-01-07",
+      "0.10",
+      "0.00"
+     ],
+     [
+      "max",
+      "2025-01-08",
+      "0.10",
+      "0.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "0.00 2400.00",
+    "0.02 0.08",
+    "0.02 0.08",
+    "0.02 0.08"
+   ]
+  },
+  {
+   "why": "renewed certificate with a gap: only the payment in the gap is withheld",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "payments": [
+     [
+      "ned",
+      "2025-03-01",
+      "3000.00",
+      "570.00"
+     ],
+     [
+      "ned",
+      "2025-07-15",
+      "500.00",
+      "95.00"
+     ],
+     [
+      "ned",
+      "2025-09-01",
+      "500.00",
+      "95.00"
+     ]
+    ],
+    "certificates": [
+     [
+      "ned",
+      "2025-01-01",
+      "2025-06-30"
+     ],
+     [
+      "ned",
+      "2025-08-01",
+      "2026-07-31"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 3570.00",
+    "75.00 520.00",
+    "0.00 595.00"
+   ]
+  },
+  {
+   "why": "year end with interleaved freelancers and a payment crossing the threshold in the new year",
+   "rules": [
+    "R2",
+    "R4",
+    "R8"
+   ],
+   "input": {
+    "payments": [
+     [
+      "ola",
+      "2024-12-30",
+      "2500.00",
+      "475.00"
+     ],
+     [
+      "pia",
+      "2024-12-31",
+      "800.00",
+      "0.00"
+     ],
+     [
+      "ola",
+      "2025-01-02",
+      "1900.00",
+      "361.00"
+     ],
+     [
+      "pia",
+      "2025-01-03",
+      "2399.99",
+      "0.00"
+     ],
+     [
+      "ola",
+      "2025-01-30",
+      "1234.57",
+      "234.57"
+     ],
+     [
+      "pia",
+      "2025-02-01",
+      "0.02",
+      "0.00"
+     ]
+    ],
+    "certificates": []
+   },
+   "expected": [
+    "15.00 2960.00",
+    "0.00 800.00",
+    "0.00 2261.00",
+    "0.00 2399.99",
+    "110.19 1358.95",
+    "0.00 0.02"
+   ]
+  },
+  {
+   "why": "exempt payment that crosses the threshold; the next payment is fully subject",
+   "rules": [
+    "R5",
+    "R6",
+    "R2"
+   ],
+   "input": {
+    "payments": [
+     [
+      "quin",
+      "2025-01-10",
+      "1500.00",
+      "0.00"
+     ],
+     [
+      "quin",
+      "2025-05-31",
+      "1500.00",
+      "0.00"
+     ],
+     [
+      "quin",
+      "2025-06-01",
+      "333.33",
+      "63.33"
+     ]
+    ],
+    "certificates": [
+     [
+      "quin",
+      "2025-05-01",
+      "2025-05-31"
+     ]
+    ]
+   },
+   "expected": [
+    "0.00 1500.00",
+    "0.00 1500.00",
+    "50.00 346.66"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,698 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "100.00"
+     ],
+     [
+      "S2",
+      "sale",
+      "10.00"
+     ],
+     [
+      "R1",
+      "refund",
+      "20.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "1.50",
+    "0.25",
+    "0.00",
+    "110.00",
+    "20.00",
+    "0.00",
+    "1.75",
+    "88.25",
+    "0.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "contract": [
+     "2.50",
+     "0.00",
+     "0.00",
+     "20.00"
+    ],
+    "transactions": [
+     [
+      "A",
+      "sale",
+      "200.00"
+     ],
+     [
+      "B",
+      "chargeback",
+      "50.00"
+     ]
+    ],
+    "carried": "-30.00"
+   },
+   "expected": [
+    "5.00",
+    "20.00",
+    "200.00",
+    "0.00",
+    "50.00",
+    "25.00",
+    "95.00",
+    "0.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "1.50% of 35.00 is 0.525 and rounds to 0.53 (banker's rounding gives 0.52)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "contract": [
+     "1.50",
+     "0.00",
+     "0.00",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "35.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.53",
+    "35.00",
+    "0.00",
+    "0.00",
+    "0.53",
+    "34.47",
+    "0.00"
+   ]
+  },
+  {
+   "why": "three sales of 12.30: each fee is 0.17 + 0.10 = 0.27, total 0.81 (rounding the percentage on the total gives 0.82)",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "12.30"
+     ],
+     [
+      "S2",
+      "sale",
+      "12.30"
+     ],
+     [
+      "S3",
+      "sale",
+      "12.30"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.27",
+    "0.27",
+    "0.27",
+    "36.90",
+    "0.00",
+    "0.00",
+    "0.81",
+    "36.09",
+    "0.00"
+   ]
+  },
+  {
+   "why": "ten sales of 17.50: 0.245 rounds up to 0.25 on each, fee 0.35 each and 3.50 in all (on the total: 3.45; half-even: 3.40)",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S2",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S3",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S4",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S5",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S6",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S7",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S8",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S9",
+      "sale",
+      "17.50"
+     ],
+     [
+      "S10",
+      "sale",
+      "17.50"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "0.35",
+    "175.00",
+    "0.00",
+    "0.00",
+    "3.50",
+    "171.50",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the minimum applies to the whole fee: 8.00 gives 0.11 + 0.10 = 0.21, so 0.25 (not 0.11 raised to 0.25 plus 0.10 = 0.35)",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "8.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.25",
+    "8.00",
+    "0.00",
+    "0.00",
+    "0.25",
+    "7.75",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a fee just above the minimum stays as it is: 11.10 gives 0.16 + 0.10 = 0.26",
+   "rules": [
+    "R1",
+    "R4"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "11.10"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.26",
+    "11.10",
+    "0.00",
+    "0.00",
+    "0.26",
+    "10.84",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a sale refunded the same day: the fee 0.80 stays, the refund carries no negative fee, so 0.80 is carried forward",
+   "rules": [
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "50.00"
+     ],
+     [
+      "R1",
+      "refund",
+      "50.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.80",
+    "0.00",
+    "50.00",
+    "50.00",
+    "0.00",
+    "0.80",
+    "0.00",
+    "-0.80"
+   ]
+  },
+  {
+   "why": "a chargeback costs its amount plus the flat chargeback fee, with no percentage fee on it",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "500.00"
+     ],
+     [
+      "C1",
+      "chargeback",
+      "120.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "7.10",
+    "15.00",
+    "500.00",
+    "0.00",
+    "120.00",
+    "22.10",
+    "357.90",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the amount owed from earlier is larger than today's net: pay nothing and carry the rest (-0.65)",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "25.00"
+     ],
+     [
+      "S2",
+      "sale",
+      "1.20"
+     ]
+    ],
+    "carried": "-26.15"
+   },
+   "expected": [
+    "0.45",
+    "0.25",
+    "26.20",
+    "0.00",
+    "0.00",
+    "0.70",
+    "0.00",
+    "-0.65"
+   ]
+  },
+  {
+   "why": "the amount owed from earlier is exactly today's net: payout 0.00 and nothing carried",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "100.00"
+     ]
+    ],
+    "carried": "-98.50"
+   },
+   "expected": [
+    "1.50",
+    "100.00",
+    "0.00",
+    "0.00",
+    "1.50",
+    "0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "refunds larger than the day's sales with an earlier debt: the two negatives add up in the amount carried forward",
+   "rules": [
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "30.00"
+     ],
+     [
+      "R1",
+      "refund",
+      "45.00"
+     ]
+    ],
+    "carried": "-10.00"
+   },
+   "expected": [
+    "0.52",
+    "0.00",
+    "30.00",
+    "45.00",
+    "0.00",
+    "0.52",
+    "0.00",
+    "-25.52"
+   ]
+  },
+  {
+   "why": "no transactions on the day: the amount owed is carried forward unchanged",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [],
+    "carried": "-12.00"
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "0.00",
+    "-12.00"
+   ]
+  },
+  {
+   "why": "contract without a fixed part and a minimum of 0.50: a 5.00 sale pays 0.50; a 40.00 sale pays 2.9% = 1.16",
+   "rules": [
+    "R1",
+    "R4"
+   ],
+   "input": {
+    "contract": [
+     "2.90",
+     "0.00",
+     "0.50",
+     "25.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "5.00"
+     ],
+     [
+      "S2",
+      "sale",
+      "40.00"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.50",
+    "1.16",
+    "45.00",
+    "0.00",
+    "0.00",
+    "1.66",
+    "43.34",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a large sale: 1.75% of 12,345.67 is 216.049225, so 216.05 + 0.25 = 216.30",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "contract": [
+     "1.75",
+     "0.25",
+     "0.50",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "12345.67"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "216.30",
+    "12345.67",
+    "0.00",
+    "0.00",
+    "216.30",
+    "12129.37",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a mixed day: sales, a refund and two chargebacks in any order, fees per line and all totals positive",
+   "rules": [
+    "R1",
+    "R3",
+    "R5",
+    "R6",
+    "R7",
+    "R9"
+   ],
+   "input": {
+    "contract": [
+     "0.95",
+     "0.08",
+     "0.20",
+     "17.50"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "64.99"
+     ],
+     [
+      "C1",
+      "chargeback",
+      "89.00"
+     ],
+     [
+      "S2",
+      "sale",
+      "1234.56"
+     ],
+     [
+      "R1",
+      "refund",
+      "19.99"
+     ],
+     [
+      "S3",
+      "sale",
+      "9.95"
+     ],
+     [
+      "C2",
+      "chargeback",
+      "15.00"
+     ],
+     [
+      "S4",
+      "sale",
+      "310.40"
+     ]
+    ],
+    "carried": "0.00"
+   },
+   "expected": [
+    "0.70",
+    "17.50",
+    "11.81",
+    "0.00",
+    "0.20",
+    "17.50",
+    "3.03",
+    "1619.90",
+    "19.99",
+    "104.00",
+    "50.74",
+    "1445.17",
+    "0.00"
+   ]
+  },
+  {
+   "why": "chargebacks alone make the day negative: payout 0.00 and the shortfall, fees included, carried forward",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "contract": [
+     "1.40",
+     "0.10",
+     "0.25",
+     "15.00"
+    ],
+    "transactions": [
+     [
+      "S1",
+      "sale",
+      "40.00"
+     ],
+     [
+      "C1",
+      "chargeback",
+      "60.00"
+     ]
+    ],
+    "carried": "-5.00"
+   },
+   "expected": [
+    "0.66",
+    "15.00",
+    "40.00",
+    "0.00",
+    "60.00",
+    "15.66",
+    "0.00",
+    "-40.66"
+   ]
+  }
+ ]
+}

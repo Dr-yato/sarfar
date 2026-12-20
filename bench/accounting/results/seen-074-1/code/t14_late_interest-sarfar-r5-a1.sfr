@@ -1,0 +1,69 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+pd(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic(error) }
+    }
+    return date(1970, 1, 1)
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    zero := money(0d, "EUR")
+    fee_amt := money(40d, "EUR")
+    mut lines: [LateCharge] := []
+    mut total := zero
+    for inv in &invoices {
+        due := pd(inv.due_date)
+        mut paid_on := due
+        mut balance := inv.amount
+        mut cursor := due
+        mut weighted := zero
+        for p in &inv.payments {
+            pdt := pd(p.date)
+            if pdt > paid_on {
+                paid_on = pdt
+            }
+            if pdt <= due {
+                balance = balance - p.amount
+            } else {
+                days := days_between(cursor, pdt)
+                weighted = weighted + balance * days
+                balance = balance - p.amount
+                cursor = pdt
+            }
+        }
+        late := days_between(due, paid_on)
+        if late > 0 {
+            interest := prorate(weighted, rate_pct, 36500d, Rounding.HalfUp)
+            total = total + interest + fee_amt
+            lines.push(LateCharge(number: inv.number, days_late: late, interest: interest, fee: fee_amt))
+        } else {
+            lines.push(LateCharge(number: inv.number, days_late: 0, interest: zero, fee: zero))
+        }
+    }
+    return LateCharges(lines: lines, total: total)
+}

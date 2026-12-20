@@ -1,0 +1,80 @@
+struct Entry {
+    reference: string,
+    booking_date: string,
+    value_date: string,
+    amount: money
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,
+    amount: money,
+    settled: string
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+to_date(text: string) -> date {
+    return parse_date(text).expect("a date YYYY-MM-DD")
+}
+
+// A hold is open at the end of `last` when it was authorised by then, has not lapsed
+// (it lives to the end of the seventh day after the authorisation) and was not collected by then.
+hold_open(h: &CardHold, last: date) -> bool {
+    authorised_on := to_date(h.authorised)
+    if authorised_on > last || add_days(authorised_on, 7) < last {
+        return false
+    }
+    if h.settled != "" && to_date(h.settled) <= last {
+        return false
+    }
+    return true
+}
+
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    first := to_date(period_start)
+    last := to_date(period_end)
+    zero := money(0d, "EUR")
+    mut in_period: [Entry] := []
+    for e in &entries {
+        booked_on := to_date(e.booking_date)
+        if booked_on >= first && booked_on <= last {
+            in_period.push(clone(e))
+        }
+    }
+    // sort_by is stable, so entries booked on the same day keep the order given.
+    sort_by(&mut in_period, fn(a: Entry, b: Entry) -> bool { to_date(a.booking_date) < to_date(b.booking_date) })
+    mut balance := opening_balance
+    mut later_value := zero
+    mut later_credits := zero
+    mut out: [StatementLine] := []
+    for e in &in_period {
+        balance = balance + e.amount
+        out.push(StatementLine(reference: e.reference, amount: e.amount, balance: balance))
+        if to_date(e.value_date) > last {
+            later_value = later_value + e.amount
+            if e.amount > zero {
+                later_credits = later_credits + e.amount
+            }
+        }
+    }
+    mut held := zero
+    for h in &holds {
+        if hold_open(h, last) {
+            held = held + h.amount
+        }
+    }
+    return Statement(lines: out, booked_balance: balance, value_dated_balance: balance - later_value, open_holds: held, available: balance + overdraft_limit - held - later_credits)
+}

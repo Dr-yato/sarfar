@@ -1,0 +1,119 @@
+struct ExtraRepayment {
+    month: int,      // paid together with this month's instalment; at most one per month
+    amount: money    // EUR, positive
+}
+
+struct MonthLine {
+    month: int,          // 1, 2, 3, ...
+    paid: money,         // the instalment plus any extra repayment
+    interest: money,
+    repayment: money,    // everything paid that is not interest
+    balance: money       // still owed after this month's payment
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// Interest for one month on `owed`, rounded commercially (half away from zero) to the cent.
+// Every month is one twelfth of a year.
+monthly_interest(owed: decimal, rate_pct: decimal) -> decimal {
+    return round_to(owed * rate_pct / 1200d, 2)
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    if currency(principal) != "EUR" || currency(instalment) != "EUR" {
+        return Result.Err(error: "loan amounts must be in EUR")
+    }
+    if amount(principal) <= 0d {
+        return Result.Err(error: "loan amount must be positive")
+    }
+    if amount(instalment) <= 0d {
+        return Result.Err(error: "instalment must be positive")
+    }
+
+    for e in &extras {
+        if currency(e.amount) != "EUR" {
+            return Result.Err(error: "extra repayments must be in EUR")
+        }
+        if amount(e.amount) <= 0d {
+            return Result.Err(error: "extra repayment must be positive")
+        }
+        if e.month < 1 {
+            return Result.Err(error: "extra repayment month must be 1 or later")
+        }
+        mut same := 0
+        for f in &extras {
+            if f.month == e.month {
+                same = same + 1
+            }
+        }
+        if same > 1 {
+            return Result.Err(error: "more than one extra repayment in the same month")
+        }
+    }
+
+    inst := amount(instalment)
+    mut owed := amount(principal)
+    mut total_interest := 0d
+    mut lines: [MonthLine] := []
+    mut month := 1
+
+    while owed > 0d {
+        interest := monthly_interest(owed, annual_rate_pct)
+
+        if month == 1 && inst <= interest {
+            return Result.Err(error: "instalment does not cover the first month's interest; the loan would never be repaid")
+        }
+
+        // Regular payment: the instalment, or the final smaller payment.
+        mut paid := inst
+        mut repayment := inst - interest
+        if owed + interest <= inst {
+            paid = owed + interest
+            repayment = owed
+        }
+        mut owed_after := owed - repayment
+
+        // Extra repayment planned for this month, if any.
+        mut extra := 0d
+        for e in &extras {
+            if e.month == month {
+                extra = amount(e.amount)
+            }
+        }
+        if extra > 0d {
+            if extra > owed_after {
+                return Result.Err(error: "extra repayment in month " + to_string(month) + " is more than the balance still owed after the instalment")
+            }
+            owed_after = owed_after - extra
+            paid = paid + extra
+            repayment = repayment + extra
+        }
+
+        total_interest = total_interest + interest
+        push(&mut lines, MonthLine(
+            month: month,
+            paid: money(paid, "EUR"),
+            interest: money(interest, "EUR"),
+            repayment: money(repayment, "EUR"),
+            balance: money(owed_after, "EUR")
+        ))
+
+        owed = owed_after
+        month = month + 1
+    }
+
+    // The loan was paid off after month - 1 months; an extra repayment planned later is invalid.
+    for e in &extras {
+        if e.month > month - 1 {
+            return Result.Err(error: "extra repayment planned for month " + to_string(e.month) + " after the loan is already paid off")
+        }
+    }
+
+    return Result.Ok(value: Schedule(lines: lines, total_interest: money(total_interest, "EUR")))
+}

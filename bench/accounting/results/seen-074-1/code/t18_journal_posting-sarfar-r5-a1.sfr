@@ -1,0 +1,78 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+add_to(m: &mut Map[int, money], acct: int, delta: money) {
+    zero := money(0d, "EUR")
+    cur := m.get(acct).unwrap_or(zero)
+    m.insert(acct, cur + delta)
+}
+
+to_eur(a: money, rate: decimal) -> money {
+    if currency(a) == "EUR" {
+        return a
+    }
+    return convert(a, "EUR", rate, Rounding.HalfUp)
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    zero := money(0d, "EUR")
+    mut net: Map[int, money] := {}
+    for e in &entries {
+        if len(e.lines) == 0 {
+            continue
+        }
+        code := currency(e.lines[0].amount)
+        mut dsum := money(0d, code)
+        mut csum := money(0d, code)
+        mut ed := zero
+        mut ec := zero
+        for l in &e.lines {
+            eur := to_eur(l.amount, e.rate)
+            if l.side == "D" {
+                dsum = dsum + l.amount
+                ed = ed + eur
+                add_to(&mut net, l.account, eur)
+            } else {
+                csum = csum + l.amount
+                ec = ec + eur
+                add_to(&mut net, l.account, zero - eur)
+            }
+        }
+        if dsum != csum {
+            return Result.Err(error: "entry out of balance")
+        }
+        if ed > ec {
+            add_to(&mut net, rounding_account, zero - (ed - ec))
+        } else if ec > ed {
+            add_to(&mut net, rounding_account, ec - ed)
+        }
+    }
+    mut keys := net.keys()
+    sort(&mut keys)
+    mut out: [Balance] := []
+    for k in &keys {
+        v := net.get(k).unwrap_or(zero)
+        if v > zero {
+            push(&mut out, Balance(account: k, side: "D", amount: v))
+        } else if v < zero {
+            push(&mut out, Balance(account: k, side: "C", amount: abs(v)))
+        }
+    }
+    return Result.Ok(value: out)
+}

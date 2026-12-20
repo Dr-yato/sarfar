@@ -1,0 +1,127 @@
+// Dates are handled as integer keys YYYYMMDD so that they can be compared and stepped through.
+
+is_leap_year(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap_year(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+date_key(s: string) -> int {
+    parts := split(s, "-")
+    y := parse_int(parts[0]).expect("bad date")
+    m := parse_int(parts[1]).expect("bad date")
+    d := parse_int(parts[2]).expect("bad date")
+    return y * 10000 + m * 100 + d
+}
+
+// Balances are applied day by day. Each calendar day of the quarter closes at the
+// last booked balance on or before it, or at the opening balance if none.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    zero := money(0d, "EUR")
+    end_key := date_key(quarter_end)
+
+    sp := split(quarter_start, "-")
+    mut y := parse_int(sp[0]).expect("bad quarter_start")
+    mut m := parse_int(sp[1]).expect("bad quarter_start")
+    mut d := parse_int(sp[2]).expect("bad quarter_start")
+
+    n := len(balances)
+    mut bi := 0
+    mut bal := opening_balance
+
+    mut days_overdrawn := 0
+    mut days_over_limit := 0
+    mut within_sum := 0d
+    mut over_sum := 0d
+    mut fees := zero
+    mut month_fees := zero
+    mut cur_month := -1
+
+    mut key := y * 10000 + m * 100 + d
+    while key <= end_key {
+        // Fees are capped per calendar month, so reset the running fee total on a new month.
+        month_key := y * 100 + m
+        if month_key != cur_month {
+            cur_month = month_key
+            month_fees = zero
+        }
+
+        // Apply every booking dated on or before this day.
+        mut more := bi < n
+        while more {
+            k := date_key(balances[bi].date)
+            if k <= key {
+                if k == key {
+                    bal = balances[bi].balance
+                }
+                bi = bi + 1
+                more = bi < n
+            } else {
+                more = false
+            }
+        }
+
+        // Classify the closing balance of this day.
+        if bal < zero {
+            days_overdrawn = days_overdrawn + 1
+            owed := zero - bal
+            if owed > terms.limit {
+                days_over_limit = days_over_limit + 1
+                excess := owed - terms.limit
+                over_sum = over_sum + amount(excess)
+                within_sum = within_sum + amount(terms.limit)
+                fee := min(terms.fee_per_day, terms.fee_cap_month - month_fees)
+                month_fees = month_fees + fee
+                fees = fees + fee
+            } else {
+                within_sum = within_sum + amount(owed)
+            }
+        }
+
+        // Step to the next calendar day.
+        d = d + 1
+        if d > days_in_month(y, m) {
+            d = 1
+            m = m + 1
+            if m > 12 {
+                m = 1
+                y = y + 1
+            }
+        }
+        key = y * 10000 + m * 100 + d
+    }
+
+    // Interest on day-amounts: rate% per year, actual days, 360-day year.
+    // The sums already hold amount x days, so one division by 100 * 360 is applied,
+    // followed by a single rounding to the cent.
+    interest_within := money(within_sum * terms.rate_within_pct / 36000d, "EUR", Rounding.HalfUp)
+    interest_over := money(over_sum * terms.rate_over_pct / 36000d, "EUR", Rounding.HalfUp)
+
+    total := interest_within + interest_over + fees
+
+    return Charges(
+        days_overdrawn: days_overdrawn,
+        days_over_limit: days_over_limit,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

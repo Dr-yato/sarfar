@@ -1,0 +1,61 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    zero := money(0d, "EUR")
+    threshold := money(2400d, "EUR")
+    mut totals: Map[string, money] := {}
+    mut out: [Payout] := []
+    for p in &payments {
+        d := parse_date(p.date).expect("bad date")
+        parts := split(p.date, "-")
+        key := p.supplier + "|" + parts[0]
+        before := totals.get(key).unwrap_or(zero)
+        after := before + p.fee
+        totals.insert(key, after)
+
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == p.supplier {
+                f := parse_date(c.valid_from).expect("bad date")
+                u := parse_date(c.valid_until).expect("bad date")
+                if f <= d && d <= u {
+                    exempt = true
+                }
+            }
+        }
+
+        mut withheld := zero
+        if !exempt {
+            mut taxable := zero
+            if after > threshold {
+                if before >= threshold {
+                    taxable = p.fee
+                } else {
+                    taxable = after - threshold
+                }
+            }
+            withheld = mul(taxable, 0.15d, Rounding.HalfUp)
+        }
+        transferred := p.fee + p.vat - withheld
+        out.push(Payout(withheld: withheld, transferred: transferred))
+    }
+    return out
+}

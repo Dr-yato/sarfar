@@ -1,0 +1,66 @@
+// Day number for a "YYYY-MM-DD" date. Only differences between dates are used.
+days_of(date: string) -> int {
+    parts := split(date, "-")
+    y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    mm := if m > 2 { m - 3 } else { m + 9 }
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    doy := (153 * mm + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    // Indices (into deposits) of smaller deposits not yet reported, in made order.
+    mut pending: [int] := []
+    for i, d in &deposits {
+        if d.amount >= threshold {
+            mut single_ids: [string] := []
+            push(&mut single_ids, d.id)
+            push(&mut reports, Report(kind: "SINGLE", customer: d.customer, date: d.date, total: d.amount, deposit_ids: single_ids))
+        } else {
+            push(&mut pending, i)
+            cur := days_of(d.date)
+            mut total := money(0d, "EUR")
+            mut members: [int] := []
+            mut others: [int] := []
+            for j in &pending {
+                if deposits[j].customer == d.customer && days_of(deposits[j].date) >= cur - window_days {
+                    push(&mut members, j)
+                    total = total + deposits[j].amount
+                } else {
+                    push(&mut others, j)
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for j in &members {
+                    push(&mut ids, deposits[j].id)
+                }
+                push(&mut reports, Report(kind: "LINKED", customer: d.customer, date: d.date, total: total, deposit_ids: ids))
+                pending = others
+            }
+        }
+    }
+    return reports
+}

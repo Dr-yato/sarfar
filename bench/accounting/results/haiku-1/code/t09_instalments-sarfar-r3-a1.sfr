@@ -1,0 +1,145 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+struct Ymd {
+    year: int,
+    month: int,
+    day: int
+}
+
+// Parses a non-empty string of digits as a non-negative int.
+parse_int_part(s: string) -> Result[int, string] {
+    if len(s) == 0 || contains(s, ".") || contains(s, " ") || contains(s, "+") {
+        return Result.Err(error: "bad number in date")
+    }
+    v := parse_decimal(s)?
+    return Result.Ok(value: to_int(v))
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// Parses "YYYY-MM-DD" and checks that the date exists.
+parse_date(s: string) -> Result[Ymd, string] {
+    if len(s) != 10 {
+        return Result.Err(error: "date must be YYYY-MM-DD")
+    }
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "date must be YYYY-MM-DD")
+    }
+    if len(parts[0]) != 4 || len(parts[1]) != 2 || len(parts[2]) != 2 {
+        return Result.Err(error: "date must be YYYY-MM-DD")
+    }
+    y := parse_int_part(clone(parts[0]))?
+    m := parse_int_part(clone(parts[1]))?
+    d := parse_int_part(clone(parts[2]))?
+    if y < 1 {
+        return Result.Err(error: "invalid year")
+    }
+    if m < 1 || m > 12 {
+        return Result.Err(error: "invalid month")
+    }
+    if d < 1 || d > days_in_month(y, m) {
+        return Result.Err(error: "invalid day")
+    }
+    return Result.Ok(value: Ymd(year: y, month: m, day: d))
+}
+
+// Left-pads a non-negative int with zeros to the given width.
+pad(v: int, width: int) -> string {
+    mut s := to_string(v)
+    while len(s) < width {
+        s = "0" + s
+    }
+    return s
+}
+
+format_date(d: &Ymd) -> string {
+    return pad(d.year, 4) + "-" + pad(d.month, 2) + "-" + pad(d.day, 2)
+}
+
+// Date `k` months after `start`, on the same day of the month if it exists,
+// otherwise on the last day of that month.
+add_months(start: &Ymd, k: int) -> Ymd {
+    total := (start.month - 1) + k
+    y := start.year + total / 12
+    m := total % 12 + 1
+    mut d := start.day
+    dim := days_in_month(y, m)
+    if d > dim {
+        d = dim
+    }
+    return Ymd(year: y, month: m, day: d)
+}
+
+// `total` is the invoice total in EUR. `start_date` is "YYYY-MM-DD". `instalments` is the number
+// of monthly instalments. `down_payment_pct` is a percentage of the total (0 for no down payment).
+// Return Result.Err with any message for an error.
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "amounts must be in EUR")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "down payment must be between 0 and 100 percent")
+    }
+    start := parse_date(start_date)?
+
+    total_amt := amount(total)
+    total_cents := to_int(total_amt * 100d)
+    if total_cents <= 0 {
+        return Result.Err(error: "total must be positive")
+    }
+
+    down_amt := round_to(total_amt * down_payment_pct / 100d, 2)
+    down_cents := to_int(down_amt * 100d)
+    rest := total_cents - down_cents
+    if rest < 0 {
+        return Result.Err(error: "down payment exceeds total")
+    }
+
+    // Round the instalment down to the cent; the leftover cents go on the first instalment.
+    base := rest / instalments
+    extra := rest % instalments
+    if base < 2500 {
+        return Result.Err(error: "each monthly instalment must be at least 25.00 EUR")
+    }
+
+    mut out: [Payment] := []
+
+    if down_cents > 0 {
+        push(&mut out, Payment(due_date: format_date(&start), amount: money(to_decimal(down_cents) / 100d, "EUR")))
+    }
+
+    mut k := 1
+    while k <= instalments {
+        mut cents := base
+        if k == 1 {
+            cents = base + extra
+        }
+        due := add_months(&start, k)
+        push(&mut out, Payment(due_date: format_date(&due), amount: money(to_decimal(cents) / 100d, "EUR")))
+        k = k + 1
+    }
+
+    return Result.Ok(value: out)
+}

@@ -1,0 +1,113 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if currency(opening_balance) != "EUR" {
+        return Result.Err(error: "opening balance must be in EUR")
+    }
+
+    mut basis := 365
+    mut thirty := false
+    if convention == "ACT/365" {
+        basis = 365
+    } else if convention == "ACT/360" {
+        basis = 360
+    } else if convention == "30E/360" {
+        basis = 360
+        thirty = true
+    } else {
+        return Result.Err(error: "unknown day-count convention: " + convention)
+    }
+
+    first_day := parse_date(period_start)?
+    last_day := parse_date(period_end)?
+    if last_day < first_day {
+        return Result.Err(error: "period end is before period start")
+    }
+
+    mut mov_days: [date] := []
+    mut mov_amts: [decimal] := []
+    for m in &movements {
+        if currency(m.amount) != "EUR" {
+            return Result.Err(error: "movements must be in EUR")
+        }
+        md := parse_date(m.value_date)?
+        if md < first_day {
+            return Result.Err(error: "movement before the period: " + m.value_date)
+        }
+        if md > last_day {
+            return Result.Err(error: "movement after the period: " + m.value_date)
+        }
+        push(&mut mov_days, md)
+        push(&mut mov_amts, amount(m.amount))
+    }
+
+    mut rate_days: [date] := []
+    mut rate_vals: [decimal] := []
+    for r in &rates {
+        rd := parse_date(r.valid_from)?
+        push(&mut rate_days, rd)
+        push(&mut rate_vals, r.rate_pct)
+    }
+    if len(rate_days) == 0 {
+        return Result.Err(error: "no rate table")
+    }
+    if rate_days[0] > first_day {
+        return Result.Err(error: "no rate applies on the period start")
+    }
+
+    // Walk the period one calendar day at a time. Each day carries the balance
+    // after that day's value-dated movements, the rate in force that day, and
+    // its day count (1 for ACT; the 30E/360 step from this day to the next otherwise).
+    // The 30E/360 steps add up to the 30E/360 count of the whole period.
+    mut bal := amount(opening_balance)
+    mut numer := 0d
+    mut days := 0
+    mut current := first_day
+    while current <= last_day {
+        for i in 0..len(mov_days) {
+            if mov_days[i] == current {
+                bal = bal + mov_amts[i]
+            }
+        }
+
+        mut rate := rate_vals[0]
+        for j in 0..len(rate_days) {
+            if rate_days[j] <= current {
+                rate = rate_vals[j]
+            }
+        }
+
+        mut step := 1
+        if thirty {
+            step = day_count(current, add_days(current, 1), DayCount.Thirty360European)
+        }
+
+        numer = numer + bal * rate * to_decimal(step)
+        days = days + step
+        current = add_days(current, 1)
+    }
+
+    // interest = numer / (100 * basis), kept exact to 18 places, then rounded once to the cent.
+    interest := money(div(numer, to_decimal(100 * basis), 18, Rounding.HalfUp), "EUR", Rounding.HalfUp)
+    closing := money(bal, "EUR") + interest
+
+    return Result.Ok(value: InterestResult(interest_days: days, interest: interest, closing_balance: closing))
+}

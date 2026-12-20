@@ -1,0 +1,23 @@
+struct Deposit {
+    net: money,   // as printed on the deposit invoice
+    vat: money,   // as printed on the deposit invoice
+    paid: money   // money received on this deposit invoice so far (0 if unpaid)
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+// `vat_pct` is the VAT rate of the final invoice in percent (19 means 19%). All amounts
+// are in EUR. Return Result.Err with any message when the final invoice must be rejected.
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    // your code
+}

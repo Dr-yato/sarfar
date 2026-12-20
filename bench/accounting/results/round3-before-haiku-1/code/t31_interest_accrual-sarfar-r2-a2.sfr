@@ -1,0 +1,214 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+is_leap(y: int) -> bool {
+    if (y % 400) == 0 {
+        return true
+    }
+    if (y % 100) == 0 {
+        return false
+    }
+    return (y % 4) == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 {
+        return 30
+    }
+    if m == 6 {
+        return 30
+    }
+    if m == 9 {
+        return 30
+    }
+    if m == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_date(s: string) -> Result[Ymd, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if m > 12 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if d < 1 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    if d > days_in_month(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: Ymd(y: y, m: m, d: d))
+}
+
+// Day serial for ACT counting; only differences are meaningful.
+serial(p: &Ymd) -> int {
+    mut yy := p.y
+    if p.m <= 2 {
+        yy = p.y - 1
+    }
+    mp := (p.m + 9) % 12
+    doy := (153 * mp + 2) / 5 + p.d
+    return 365 * yy + yy / 4 - yy / 100 + yy / 400 + doy
+}
+
+next_day(p: &Ymd) -> Ymd {
+    if p.d < days_in_month(p.y, p.m) {
+        return Ymd(y: p.y, m: p.m, d: p.d + 1)
+    }
+    if p.m < 12 {
+        return Ymd(y: p.y, m: p.m + 1, d: 1)
+    }
+    return Ymd(y: p.y + 1, m: 1, d: 1)
+}
+
+cap30(d: int) -> int {
+    if d > 30 {
+        return 30
+    }
+    return d
+}
+
+// 30E/360 count from day a to the next day b (b is the day after a).
+// Summed over consecutive days, these give the 30E/360 day count exactly.
+weight360(a: &Ymd, b: &Ymd) -> int {
+    return 360 * (b.y - a.y) + 30 * (b.m - a.m) + (cap30(b.d) - cap30(a.d))
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    mut basis := 0
+    if convention == "ACT/365" {
+        basis = 365
+    }
+    if convention == "ACT/360" {
+        basis = 360
+    }
+    if convention == "30E/360" {
+        basis = 360
+    }
+    if basis == 0 {
+        return Result.Err(error: "unknown day-count convention: " + convention)
+    }
+
+    if currency(opening_balance) != "EUR" {
+        return Result.Err(error: "opening balance must be in EUR")
+    }
+
+    pstart := parse_date(period_start)?
+    pend := parse_date(period_end)?
+    ss := serial(&pstart)
+    es := serial(&pend)
+    if es < ss {
+        return Result.Err(error: "period end is before period start")
+    }
+
+    mut mv_day: [int] := []
+    mut mv_amt: [decimal] := []
+    for mv in &movements {
+        if currency(mv.amount) != "EUR" {
+            return Result.Err(error: "movements must be in EUR")
+        }
+        mdate := parse_date(mv.value_date)?
+        ms := serial(&mdate)
+        if ms < ss {
+            return Result.Err(error: "movement before the period: " + mv.value_date)
+        }
+        if ms > es {
+            return Result.Err(error: "movement after the period: " + mv.value_date)
+        }
+        push(&mut mv_day, ms)
+        push(&mut mv_amt, amount(mv.amount))
+    }
+
+    mut rs: [int] := []
+    mut rp: [decimal] := []
+    for rc in &rates {
+        rdate := parse_date(rc.valid_from)?
+        push(&mut rs, serial(&rdate))
+        push(&mut rp, rc.rate_pct)
+    }
+
+    mut bal := amount(opening_balance)
+    mut num := to_decimal(0)
+    mut days := 0
+    mut cur := pstart
+    while serial(&cur) <= es {
+        cs := serial(&cur)
+
+        // A movement changes the balance from its value date on.
+        for i in 0..len(mv_day) {
+            if mv_day[i] == cs {
+                bal = bal + mv_amt[i]
+            }
+        }
+
+        // The rate in effect is the one with the latest valid_from on or before this day.
+        mut best := -1
+        mut rate_now := to_decimal(0)
+        for j in 0..len(rs) {
+            if rs[j] <= cs {
+                if rs[j] >= best {
+                    best = rs[j]
+                    rate_now = rp[j]
+                }
+            }
+        }
+        if best < 0 {
+            return Result.Err(error: "no rate in effect at the start of the period")
+        }
+
+        nxt := next_day(&cur)
+        mut w := 1
+        if convention == "30E/360" {
+            w = weight360(&cur, &nxt)
+        }
+        days = days + w
+        num = num + bal * rate_now * to_decimal(w)
+
+        cur = nxt
+    }
+
+    interest_raw := num / to_decimal(100 * basis)
+    interest_dec := round_to(interest_raw, 2)
+    closing_dec := bal + interest_dec
+
+    return Result.Ok(value: InterestResult(interest_days: days, interest: money(interest_dec, "EUR"), closing_balance: money(closing_dec, "EUR")))
+}

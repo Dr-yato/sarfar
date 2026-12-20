@@ -1,0 +1,77 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    mut bal: Map[int, decimal] := {}
+
+    for entry in &entries {
+        cur := if len(entry.lines) > 0 { currency(entry.lines[0].amount) } else { "EUR" }
+        mut dsum := money(0d, cur)
+        mut csum := money(0d, cur)
+        for line in &entry.lines {
+            if currency(line.amount) != cur {
+                return Result.Err(error: "entry mixes currencies")
+            }
+            if line.side == "D" {
+                dsum = dsum + line.amount
+            } else {
+                csum = csum + line.amount
+            }
+        }
+        if dsum != csum {
+            return Result.Err(error: "entry does not balance in " + cur)
+        }
+
+        mut deb := 0d
+        mut cred := 0d
+        for line in &entry.lines {
+            eur := round_to(amount(line.amount) * entry.rate, 2)
+            mut delta := eur
+            if line.side == "D" {
+                deb = deb + eur
+            } else {
+                cred = cred + eur
+                delta = 0d - eur
+            }
+            prev := bal.get(line.account).unwrap_or(0d)
+            bal.insert(line.account, prev + delta)
+        }
+
+        // Book the EUR rounding difference so the entry balances in EUR.
+        diff := deb - cred
+        if diff != 0d {
+            prev_r := bal.get(rounding_account).unwrap_or(0d)
+            bal.insert(rounding_account, prev_r - diff)
+        }
+    }
+
+    mut accts := bal.keys()
+    sort(&mut accts)
+
+    mut out: [Balance] := []
+    for a in &accts {
+        v := bal.get(a).unwrap_or(0d)
+        if v != 0d {
+            s := if v > 0d { "D" } else { "C" }
+            push(&mut out, Balance(account: a, side: s, amount: money(round_to(abs(v), 2), "EUR")))
+        }
+    }
+
+    return Result.Ok(value: out)
+}

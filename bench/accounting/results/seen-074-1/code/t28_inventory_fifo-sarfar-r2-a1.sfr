@@ -1,0 +1,110 @@
+struct Movement {
+    kind: string,
+    reference: string,
+    quantity: int,
+    invoice_amount: money
+}
+
+struct FifoMonth {
+    sale_costs: [money],
+    cost_of_sales: money,
+    closing_quantity: int,
+    closing_value: money
+}
+
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut q0: [int] := []
+    mut v0: [money] := []
+    mut rem: [int] := []
+    mut vrem: [money] := []
+    mut sale_refs: [string] := []
+    mut sale_qtys: [int] := []
+    mut sale_costs: [money] := []
+    zero := money(0d, "EUR")
+    mut total_sales := zero
+    mut total_returns := zero
+    mut head := 0
+
+    for m in &movements {
+        if m.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if m.kind == "purchase" {
+            inv := m.invoice_amount
+            push(&mut q0, m.quantity)
+            push(&mut v0, inv)
+            push(&mut rem, m.quantity)
+            push(&mut vrem, inv)
+        } else if m.kind == "sale" {
+            mut available := 0
+            for i in head..len(rem) {
+                available = available + rem[i]
+            }
+            if m.quantity > available {
+                return Result.Err(error: "sale exceeds stock: " + m.reference)
+            }
+            mut left := m.quantity
+            mut cost := zero
+            while left > 0 {
+                while rem[head] == 0 {
+                    head = head + 1
+                }
+                r := rem[head]
+                mut take := left
+                if r < take {
+                    take = r
+                }
+                mut c := zero
+                if take == r {
+                    c = vrem[head]
+                } else {
+                    c = prorate(v0[head], take, q0[head], Rounding.HalfUp)
+                }
+                vrem[head] = vrem[head] - c
+                rem[head] = r - take
+                cost = cost + c
+                left = left - take
+            }
+            push(&mut sale_refs, m.reference)
+            push(&mut sale_qtys, m.quantity)
+            push(&mut sale_costs, cost)
+            total_sales = total_sales + cost
+        } else if m.kind == "return" {
+            mut found := -1
+            for i in 0..len(sale_refs) {
+                if found < 0 && sale_refs[i] == m.reference {
+                    found = i
+                }
+            }
+            if found < 0 {
+                return Result.Err(error: "return for unknown sale: " + m.reference)
+            }
+            sold := sale_qtys[found]
+            if m.quantity > sold {
+                return Result.Err(error: "return exceeds units sold: " + m.reference)
+            }
+            val := prorate(sale_costs[found], m.quantity, sold, Rounding.HalfUp)
+            push(&mut q0, m.quantity)
+            push(&mut v0, val)
+            push(&mut rem, m.quantity)
+            push(&mut vrem, val)
+            total_returns = total_returns + val
+        } else {
+            return Result.Err(error: "unknown movement kind: " + m.kind)
+        }
+    }
+
+    mut closing_q := 0
+    mut closing_v := zero
+    for i in 0..len(rem) {
+        closing_q = closing_q + rem[i]
+        closing_v = closing_v + vrem[i]
+    }
+
+    return Result.Ok(value: FifoMonth(
+        sale_costs: sale_costs,
+        cost_of_sales: total_sales - total_returns,
+        closing_quantity: closing_q,
+        closing_value: closing_v
+    ))
+}

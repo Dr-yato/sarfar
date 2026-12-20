@@ -1,0 +1,80 @@
+struct InvoiceLine {
+    quantity: int,     // units invoiced
+    unit_price: money, // EUR, net, before the invoice discount
+    vat_rate: int      // 19 or 7
+}
+
+struct CreditNote {
+    line_credits: [money], // net credited for each invoice line, in invoice order
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    zero := money(0d, "EUR")
+    if len(returned) != len(invoice_lines) {
+        return Result.Err(error: "returned length mismatch")
+    }
+    mut credits: [money] := []
+    mut net19 := zero
+    mut net7 := zero
+    for i in 0..len(invoice_lines) {
+        q := invoice_lines[i].quantity
+        price := invoice_lines[i].unit_price
+        rate := invoice_lines[i].vat_rate
+        base := price * q
+        charged := prorate(base, 100d - discount_pct, 100d, Rounding.HalfUp)
+        mut done := 0
+        mut credited := zero
+        for k in 0..len(earlier_returns) {
+            if i < len(earlier_returns[k]) {
+                r := earlier_returns[k][i]
+                if r < 0 || r > q - done {
+                    return Result.Err(error: "invalid earlier return")
+                }
+                if r > 0 {
+                    mut c := zero
+                    if r == q - done {
+                        c = charged - credited
+                    } else {
+                        c = prorate(charged, r, q, Rounding.HalfUp)
+                    }
+                    credited = credited + c
+                    done = done + r
+                }
+            }
+        }
+        now := returned[i]
+        if now < 0 || now > q - done {
+            return Result.Err(error: "returning more than outstanding")
+        }
+        mut credit := zero
+        if now > 0 {
+            if now == q - done {
+                credit = charged - credited
+            } else {
+                credit = prorate(charged, now, q, Rounding.HalfUp)
+            }
+        }
+        push(&mut credits, credit)
+        if rate == 19 {
+            net19 = net19 + credit
+        } else {
+            net7 = net7 + credit
+        }
+    }
+    vat19 := mul(net19, 0.19d, Rounding.HalfUp)
+    vat7 := mul(net7, 0.07d, Rounding.HalfUp)
+    gross := net19 + vat19 + net7 + vat7
+    return Result.Ok(value: CreditNote(
+        line_credits: credits,
+        net_19: net19,
+        vat_19: vat19,
+        net_7: net7,
+        vat_7: vat7,
+        gross: gross
+    ))
+}

@@ -1,0 +1,89 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    zero := money(0d, "EUR")
+    start := parse_date(quarter_start).expect("bad quarter_start")
+    end := parse_date(quarter_end).expect("bad quarter_end")
+    ndays := days_between(start, end)
+
+    mut balance := opening_balance
+    mut idx := 0
+    mut days_od := 0
+    mut days_over := 0
+    mut sum_within := zero
+    mut sum_over := zero
+    mut fees := zero
+    mut month_fee := zero
+    mut cur_month := -1
+
+    for i in 0..=ndays {
+        day := add_days(start, i)
+        ds := to_string(day)
+        while idx < len(balances) && balances[idx].date == ds {
+            balance = balances[idx].balance
+            idx = idx + 1
+        }
+        mk := year(day) * 12 + month(day)
+        if mk != cur_month {
+            cur_month = mk
+            month_fee = zero
+        }
+        if balance < zero {
+            days_od = days_od + 1
+            overdraft := zero - balance
+            if overdraft > terms.limit {
+                sum_within = sum_within + terms.limit
+                sum_over = sum_over + (overdraft - terms.limit)
+                days_over = days_over + 1
+                room := terms.fee_cap_month - month_fee
+                mut inc := terms.fee_per_day
+                if room < inc {
+                    inc = room
+                }
+                if inc < zero {
+                    inc = zero
+                }
+                month_fee = month_fee + inc
+                fees = fees + inc
+            } else {
+                sum_within = sum_within + overdraft
+            }
+        }
+    }
+
+    interest_within := prorate(sum_within, terms.rate_within_pct, 36000d, Rounding.HalfUp)
+    interest_over := prorate(sum_over, terms.rate_over_pct, 36000d, Rounding.HalfUp)
+    total := interest_within + interest_over + fees
+
+    return Charges(
+        days_overdrawn: days_od,
+        days_over_limit: days_over,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

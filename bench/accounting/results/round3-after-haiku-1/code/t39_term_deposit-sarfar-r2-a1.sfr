@@ -1,0 +1,99 @@
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+// Year basis for each supported convention.
+interest_basis(conv: string) -> Result[int, string] {
+    if conv == "ACT/360" {
+        return Result.Ok(value: 360)
+    }
+    if conv == "ACT/365F" {
+        return Result.Ok(value: 365)
+    }
+    if conv == "30E/360" {
+        return Result.Ok(value: 360)
+    }
+    return Result.Err(error: "unsupported day-count convention: " + conv)
+}
+
+// Days between two dates under the given convention.
+day_span(from_d: date, to_d: date, conv: string) -> int {
+    if conv == "30E/360" {
+        return day_count(from_d, to_d, DayCount.Thirty360European)
+    }
+    return day_count(from_d, to_d, DayCount.Actual)
+}
+
+// Simple interest: principal * rate% * days / basis, rounded once to the cent.
+accrued(principal: money, rate_pct: decimal, days: int, basis: int) -> money {
+    return prorate(principal, rate_pct * to_decimal(days), to_decimal(basis) * 100d, Rounding.HalfUp)
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    if currency(dep.principal) != "EUR" {
+        return Result.Err(error: "deposit must be in EUR")
+    }
+    if currency(exemption_left) != "EUR" {
+        return Result.Err(error: "exemption must be in EUR")
+    }
+
+    basis := interest_basis(dep.convention)?
+    start := parse_date(dep.start_date)?
+    maturity := parse_date(dep.maturity)?
+    if maturity <= start {
+        return Result.Err(error: "maturity must be after the start date")
+    }
+
+    mut until := maturity
+    mut rate := dep.annual_rate_pct
+    mut broke := false
+    if dep.paid_back_on != "" {
+        paid := parse_date(dep.paid_back_on)?
+        if paid > maturity {
+            return Result.Err(error: "deposit paid back after maturity")
+        }
+        if paid < start {
+            return Result.Err(error: "deposit paid back before the start date")
+        }
+        until = paid
+        rate = dep.break_rate_pct
+        broke = true
+    }
+
+    days := day_span(start, until, dep.convention)
+    mut interest := accrued(dep.principal, rate, days, basis)
+    if broke && days < 30 {
+        interest = money(0d, "EUR")
+    }
+
+    zero := money(0d, "EUR")
+    available := max(exemption_left, zero)
+    used := min(interest, available)
+    taxable := interest - used
+    tax := prorate(taxable, 25d, 100d, Rounding.Down)
+    surcharge := prorate(tax, 55d, 1000d, Rounding.Down)
+    paid_out := dep.principal + interest - tax - surcharge
+
+    return Result.Ok(value: Payout(
+        interest: interest,
+        exemption_used: used,
+        tax: tax,
+        surcharge: surcharge,
+        paid_out: paid_out
+    ))
+}

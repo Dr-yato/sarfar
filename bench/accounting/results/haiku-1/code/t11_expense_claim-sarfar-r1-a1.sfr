@@ -1,0 +1,123 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// Converts a receipt to EUR, rounding half away from zero to the cent.
+eur_of(m: money, rate: decimal) -> money {
+    if currency(m) == "EUR" {
+        return m
+    }
+    return money(round_to(amount(m) * rate, 2), "EUR")
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    zero := money(0.00d, "EUR")
+    cap_meal_day := money(40.00d, "EUR")
+    cap_night := 150.00d
+    limit_no_receipt := money(10.00d, "EUR")
+    limit_dept_head := money(500.00d, "EUR")
+    limit_finance := money(2500.00d, "EUR")
+
+    // Pass 1: classify each line and work out its EUR claim and the part that is eligible.
+    // kind: 0 meal, 1 hotel, 2 mileage, 3 other
+    mut kinds: [int] := []
+    mut days: [int] := []
+    mut qtys: [int] := []
+    mut claims: [money] := []
+    mut eligibles: [money] := []
+
+    for line in &lines {
+        mut kind := 3
+        if line.category == "meal" {
+            kind = 0
+        } else if line.category == "hotel" {
+            kind = 1
+        } else if line.category == "mileage" {
+            kind = 2
+        }
+
+        mut claim := zero
+        mut eligible := zero
+        if kind == 2 {
+            claim = money(to_decimal(line.quantity) * 0.30d, "EUR")
+            eligible = claim
+        } else {
+            claim = eur_of(line.amount, rate)
+            if line.has_receipt || claim <= limit_no_receipt {
+                eligible = claim
+            }
+        }
+
+        push(&mut kinds, kind)
+        push(&mut days, line.day)
+        push(&mut qtys, line.quantity)
+        push(&mut claims, claim)
+        push(&mut eligibles, eligible)
+    }
+
+    // Pass 2: apply the category limits.
+    mut paid := zero
+    mut claimed := zero
+    n := len(kinds)
+    mut i := 0
+    while i < n {
+        claimed = claimed + claims[i]
+
+        if kinds[i] == 0 {
+            // Meals: the day cap applies to all eligible meals of the day together.
+            // Handle each day once, at its first meal line.
+            mut first := true
+            mut j := 0
+            while j < i {
+                if kinds[j] == 0 && days[j] == days[i] {
+                    first = false
+                }
+                j = j + 1
+            }
+            if first {
+                mut day_total := zero
+                mut k := 0
+                while k < n {
+                    if kinds[k] == 0 && days[k] == days[i] {
+                        day_total = day_total + eligibles[k]
+                    }
+                    k = k + 1
+                }
+                paid = paid + min(day_total, cap_meal_day)
+            }
+        } else if kinds[i] == 1 {
+            // Hotel: 150.00 per night on this bill.
+            night_cap := money(cap_night * to_decimal(qtys[i]), "EUR")
+            paid = paid + min(eligibles[i], night_cap)
+        } else {
+            // Mileage and other lines: paid in full when eligible.
+            paid = paid + eligibles[i]
+        }
+
+        i = i + 1
+    }
+
+    // Approvals: the manager always; the department head above 500.00; the finance director above 2500.00.
+    mut approvals: [string] := []
+    push(&mut approvals, "manager")
+    if paid > limit_dept_head {
+        push(&mut approvals, "department_head")
+    }
+    if paid > limit_finance {
+        push(&mut approvals, "finance_director")
+    }
+
+    return Payout(paid: paid, not_paid: claimed - paid, approvals: approvals)
+}

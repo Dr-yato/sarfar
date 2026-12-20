@@ -1,0 +1,160 @@
+// Bank payment reconciliation for one customer (ticket AR-377).
+
+// Splits text into words. Spaces and common punctuation separate words, so an
+// invoice number only matches as a whole word.
+words_of(s: string) -> [string] {
+    mut parts := [s]
+    seps := [" ", ",", ";", ":", ".", "(", ")", "/", "'", "!", "?", "[", "]", "#"]
+    for sep in &seps {
+        mut next: [string] := []
+        for p in &parts {
+            pieces := split(p, sep)
+            for q in &pieces {
+                push(&mut next, q)
+            }
+        }
+        parts = next
+    }
+    return parts
+}
+
+// Removes every decimal digit from s.
+strip_digits(s: string) -> string {
+    mut r := s
+    digits := ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    for d in &digits {
+        parts := split(r, d)
+        r = join(parts, "")
+    }
+    return r
+}
+
+// True when s is non-empty and contains only decimal digits.
+is_digits(s: string) -> bool {
+    return len(s) > 0 && len(strip_digits(s)) == 0
+}
+
+// Invoice numbers (INV-<digits>) that appear as whole words in a payment
+// reference. Case-insensitive; each number is listed once.
+invoice_refs(text: string) -> [string] {
+    mut found: [string] := []
+    up := upper(text)
+    toks := words_of(up)
+    for t in &toks {
+        pieces := split(t, "INV-")
+        if len(pieces) == 2 && pieces[0] == "" && is_digits(pieces[1]) {
+            key := "INV-" + pieces[1]
+            if !contains(found, key) {
+                push(&mut found, key)
+            }
+        }
+    }
+    return found
+}
+
+// Index of the open-items entry whose number matches key, or -1.
+find_invoice(invoices: &[OpenInvoice], key: string) -> int {
+    for i in 0..len(invoices) {
+        if upper(invoices[i].number) == key {
+            return i
+        }
+    }
+    return -1
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15d, "EUR")
+
+    // line_of[j] is the index of the payment line that settles invoice j, or -1.
+    mut line_of: [int] := []
+    for j in 0..len(invoices) {
+        push(&mut line_of, -1)
+    }
+
+    // line_charges[i] is the bank charges booked on payment line i.
+    mut line_charges: [money] := []
+    for i in 0..len(payments) {
+        push(&mut line_charges, zero)
+    }
+
+    // Step 1: payments whose reference contains invoice numbers.
+    for i in 0..len(payments) {
+        refs := invoice_refs(payments[i].reference)
+        if len(refs) > 0 {
+            mut idx: [int] := []
+            mut ok := true
+            for r in &refs {
+                j := find_invoice(&invoices, r)
+                if j < 0 {
+                    ok = false
+                } else {
+                    if line_of[j] != -1 {
+                        ok = false
+                    } else {
+                        push(&mut idx, j)
+                    }
+                }
+            }
+            if ok {
+                mut total := zero
+                for k in &idx {
+                    total = total + invoices[k].open_amount
+                }
+                // Charges are the shortfall, allowed up to 15.00. Overpayments
+                // and larger shortfalls are left for AR.
+                diff := total - payments[i].received
+                if diff >= zero && diff <= limit {
+                    for k in &idx {
+                        line_of[k] = i
+                    }
+                    line_charges[i] = diff
+                }
+            }
+        }
+    }
+
+    // Step 2: payments with no invoice number in the reference, matched by amount.
+    for i in 0..len(payments) {
+        refs := invoice_refs(payments[i].reference)
+        if len(refs) == 0 {
+            mut count := 0
+            mut found := -1
+            for j in 0..len(invoices) {
+                if line_of[j] == -1 && invoices[j].open_amount == payments[i].received {
+                    count = count + 1
+                    found = j
+                }
+            }
+            if count == 1 {
+                line_of[found] = i
+            }
+        }
+    }
+
+    // Assemble the result.
+    mut lines: [LineMatch] := []
+    mut charges_total := zero
+    for i in 0..len(payments) {
+        mut invs: [string] := []
+        for j in 0..len(invoices) {
+            if line_of[j] == i {
+                push(&mut invs, invoices[j].number)
+            }
+        }
+        charges_total = charges_total + line_charges[i]
+        line := LineMatch(id: payments[i].id, invoices: invs, charges: line_charges[i])
+        push(&mut lines, line)
+    }
+
+    mut still_open: [string] := []
+    for j in 0..len(invoices) {
+        if line_of[j] == -1 {
+            push(&mut still_open, invoices[j].number)
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still_open, charges: charges_total)
+}

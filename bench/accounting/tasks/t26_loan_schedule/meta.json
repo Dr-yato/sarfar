@@ -1,0 +1,1 @@
+{"suite": "holdout", "flag_tests": ["24,301.50 x 4% / 12 is exactly 81.005, so 81.01; a monthly rate worked out first (0.3333...%) gives 81.00; boundary on commercial rounding"]}

@@ -1,0 +1,107 @@
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// returns [year, month, day]
+parse_date(s: string) -> Result[[int], string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > days_in_month(y, m) {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: [y, m, d])
+}
+
+day_number(ymd: &[int]) -> int {
+    y := ymd[0]
+    m := ymd[1]
+    d := ymd[2]
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+days_30e(a: &[int], b: &[int]) -> int {
+    d1 := min(a[2], 30)
+    d2 := min(b[2], 30)
+    return 360 * (b[0] - a[0]) + 30 * (b[1] - a[1]) + (d2 - d1)
+}
+
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    conv := dep.convention
+    if conv != "ACT/360" && conv != "ACT/365F" && conv != "30E/360" {
+        return Result.Err(error: "unsupported convention")
+    }
+    broken := dep.paid_back_on != ""
+    start := parse_date(dep.start_date)?
+    mat := parse_date(dep.maturity)?
+    mut end := mat
+    mut rate := dep.annual_rate_pct
+    if broken {
+        end = parse_date(dep.paid_back_on)?
+        rate = dep.break_rate_pct
+    }
+    sn := day_number(&start)
+    en := day_number(&end)
+    mn := day_number(&mat)
+    if en < sn {
+        return Result.Err(error: "end before start")
+    }
+    if broken && en > mn {
+        return Result.Err(error: "paid back after maturity")
+    }
+    if rate < 0d {
+        return Result.Err(error: "negative rate")
+    }
+    zero := money(0d, "EUR")
+    mut interest := zero
+    if !(broken && en - sn < 30) {
+        mut days := en - sn
+        mut denom := 360
+        if conv == "ACT/365F" {
+            denom = 365
+        }
+        if conv == "30E/360" {
+            days = days_30e(&start, &end)
+        }
+        if days > 0 {
+            part := rate * to_decimal(days)
+            whole := to_decimal(denom * 100)
+            interest = prorate(dep.principal, part, whole, Rounding.HalfUp)
+        }
+    }
+    mut used := min(interest, max(exemption_left, zero))
+    taxable := interest - used
+    tax := mul(taxable, 0.25d, Rounding.Down)
+    surcharge := mul(tax, 0.055d, Rounding.Down)
+    paid := dep.principal + interest - tax - surcharge
+    return Result.Ok(value: Payout(
+        interest: interest,
+        exemption_used: used,
+        tax: tax,
+        surcharge: surcharge,
+        paid_out: paid
+    ))
+}

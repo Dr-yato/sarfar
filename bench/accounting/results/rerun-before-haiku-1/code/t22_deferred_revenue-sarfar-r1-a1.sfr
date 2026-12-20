@@ -1,0 +1,130 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+parse_int(s: string) -> int {
+    n := parse_decimal(s).expect("invalid date part")
+    return to_int(n)
+}
+
+// Day number for "YYYY-MM-DD".
+parse_day(s: string) -> int {
+    parts := split(s, "-")
+    y := parse_int(parts[0])
+    m := parse_int(parts[1])
+    d := parse_int(parts[2])
+    return days_from_civil(y, m, d)
+}
+
+// Month index (year * 12 + month - 1) for "YYYY-MM-DD".
+parse_month_index(s: string) -> int {
+    parts := split(s, "-")
+    y := parse_int(parts[0])
+    m := parse_int(parts[1])
+    return y * 12 + m - 1
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+imax(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+imin(a: int, b: int) -> int {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+// Day number of the first day of the month with index idx (year * 12 + month - 1).
+month_first(idx: int) -> int {
+    return days_from_civil(idx / 12, idx % 12 + 1, 1)
+}
+
+// gross * days / total, rounded commercially (half away from zero) to the cent.
+share(gross: decimal, days: int, total: int) -> decimal {
+    x := gross * to_decimal(days) / to_decimal(total)
+    return round_to(x, 2)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    gross := amount(invoice)
+
+    start_day := parse_day(period_start)
+    end_day := parse_day(period_end)
+    total := end_day - start_day + 1
+
+    cancelled := last_service_day != ""
+    mut served_day := end_day
+    mut served_idx := parse_month_index(period_end)
+    mut refund_dec := 0.00d
+
+    if cancelled {
+        served_day = parse_day(last_service_day)
+        served_idx = parse_month_index(last_service_day)
+        unused := end_day - served_day
+        refund_dec = share(gross, unused, total)
+    }
+
+    net := gross - refund_dec
+
+    mut months: [MonthRevenue] := []
+    mut idx := parse_month_index(period_start)
+    end_idx := served_idx
+    mut prior := 0.00d
+
+    while idx <= end_idx {
+        first := month_first(idx)
+        next_first := month_first(idx + 1)
+        seg_start := imax(start_day, first)
+        seg_end := imin(served_day, next_first - 1)
+        days := seg_end - seg_start + 1
+
+        mut rev := 0.00d
+        if idx == end_idx {
+            rev = net - prior
+        } else {
+            rev = share(gross, days, total)
+        }
+        prior = prior + rev
+
+        key := to_string(idx / 12) + "-" + pad2(idx % 12 + 1)
+        push(&mut months, MonthRevenue(month: key, revenue: money(rev, cur)))
+        idx = idx + 1
+    }
+
+    return Schedule(months: months, refund: money(refund_dec, cur))
+}

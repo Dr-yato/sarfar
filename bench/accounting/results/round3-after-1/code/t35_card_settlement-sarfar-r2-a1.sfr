@@ -1,0 +1,69 @@
+struct Contract {
+    percent: decimal,      // 1.40 means 1.40%
+    fixed: money,          // per sale, EUR; 0 if none
+    minimum: money,        // per sale, EUR; 0 if none
+    chargeback_fee: money  // EUR
+}
+
+struct Transaction {
+    reference: string,
+    kind: string,     // "sale", "refund" or "chargeback"
+    amount: money     // EUR, always positive
+}
+
+struct Settlement {
+    fees: [money],    // one per transaction, in the order given
+    sales: money,
+    refunds: money,
+    chargebacks: money,
+    total_fees: money,
+    payout: money,
+    carried_forward: money
+}
+
+// `carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount.
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut fees: [money] := []
+    mut sales := zero
+    mut refunds := zero
+    mut chargebacks := zero
+    mut total_fees := zero
+
+    for t in &transactions {
+        mut fee := zero
+        if t.kind == "sale" {
+            sales = sales + t.amount
+            pct := prorate(t.amount, contract.percent, 100d, Rounding.HalfUp)
+            fee = pct + contract.fixed
+            if fee < contract.minimum {
+                fee = contract.minimum
+            }
+        } else if t.kind == "refund" {
+            refunds = refunds + t.amount
+        } else if t.kind == "chargeback" {
+            chargebacks = chargebacks + t.amount
+            fee = contract.chargeback_fee
+        }
+        total_fees = total_fees + fee
+        push(&mut fees, fee)
+    }
+
+    net := sales - refunds - chargebacks - total_fees + carried
+    mut payout := net
+    mut cf := zero
+    if net < zero {
+        payout = zero
+        cf = net
+    }
+
+    return Settlement(
+        fees: fees,
+        sales: sales,
+        refunds: refunds,
+        chargebacks: chargebacks,
+        total_fees: total_fees,
+        payout: payout,
+        carried_forward: cf
+    )
+}

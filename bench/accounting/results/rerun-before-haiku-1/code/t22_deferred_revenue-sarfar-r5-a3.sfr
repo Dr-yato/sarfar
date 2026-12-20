@@ -1,0 +1,110 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Parses a whole number such as "2025" or "03".
+parse_whole(s: string) -> int {
+    return to_int(parse_decimal(s).expect("invalid number"))
+}
+
+// Day number of a Gregorian date, counted from 1970-01-01 (day 0).
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Part i of a "YYYY-MM-DD" string: 0 = year, 1 = month, 2 = day.
+date_part(s: string, i: int) -> int {
+    parts := split(s, "-")
+    return parse_whole(clone(parts[i]))
+}
+
+date_num(s: string) -> int {
+    y := date_part(clone(s), 0)
+    m := date_part(clone(s), 1)
+    d := date_part(s, 2)
+    return days_from_civil(y, m, d)
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    total_amt := amount(invoice)
+    ps := date_num(clone(period_start))
+    pe := date_num(clone(period_end))
+    total_days := to_decimal(pe - ps + 1)
+
+    cancelled := last_service_day != ""
+    mut last_day := pe
+    if cancelled {
+        last_day = date_num(clone(last_service_day))
+    }
+
+    // Unused days after the last service day; zero when not cancelled.
+    unused := pe - last_day
+    refund_dec := round_to(total_amt * to_decimal(unused) / total_days, 2)
+    rev_total := total_amt - refund_dec
+    refund := money(refund_dec, "EUR")
+
+    // The last month listed is the month of the last service day (or the end month).
+    stop_y := if cancelled { date_part(clone(last_service_day), 0) } else { date_part(clone(period_end), 0) }
+    stop_m := if cancelled { date_part(clone(last_service_day), 1) } else { date_part(clone(period_end), 1) }
+
+    mut y := date_part(clone(period_start), 0)
+    mut mo := date_part(clone(period_start), 1)
+    mut acc := to_decimal(0)
+    mut out: [MonthRevenue] := []
+    mut done := false
+
+    while done == false {
+        ms := days_from_civil(y, mo, 1)
+        me := if mo == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, mo + 1, 1) }
+        hi := if pe < me - 1 { pe } else { me - 1 }
+        lo := if ps > ms { ps } else { ms }
+        days := hi - lo + 1
+        is_last := y == stop_y && mo == stop_m
+        label := to_string(y) + "-" + pad2(mo)
+
+        mut rev := to_decimal(0)
+        if is_last {
+            rev = rev_total - acc
+        } else {
+            rev = round_to(total_amt * to_decimal(days) / total_days, 2)
+            acc = acc + rev
+        }
+
+        push(&mut out, MonthRevenue(month: label, revenue: money(rev, "EUR")))
+
+        if is_last {
+            done = true
+        } else {
+            if mo == 12 {
+                mo = 1
+                y = y + 1
+            } else {
+                mo = mo + 1
+            }
+        }
+    }
+
+    return Schedule(months: out, refund: refund)
+}

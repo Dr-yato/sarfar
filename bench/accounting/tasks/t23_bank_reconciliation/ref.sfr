@@ -1,0 +1,125 @@
+struct StatementLine {
+    id: int,
+    received: money,
+    reference: string
+}
+
+struct OpenInvoice {
+    number: string,
+    open_amount: money
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],
+    charges: money
+}
+
+struct Reconciliation {
+    lines: [LineMatch],
+    still_open: [string],
+    charges: money
+}
+
+// The invoice numbers a reference names, in upper case.
+named_numbers(reference: &string) -> [string] {
+    mut out: [string] := []
+    for w in split(clone(reference), " ") {
+        u := upper(w)
+        if starts_with(u, "INV-") {
+            push(&mut out, u)
+        }
+    }
+    return out
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15d, "EUR")
+    mut is_open: [bool] := []
+    for inv in &invoices {
+        push(&mut is_open, true)
+    }
+    mut settles: [[string]] := []
+    mut charges: [money] := []
+    for l in &payments {
+        empty: [string] := []
+        push(&mut settles, empty)
+        push(&mut charges, zero)
+    }
+    // Step 1: by reference.
+    for li, l in &payments {
+        named := named_numbers(&l.reference)
+        if len(named) == 0 {
+            continue
+        }
+        mut total := zero
+        mut found := 0
+        mut all_open := true
+        for n in &named {
+            mut hit := false
+            for k, inv in &invoices {
+                if upper(clone(inv.number)) == n {
+                    hit = true
+                    if !is_open[k] {
+                        all_open = false
+                    }
+                }
+            }
+            if !hit {
+                all_open = false
+            }
+        }
+        if !all_open {
+            continue
+        }
+        mut picked: [int] := []
+        for k, inv in &invoices {
+            if contains(clone(named), upper(clone(inv.number))) {
+                push(&mut picked, k)
+                total = total + inv.open_amount
+            }
+        }
+        short := total - l.received
+        if short >= zero && short <= limit {
+            mut names: [string] := []
+            for k in &picked {
+                is_open[k] = false
+                push(&mut names, clone(invoices[k].number))
+            }
+            settles[li] = names
+            charges[li] = short
+        }
+    }
+    // Step 2: by exact amount, only lines without an invoice number.
+    for li, l in &payments {
+        if len(named_numbers(&l.reference)) > 0 {
+            continue
+        }
+        mut hits := 0
+        mut at := 0
+        for k, inv in &invoices {
+            if is_open[k] && inv.open_amount == l.received {
+                hits = hits + 1
+                at = k
+            }
+        }
+        if hits == 1 {
+            is_open[at] = false
+            settles[li] = [clone(invoices[at].number)]
+        }
+    }
+    mut out: [LineMatch] := []
+    mut sum := zero
+    for li, l in &payments {
+        push(&mut out, LineMatch(id: l.id, invoices: clone(settles[li]), charges: charges[li]))
+        sum = sum + charges[li]
+    }
+    mut left: [string] := []
+    for k, inv in &invoices {
+        if is_open[k] {
+            push(&mut left, clone(inv.number))
+        }
+    }
+    return Reconciliation(lines: out, still_open: left, charges: sum)
+}

@@ -1,0 +1,99 @@
+struct PoLine {
+    line_no: int,
+    price: money,     // PO unit price
+    received: int,    // quantity received so far
+    invoiced: int     // quantity already invoiced on earlier invoices (never more than received)
+}
+
+struct InvoiceLine {
+    po_line: int,     // the `line_no` of the PO line this invoice line bills
+    quantity: int,    // invoiced quantity, always positive
+    price: money      // invoiced unit price
+}
+
+struct LineResult {
+    status: string,   // "OK", "PRICE", "QUANTITY" or "BOTH"
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],   // one per invoice line, in the order of the invoice
+    decision: string,      // "PAY", "HOLD" or "PARTIAL"
+    approved: money
+}
+
+// `tolerance_pct` is the price limit in percent (2 means 2%). `tolerance_abs` is the limit
+// for the extra cost of a line. All amounts are net amounts in EUR.
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    zero := money(0d, "EUR")
+    mut opens: [int] := []
+    for p in &po_lines {
+        push(&mut opens, p.received - p.invoiced)
+    }
+    mut results: [LineResult] := []
+    mut total := zero
+    mut all_ok := true
+
+    for inv in &invoice_lines {
+        mut idx := 0 - 1
+        for i in 0..len(po_lines) {
+            if po_lines[i].line_no == inv.po_line {
+                idx = i
+            }
+        }
+        qty := inv.quantity
+        inv_price := inv.price
+        mut open_qty := 0
+        mut price_bad := false
+        if idx >= 0 {
+            open_qty = opens[idx]
+            po_price := po_lines[idx].price
+            diff := inv_price - po_price
+            if sign(diff) > 0 {
+                limit := prorate(po_price, tolerance_pct, 100d, Rounding.Floor)
+                if diff > limit {
+                    price_bad = true
+                }
+                if diff * qty > tolerance_abs {
+                    price_bad = true
+                }
+            }
+        }
+        qty_bad := qty > open_qty
+
+        // take the quantity out of what is still open
+        if idx >= 0 {
+            if qty > open_qty {
+                opens[idx] = 0
+            } else {
+                opens[idx] = open_qty - qty
+            }
+        }
+
+        mut status := "OK"
+        mut approved := zero
+        if price_bad && qty_bad {
+            status = "BOTH"
+        } else if price_bad {
+            status = "PRICE"
+        } else if qty_bad {
+            status = "QUANTITY"
+            approved = inv_price * open_qty
+        } else {
+            approved = inv_price * qty
+        }
+        if status != "OK" {
+            all_ok = false
+        }
+        total = total + approved
+        push(&mut results, LineResult(status: status, approved: approved))
+    }
+
+    mut decision := "PARTIAL"
+    if all_ok {
+        decision = "PAY"
+    } else if sign(total) == 0 {
+        decision = "HOLD"
+    }
+    return MatchResult(lines: results, decision: decision, approved: total)
+}

@@ -1,0 +1,85 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+num_part(s: string) -> int {
+    match parse_decimal(s) {
+        Ok(value) { return to_int(value) }
+        Err(error) { panic("bad date part: " + error) }
+    }
+}
+
+day_num(s: string) -> int {
+    parts := split(s, "-")
+    mut y := num_part(clone(parts[0]))
+    m := num_part(clone(parts[1]))
+    d := num_part(clone(parts[2]))
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+    for inv in &invoices {
+        due := day_num(clone(inv.due_date))
+        mut last := due
+        for p in &inv.payments {
+            dp := day_num(clone(p.date))
+            if dp > last {
+                last = dp
+            }
+        }
+        days_late := last - due
+        if days_late <= 0 {
+            push(&mut lines, LateCharge(number: inv.number, days_late: 0, interest: money(0d, "EUR"), fee: money(0d, "EUR")))
+        } else {
+            mut weighted := amount(inv.amount) * to_decimal(days_late)
+            for p in &inv.payments {
+                dp := day_num(clone(p.date))
+                mut start := dp
+                if due > start {
+                    start = due
+                }
+                cnt := last - start
+                if cnt > 0 {
+                    weighted = weighted - amount(p.amount) * to_decimal(cnt)
+                }
+            }
+            raw := weighted * rate_pct / 36500d
+            interest := money(round_to(raw, 2), "EUR")
+            fee := money(40d, "EUR")
+            total = total + interest + fee
+            push(&mut lines, LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+        }
+    }
+    return LateCharges(lines: lines, total: total)
+}

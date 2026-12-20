@@ -1,0 +1,87 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unknown convention")
+    }
+    if len(rates) == 0 {
+        return Result.Err(error: "no rates")
+    }
+    basis := if convention == "ACT/365" { 365 } else { 360 }
+    dc := if convention == "30E/360" { DayCount.Thirty360European } else { DayCount.Actual }
+
+    start := parse_date(period_start)?
+    end := parse_date(period_end)?
+    after := add_days(end, 1)
+
+    mut pts: [string] := []
+    push(&mut pts, period_start)
+    for m in &movements {
+        d := parse_date(m.value_date)?
+        if d > start && d <= end {
+            push(&mut pts, m.value_date)
+        }
+    }
+    for r in &rates {
+        d := parse_date(r.valid_from)?
+        if d > start && d <= end {
+            push(&mut pts, r.valid_from)
+        }
+    }
+    push(&mut pts, to_string(after))
+    sort(&mut pts)
+
+    mut num := 0d
+    for i in 0..(len(pts) - 1) {
+        a := parse_date(pts[i])?
+        b := parse_date(pts[i + 1])?
+        days := day_count(a, b, dc)
+        mut bal := amount(opening_balance)
+        for m in &movements {
+            d := parse_date(m.value_date)?
+            if d <= a {
+                bal = bal + amount(m.amount)
+            }
+        }
+        mut rate := rates[0].rate_pct
+        for r in &rates {
+            d := parse_date(r.valid_from)?
+            if d <= a {
+                rate = r.rate_pct
+            }
+        }
+        num = num + bal * rate * to_decimal(days)
+    }
+
+    total_days := day_count(start, after, dc)
+    interest_dec := div(num, to_decimal(100 * basis), 2, Rounding.HalfUp)
+    interest := money(interest_dec, "EUR")
+    closing := opening_balance + sum_movements(movements) + interest
+    return Result.Ok(value: InterestResult(interest_days: total_days, interest: interest, closing_balance: closing))
+}
+
+sum_movements(movements: [Movement]) -> money {
+    mut t := money(0d, "EUR")
+    for m in &movements {
+        t = t + m.amount
+    }
+    return t
+}

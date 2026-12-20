@@ -1,0 +1,90 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+// Days since a fixed epoch for a civil date (proleptic Gregorian, years >= 1).
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+parse_int(s: string) -> int {
+    return to_int(parse_decimal(trim(s)).expect("bad number"))
+}
+
+// Serial day number of a "YYYY-MM-DD" date.
+date_serial(s: string) -> int {
+    p := split(trim(s), "-")
+    return days_from_civil(parse_int(p[0]), parse_int(p[1]), parse_int(p[2]))
+}
+
+// Absolute minute count of a "YYYY-MM-DD HH:MM" local time.
+stamp_minutes(s: string) -> int {
+    parts := split(trim(s), " ")
+    hm := split(parts[1], ":")
+    return date_serial(parts[0]) * 1440 + parse_int(hm[0]) * 60 + parse_int(hm[1])
+}
+
+// Cut taken from the full-day rate for one meal, rounded half away from zero to the cent.
+meal_cut(full: decimal, kind: string) -> decimal {
+    if kind == "breakfast" {
+        return round_to(full * 0.20d, 2)
+    }
+    return round_to(full * 0.40d, 2)
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    start_min := stamp_minutes(departure)
+    end_min := stamp_minutes(back_home)
+    first_day := start_min / 1440
+    last_day := end_min / 1440
+    n := last_day - first_day + 1
+
+    fd := amount(full_day)
+    rd := amount(reduced)
+
+    mut days: [money] := []
+    mut total_d := 0.00d
+
+    for i in 0..n {
+        day := first_day + i
+
+        // Base allowance before meal cuts.
+        base := if n == 1 {
+            if end_min - start_min > 480 { rd } else { 0.00d }
+        } else if i == 0 || i == n - 1 {
+            rd
+        } else {
+            fd
+        }
+
+        // Sum of the cuts for meals given on this day.
+        mut cuts := 0.00d
+        for m in &meals {
+            if date_serial(m.date) == day {
+                cuts = cuts + meal_cut(fd, m.kind)
+            }
+        }
+
+        // An allowance cannot go below zero.
+        due := max(base - cuts, 0.00d)
+
+        push(&mut days, money(due, "EUR"))
+        total_d = total_d + due
+    }
+
+    return Allowance(days: days, total: money(total_d, "EUR"))
+}

@@ -1,0 +1,99 @@
+struct InvoiceLine {
+    net: money,       // EUR
+    category: string  // "standard" or "reduced"
+}
+
+struct VatResult {
+    treatment: string,
+    net_19: money,
+    net_7: money,
+    net_0: money,
+    vat_19: money,
+    vat_7: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+eu_member(code: string) -> bool {
+    eu := ["DE", "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "GR", "EL", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]
+    return contains(eu, code)
+}
+
+// `country` is the customer's ISO 3166 alpha-2 code. `vat_id` is "" when the customer
+// gave none; a non-empty one has already been validated. `shipping` is a net EUR amount
+// (possibly 0). Every amount in the result is in EUR.
+vat_invoice(country: string, vat_id: string, lines: [InvoiceLine], shipping: money) -> VatResult {
+    zero := money(0d, "EUR")
+    mut goods_std := zero
+    mut goods_red := zero
+    for l in &lines {
+        if l.category == "reduced" {
+            goods_red = goods_red + l.net
+        } else {
+            goods_std = goods_std + l.net
+        }
+    }
+
+    // split shipping
+    mut ship_std := shipping
+    mut ship_red := zero
+    whole := goods_std + goods_red
+    if goods_red != zero && goods_std == zero {
+        ship_std = zero
+        ship_red = shipping
+    } else if goods_red != zero && goods_std != zero && whole != zero {
+        ship_std = prorate(shipping, goods_std, whole, Rounding.Down)
+        ship_red = prorate(shipping, goods_red, whole, Rounding.Down)
+        left := shipping - ship_std - ship_red
+        if goods_red > goods_std {
+            ship_red = ship_red + left
+        } else {
+            ship_std = ship_std + left
+        }
+    }
+
+    n_std := goods_std + ship_std
+    n_red := goods_red + ship_red
+    total_net := n_std + n_red
+
+    cc := upper(trim(country))
+    mut treatment := "GERMAN_VAT"
+    if cc == "DE" {
+        treatment = "GERMAN_VAT"
+    } else if eu_member(cc) {
+        if len(vat_id) > 0 {
+            treatment = "REVERSE_CHARGE"
+        }
+    } else {
+        treatment = "EXPORT"
+    }
+
+    if treatment == "GERMAN_VAT" {
+        v19 := mul(n_std, 0.19d, Rounding.HalfUp)
+        v7 := mul(n_red, 0.07d, Rounding.HalfUp)
+        tv := v19 + v7
+        return VatResult(
+            treatment: treatment,
+            net_19: n_std,
+            net_7: n_red,
+            net_0: zero,
+            vat_19: v19,
+            vat_7: v7,
+            net: total_net,
+            vat: tv,
+            gross: total_net + tv
+        )
+    }
+    return VatResult(
+        treatment: treatment,
+        net_19: zero,
+        net_7: zero,
+        net_0: total_net,
+        vat_19: zero,
+        vat_7: zero,
+        net: total_net,
+        vat: zero,
+        gross: total_net
+    )
+}

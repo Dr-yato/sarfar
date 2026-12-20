@@ -1,0 +1,30 @@
+// Return Result.Err with any message for an error.
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    code := currency(expense)
+    amt := amount(expense)
+
+    if amt <= 0d {
+        return Result.Err(error: "amount must be greater than zero")
+    }
+
+    mut rate := 1d
+    if code != "EUR" {
+        if rates.has(code) == false {
+            return Result.Err(error: "no rate for currency " + code)
+        }
+        rate = rates.get(code).unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "rate must be greater than zero for " + code)
+        }
+    }
+
+    eur := round_to(amt * rate, 2)
+
+    if eur < 500.00d {
+        return Result.Ok(value: ["manager"])
+    }
+    if eur <= 5000.00d {
+        return Result.Ok(value: ["manager", "finance"])
+    }
+    return Result.Ok(value: ["manager", "finance", "cfo"])
+}

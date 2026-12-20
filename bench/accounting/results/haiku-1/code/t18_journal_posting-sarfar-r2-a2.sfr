@@ -1,0 +1,79 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    mut net: Map[int, decimal] := {}
+
+    for entry in &entries {
+        if len(entry.lines) > 0 {
+            cur := currency(entry.lines[0].amount)
+            mut own_d := 0d
+            mut own_c := 0d
+            mut eur_d := 0d
+            mut eur_c := 0d
+
+            for line in &entry.lines {
+                if currency(line.amount) != cur {
+                    return Result.Err(error: "entry mixes currencies")
+                }
+                a := amount(line.amount)
+                e := round_to(a * entry.rate, 2)
+                if line.side == "D" {
+                    own_d = own_d + a
+                    eur_d = eur_d + e
+                    prev := net.get(line.account).unwrap_or(0d)
+                    net.insert(line.account, prev + e)
+                } else if line.side == "C" {
+                    own_c = own_c + a
+                    eur_c = eur_c + e
+                    prev := net.get(line.account).unwrap_or(0d)
+                    net.insert(line.account, prev - e)
+                } else {
+                    return Result.Err(error: "invalid line side: " + line.side)
+                }
+            }
+
+            if own_d != own_c {
+                return Result.Err(error: "entry does not balance in " + cur)
+            }
+
+            // Book the EUR rounding difference to the rounding account,
+            // on the side that makes the entry balance in EUR.
+            diff := eur_d - eur_c
+            if diff != 0d {
+                prev := net.get(rounding_account).unwrap_or(0d)
+                net.insert(rounding_account, prev - diff)
+            }
+        }
+    }
+
+    mut out: [Balance] := []
+    mut ks := net.keys()
+    sort(&mut ks)
+    for k in &ks {
+        v := net.get(k).unwrap_or(0d)
+        if v > 0d {
+            push(&mut out, Balance(account: k, side: "D", amount: money(v, "EUR")))
+        } else if v < 0d {
+            push(&mut out, Balance(account: k, side: "C", amount: money(0d - v, "EUR")))
+        }
+    }
+
+    return Result.Ok(value: out)
+}

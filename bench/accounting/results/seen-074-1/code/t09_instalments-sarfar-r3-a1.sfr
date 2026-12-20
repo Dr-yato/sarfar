@@ -1,0 +1,43 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+// `total` is the invoice total in EUR. `start_date` is "YYYY-MM-DD". `instalments` is the number
+// of monthly instalments. `down_payment_pct` is a percentage of the total (0 for no down payment).
+// Return Result.Err with any message for an error.
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "currency must be EUR")
+    }
+    zero := money(0d, "EUR")
+    if total <= zero {
+        return Result.Err(error: "total must be positive")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "invalid down payment percentage")
+    }
+    start := parse_date(start_date)?
+    down := prorate(total, down_payment_pct, 100d, Rounding.HalfUp)
+    remaining := total - down
+    if remaining <= zero {
+        return Result.Err(error: "nothing left to pay in instalments")
+    }
+    parts := split(remaining, instalments, Leftover.First)
+    base := parts[instalments - 1]
+    if base < money(25d, "EUR") {
+        return Result.Err(error: "instalment below minimum of 25.00")
+    }
+    mut result: [Payment] := []
+    if down_payment_pct > 0d && down > zero {
+        push(&mut result, Payment(due_date: to_string(start), amount: down))
+    }
+    for i in 0..instalments {
+        d := add_months(start, i + 1, MonthEnd.Clamp)
+        push(&mut result, Payment(due_date: to_string(d), amount: parts[i]))
+    }
+    return Result.Ok(value: result)
+}

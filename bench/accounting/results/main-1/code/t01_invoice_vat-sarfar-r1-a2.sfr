@@ -1,0 +1,45 @@
+struct Line {
+    qty: int,
+    unit_price: money,
+    discount_pct: decimal,
+    vat_rate: int
+}
+
+struct Totals {
+    net: money,
+    vat: money,
+    gross: money
+}
+
+minor_places(currency: string) -> int {
+    if currency == "JPY" {
+        return 0
+    }
+    if currency == "KWD" {
+        return 3
+    }
+    return 2
+}
+
+// Every unit_price is in `currency`. Return all three totals in `currency`.
+invoice_totals(lines: [Line], currency: string) -> Totals {
+    places := minor_places(clone(currency))
+    mut groups: Map[int, decimal] := {}
+    mut net_sum := 0d
+    for l in &lines {
+        raw := amount(l.unit_price) * to_decimal(l.qty) * (100d - l.discount_pct) * 0.01d
+        net := round_to(raw, places)
+        net_sum = net_sum + net
+        cur := groups.get(l.vat_rate).unwrap_or(0d)
+        groups.insert(l.vat_rate, cur + net)
+    }
+    mut vat_sum := 0d
+    for r, total in &groups {
+        v := round_to(total * to_decimal(r) * 0.01d, places)
+        vat_sum = vat_sum + v
+    }
+    net_m := money(round_to(net_sum, places), clone(currency))
+    vat_m := money(round_to(vat_sum, places), clone(currency))
+    gross_m := net_m + vat_m
+    return Totals(net: net_m, vat: vat_m, gross: gross_m)
+}

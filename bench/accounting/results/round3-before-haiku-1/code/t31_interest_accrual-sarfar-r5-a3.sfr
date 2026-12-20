@@ -1,0 +1,165 @@
+// Savings interest for one interest period (ticket SV-118).
+
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+// One point where the balance or the rate changes, keyed by the day count of the convention.
+struct Ev {
+    key: int,
+    is_rate: bool,
+    val: decimal
+}
+
+max_day(y: int, m: int) -> int {
+    if m == 2 {
+        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_ymd(s: string) -> Result[Ymd, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > max_day(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: Ymd(y: y, m: m, d: d))
+}
+
+// Days since 1970-01-01 (proleptic Gregorian), for years 1 and later.
+// Takes plain integers so no borrowed struct has to be passed around.
+serial_of(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Day count key: differences of keys give the days under the convention.
+// For 30E/360: 360*y + 30*m + D, with the 31st counted as the 30th.
+day_key(y: int, m: int, d: int, thirty: bool) -> int {
+    if thirty {
+        dd := if d == 31 { 30 } else { d }
+        return 360 * y + 30 * m + dd
+    }
+    return serial_of(y, m, d)
+}
+
+next_month_start(y: int, m: int) -> Ymd {
+    if m == 12 {
+        return Ymd(y: y + 1, m: 1, d: 1)
+    }
+    return Ymd(y: y, m: m + 1, d: 1)
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unsupported convention: " + convention)
+    }
+    thirty := convention == "30E/360"
+    basis := if convention == "ACT/365" { 365 } else { 360 }
+
+    ps := parse_ymd(period_start)?
+    pe := parse_ymd(period_end)?
+    ps_serial := serial_of(ps.y, ps.m, ps.d)
+    pe_serial := serial_of(pe.y, pe.m, pe.d)
+    if pe_serial < ps_serial {
+        return Result.Err(error: "period_end is before period_start")
+    }
+
+    start_key := day_key(ps.y, ps.m, ps.d, thirty)
+    end_excl := next_month_start(pe.y, pe.m)
+    end_key := day_key(end_excl.y, end_excl.m, end_excl.d, thirty)
+
+    mut evs: [Ev] := []
+
+    for mv in &movements {
+        md := parse_ymd(mv.value_date)?
+        md_serial := serial_of(md.y, md.m, md.d)
+        if md_serial < ps_serial || md_serial > pe_serial {
+            return Result.Err(error: "movement outside period: " + mv.value_date)
+        }
+        push(&mut evs, Ev(key: day_key(md.y, md.m, md.d, thirty), is_rate: false, val: amount(mv.amount)))
+    }
+
+    mut rate_now := 0d
+    mut have_rate := false
+    for rc in &rates {
+        rd := parse_ymd(rc.valid_from)?
+        rd_serial := serial_of(rd.y, rd.m, rd.d)
+        if rd_serial <= ps_serial {
+            rate_now = rc.rate_pct
+            have_rate = true
+        } else if rd_serial <= pe_serial {
+            push(&mut evs, Ev(key: day_key(rd.y, rd.m, rd.d, thirty), is_rate: true, val: rc.rate_pct))
+        }
+    }
+    if have_rate == false {
+        return Result.Err(error: "no rate applies at period_start")
+    }
+
+    sort_by(&mut evs, fn(a: Ev, b: Ev) -> bool { a.key < b.key })
+
+    mut bal := amount(opening_balance)
+    mut cur := start_key
+    mut num := 0d
+    for ev in &evs {
+        seg := ev.key - cur
+        num = num + bal * rate_now * to_decimal(seg)
+        cur = ev.key
+        if ev.is_rate {
+            rate_now = ev.val
+        } else {
+            bal = bal + ev.val
+        }
+    }
+    last_seg := end_key - cur
+    num = num + bal * rate_now * to_decimal(last_seg)
+
+    exact := num / to_decimal(100 * basis)
+    interest_dec := round_to(exact, 2)
+    closing := bal + interest_dec
+
+    return Result.Ok(value: InterestResult(
+        interest_days: end_key - start_key,
+        interest: money(interest_dec, "EUR"),
+        closing_balance: money(closing, "EUR")
+    ))
+}

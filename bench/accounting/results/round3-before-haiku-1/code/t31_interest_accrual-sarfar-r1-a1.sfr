@@ -1,0 +1,182 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// Date keys are integers YYYYMMDD, so they compare correctly with < and >.
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_date(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > days_in_month(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: y * 10000 + m * 100 + d)
+}
+
+// The key of the day after the given day.
+next_key(k: int) -> int {
+    y := k / 10000
+    m := (k / 100) % 100
+    d := k % 100
+    if d < days_in_month(y, m) {
+        return k + 1
+    }
+    if m < 12 {
+        return y * 10000 + (m + 1) * 100 + 1
+    }
+    return (y + 1) * 10000 + 101
+}
+
+// Day index on the 30E/360 scale: every month has 30 days, the 31st counts as the 30th.
+idx30(k: int) -> int {
+    y := k / 10000
+    m := (k / 100) % 100
+    d := k % 100
+    mut dd := d
+    if dd > 30 {
+        dd = 30
+    }
+    return y * 360 + m * 30 + dd
+}
+
+// Interest days that the actual day k contributes under the convention.
+// Summed over a period, the weights give the convention's day count
+// (for 30E/360 this telescopes to days360 from start to the day after the end).
+day_weight(k: int, convention: string) -> int {
+    if convention == "30E/360" {
+        return idx30(next_key(k)) - idx30(k)
+    }
+    return 1
+}
+
+basis_of(convention: string) -> int {
+    if convention == "ACT/365" {
+        return 365
+    }
+    return 360
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unknown convention: " + convention)
+    }
+
+    start_key := parse_date(period_start)?
+    end_key := parse_date(period_end)?
+    if start_key > end_key {
+        return Result.Err(error: "period_start is after period_end")
+    }
+    if currency(opening_balance) != "EUR" {
+        return Result.Err(error: "opening balance must be EUR")
+    }
+
+    mut mkeys: [int] := []
+    for i in 0..len(movements) {
+        if currency(movements[i].amount) != "EUR" {
+            return Result.Err(error: "movement must be EUR")
+        }
+        mk := parse_date(movements[i].value_date)?
+        if mk < start_key || mk > end_key {
+            return Result.Err(error: "value date outside the period: " + movements[i].value_date)
+        }
+        push(&mut mkeys, mk)
+    }
+
+    mut rkeys: [int] := []
+    mut rpcts: [decimal] := []
+    for j in 0..len(rates) {
+        rk := parse_date(rates[j].valid_from)?
+        push(&mut rkeys, rk)
+        push(&mut rpcts, rates[j].rate_pct)
+    }
+
+    mut has_rate := false
+    for j in 0..len(rkeys) {
+        if rkeys[j] <= start_key {
+            has_rate = true
+        }
+    }
+    if has_rate == false {
+        return Result.Err(error: "no rate applies at the start of the period")
+    }
+
+    basis := basis_of(convention)
+    mut numer := 0d
+    mut days := 0
+    mut k := start_key
+
+    // Walk every day of the period. On each day the balance includes the
+    // movements valued on or before that day, and the rate is the latest
+    // rate valid on or before that day.
+    while k <= end_key {
+        mut bal := opening_balance
+        for i in 0..len(mkeys) {
+            if mkeys[i] <= k {
+                bal = bal + movements[i].amount
+            }
+        }
+
+        mut best := 0
+        mut rate := 0d
+        for j in 0..len(rkeys) {
+            if rkeys[j] <= k && rkeys[j] >= best {
+                best = rkeys[j]
+                rate = rpcts[j]
+            }
+        }
+
+        w := day_weight(k, convention)
+        numer = numer + amount(bal) * rate * to_decimal(w)
+        days = days + w
+        k = next_key(k)
+    }
+
+    // Percent rate, so divide by 100 and by the year basis. Exact until this single division.
+    raw := numer / (to_decimal(100) * to_decimal(basis))
+    interest := money(raw, "EUR", Rounding.HalfUp)
+
+    mut end_bal := opening_balance
+    for i in 0..len(movements) {
+        end_bal = end_bal + movements[i].amount
+    }
+    closing := end_bal + interest
+
+    return Result.Ok(value: InterestResult(interest_days: days, interest: interest, closing_balance: closing))
+}

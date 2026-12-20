@@ -1,0 +1,74 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+// Adds value to total for an invoice, subtracts it for a credit note.
+apply_sign(total: money, value: money, credit: bool) -> money {
+    if credit {
+        return total - value
+    }
+    return total + value
+}
+
+// Acquisition VAT on an EU purchase document: net times the German rate,
+// rounded commercially (half away from zero) to the cent.
+eu_vat(net: money, rate: int) -> money {
+    d := amount(net) * to_decimal(rate) / 100d
+    return money(round_to(d, 2), "EUR")
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    mut out19 := money(0.00d, "EUR")
+    mut out7 := money(0.00d, "EUR")
+    mut taxfree := money(0.00d, "EUR")
+    mut acq := money(0.00d, "EUR")
+    mut input := money(0.00d, "EUR")
+
+    for doc in &documents {
+        if doc.kind == "sale" {
+            if doc.rate == 19 {
+                out19 = apply_sign(out19, doc.vat, doc.credit_note)
+            } else if doc.rate == 7 {
+                out7 = apply_sign(out7, doc.vat, doc.credit_note)
+            } else {
+                taxfree = apply_sign(taxfree, doc.net, doc.credit_note)
+            }
+        } else if doc.kind == "purchase" {
+            if doc.deductible {
+                input = apply_sign(input, doc.vat, doc.credit_note)
+            }
+        } else if doc.kind == "eu_purchase" {
+            tax := eu_vat(doc.net, doc.rate)
+            acq = apply_sign(acq, tax, doc.credit_note)
+            if doc.deductible {
+                input = apply_sign(input, tax, doc.credit_note)
+            }
+        }
+    }
+
+    balance := out19 + out7 + acq - input
+
+    return VatReturn(
+        output_vat_19: out19,
+        output_vat_7: out7,
+        tax_free_sales: taxfree,
+        acquisition_vat: acq,
+        input_vat: input,
+        balance: balance
+    )
+}

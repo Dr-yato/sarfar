@@ -1,0 +1,115 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Parses a non-negative integer from a string such as "2025" or "05".
+parse_int(s: string) -> int {
+    mut v := 0
+    match parse_decimal(trim(s)) {
+        Ok(value) { v = to_int(value) }
+        Err(error) { panic("not a number: " + error) }
+    }
+    return v
+}
+
+// Day number for a calendar date. Only differences between results are meaningful.
+ordinal(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mut mp := m + 9
+    if m > 2 {
+        mp = m - 3
+    }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Month index: year * 12 + (month - 1). Consecutive months differ by 1.
+month_index(y: int, m: int) -> int {
+    return y * 12 + m - 1
+}
+
+date_ordinal(s: string) -> int {
+    p := split(trim(s), "-")
+    return ordinal(parse_int(p[0]), parse_int(p[1]), parse_int(p[2]))
+}
+
+date_month_index(s: string) -> int {
+    p := split(trim(s), "-")
+    return month_index(parse_int(p[0]), parse_int(p[1]))
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+// invoice: net invoice in EUR, positive. Dates are "YYYY-MM-DD", both inclusive.
+// last_service_day is "" when the customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start_ord := date_ordinal(period_start)
+    end_ord := date_ordinal(period_end)
+    total := end_ord - start_ord + 1
+    first_idx := date_month_index(period_start)
+    end_idx := date_month_index(period_end)
+
+    cancelled := len(trim(last_service_day)) > 0
+    mut refund := money(0.00d, "EUR")
+    mut settle_idx := end_idx
+    if cancelled {
+        last_ord := date_ordinal(last_service_day)
+        refund = prorate(invoice, end_ord - last_ord, total, Rounding.HalfUp)
+        settle_idx = date_month_index(last_service_day)
+    }
+    revenue_total := invoice - refund
+
+    mut months: [MonthRevenue] := []
+    mut sum := money(0.00d, "EUR")
+    mut idx := first_idx
+    while idx <= end_idx {
+        y := idx / 12
+        m := idx % 12 + 1
+        nxt := idx + 1
+        ny := nxt / 12
+        nm := nxt % 12 + 1
+
+        month_first := ordinal(y, m, 1)
+        month_last := ordinal(ny, nm, 1) - 1
+
+        mut lo := start_ord
+        if month_first > lo {
+            lo = month_first
+        }
+        mut hi := end_ord
+        if month_last < hi {
+            hi = month_last
+        }
+        days := hi - lo + 1
+
+        mut share := money(0.00d, "EUR")
+        if idx < settle_idx {
+            share = prorate(invoice, days, total, Rounding.HalfUp)
+        } else if idx == settle_idx {
+            share = revenue_total - sum
+        }
+        sum = sum + share
+
+        push(&mut months, MonthRevenue(month: to_string(y) + "-" + pad2(m), revenue: share))
+        idx = idx + 1
+    }
+
+    return Schedule(months: months, refund: refund)
+}

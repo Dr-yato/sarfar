@@ -1,0 +1,93 @@
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+parse_date(s: string) -> Result[[int], string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: [y, m, d])
+}
+
+day_number(dt: &[int]) -> int {
+    mut y := dt[0]
+    m := dt[1]
+    d := dt[2]
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    conv := dep.convention
+    if conv != "ACT/360" && conv != "ACT/365F" && conv != "30E/360" {
+        return Result.Err(error: "unsupported convention")
+    }
+    start := parse_date(dep.start_date)?
+    mat := parse_date(dep.maturity)?
+    broken := dep.paid_back_on != ""
+    mut end := mat
+    mut rate := dep.annual_rate_pct
+    if broken {
+        end = parse_date(dep.paid_back_on)?
+        rate = dep.break_rate_pct
+    }
+    cal := day_number(&end) - day_number(&start)
+    if cal < 0 {
+        return Result.Err(error: "end before start")
+    }
+    zero := money(0d, "EUR")
+    mut interest := zero
+    if !(broken && cal < 30) {
+        mut days := cal
+        mut denom := 360
+        if conv == "ACT/365F" {
+            denom = 365
+        }
+        if conv == "30E/360" {
+            d1 := min(start[2], 30)
+            d2 := min(end[2], 30)
+            days = 360 * (end[0] - start[0]) + 30 * (end[1] - start[1]) + (d2 - d1)
+        }
+        interest = prorate(dep.principal, rate * to_decimal(days), to_decimal(100 * denom), Rounding.HalfUp)
+    }
+    mut ex := exemption_left
+    if ex < zero {
+        ex = zero
+    }
+    used := min(interest, ex)
+    taxable := interest - used
+    tax := mul(taxable, 0.25d, Rounding.Down)
+    sur := mul(tax, 0.055d, Rounding.Down)
+    paid := dep.principal + interest - tax - sur
+    p := Payout(interest: interest, exemption_used: used, tax: tax, surcharge: sur, paid_out: paid)
+    return Result.Ok(value: p)
+}

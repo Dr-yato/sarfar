@@ -1,0 +1,12 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 3,
+ "tasks": [
+  "t01_invoice_vat",
+  "t02_allocate",
+  "t03_approvals"
+ ],
+ "sarfar": "sarfar 0.67.0",
+ "python": "3.12.3"
+}

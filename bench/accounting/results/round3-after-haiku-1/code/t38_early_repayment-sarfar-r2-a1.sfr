@@ -1,0 +1,67 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+// Compensation rate: 1% if more than one year is left, otherwise 0.5%.
+comp_rate(repayment: date, term_end: date) -> decimal {
+    one_year_later := add_years(repayment, 1, MonthEnd.Clamp)
+    if one_year_later < term_end {
+        return 0.01d
+    }
+    return 0.005d
+}
+
+// Return Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    rep := parse_date(req.repayment_day)?
+    term := parse_date(req.term_end)?
+
+    if rep < last {
+        return Result.Err(error: "repayment day is before the last instalment")
+    }
+    if rep >= term {
+        return Result.Err(error: "repayment day is not before the end of the term")
+    }
+    if currency(req.balance) != "EUR" || currency(req.free_amount_left) != "EUR" {
+        return Result.Err(error: "amounts must be in EUR")
+    }
+
+    rate := req.annual_rate_pct
+
+    // Interest from the last instalment to the repayment day (30E/360).
+    days_done := day_count(last, rep, DayCount.Thirty360European)
+    interest := prorate(req.balance, to_decimal(days_done) * rate, 36000d, Rounding.HalfUp)
+
+    // Part of the balance above the unused free amount.
+    mut free := req.free_amount_left
+    if free < money(0d, "EUR") {
+        free = money(0d, "EUR")
+    }
+    mut excess := money(0d, "EUR")
+    if req.balance > free {
+        excess = req.balance - free
+    }
+
+    // Statutory maximum compensation, capped by the interest still payable on that part.
+    pct := comp_rate(rep, term)
+    raw := mul(excess, pct, Rounding.HalfUp)
+    days_left := day_count(rep, term, DayCount.Thirty360European)
+    cap_amt := prorate(excess, to_decimal(days_left) * rate, 36000d, Rounding.HalfUp)
+    compensation := min(raw, cap_amt)
+
+    total := req.balance + interest + compensation
+
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: compensation, total: total))
+}

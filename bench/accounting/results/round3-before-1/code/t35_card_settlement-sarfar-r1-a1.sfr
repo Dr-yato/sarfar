@@ -1,0 +1,70 @@
+struct Contract {
+    percent: decimal,      // 1.40 means 1.40%
+    fixed: money,          // per sale, EUR; 0 if none
+    minimum: money,        // per sale, EUR; 0 if none
+    chargeback_fee: money  // EUR
+}
+
+struct Transaction {
+    reference: string,
+    kind: string,     // "sale", "refund" or "chargeback"
+    amount: money     // EUR, always positive
+}
+
+struct Settlement {
+    fees: [money],    // one per transaction, in the order given
+    sales: money,
+    refunds: money,
+    chargebacks: money,
+    total_fees: money,
+    payout: money,
+    carried_forward: money
+}
+
+// `carried` is what an earlier settlement carried forward: 0.00 or a negative EUR amount.
+settle_day(contract: Contract, transactions: [Transaction], carried: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut fees: [money] := []
+    mut sales := money(0d, "EUR")
+    mut refunds := money(0d, "EUR")
+    mut chargebacks := money(0d, "EUR")
+    mut total_fees := money(0d, "EUR")
+
+    for t in &transactions {
+        amt := t.amount
+        mut fee := money(0d, "EUR")
+        if t.kind == "sale" {
+            pct := prorate(amt, contract.percent, 100d, Rounding.HalfUp)
+            fee = pct + contract.fixed
+            if fee < contract.minimum {
+                fee = contract.minimum
+            }
+            sales = sales + amt
+        } else if t.kind == "refund" {
+            refunds = refunds + amt
+        } else if t.kind == "chargeback" {
+            fee = contract.chargeback_fee
+            chargebacks = chargebacks + amt
+        }
+        total_fees = total_fees + fee
+        push(&mut fees, fee)
+    }
+
+    net := sales - refunds - chargebacks - total_fees + carried
+    mut payout := net
+    mut carry := zero
+    if net < zero {
+        payout = zero
+        carry = net
+    }
+
+    return Settlement(
+        fees: fees,
+        sales: sales,
+        refunds: refunds,
+        chargebacks: chargebacks,
+        total_fees: total_fees,
+        payout: payout,
+        carried_forward: carry
+    )
+}

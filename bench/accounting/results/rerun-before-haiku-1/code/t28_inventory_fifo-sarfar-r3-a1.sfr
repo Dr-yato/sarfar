@@ -1,0 +1,120 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+// One stock lot. `units` and `invoice` are the original quantity and value,
+// which give the unit cost; `left_units` and `left_value` are what remains.
+struct Lot {
+    units: int,
+    invoice: money,
+    left_units: int,
+    left_value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut lots: [Lot] := []
+    mut sale_refs: [string] := []
+    mut sale_units: [int] := []
+    mut sale_returned: [int] := []
+    mut sale_costs: [money] := []
+    mut stock_units := 0
+    mut total_sales := money(0d, "EUR")
+    mut total_returns := money(0d, "EUR")
+
+    for m in &movements {
+        if m.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero: " + m.reference)
+        }
+
+        if m.kind == "purchase" {
+            push(&mut lots, Lot(units: m.quantity, invoice: m.invoice_amount, left_units: m.quantity, left_value: m.invoice_amount))
+            stock_units = stock_units + m.quantity
+        } else if m.kind == "sale" {
+            mut known := false
+            for j in 0..len(sale_refs) {
+                if sale_refs[j] == m.reference {
+                    known = true
+                }
+            }
+            if known {
+                return Result.Err(error: "duplicate sale reference: " + m.reference)
+            }
+            if stock_units < m.quantity {
+                return Result.Err(error: "not enough stock for sale " + m.reference)
+            }
+
+            mut need := m.quantity
+            mut i := 0
+            mut sale_cost := money(0d, "EUR")
+            while need > 0 {
+                // Skip lots that are used up; lots before `i` are always empty.
+                while lots[i].left_units == 0 {
+                    i = i + 1
+                }
+                take := min(need, lots[i].left_units)
+                // Last units of a lot take the value left in it; otherwise units × unit cost, rounded to the cent.
+                c := if take == lots[i].left_units {
+                    lots[i].left_value
+                } else {
+                    money(round_to(amount(lots[i].invoice) * to_decimal(take) / to_decimal(lots[i].units), 2), "EUR")
+                }
+                lots[i] = Lot(units: lots[i].units, invoice: lots[i].invoice, left_units: lots[i].left_units - take, left_value: lots[i].left_value - c)
+                sale_cost = sale_cost + c
+                stock_units = stock_units - take
+                need = need - take
+            }
+
+            push(&mut sale_refs, clone(m.reference))
+            push(&mut sale_units, m.quantity)
+            push(&mut sale_returned, 0)
+            push(&mut sale_costs, sale_cost)
+            total_sales = total_sales + sale_cost
+        } else if m.kind == "return" {
+            mut idx := -1
+            for j in 0..len(sale_refs) {
+                if sale_refs[j] == m.reference {
+                    idx = j
+                }
+            }
+            if idx < 0 {
+                return Result.Err(error: "return refers to unknown sale: " + m.reference)
+            }
+            if sale_returned[idx] + m.quantity > sale_units[idx] {
+                return Result.Err(error: "more units returned than sold on sale " + m.reference)
+            }
+
+            // Returned units come back at the sale's average cost, as a new lot at the time of the return.
+            rv := money(round_to(amount(sale_costs[idx]) * to_decimal(m.quantity) / to_decimal(sale_units[idx]), 2), "EUR")
+            push(&mut lots, Lot(units: m.quantity, invoice: rv, left_units: m.quantity, left_value: rv))
+            stock_units = stock_units + m.quantity
+            sale_returned[idx] = sale_returned[idx] + m.quantity
+            total_returns = total_returns + rv
+        } else {
+            return Result.Err(error: "unknown movement kind: " + m.kind)
+        }
+    }
+
+    mut closing_value := money(0d, "EUR")
+    for l in &lots {
+        closing_value = closing_value + l.left_value
+    }
+
+    return Result.Ok(value: FifoMonth(
+        sale_costs: sale_costs,
+        cost_of_sales: total_sales - total_returns,
+        closing_quantity: stock_units,
+        closing_value: closing_value
+    ))
+}

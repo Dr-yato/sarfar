@@ -1,0 +1,23 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    // your code
+}

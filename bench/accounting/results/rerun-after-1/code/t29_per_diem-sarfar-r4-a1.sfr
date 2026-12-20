@@ -1,0 +1,81 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+num(s: string) -> int {
+    d := match parse_decimal(s) {
+        Ok(value) { value }
+        Err(error) { 0d }
+    }
+    return to_int(d)
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    mut y := num(parts[0])
+    m := num(parts[1])
+    d := num(parts[2])
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+minutes_of(stamp: string) -> int {
+    parts := split(stamp, " ")
+    t := split(parts[1], ":")
+    return num(t[0]) * 60 + num(t[1])
+}
+
+date_of(stamp: string) -> string {
+    parts := split(stamp, " ")
+    return parts[0]
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    zero := money(0d, "EUR")
+    d1 := day_number(date_of(departure))
+    d2 := day_number(date_of(back_home))
+    n := d2 - d1
+    mut days: [money] := []
+    mut total := zero
+    for i in 0..=n {
+        mut base := zero
+        if n == 0 {
+            diff := minutes_of(back_home) - minutes_of(departure)
+            if diff > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == n {
+            base = reduced
+        } else {
+            base = full_day
+        }
+        mut cuts := zero
+        for ml in &meals {
+            if day_number(ml.date) == d1 + i {
+                kind := ml.kind
+                rate := if kind == "breakfast" { 0.2d } else { 0.4d }
+                cuts = cuts + mul(full_day, rate, Rounding.HalfUp)
+            }
+        }
+        mut val := base - cuts
+        if val < zero {
+            val = zero
+        }
+        push(&mut days, val)
+        total = total + val
+    }
+    return Allowance(days: days, total: total)
+}

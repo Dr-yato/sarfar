@@ -1,0 +1,99 @@
+// Refunds for a return of an order paid with several methods (CS-466).
+
+vat_of(gross: money, rate: int) -> money {
+    a := amount(gross) * to_decimal(rate) / to_decimal(100 + rate)
+    return money(round_to(a, 2), "EUR")
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    zero := money(0.00d, "EUR")
+    if currency(shipping) != "EUR" {
+        return Result.Err(error: "shipping must be in EUR")
+    }
+
+    mut items_19 := zero
+    mut items_7 := zero
+    mut full_after := true
+    mut full_before := true
+
+    for line in &lines {
+        if line.quantity < 0 || line.returned_before < 0 || line.returned_now < 0 {
+            return Result.Err(error: "negative unit count")
+        }
+        if line.vat_rate != 19 && line.vat_rate != 7 {
+            return Result.Err(error: "vat rate must be 19 or 7")
+        }
+        if currency(line.unit_price) != "EUR" {
+            return Result.Err(error: "unit price must be in EUR")
+        }
+        if line.returned_before + line.returned_now > line.quantity {
+            return Result.Err(error: "more units sent back than still owned")
+        }
+        gross := line.unit_price * line.returned_now
+        if line.vat_rate == 19 {
+            items_19 = items_19 + gross
+        } else {
+            items_7 = items_7 + gross
+        }
+        if line.returned_before + line.returned_now != line.quantity {
+            full_after = false
+        }
+        if line.returned_before != line.quantity {
+            full_before = false
+        }
+    }
+
+    // Shipping is refunded only on the return that completes the order.
+    mut ship := zero
+    if full_after == true && full_before == false {
+        ship = shipping
+    }
+
+    gross_19 := items_19 + ship
+    gross_7 := items_7
+    total := gross_19 + gross_7
+
+    for i in 0..len(payments) {
+        m := payments[i].method
+        if m != "card" && m != "gift_card" && m != "store_credit" {
+            return Result.Err(error: "unknown payment method")
+        }
+        if currency(payments[i].paid) != "EUR" {
+            return Result.Err(error: "payment must be in EUR")
+        }
+    }
+
+    mut outs: [money] := []
+    for i in 0..len(payments) {
+        push(&mut outs, zero)
+    }
+
+    // Card first, then gift card, then store credit.
+    mut remaining := total
+    for k in 0..3 {
+        want := if k == 0 { "card" } else if k == 1 { "gift_card" } else { "store_credit" }
+        for i in 0..len(payments) {
+            if payments[i].method == want {
+                mut room := payments[i].paid - payments[i].refunded_before
+                if room < zero {
+                    room = zero
+                }
+                mut take := room
+                if remaining < take {
+                    take = remaining
+                }
+                outs[i] = take
+                remaining = remaining - take
+            }
+        }
+    }
+
+    if remaining > zero {
+        return Result.Err(error: "refund exceeds the amount still refundable to the payments")
+    }
+
+    v19 := vat_of(gross_19, 19)
+    v7 := vat_of(gross_7, 7)
+
+    return Result.Ok(value: Refund(to_payments: outs, gross_19: gross_19, vat_19: v19, gross_7: gross_7, vat_7: v7))
+}

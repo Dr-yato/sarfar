@@ -1,0 +1,137 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+refs(reference: string, invoices: &[OpenInvoice]) -> [int] {
+    rc := chars(upper(reference))
+    mut out: [int] := []
+    for k in 0..len(invoices) {
+        nc := chars(upper(invoices[k].number))
+        mut found := false
+        for i in 0..len(rc) {
+            if i + len(nc) <= len(rc) {
+                mut ok := true
+                for j in 0..len(nc) {
+                    if rc[i + j] != nc[j] {
+                        ok = false
+                    }
+                }
+                if ok {
+                    mut before_ok := true
+                    if i > 0 {
+                        before_ok = !is_alpha(rc[i - 1])
+                    }
+                    mut after_ok := true
+                    if i + len(nc) < len(rc) {
+                        after_ok = !is_digit(rc[i + len(nc)])
+                    }
+                    if before_ok && after_ok {
+                        found = true
+                    }
+                }
+            }
+        }
+        if found {
+            push(&mut out, k)
+        }
+    }
+    return out
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15.00d, "EUR")
+    mut settled: [int] := []
+    for k in 0..len(invoices) {
+        push(&mut settled, -1)
+    }
+    mut charges_by: [money] := []
+    mut has_ref: [bool] := []
+    for pi in 0..len(payments) {
+        push(&mut charges_by, zero)
+        push(&mut has_ref, false)
+    }
+    mut total_charges := zero
+
+    // Step 1: by reference
+    for pi in 0..len(payments) {
+        idx := refs(payments[pi].reference, &invoices)
+        if len(idx) > 0 {
+            has_ref[pi] = true
+            mut all_open := true
+            mut total := zero
+            for k in &idx {
+                if settled[k] != -1 {
+                    all_open = false
+                }
+                total = total + invoices[k].open_amount
+            }
+            received := payments[pi].received
+            if all_open && received <= total {
+                diff := total - received
+                if diff <= limit {
+                    for k in &idx {
+                        settled[k] = pi
+                    }
+                    charges_by[pi] = diff
+                    total_charges = total_charges + diff
+                }
+            }
+        }
+    }
+
+    // Step 2: by amount
+    for pi in 0..len(payments) {
+        if !has_ref[pi] {
+            received := payments[pi].received
+            mut count := 0
+            mut which := -1
+            for k in 0..len(invoices) {
+                if settled[k] == -1 && invoices[k].open_amount == received {
+                    count = count + 1
+                    which = k
+                }
+            }
+            if count == 1 {
+                settled[which] = pi
+            }
+        }
+    }
+
+    mut lines: [LineMatch] := []
+    for pi in 0..len(payments) {
+        mut names: [string] := []
+        for k in 0..len(invoices) {
+            if settled[k] == pi {
+                push(&mut names, invoices[k].number)
+            }
+        }
+        push(&mut lines, LineMatch(id: payments[pi].id, invoices: names, charges: charges_by[pi]))
+    }
+    mut still: [string] := []
+    for k in 0..len(invoices) {
+        if settled[k] == -1 {
+            push(&mut still, invoices[k].number)
+        }
+    }
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

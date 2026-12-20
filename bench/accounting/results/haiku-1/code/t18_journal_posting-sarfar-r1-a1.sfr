@@ -1,0 +1,80 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    // Net balance per account in EUR: debits positive, credits negative.
+    mut balances: Map[int, decimal] := {}
+
+    for e in &entries {
+        if len(e.lines) > 0 {
+            cur := currency(e.lines[0].amount)
+
+            // Check that the entry balances in its own currency.
+            mut own_d := money(0d, cur)
+            mut own_c := money(0d, cur)
+            for l in &e.lines {
+                if l.side == "D" {
+                    own_d = own_d + l.amount
+                } else {
+                    own_c = own_c + l.amount
+                }
+            }
+            if own_d != own_c {
+                return Result.Err(error: "entry in " + cur + " does not balance")
+            }
+
+            // Book every line in EUR, rounded commercially to the cent.
+            mut eur_d := 0d
+            mut eur_c := 0d
+            for l in &e.lines {
+                v := round_to(amount(l.amount) * e.rate, 2)
+                cur_net := balances.get(l.account).unwrap_or(0d)
+                if l.side == "D" {
+                    eur_d = eur_d + v
+                    balances.insert(l.account, cur_net + v)
+                } else {
+                    eur_c = eur_c + v
+                    balances.insert(l.account, cur_net - v)
+                }
+            }
+
+            // Book the EUR rounding difference to the rounding account.
+            // Debits higher (diff > 0) gives a credit; debits lower gives a debit.
+            // Both cases reduce the net balance by diff.
+            diff := eur_d - eur_c
+            rnet := balances.get(rounding_account).unwrap_or(0d)
+            balances.insert(rounding_account, rnet - diff)
+        }
+    }
+
+    // Output non-zero balances sorted by account number.
+    mut keys := balances.keys()
+    sort(&mut keys)
+    mut out: [Balance] := []
+    for k in &keys {
+        net := balances.get(k).unwrap_or(0d)
+        if net > 0d {
+            push(&mut out, Balance(account: k, side: "D", amount: money(net, "EUR")))
+        } else if net < 0d {
+            push(&mut out, Balance(account: k, side: "C", amount: money(0d - net, "EUR")))
+        }
+    }
+
+    return Result.Ok(value: out)
+}

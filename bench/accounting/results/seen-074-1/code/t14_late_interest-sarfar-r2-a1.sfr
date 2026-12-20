@@ -1,0 +1,65 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+to_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+    for inv in &invoices {
+        due := to_day(inv.due_date)
+        mut bal := inv.amount
+        mut cur := due
+        mut acc := money(0d, "EUR")
+        mut last := due
+        for p in &inv.payments {
+            pd := to_day(p.date)
+            if pd <= due {
+                bal = bal - p.amount
+            } else {
+                days := days_between(cur, pd)
+                acc = acc + bal * days
+                bal = bal - p.amount
+                cur = pd
+                last = pd
+            }
+        }
+        days_late := days_between(due, last)
+        mut interest := money(0d, "EUR")
+        mut fee := money(0d, "EUR")
+        if days_late > 0 {
+            interest = prorate(acc, rate_pct, 36500d, Rounding.HalfUp)
+            fee = money(40d, "EUR")
+        }
+        total = total + interest + fee
+        lines.push(LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+    }
+    return LateCharges(lines: lines, total: total)
+}

@@ -1,0 +1,604 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "10000.00",
+    "rates": [
+     [
+      "2024-07-01",
+      "2.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-02-15",
+      "2000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "54.25",
+    "12054.25"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "convention": "30E/360",
+    "start": "2025-04-01",
+    "end": "2025-06-30",
+    "opening": "8000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "1.50"
+     ],
+     [
+      "2025-06-01",
+      "1.75"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-05-10",
+      "-3000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "24.67",
+    "5024.67"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "ACT/365 in a leap year: the first quarter of 2024 has 91 days and the year still counts as 365 (366 gives 62.16)",
+   "rules": [
+    "R2",
+    "R4",
+    "R10"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2024-01-01",
+    "end": "2024-03-31",
+    "opening": "10000.00",
+    "rates": [
+     [
+      "2023-01-01",
+      "2.50"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": [
+    "91",
+    "62.33",
+    "10062.33"
+   ]
+  },
+  {
+   "why": "a deposit valued on the last day of the period earns exactly one day (0.16); a count that stops at the last day gives it nothing",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "0.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "2.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-03-31",
+      "3000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "0.16",
+    "3000.16"
+   ]
+  },
+  {
+   "why": "a withdrawal valued on day 11: the old balance earns 10 days and the new one 80 (counting the value date for the old balance gives 38.49)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "20000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "1.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-01-11",
+      "-5000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "38.36",
+    "15038.36"
+   ]
+  },
+  {
+   "why": "a deposit valued on the first day of the period earns for the whole period",
+   "rules": [
+    "R1",
+    "R9"
+   ],
+   "input": {
+    "convention": "ACT/360",
+    "start": "2025-07-01",
+    "end": "2025-09-30",
+    "opening": "1500.00",
+    "rates": [
+     [
+      "2025-01-01",
+      "2.40"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-07-01",
+      "4500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "92",
+    "36.80",
+    "6036.80"
+   ]
+  },
+  {
+   "why": "the rate changes on 1 March: 59 days at the old rate and 31 at the new one",
+   "rules": [
+    "R3",
+    "R2"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "25000.00",
+    "rates": [
+     [
+      "2024-06-01",
+      "2.00"
+     ],
+     [
+      "2025-03-01",
+      "2.75"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": [
+    "90",
+    "139.21",
+    "25139.21"
+   ]
+  },
+  {
+   "why": "the rate table has three older rates and one for next quarter: the one in force on the first day is the latest older one (1.25%), not the first of the table",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "convention": "ACT/360",
+    "start": "2025-04-01",
+    "end": "2025-06-30",
+    "opening": "18500.00",
+    "rates": [
+     [
+      "2022-01-01",
+      "0.10"
+     ],
+     [
+      "2023-08-01",
+      "2.00"
+     ],
+     [
+      "2024-11-15",
+      "1.25"
+     ],
+     [
+      "2025-07-01",
+      "1.00"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": [
+    "91",
+    "58.45",
+    "18558.45"
+   ]
+  },
+  {
+   "why": "a rate valid from the first day of the period replaces the old one at once, and a rate valid from the day after the period is not used",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-10-01",
+    "end": "2025-12-31",
+    "opening": "40000.00",
+    "rates": [
+     [
+      "2025-01-01",
+      "3.00"
+     ],
+     [
+      "2025-10-01",
+      "2.00"
+     ],
+     [
+      "2026-01-01",
+      "1.00"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": [
+    "92",
+    "201.64",
+    "40201.64"
+   ]
+  },
+  {
+   "why": "30E/360: a deposit valued on 31 January counts as the 30th: 29 days before it and 61 after (the US 30/360 rule gives 30 and 61)",
+   "rules": [
+    "R5",
+    "R1",
+    "R10"
+   ],
+   "input": {
+    "convention": "30E/360",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "6000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "2.40"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-01-31",
+      "6000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "60.40",
+    "12060.40"
+   ]
+  },
+  {
+   "why": "30E/360: February counts as 30 days, so a deposit valued on 1 March has 60 days before it and 30 after (actual days give 59 and 31)",
+   "rules": [
+    "R5",
+    "R10"
+   ],
+   "input": {
+    "convention": "30E/360",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "9000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "3.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-03-01",
+      "9000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "90.00",
+    "18090.00"
+   ]
+  },
+  {
+   "why": "30E/360 in the third quarter (92 actual days): 90 days, with a rate change on 31 August that counts as the 30th",
+   "rules": [
+    "R5",
+    "R3",
+    "R10"
+   ],
+   "input": {
+    "convention": "30E/360",
+    "start": "2025-07-01",
+    "end": "2025-09-30",
+    "opening": "50000.00",
+    "rates": [
+     [
+      "2025-01-01",
+      "2.00"
+     ],
+     [
+      "2025-08-31",
+      "2.50"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": [
+    "90",
+    "271.53",
+    "50271.53"
+   ]
+  },
+  {
+   "why": "the interest is rounded once: three stretches of 1.644, 2.630 and 3.563 make 7.84 (rounding each stretch gives 1.64 + 2.63 + 3.56 = 7.83)",
+   "rules": [
+    "R6",
+    "R1"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-04-01",
+    "end": "2025-06-30",
+    "opening": "2000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "1.50"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-04-21",
+      "1200.00"
+     ],
+     [
+      "2025-05-11",
+      "-1500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "91",
+    "7.84",
+    "1707.84"
+   ]
+  },
+  {
+   "why": "the interest is exactly 12.345 (30 days on 4,000.00 and 60 days on 5,407.00 at 1%) and rounds up to 12.35 (banker's rounding gives 12.34); boundary on commercial rounding",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "convention": "ACT/360",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "4000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "1.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-01-31",
+      "1407.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "12.35",
+    "5419.35"
+   ]
+  },
+  {
+   "why": "movements in booking order with value dates out of order, two of them on the same day",
+   "rules": [
+    "R7",
+    "R1",
+    "R9"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "5000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "2.00"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-02-20",
+      "-1000.00"
+     ],
+     [
+      "2025-01-15",
+      "2500.00"
+     ],
+     [
+      "2025-02-20",
+      "400.00"
+     ],
+     [
+      "2025-01-03",
+      "-700.00"
+     ]
+    ]
+   },
+   "expected": [
+    "90",
+    "30.38",
+    "6230.38"
+   ]
+  },
+  {
+   "why": "a day-count convention we do not use (ACT/ACT) is rejected",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "convention": "ACT/ACT",
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "10000.00",
+    "rates": [
+     [
+      "2024-01-01",
+      "2.00"
+     ]
+    ],
+    "movements": []
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a rate change and a deposit on the same day, and a second rate change later",
+   "rules": [
+    "R1",
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "convention": "ACT/365",
+    "start": "2025-07-01",
+    "end": "2025-09-30",
+    "opening": "7300.00",
+    "rates": [
+     [
+      "2025-01-01",
+      "1.90"
+     ],
+     [
+      "2025-08-01",
+      "2.10"
+     ],
+     [
+      "2025-09-16",
+      "1.60"
+     ]
+    ],
+    "movements": [
+     [
+      "2025-08-01",
+      "3650.00"
+     ]
+    ]
+   },
+   "expected": [
+    "92",
+    "47.96",
+    "10997.96"
+   ]
+  },
+  {
+   "why": "a whole year on 30E/360 with eight movements and two rate changes, one of them on a 31st",
+   "rules": [
+    "R1",
+    "R3",
+    "R5",
+    "R6",
+    "R7",
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "convention": "30E/360",
+    "start": "2024-01-01",
+    "end": "2024-12-31",
+    "opening": "14250.80",
+    "rates": [
+     [
+      "2023-03-01",
+      "2.20"
+     ],
+     [
+      "2024-05-31",
+      "1.95"
+     ],
+     [
+      "2024-10-15",
+      "1.70"
+     ]
+    ],
+    "movements": [
+     [
+      "2024-01-31",
+      "1200.00"
+     ],
+     [
+      "2024-02-20",
+      "-350.25"
+     ],
+     [
+      "2024-03-15",
+      "810.40"
+     ],
+     [
+      "2024-07-31",
+      "-4000.00"
+     ],
+     [
+      "2024-07-30",
+      "2500.00"
+     ],
+     [
+      "2024-08-01",
+      "99.99"
+     ],
+     [
+      "2024-11-30",
+      "-1250.00"
+     ],
+     [
+      "2024-12-31",
+      "600.00"
+     ]
+    ]
+   },
+   "expected": [
+    "360",
+    "301.07",
+    "14162.01"
+   ]
+  }
+ ]
+}

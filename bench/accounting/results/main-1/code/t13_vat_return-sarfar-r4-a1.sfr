@@ -1,0 +1,68 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+signed_amount(v: decimal, credit: bool) -> decimal {
+    if credit {
+        return 0d - v
+    }
+    return v
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    mut out19 := 0d
+    mut out7 := 0d
+    mut free := 0d
+    mut acq := 0d
+    mut inp := 0d
+
+    for d in &documents {
+        if d.kind == "sale" {
+            if d.rate == 19 {
+                out19 = out19 + signed_amount(amount(d.vat), d.credit_note)
+            } else if d.rate == 7 {
+                out7 = out7 + signed_amount(amount(d.vat), d.credit_note)
+            } else if d.rate == 0 {
+                free = free + signed_amount(amount(d.net), d.credit_note)
+            }
+        } else if d.kind == "purchase" {
+            if d.deductible {
+                inp = inp + signed_amount(amount(d.vat), d.credit_note)
+            }
+        } else if d.kind == "eu_purchase" {
+            raw := amount(d.net) * to_decimal(d.rate) / 100d
+            v := round_to(raw, 2)
+            sv := signed_amount(v, d.credit_note)
+            acq = acq + sv
+            if d.deductible {
+                inp = inp + sv
+            }
+        }
+    }
+
+    bal := out19 + out7 + acq - inp
+
+    return VatReturn(
+        output_vat_19: money(round_to(out19, 2), "EUR"),
+        output_vat_7: money(round_to(out7, 2), "EUR"),
+        tax_free_sales: money(round_to(free, 2), "EUR"),
+        acquisition_vat: money(round_to(acq, 2), "EUR"),
+        input_vat: money(round_to(inp, 2), "EUR"),
+        balance: money(round_to(bal, 2), "EUR")
+    )
+}

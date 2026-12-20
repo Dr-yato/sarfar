@@ -1,0 +1,132 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+tokens(s: string) -> [string] {
+    mut parts: [string] := [lower(s)]
+    seps := [" ", ",", ";", ":", ".", "(", ")", "/", "!", "?"]
+    for sep in &seps {
+        mut next: [string] := []
+        for p in &parts {
+            pieces := split(p, sep)
+            for q in &pieces {
+                push(&mut next, q)
+            }
+        }
+        parts = next
+    }
+    return parts
+}
+
+refs_of(reference: string, invoices: &[OpenInvoice]) -> [int] {
+    toks := tokens(reference)
+    mut res: [int] := []
+    for i in 0..len(invoices) {
+        if contains(toks, lower(invoices[i].number)) {
+            push(&mut res, i)
+        }
+    }
+    return res
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    n := len(payments)
+    m := len(invoices)
+    zero := money(0d, "EUR")
+    limit := money(15d, "EUR")
+
+    mut owner: [int] := []
+    for i in 0..m {
+        push(&mut owner, -1)
+    }
+    mut charges: [money] := []
+    mut refs: [[int]] := []
+    for p in 0..n {
+        push(&mut charges, zero)
+        r := refs_of(payments[p].reference, &invoices)
+        push(&mut refs, r)
+    }
+
+    // Step 1: by reference
+    for p in 0..n {
+        idxs := clone(refs[p])
+        if len(idxs) > 0 {
+            mut ok := true
+            mut total := zero
+            for k in &idxs {
+                if owner[k] != -1 {
+                    ok = false
+                }
+                total = total + invoices[k].open_amount
+            }
+            received := payments[p].received
+            if ok && received <= total && total - received <= limit {
+                charges[p] = total - received
+                for k in &idxs {
+                    owner[k] = p
+                }
+            }
+        }
+    }
+
+    // Step 2: by amount
+    for p in 0..n {
+        idxs := clone(refs[p])
+        if len(idxs) == 0 {
+            received := payments[p].received
+            mut cnt := 0
+            mut found := -1
+            for k in 0..m {
+                if owner[k] == -1 && invoices[k].open_amount == received {
+                    cnt = cnt + 1
+                    found = k
+                }
+            }
+            if cnt == 1 {
+                owner[found] = p
+            }
+        }
+    }
+
+    mut lines: [LineMatch] := []
+    mut total_charges := zero
+    for p in 0..n {
+        mut invs: [string] := []
+        for k in 0..m {
+            if owner[k] == p {
+                push(&mut invs, invoices[k].number)
+            }
+        }
+        c := charges[p]
+        total_charges = total_charges + c
+        push(&mut lines, LineMatch(id: payments[p].id, invoices: invs, charges: c))
+    }
+
+    mut still_open: [string] := []
+    for k in 0..m {
+        if owner[k] == -1 {
+            push(&mut still_open, invoices[k].number)
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_charges)
+}

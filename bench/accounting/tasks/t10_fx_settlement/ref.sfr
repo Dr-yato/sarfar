@@ -1,0 +1,46 @@
+struct Invoice {
+    amount: money,
+    booked_eur: money
+}
+
+struct Payment {
+    amount: money,
+    rate: decimal
+}
+
+struct PaymentResult {
+    eur_received: money,
+    cleared_eur: money,
+    difference: money
+}
+
+struct Settlement {
+    lines: [PaymentResult],
+    open_amount: money,
+    open_eur: money
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+settle(invoice: Invoice, payments: [Payment]) -> Result[Settlement, string] {
+    code := currency(invoice.amount)
+    mut paid := money(0d, code)
+    mut cleared_so_far := eur(0d)
+    mut lines: [PaymentResult] := []
+    for p in &payments {
+        paid = paid + p.amount
+        if paid > invoice.amount {
+            return Result.Err(error: "payment is larger than the open amount")
+        }
+        received := eur(div(amount(p.amount), p.rate, 2, Rounding.HalfUp))
+        mut cleared := invoice.booked_eur - cleared_so_far
+        if paid < invoice.amount {
+            cleared = prorate(invoice.booked_eur, p.amount, invoice.amount, Rounding.HalfUp)
+        }
+        cleared_so_far = cleared_so_far + cleared
+        push(&mut lines, PaymentResult(eur_received: received, cleared_eur: cleared, difference: received - cleared))
+    }
+    return Result.Ok(value: Settlement(lines: lines, open_amount: invoice.amount - paid, open_eur: invoice.booked_eur - cleared_so_far))
+}

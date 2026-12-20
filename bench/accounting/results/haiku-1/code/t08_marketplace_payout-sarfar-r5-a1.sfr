@@ -1,0 +1,110 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+// `items` are the order's items in the order they were added to the basket. `voucher` is
+// the voucher amount in EUR (0 for none). All amounts are EUR.
+settle_order(items: [Item], voucher: money) -> Settlement {
+    empty: [SellerLine] := []
+    if len(items) == 0 {
+        return Settlement(sellers: empty, payment_fee: money(0.00d, "EUR"), platform_net: money(0.00d, "EUR"))
+    }
+
+    // Distinct seller numbers in ascending order.
+    mut ids: [int] := []
+    for it in &items {
+        if contains(ids, it.seller_id) == false {
+            push(&mut ids, it.seller_id)
+        }
+    }
+    sort(&mut ids)
+
+    // Item value per seller (exact), its value in cents for splitting, and the order gross.
+    mut values: [money] := []
+    mut cents: [int] := []
+    mut gross_cents := 0
+    mut gross := money(0.00d, "EUR")
+    for i in 0..len(ids) {
+        mut value := money(0.00d, "EUR")
+        for it in &items {
+            if it.seller_id == ids[i] {
+                value = value + it.unit_price * it.quantity
+            }
+        }
+        c := to_int(amount(value) * 100d)
+        gross_cents = gross_cents + c
+        gross = gross + value
+        push(&mut values, value)
+        push(&mut cents, c)
+    }
+
+    // Voucher split in proportion to item value (largest remainder, ties to lower seller).
+    mut voucher_ratios: [int] := []
+    for i in 0..len(cents) {
+        if gross_cents == 0 {
+            push(&mut voucher_ratios, 1)
+        } else {
+            push(&mut voucher_ratios, cents[i])
+        }
+    }
+    voucher_shares := allocate(voucher, voucher_ratios)
+
+    // Commission: 15% rounded to the cent, at least 2.00 per seller.
+    mut commissions: [money] := []
+    for i in 0..len(values) {
+        raw := round_to(amount(values[i]) * 0.15d, 2)
+        push(&mut commissions, max(money(raw, "EUR"), money(2.00d, "EUR")))
+    }
+
+    // Payment fee: 1.2% of what the customer paid, rounded to the cent, plus 0.25.
+    paid := gross - voucher
+    fee := money(round_to(amount(paid) * 0.012d, 2) + 0.25d, "EUR")
+
+    // Fee split in proportion to item value less voucher share.
+    mut fee_weight_total := 0
+    mut fee_weights: [int] := []
+    for i in 0..len(cents) {
+        w := cents[i] - to_int(amount(voucher_shares[i]) * 100d)
+        fee_weight_total = fee_weight_total + w
+        push(&mut fee_weights, w)
+    }
+    mut fee_ratios: [int] := []
+    for i in 0..len(fee_weights) {
+        if fee_weight_total > 0 {
+            push(&mut fee_ratios, fee_weights[i])
+        } else if gross_cents > 0 {
+            push(&mut fee_ratios, cents[i])
+        } else {
+            push(&mut fee_ratios, 1)
+        }
+    }
+    fee_shares := allocate(fee, fee_ratios)
+
+    // Seller lines and our net.
+    mut lines: [SellerLine] := []
+    mut commission_total := money(0.00d, "EUR")
+    for i in 0..len(ids) {
+        payout := values[i] - commissions[i] - fee_shares[i]
+        commission_total = commission_total + commissions[i]
+        push(&mut lines, SellerLine(seller_id: ids[i], voucher_share: voucher_shares[i], commission: commissions[i], fee_share: fee_shares[i], payout: payout))
+    }
+    platform_net := commission_total - voucher
+
+    return Settlement(sellers: lines, payment_fee: fee, platform_net: platform_net)
+}

@@ -1,0 +1,71 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+meal_cut(full: money, kind: string) -> money {
+    if kind == "breakfast" {
+        return mul(full, 0.20d, Rounding.HalfUp)
+    }
+    return mul(full, 0.40d, Rounding.HalfUp)
+}
+
+day_allowance(base: money, full: money, day: string, meals: &[Meal]) -> money {
+    mut amount := base
+    for meal in meals {
+        if meal.date == day {
+            amount = amount - meal_cut(full, meal.kind)
+        }
+    }
+    zero := money(0d, "EUR")
+    if amount < zero {
+        return zero
+    }
+    return amount
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep := split(departure, " ")
+    back := split(back_home, " ")
+    start := parse_date(dep[0]).expect("bad departure date")
+    finish := parse_date(back[0]).expect("bad return date")
+
+    dep_t := split(dep[1], ":")
+    back_t := split(back[1], ":")
+    h1 := parse_int(dep_t[0]).expect("bad departure hour")
+    m1 := parse_int(dep_t[1]).expect("bad departure minute")
+    h2 := parse_int(back_t[0]).expect("bad return hour")
+    m2 := parse_int(back_t[1]).expect("bad return minute")
+
+    start_min := h1 * 60 + m1
+    end_min := h2 * 60 + m2
+    nights := days_between(start, finish)
+    span := nights * 1440 + end_min - start_min
+    nd := nights + 1
+
+    zero := money(0d, "EUR")
+    mut days: [money] := []
+    mut total := zero
+
+    for i in 0..nd {
+        day_str := to_string(add_days(start, i))
+        mut base := full_day
+        if nd == 1 {
+            if span > 480 { base = reduced } else { base = zero }
+        } else if i == 0 || i == nd - 1 {
+            base = reduced
+        }
+        amount := day_allowance(base, full_day, day_str, &meals)
+        push(&mut days, amount)
+        total = total + amount
+    }
+
+    return Allowance(days: days, total: total)
+}

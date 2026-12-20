@@ -1,0 +1,624 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 13500
+   },
+   "expected": [
+    "12500",
+    "143.75",
+    "0.00",
+    "143.75",
+    "27.31",
+    "171.06"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "kind": "volume",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 13500
+   },
+   "expected": [
+    "12500",
+    "118.75",
+    "0.00",
+    "118.75",
+    "22.56",
+    "141.31"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "graduated, exactly 25 billable units with a tier 'up to 25': all 25 at the first price",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 5,
+    "tiers": [
+     [
+      25,
+      "4.40"
+     ],
+     [
+      100,
+      "3.80"
+     ],
+     [
+      0,
+      "3.20"
+     ]
+    ],
+    "minimum": "49.00",
+    "used": 30
+   },
+   "expected": [
+    "25",
+    "110.00",
+    "0.00",
+    "110.00",
+    "20.90",
+    "130.90"
+   ]
+  },
+  {
+   "why": "graduated, 101 billable units with limits 25 and 100: 25 + 75 + 1 units at the three prices (the limits are not tier sizes)",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 5,
+    "tiers": [
+     [
+      25,
+      "4.40"
+     ],
+     [
+      100,
+      "3.80"
+     ],
+     [
+      0,
+      "3.20"
+     ]
+    ],
+    "minimum": "49.00",
+    "used": 106
+   },
+   "expected": [
+    "101",
+    "398.20",
+    "0.00",
+    "398.20",
+    "75.66",
+    "473.86"
+   ]
+  },
+  {
+   "why": "volume, exactly 25 billable units with a tier 'up to 25': still the first price",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 5,
+    "tiers": [
+     [
+      25,
+      "4.40"
+     ],
+     [
+      100,
+      "3.80"
+     ],
+     [
+      0,
+      "3.20"
+     ]
+    ],
+    "minimum": "49.00",
+    "used": 30
+   },
+   "expected": [
+    "25",
+    "110.00",
+    "0.00",
+    "110.00",
+    "20.90",
+    "130.90"
+   ]
+  },
+  {
+   "why": "volume, 26 billable units: all 26 at the second price, which is less in total than 25 units cost",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 5,
+    "tiers": [
+     [
+      25,
+      "4.40"
+     ],
+     [
+      100,
+      "3.80"
+     ],
+     [
+      0,
+      "3.20"
+     ]
+    ],
+    "minimum": "49.00",
+    "used": 31
+   },
+   "expected": [
+    "26",
+    "98.80",
+    "0.00",
+    "98.80",
+    "18.77",
+    "117.57"
+   ]
+  },
+  {
+   "why": "usage below the included units: 0 billable units, and the minimum charge comes in as top-up, with VAT on it",
+   "rules": [
+    "R1",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 640
+   },
+   "expected": [
+    "0",
+    "0.00",
+    "25.00",
+    "25.00",
+    "4.75",
+    "29.75"
+   ]
+  },
+  {
+   "why": "one unit over the included units: 0.0120 rounds to 0.01 and the top-up is 24.99",
+   "rules": [
+    "R1",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 1001
+   },
+   "expected": [
+    "1",
+    "0.01",
+    "24.99",
+    "25.00",
+    "4.75",
+    "29.75"
+   ]
+  },
+  {
+   "why": "graduated, 10,500 used with 1,000 included: 9,500 billable units are all in the first tier (the tiers count billable units, not units used)",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 10500
+   },
+   "expected": [
+    "9500",
+    "114.00",
+    "0.00",
+    "114.00",
+    "21.66",
+    "135.66"
+   ]
+  },
+  {
+   "why": "volume, 10,400 used with 1,000 included: 9,400 billable units are priced at the first tier's price",
+   "rules": [
+    "R1",
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 10400
+   },
+   "expected": [
+    "9400",
+    "112.80",
+    "0.00",
+    "112.80",
+    "21.43",
+    "134.23"
+   ]
+  },
+  {
+   "why": "graduated, the tiers come to 18.125 + 51.525 + 6.10 = 75.75 exactly (rounding each tier first gives 75.76)",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 50,
+    "tiers": [
+     [
+      250,
+      "0.0725"
+     ],
+     [
+      1000,
+      "0.0687"
+     ],
+     [
+      0,
+      "0.0610"
+     ]
+    ],
+    "minimum": "9.90",
+    "used": 1150
+   },
+   "expected": [
+    "1100",
+    "75.75",
+    "0.00",
+    "75.75",
+    "14.39",
+    "90.14"
+   ]
+  },
+  {
+   "why": "usage charge of exactly 15.225 rounds to 15.23 (half-even gives 15.22)",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 50,
+    "tiers": [
+     [
+      250,
+      "0.0725"
+     ],
+     [
+      1000,
+      "0.0687"
+     ],
+     [
+      0,
+      "0.0610"
+     ]
+    ],
+    "minimum": "9.90",
+    "used": 260
+   },
+   "expected": [
+    "210",
+    "15.23",
+    "0.00",
+    "15.23",
+    "2.89",
+    "18.12"
+   ]
+  },
+  {
+   "why": "VAT of exactly 4.845 on a net of 25.50 rounds to 4.85 (half-even gives 4.84)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 3125
+   },
+   "expected": [
+    "2125",
+    "25.50",
+    "0.00",
+    "25.50",
+    "4.85",
+    "30.35"
+   ]
+  },
+  {
+   "why": "usage charge 29.99 against a minimum of 30.00: top-up 0.01, and VAT is charged on 30.00",
+   "rules": [
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "30.00",
+    "used": 3499
+   },
+   "expected": [
+    "2499",
+    "29.99",
+    "0.01",
+    "30.00",
+    "5.70",
+    "35.70"
+   ]
+  },
+  {
+   "why": "graduated across all three tiers: 10,000 + 40,000 + 130,000 units",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 181000
+   },
+   "expected": [
+    "180000",
+    "1410.00",
+    "0.00",
+    "1410.00",
+    "267.90",
+    "1677.90"
+   ]
+  },
+  {
+   "why": "volume in the last tier, which has no upper limit: 180,000 units at 0.0070",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 181000
+   },
+   "expected": [
+    "180000",
+    "1260.00",
+    "0.00",
+    "1260.00",
+    "239.40",
+    "1499.40"
+   ]
+  },
+  {
+   "why": "a plan with a single price and no included units: 777 x 0.0349 = 27.1173, so 27.12",
+   "rules": [
+    "R1",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "kind": "volume",
+    "included": 0,
+    "tiers": [
+     [
+      0,
+      "0.0349"
+     ]
+    ],
+    "minimum": "19.00",
+    "used": 777
+   },
+   "expected": [
+    "777",
+    "27.12",
+    "0.00",
+    "27.12",
+    "5.15",
+    "32.27"
+   ]
+  },
+  {
+   "why": "VAT is 19% of the rounded net 127.66, so 24.26 (19% of the unrounded 127.657 gives 24.25)",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "kind": "graduated",
+    "included": 1000,
+    "tiers": [
+     [
+      10000,
+      "0.0120"
+     ],
+     [
+      50000,
+      "0.0095"
+     ],
+     [
+      0,
+      "0.0070"
+     ]
+    ],
+    "minimum": "25.00",
+    "used": 11806
+   },
+   "expected": [
+    "10806",
+    "127.66",
+    "0.00",
+    "127.66",
+    "24.26",
+    "151.92"
+   ]
+  }
+ ]
+}

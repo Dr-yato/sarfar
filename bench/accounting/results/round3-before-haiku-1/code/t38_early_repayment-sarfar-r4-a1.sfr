@@ -1,0 +1,141 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+struct YMD {
+    y: int,
+    m: int,
+    d: int
+}
+
+// Parses "YYYY-MM-DD" into its parts.
+parse_ymd(s: string) -> Result[YMD, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if len(parts[0]) != 4 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if len(parts[1]) != 2 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if len(parts[2]) != 2 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if is_digit(parts[0]) == false {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if is_digit(parts[1]) == false {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if is_digit(parts[2]) == false {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    y := parse_int(parts[0])?
+    mo := parse_int(parts[1])?
+    dd := parse_int(parts[2])?
+    if mo < 1 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if mo > 12 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if dd < 1 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    if dd > 31 {
+        return Result.Err(error: "invalid date: " + s)
+    }
+    return Result.Ok(value: YMD(y: y, m: mo, d: dd))
+}
+
+// Orders dates chronologically using the calendar values.
+ymd_key(a: YMD) -> int {
+    return a.y * 10000 + a.m * 100 + a.d
+}
+
+// Day count under 30E/360: every month has 30 days, a 31st counts as the 30th.
+days360(a: YMD, b: YMD) -> int {
+    mut d1 := a.d
+    mut d2 := b.d
+    if d1 > 30 { d1 = 30 }
+    if d2 > 30 { d2 = 30 }
+    return 360 * (b.y - a.y) + 30 * (b.m - a.m) + (d2 - d1)
+}
+
+// Returns Result.Err with any message for an error.
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    if currency(req.balance) != "EUR" {
+        return Result.Err(error: "balance must be in EUR")
+    }
+    if currency(req.free_amount_left) != "EUR" {
+        return Result.Err(error: "free amount must be in EUR")
+    }
+    if sign(req.balance) < 0 {
+        return Result.Err(error: "balance must not be negative")
+    }
+    if sign(req.free_amount_left) < 0 {
+        return Result.Err(error: "free amount must not be negative")
+    }
+    if req.annual_rate_pct < 0d {
+        return Result.Err(error: "rate must not be negative")
+    }
+
+    last_date := parse_ymd(req.last_instalment)?
+    repay_date := parse_ymd(req.repayment_day)?
+    end_date := parse_ymd(req.term_end)?
+
+    if ymd_key(repay_date) < ymd_key(last_date) {
+        return Result.Err(error: "repayment day is before the last instalment")
+    }
+    if ymd_key(repay_date) >= ymd_key(end_date) {
+        return Result.Err(error: "repayment day is not before the end of the term")
+    }
+
+    // Interest: balance * rate * days / 360 / 100, exact, rounded once to the cent.
+    interest_days := days360(last_date, repay_date)
+    interest := prorate(req.balance, req.annual_rate_pct * to_decimal(interest_days), 36000d, Rounding.HalfUp)
+
+    // Compensation applies only to the part of the balance above the free amount.
+    mut part := money(0.00d, "EUR")
+    if req.balance > req.free_amount_left {
+        part = req.balance - req.free_amount_left
+    }
+
+    // Days from repayment day to term end, 30E/360.
+    remaining := days360(repay_date, end_date)
+
+    // 1% if more than one year (360 days) is left, otherwise 0.5%.
+    mut pct_frac := 0.005d
+    if remaining > 360 {
+        pct_frac = 0.01d
+    }
+    part_amt := amount(part)
+    pct_exact := part_amt * pct_frac
+
+    // Cap: interest on the part from repayment day to term end at the contract rate.
+    cap_exact := part_amt * req.annual_rate_pct * to_decimal(remaining) / 36000d
+
+    mut raw := pct_exact
+    if cap_exact < raw {
+        raw = cap_exact
+    }
+    comp_dec := round_to(raw, 2)
+    compensation := money(comp_dec, "EUR")
+
+    total := req.balance + interest + compensation
+
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: compensation, total: total))
+}

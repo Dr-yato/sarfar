@@ -1,0 +1,86 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// Fee for the days over the limit in one calendar month, capped at the monthly maximum.
+month_fee(days: int, terms: &Terms) -> money {
+    return min(terms.fee_per_day * days, terms.fee_cap_month)
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    first_day := parse_date(quarter_start).expect("quarter_start must be YYYY-MM-DD")
+    last_day := parse_date(quarter_end).expect("quarter_end must be YYYY-MM-DD")
+    zero := money(0d, "EUR")
+
+    mut current := opening_balance
+    mut j := 0
+    mut days_overdrawn := 0
+    mut days_over_limit := 0
+    mut within_sum := zero   // sum over days of the overdraft up to the limit
+    mut over_sum := zero     // sum over days of the part above the limit
+    mut fees := zero
+    mut month_key := 0
+    mut month_days := 0
+
+    mut d := first_day
+    while d <= last_day {
+        // Close out the previous calendar month's fees when the month changes.
+        mk := year(d) * 12 + month(d)
+        if mk != month_key {
+            fees = fees + month_fee(month_days, &terms)
+            month_days = 0
+            month_key = mk
+        }
+
+        // A booked day takes its closing balance; other days keep the last one.
+        key := to_string(d)
+        if j < len(balances) && balances[j].date == key {
+            current = balances[j].balance
+            j = j + 1
+        }
+
+        if current < zero {
+            days_overdrawn = days_overdrawn + 1
+            owed := zero - current
+            if owed > terms.limit {
+                days_over_limit = days_over_limit + 1
+                month_days = month_days + 1
+                within_sum = within_sum + terms.limit
+                over_sum = over_sum + (owed - terms.limit)
+            } else {
+                within_sum = within_sum + owed
+            }
+        }
+
+        d = add_days(d, 1)
+    }
+    fees = fees + month_fee(month_days, &terms)
+
+    // Actual days on a 360-day year: amount * percent / 100 / 360, rounded once to the cent.
+    interest_within := prorate(within_sum, terms.rate_within_pct, 36000d, Rounding.HalfUp)
+    interest_over := prorate(over_sum, terms.rate_over_pct, 36000d, Rounding.HalfUp)
+    total := interest_within + interest_over + fees
+
+    return Charges(days_overdrawn: days_overdrawn, days_over_limit: days_over_limit, interest_within: interest_within, interest_over: interest_over, fees: fees, total: total)
+}

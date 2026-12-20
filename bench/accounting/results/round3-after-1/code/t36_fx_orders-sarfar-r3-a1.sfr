@@ -1,0 +1,72 @@
+struct Order {
+    number: int,
+    side: string,      // "buy" or "sell": the customer buys or sells the foreign currency
+    currency: string,  // the foreign currency: "USD", "GBP", "CHF", "JPY", ...
+    given: money       // the amount the customer named: in `currency` when the foreign amount was named, in EUR when the EUR amount was named
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,     // the customer rate
+    foreign: money,    // in the order's foreign currency
+    eur: money,
+    fee: money         // EUR
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money  // EUR
+}
+
+price_one(o: &Order, mid_rates: &Map[string, decimal]) -> Result[PricedOrder, string] {
+    mo := mid_rates.get(o.currency)
+    if mo.is_none() {
+        return Result.Err(error: "no mid rate for " + o.currency)
+    }
+    mid := mo.unwrap_or(1d)
+    if mid <= 0d {
+        return Result.Err(error: "invalid mid rate for " + o.currency)
+    }
+    is_buy := o.side == "buy"
+    if !is_buy && o.side != "sell" {
+        return Result.Err(error: "invalid side " + o.side)
+    }
+    mut raw := mid * 1.01d
+    if is_buy {
+        raw = mid * 0.985d
+    }
+    rate := round_to(raw, 4)
+    given := o.given
+    mut foreign := given
+    mut eur := given
+    if currency(given) == "EUR" {
+        foreign = money(amount(given) * rate, o.currency, Rounding.HalfUp)
+        eur = given
+    } else {
+        foreign = given
+        eur = money(div(amount(given), rate, 2, Rounding.HalfUp), "EUR")
+    }
+    value := money(div(amount(foreign), mid, 2, Rounding.HalfUp), "EUR")
+    mut margin := value - eur
+    if is_buy {
+        margin = eur - value
+    }
+    minimum := money(5d, "EUR")
+    mut fee := money(0d, "EUR")
+    if margin < minimum {
+        fee = minimum - margin
+    }
+    return Result.Ok(value: PricedOrder(number: o.number, rate: rate, foreign: foreign, eur: eur, fee: fee))
+}
+
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    mut priced: [PricedOrder] := []
+    mut fees: [money] := []
+    for o in &orders {
+        p := price_one(o, &mid_rates)?
+        fees.push(p.fee)
+        priced.push(p)
+    }
+    total := sum(fees, money(0d, "EUR"))
+    return Result.Ok(value: Batch(orders: priced, total_fees: total))
+}

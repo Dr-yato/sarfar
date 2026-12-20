@@ -1,0 +1,59 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine],
+    payment_fee: money,
+    platform_net: money
+}
+
+cents(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+settle_order(items: [Item], voucher: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut by_seller: Map[int, money] := {}
+    for it in &items {
+        line_value := it.unit_price * it.quantity
+        so_far := by_seller.get(it.seller_id).unwrap_or(zero)
+        by_seller.insert(it.seller_id, so_far + line_value)
+    }
+    mut ids := by_seller.keys()
+    sort(&mut ids)
+    mut values: [money] := []
+    mut weights: [int] := []
+    for id in &ids {
+        v := by_seller.get(id).unwrap_or(zero)
+        push(&mut values, v)
+        push(&mut weights, cents(v))
+    }
+    vshares := allocate(voucher, weights)
+    mut paid_weights: [int] := []
+    mut paid := zero
+    for i, v in &values {
+        push(&mut paid_weights, cents(v - vshares[i]))
+        paid = paid + (v - vshares[i])
+    }
+    fee := money(round_to(amount(paid) * 0.012d, 2), "EUR") + money(0.25d, "EUR")
+    fshares := allocate(fee, paid_weights)
+    mut lines: [SellerLine] := []
+    mut earned := zero
+    for i, v in &values {
+        c := max(money(round_to(amount(v) * 0.15d, 2), "EUR"), money(2d, "EUR"))
+        earned = earned + c
+        push(&mut lines, SellerLine(seller_id: ids[i], voucher_share: vshares[i], commission: c, fee_share: fshares[i], payout: v - c - fshares[i]))
+    }
+    return Settlement(sellers: lines, payment_fee: fee, platform_net: earned - voucher)
+}

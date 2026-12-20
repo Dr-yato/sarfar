@@ -1,0 +1,722 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE89370400440532013000",
+      "1250.00",
+      "Invoice 4711"
+     ],
+     [
+      "DE44 5001 0517 5407 3249 31",
+      "380.40",
+      "Invoice 2025-118"
+     ],
+     [
+      "DE46100500001234567891",
+      "999.00",
+      "Order 77"
+     ],
+     [
+      "NL91ABNA0417164300",
+      "12500.00",
+      "Machine part 2"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "BAD_IBAN",
+    "OVER_PAYMENT_LIMIT",
+    "2 1630.40",
+    "2 13499.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "40000.00",
+    "released_today": "30000.00",
+    "payments": [
+     [
+      "AT611904300234573201",
+      "6000.00",
+      "Rent May"
+     ],
+     [
+      "AT611904300234573201",
+      "6000.00",
+      "Rent May"
+     ],
+     [
+      "BE68539007547034",
+      "4500.00",
+      "Invoice 9"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "DUPLICATE",
+    "OVER_DAILY_LIMIT",
+    "1 6000.00",
+    "2 10500.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "valid IBANs from eight countries, with letters in the account part (GB, NL, FR, IT, IE and a 31-character one from Malta): all are released",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "GB82WEST12345698765432",
+      "100.00",
+      "A1"
+     ],
+     [
+      "NL20INGB0001234567",
+      "200.00",
+      "A2"
+     ],
+     [
+      "FR1420041010050500013M02606",
+      "300.00",
+      "A3"
+     ],
+     [
+      "IT60X0542811101000000123456",
+      "400.00",
+      "A4"
+     ],
+     [
+      "IE29AIBK93115212345678",
+      "500.00",
+      "A5"
+     ],
+     [
+      "MT84MALT011000012345MTLCAST001S",
+      "600.00",
+      "A6"
+     ],
+     [
+      "CH9300762011623852957",
+      "700.00",
+      "A7"
+     ],
+     [
+      "ES9121000418450200051332",
+      "800.00",
+      "A8"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "8 3600.00",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "two digits swapped in an otherwise valid IBAN, and another with one wrong letter: both fail the check digits",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE89370400445032013000",
+      "410.00",
+      "Invoice 31"
+     ],
+     [
+      "DE89370400440532013000",
+      "410.00",
+      "Invoice 32"
+     ],
+     [
+      "FR1420041010050500013N02606",
+      "75.50",
+      "Invoice 33"
+     ]
+    ]
+   },
+   "expected": [
+    "BAD_IBAN",
+    "RELEASE",
+    "BAD_IBAN",
+    "1 410.00",
+    "2 485.50"
+   ]
+  },
+  {
+   "why": "the letter O typed for a zero, and check digits that belong to another account: both are held",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE8937O400440532013000",
+      "89.90",
+      "Invoice 40"
+     ],
+     [
+      "DE44370400440532013000",
+      "120.00",
+      "Invoice 41"
+     ],
+     [
+      "DE44500105175407324931",
+      "64.00",
+      "Invoice 42"
+     ]
+    ]
+   },
+   "expected": [
+    "BAD_IBAN",
+    "BAD_IBAN",
+    "RELEASE",
+    "1 64.00",
+    "2 209.90"
+   ]
+  },
+  {
+   "why": "lower case, groups of four, and stray spaces at the ends are no reason to hold a payment",
+   "rules": [
+    "R2",
+    "R1"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "de89 3704 0044 0532 0130 00",
+      "15.00",
+      "Fee 1"
+     ],
+     [
+      "nl91abna0417164300",
+      "25.00",
+      "Fee 2"
+     ],
+     [
+      " GB82 WEST 1234 5698 7654 32 ",
+      "35.00",
+      "Fee 3"
+     ],
+     [
+      "Fr76 3000 6000 0112 3456 7890 189",
+      "45.00",
+      "Fee 4"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "4 120.00",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "the same account typed once with spaces and once without, same amount and reference: the second is a duplicate (comparing the text as typed misses it)",
+   "rules": [
+    "R4",
+    "R2"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE76 2004 0060 0526 0158 00",
+      "2340.00",
+      "Invoice 2025-0412"
+     ],
+     [
+      "AT022011100003429660",
+      "150.00",
+      "Invoice 88"
+     ],
+     [
+      "de76200400600526015800",
+      "2340.00",
+      "Invoice 2025-0412"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "DUPLICATE",
+    "2 2490.00",
+    "1 2340.00"
+   ]
+  },
+  {
+   "why": "same account and amount but another reference, and same account and reference but another amount: neither is a duplicate",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE46701500000094185274",
+      "900.00",
+      "Lease March"
+     ],
+     [
+      "DE46701500000094185274",
+      "900.00",
+      "Lease April"
+     ],
+     [
+      "DE46701500000094185274",
+      "905.00",
+      "Lease April"
+     ],
+     [
+      "DE15370501980001234567",
+      "900.00",
+      "Lease March"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "RELEASE",
+    "4 3605.00",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "a repeat of a payment that was held for the payment limit is a duplicate: the duplicate check comes first, and the earlier payment counts although it was held",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE75120300001020304050",
+      "18000.00",
+      "Deposit hall B"
+     ],
+     [
+      "DE75120300001020304050",
+      "18000.00",
+      "Deposit hall B"
+     ]
+    ]
+   },
+   "expected": [
+    "OVER_PAYMENT_LIMIT",
+    "DUPLICATE",
+    "0 0.00",
+    "2 36000.00"
+   ]
+  },
+  {
+   "why": "a repeat of a payment that was held for the daily limit is a duplicate (looking only at the released payments gives OVER_DAILY_LIMIT)",
+   "rules": [
+    "R4",
+    "R7",
+    "R3"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "20000.00",
+    "released_today": "12000.00",
+    "payments": [
+     [
+      "DE89370400440532013000",
+      "8500.00",
+      "Invoice 610"
+     ],
+     [
+      "DE89370400440532013000",
+      "8500.00",
+      "Invoice 610"
+     ],
+     [
+      "DE44500105175407324931",
+      "8000.00",
+      "Invoice 611"
+     ]
+    ]
+   },
+   "expected": [
+    "OVER_DAILY_LIMIT",
+    "DUPLICATE",
+    "RELEASE",
+    "1 8000.00",
+    "2 17000.00"
+   ]
+  },
+  {
+   "why": "the same mistyped IBAN twice with the same amount and reference: the IBAN check comes first, so both are BAD_IBAN",
+   "rules": [
+    "R3",
+    "R1"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "NL91ABNA0417164030",
+      "310.00",
+      "Invoice 77"
+     ],
+     [
+      "NL91ABNA0417164030",
+      "310.00",
+      "Invoice 77"
+     ]
+    ]
+   },
+   "expected": [
+    "BAD_IBAN",
+    "BAD_IBAN",
+    "0 0.00",
+    "2 620.00"
+   ]
+  },
+  {
+   "why": "a payment of exactly the payment limit goes out; one cent more is held",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE46100500001234567890",
+      "10000.00",
+      "Invoice 501"
+     ],
+     [
+      "DE76200400600526015800",
+      "10000.01",
+      "Invoice 502"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "OVER_PAYMENT_LIMIT",
+    "1 10000.00",
+    "1 10000.01"
+   ]
+  },
+  {
+   "why": "the batch brings the day to exactly the daily limit: everything goes out",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "25000.00",
+    "released_today": "9999.99",
+    "payments": [
+     [
+      "DE46100500001234567890",
+      "7000.00",
+      "Invoice 701"
+     ],
+     [
+      "DE76200400600526015800",
+      "8000.01",
+      "Invoice 702"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "2 15000.01",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "the second payment would take the day one cent over the limit and is held; the smaller third one still fits and goes out, and then even two cents are too much",
+   "rules": [
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "25000.00",
+    "released_today": "10000.00",
+    "payments": [
+     [
+      "DE46100500001234567890",
+      "7000.00",
+      "Invoice 711"
+     ],
+     [
+      "DE76200400600526015800",
+      "8000.01",
+      "Invoice 712"
+     ],
+     [
+      "DE46701500000094185274",
+      "7999.99",
+      "Invoice 713"
+     ],
+     [
+      "DE15370501980001234567",
+      "0.02",
+      "Invoice 714"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "OVER_DAILY_LIMIT",
+    "RELEASE",
+    "OVER_DAILY_LIMIT",
+    "2 14999.99",
+    "2 8000.03"
+   ]
+  },
+  {
+   "why": "held payments do not use up the daily limit: after a bad IBAN, a duplicate and a payment over the payment limit, the last payment still fits",
+   "rules": [
+    "R9",
+    "R7",
+    "R3"
+   ],
+   "input": {
+    "payment_limit": "5000.00",
+    "daily_limit": "9000.00",
+    "released_today": "0.00",
+    "payments": [
+     [
+      "DE89370400440532013000",
+      "4000.00",
+      "Invoice 901"
+     ],
+     [
+      "DE89370400440532013001",
+      "3000.00",
+      "Invoice 902"
+     ],
+     [
+      "DE89370400440532013000",
+      "4000.00",
+      "Invoice 901"
+     ],
+     [
+      "NL91ABNA0417164300",
+      "5500.00",
+      "Invoice 903"
+     ],
+     [
+      "GB82WEST12345698765432",
+      "5000.00",
+      "Invoice 904"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "BAD_IBAN",
+    "DUPLICATE",
+    "OVER_PAYMENT_LIMIT",
+    "RELEASE",
+    "2 9000.00",
+    "3 12500.00"
+   ]
+  },
+  {
+   "why": "a payment over the payment limit that would also break the daily limit is reported as OVER_PAYMENT_LIMIT",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "15000.00",
+    "released_today": "4000.00",
+    "payments": [
+     [
+      "DE18430609671234567800",
+      "12000.00",
+      "Invoice 950"
+     ],
+     [
+      "DE75120300001020304050",
+      "9000.00",
+      "Invoice 951"
+     ]
+    ]
+   },
+   "expected": [
+    "OVER_PAYMENT_LIMIT",
+    "RELEASE",
+    "1 9000.00",
+    "1 12000.00"
+   ]
+  },
+  {
+   "why": "an empty batch: nothing released and nothing held",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "payment_limit": "10000.00",
+    "daily_limit": "50000.00",
+    "released_today": "2500.00",
+    "payments": []
+   },
+   "expected": [
+    "0 0.00",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "a batch of twelve payments with every kind of decision",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "payment_limit": "7500.00",
+    "daily_limit": "30000.00",
+    "released_today": "8250.50",
+    "payments": [
+     [
+      "DE89 3704 0044 0532 0130 00",
+      "7500.00",
+      "Invoice 1001"
+     ],
+     [
+      "IT60X0542811101000000123456",
+      "2210.35",
+      "Invoice 1002"
+     ],
+     [
+      "it60 x054 2811 1010 0000 0123 456",
+      "2210.35",
+      "Invoice 1002"
+     ],
+     [
+      "FR7630006000011234567890198",
+      "640.00",
+      "Invoice 1003"
+     ],
+     [
+      "DE89370400440532013000",
+      "7500.01",
+      "Invoice 1004"
+     ],
+     [
+      "ES9121000418450200051332",
+      "6999.99",
+      "Invoice 1005"
+     ],
+     [
+      "CH9300762011623852957",
+      "5100.00",
+      "Invoice 1006"
+     ],
+     [
+      "DE89370400440532013000",
+      "7500.00",
+      "Invoice 1001"
+     ],
+     [
+      "IE29AIBK93115212345678",
+      "5039.16",
+      "Invoice 1007"
+     ],
+     [
+      "IT60X0542811101000000123456",
+      "2210.35",
+      "Invoice 1008"
+     ],
+     [
+      "CH9300762011623852957",
+      "5100.00",
+      "Invoice 1006"
+     ],
+     [
+      "BE68539007547034",
+      "0.01",
+      "Invoice 1009"
+     ]
+    ]
+   },
+   "expected": [
+    "RELEASE",
+    "RELEASE",
+    "DUPLICATE",
+    "BAD_IBAN",
+    "OVER_PAYMENT_LIMIT",
+    "RELEASE",
+    "OVER_DAILY_LIMIT",
+    "DUPLICATE",
+    "RELEASE",
+    "OVER_DAILY_LIMIT",
+    "DUPLICATE",
+    "OVER_DAILY_LIMIT",
+    "4 21749.50",
+    "8 30260.72"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,106 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+pad(n: int, width: int) -> string {
+    mut r := to_string(n)
+    while len(r) < width {
+        r = "0" + r
+    }
+    return r
+}
+
+parse_field(s: string, lo: int, hi: int, width: int) -> Result[int, string] {
+    for i in lo..=hi {
+        if pad(i, width) == s {
+            return Result.Ok(value: i)
+        }
+    }
+    return Result.Err(error: "invalid date")
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+cents_to_money(c: int) -> money {
+    return money(round_to(to_decimal(c) / 100d, 2), "EUR")
+}
+
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "currency must be EUR")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be 1 to 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct > 100d {
+        return Result.Err(error: "invalid down payment percentage")
+    }
+    if amount(total) < 0d {
+        return Result.Err(error: "invalid total")
+    }
+
+    parts := split(start_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "invalid date")
+    }
+    y := parse_field(clone(parts[0]), 0, 9999, 4)?
+    m := parse_field(clone(parts[1]), 1, 12, 2)?
+    d := parse_field(clone(parts[2]), 1, 31, 2)?
+    if d > days_in_month(y, m) {
+        return Result.Err(error: "invalid date")
+    }
+
+    down := round_to(amount(total) * down_payment_pct * 0.01d, 2)
+    remaining := amount(total) - down
+    cents := to_int(remaining * 100d)
+    base := cents / instalments
+    rem := cents - base * instalments
+    if base < 2500 {
+        return Result.Err(error: "instalment below minimum")
+    }
+
+    mut result: [Payment] := []
+    if down > 0d {
+        push(&mut result, Payment(due_date: start_date, amount: money(down, "EUR")))
+    }
+
+    for k in 1..=instalments {
+        idx := (m - 1) + k
+        y2 := y + idx / 12
+        m2 := idx % 12 + 1
+        dim := days_in_month(y2, m2)
+        mut day := d
+        if day > dim {
+            day = dim
+        }
+        mut c := base
+        if k == 1 {
+            c = base + rem
+        }
+        ds := pad(y2, 4) + "-" + pad(m2, 2) + "-" + pad(day, 2)
+        push(&mut result, Payment(due_date: ds, amount: cents_to_money(c)))
+    }
+    return Result.Ok(value: result)
+}

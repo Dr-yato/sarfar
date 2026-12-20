@@ -1,0 +1,114 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// Converts "YYYY-MM-DD" into an integer key YYYYMMDD so dates can be compared.
+date_key(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_decimal(clone(parts[0]))?
+    m := parse_decimal(clone(parts[1]))?
+    d := parse_decimal(clone(parts[2]))?
+    return Result.Ok(value: to_int(y) * 10000 + to_int(m) * 100 + to_int(d))
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    ck := date_key(clone(closing_date))?
+    limit := ck + 10000
+
+    mut results: [ItemResult] := []
+    mut gains_by: Map[string, decimal] := {}
+    mut losses_by: Map[string, decimal] := {}
+    mut total_gain := 0d
+    mut total_loss := 0d
+
+    for it in &items {
+        cur := currency(it.amount)
+        rate_opt := closing_rates.get(clone(cur))
+        if rate_opt.is_none() {
+            return Result.Err(error: "no closing rate for " + clone(cur))
+        }
+        rate := rate_opt.unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "closing rate for " + clone(cur) + " is not positive")
+        }
+
+        booked := amount(it.booked_eur)
+        value_raw := amount(it.amount) / rate
+        value := round_to(value_raw, 2)
+
+        // Positive means a gain, negative a loss.
+        gain_amt := if it.kind == "receivable" { value - booked } else { booked - value }
+
+        dk := date_key(clone(it.due))?
+
+        mut stands := money(value, "EUR")
+        mut diff := money(gain_amt, "EUR")
+        // Long-dated items: gains are not shown, the item stays at its booked amount.
+        if dk > limit && gain_amt > 0d {
+            stands = it.booked_eur
+            diff = money(0d, "EUR")
+        }
+
+        push(&mut results, ItemResult(number: it.number, value_eur: stands, difference: diff))
+
+        d := amount(diff)
+        if !gains_by.has(clone(cur)) {
+            gains_by.insert(clone(cur), 0d)
+            losses_by.insert(clone(cur), 0d)
+        }
+        if d > 0d {
+            g := gains_by.get(clone(cur)).unwrap_or(0d)
+            gains_by.insert(clone(cur), g + d)
+            total_gain = total_gain + d
+        } else if d < 0d {
+            l := losses_by.get(clone(cur)).unwrap_or(0d)
+            losses_by.insert(clone(cur), l + d)
+            total_loss = total_loss + d
+        }
+    }
+
+    mut codes := gains_by.keys()
+    sort(&mut codes)
+
+    mut currencies: [CurrencyResult] := []
+    for code in &codes {
+        g := gains_by.get(clone(code)).unwrap_or(0d)
+        l := losses_by.get(clone(code)).unwrap_or(0d)
+        push(&mut currencies, CurrencyResult(currency: clone(code), gains: money(g, "EUR"), losses: money(l, "EUR")))
+    }
+
+    return Result.Ok(value: Revaluation(
+        items: results,
+        currencies: currencies,
+        total_gains: money(total_gain, "EUR"),
+        total_losses: money(total_loss, "EUR")
+    ))
+}

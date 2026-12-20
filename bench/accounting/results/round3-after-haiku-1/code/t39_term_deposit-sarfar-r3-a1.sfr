@@ -1,0 +1,88 @@
+// Payout statement for term deposits (DEP-204).
+
+accrual(principal: money, rate_pct: decimal, start_d: date, finish_d: date, convention: string) -> money {
+    mut days := 0
+    mut basis := 36000d
+    if convention == "30E/360" {
+        days = day_count(start_d, finish_d, DayCount.Thirty360European)
+    } else {
+        days = day_count(start_d, finish_d, DayCount.Actual)
+    }
+    if convention == "ACT/365F" {
+        basis = 36500d
+    }
+    // interest = principal * rate/100 * days/basis, exact, rounded once to the cent
+    return prorate(principal, rate_pct * to_decimal(days), basis, Rounding.HalfUp)
+}
+
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    if dep.convention != "ACT/360" && dep.convention != "ACT/365F" && dep.convention != "30E/360" {
+        return Result.Err(error: "unsupported day-count convention: " + dep.convention)
+    }
+    if currency(dep.principal) != "EUR" {
+        return Result.Err(error: "principal must be in EUR")
+    }
+    if currency(exemption_left) != "EUR" {
+        return Result.Err(error: "exemption must be in EUR")
+    }
+    if sign(exemption_left) < 0 {
+        return Result.Err(error: "exemption left cannot be negative")
+    }
+
+    start_d := parse_date(dep.start_date)?
+    maturity_d := parse_date(dep.maturity)?
+    if maturity_d <= start_d {
+        return Result.Err(error: "maturity must be after the start date")
+    }
+
+    mut interest := money(0d, "EUR")
+    if dep.paid_back_on == "" {
+        interest = accrual(dep.principal, dep.annual_rate_pct, start_d, maturity_d, dep.convention)
+    } else {
+        paid_d := parse_date(dep.paid_back_on)?
+        if paid_d < start_d || paid_d > maturity_d {
+            return Result.Err(error: "paid back date must lie between start and maturity")
+        }
+        // a deposit paid back less than 30 calendar days after it was placed earns nothing
+        if days_between(start_d, paid_d) >= 30 {
+            interest = accrual(dep.principal, dep.break_rate_pct, start_d, paid_d, dep.convention)
+        }
+    }
+
+    // exemption: interest up to the unused amount is tax free
+    used := min(interest, exemption_left)
+    taxable := interest - used
+
+    // capital gains tax 25% and solidarity surcharge 5.5% of the tax, each rounded down to the cent
+    tax := mul(taxable, 0.25d, Rounding.Down)
+    surcharge := mul(tax, 0.055d, Rounding.Down)
+
+    paid := dep.principal + interest - tax - surcharge
+
+    return Result.Ok(value: Payout(
+        interest: interest,
+        exemption_used: used,
+        tax: tax,
+        surcharge: surcharge,
+        paid_out: paid
+    ))
+}

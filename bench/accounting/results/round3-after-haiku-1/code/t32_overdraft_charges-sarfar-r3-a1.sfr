@@ -1,0 +1,75 @@
+// Fee for one calendar month: the per-day fee times the number of
+// over-limit days in that month, never more than the monthly cap.
+month_fee(count: int, terms: &Terms) -> money {
+    return min(terms.fee_per_day * count, terms.fee_cap_month)
+}
+
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    start_d := parse_date(quarter_start).expect("quarter_start must be YYYY-MM-DD")
+    end_d := parse_date(quarter_end).expect("quarter_end must be YYYY-MM-DD")
+    zero := money(0d, "EUR")
+
+    mut cur := opening_balance
+    mut d := start_d
+    mut bi := 0
+
+    mut days_overdrawn := 0
+    mut days_over_limit := 0
+    // Sums of daily amounts: the within-limit part and the part above the limit.
+    // Interest is worked out from these sums and rounded once at the end.
+    mut within_sum := zero
+    mut over_sum := zero
+    mut fees := zero
+    mut month_key := -1
+    mut month_count := 0
+
+    while d <= end_d {
+        // Close out the previous calendar month when the month changes.
+        key := year(d) * 12 + month(d)
+        if key != month_key {
+            fees = fees + month_fee(month_count, &terms)
+            month_key = key
+            month_count = 0
+        }
+
+        // A day with a booking takes that closing balance; other days keep the last one.
+        ds := to_string(d)
+        if bi < len(balances) {
+            if balances[bi].date == ds {
+                cur = balances[bi].balance
+                bi = bi + 1
+            }
+        }
+
+        if cur < zero {
+            od := zero - cur
+            within_sum = within_sum + min(od, terms.limit)
+            days_overdrawn = days_overdrawn + 1
+            if od > terms.limit {
+                over_sum = over_sum + (od - terms.limit)
+                days_over_limit = days_over_limit + 1
+                month_count = month_count + 1
+            }
+        }
+
+        d = add_days(d, 1)
+    }
+
+    // Close out the last month.
+    fees = fees + month_fee(month_count, &terms)
+
+    // Actual days on a 360-day year: amount * rate% / 360, rounded once.
+    interest_within := prorate(within_sum, terms.rate_within_pct, 36000d, Rounding.HalfUp)
+    interest_over := prorate(over_sum, terms.rate_over_pct, 36000d, Rounding.HalfUp)
+
+    total := interest_within + interest_over + fees
+
+    return Charges(
+        days_overdrawn: days_overdrawn,
+        days_over_limit: days_over_limit,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

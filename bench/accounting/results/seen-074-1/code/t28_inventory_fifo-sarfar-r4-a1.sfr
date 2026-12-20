@@ -1,0 +1,105 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+struct Lot {
+    orig_qty: int,
+    orig_value: money,
+    qty: int,
+    value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    zero := money(0.00d, "EUR")
+    mut lots: [Lot] := []
+    mut costs: [money] := []
+    mut sale_units: Map[string, int] := {}
+    mut sale_cost: Map[string, money] := {}
+    mut returned: Map[string, int] := {}
+    mut sales_total := zero
+    mut returns_total := zero
+
+    for m in &movements {
+        if m.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if m.kind == "purchase" {
+            push(&mut lots, Lot(orig_qty: m.quantity, orig_value: m.invoice_amount, qty: m.quantity, value: m.invoice_amount))
+        } else if m.kind == "sale" {
+            if sale_units.has(m.reference) {
+                return Result.Err(error: "duplicate sale reference " + m.reference)
+            }
+            mut stock := 0
+            for l in &lots {
+                stock = stock + l.qty
+            }
+            if m.quantity > stock {
+                return Result.Err(error: "sale " + m.reference + " exceeds stock")
+            }
+            mut need := m.quantity
+            mut cost := zero
+            mut i := 0
+            while need > 0 {
+                lq := lots[i].qty
+                if lq == 0 {
+                    i = i + 1
+                } else {
+                    take := if need < lq { need } else { lq }
+                    oq := lots[i].orig_qty
+                    ov := lots[i].orig_value
+                    cur := lots[i].value
+                    part := if take == lq { cur } else { prorate(ov, take, oq, Rounding.HalfUp) }
+                    lots[i] = Lot(orig_qty: oq, orig_value: ov, qty: lq - take, value: cur - part)
+                    cost = cost + part
+                    need = need - take
+                }
+            }
+            push(&mut costs, cost)
+            sales_total = sales_total + cost
+            sale_units.insert(m.reference, m.quantity)
+            sale_cost.insert(m.reference, cost)
+            returned.insert(m.reference, 0)
+        } else if m.kind == "return" {
+            if !sale_units.has(m.reference) {
+                return Result.Err(error: "return for unknown sale " + m.reference)
+            }
+            sold := sale_units.get(m.reference).unwrap_or(0)
+            already := returned.get(m.reference).unwrap_or(0)
+            if already + m.quantity > sold {
+                return Result.Err(error: "return exceeds units sold for " + m.reference)
+            }
+            c := sale_cost.get(m.reference).unwrap_or(zero)
+            v := prorate(c, m.quantity, sold, Rounding.HalfUp)
+            push(&mut lots, Lot(orig_qty: m.quantity, orig_value: v, qty: m.quantity, value: v))
+            returns_total = returns_total + v
+            returned.insert(m.reference, already + m.quantity)
+        } else {
+            return Result.Err(error: "unknown movement kind " + m.kind)
+        }
+    }
+
+    mut closing_q := 0
+    mut closing_v := zero
+    for l in &lots {
+        closing_q = closing_q + l.qty
+        closing_v = closing_v + l.value
+    }
+    return Result.Ok(value: FifoMonth(
+        sale_costs: costs,
+        cost_of_sales: sales_total - returns_total,
+        closing_quantity: closing_q,
+        closing_value: closing_v
+    ))
+}

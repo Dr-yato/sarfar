@@ -1,0 +1,103 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// `items` are the order's items in the order they were added to the basket. `voucher` is
+// the voucher amount in EUR (0 for none). All amounts are EUR.
+settle_order(items: [Item], voucher: money) -> Settlement {
+    zero := money(0d, "EUR")
+    mut ids: [int] := []
+    for it in &items {
+        if !contains(ids, it.seller_id) {
+            push(&mut ids, it.seller_id)
+        }
+    }
+    sort(&mut ids)
+
+    mut values: [money] := []
+    for id in &ids {
+        mut v := money(0d, "EUR")
+        for it in &items {
+            if it.seller_id == id {
+                v = v + it.unit_price * it.quantity
+            }
+        }
+        push(&mut values, v)
+    }
+
+    n := len(ids)
+    sellers: [SellerLine] := []
+    if n == 0 {
+        return Settlement(sellers: sellers, payment_fee: zero, platform_net: zero - voucher)
+    }
+
+    mut total := money(0d, "EUR")
+    mut ratios: [int] := []
+    for i in 0..n {
+        total = total + values[i]
+        push(&mut ratios, cents_of(values[i]))
+    }
+
+    mut vshares: [money] := []
+    if amount(voucher) == 0d {
+        for i in 0..n {
+            push(&mut vshares, zero)
+        }
+    } else {
+        vshares = allocate(voucher, ratios)
+    }
+
+    paid := total - voucher
+    fee := money(round_to(amount(paid) * 0.012d, 2) + 0.25d, "EUR")
+
+    mut pratios: [int] := []
+    mut anypos := false
+    for i in 0..n {
+        c := cents_of(values[i] - vshares[i])
+        if c > 0 {
+            anypos = true
+        }
+        push(&mut pratios, c)
+    }
+    if !anypos {
+        pratios = clone(ratios)
+    }
+    fshares := allocate(fee, pratios)
+
+    mut commissions := zero
+    mut out: [SellerLine] := []
+    for i in 0..n {
+        raw := money(round_to(amount(values[i]) * 0.15d, 2), "EUR")
+        comm := max(raw, money(2d, "EUR"))
+        commissions = commissions + comm
+        push(&mut out, SellerLine(
+            seller_id: ids[i],
+            voucher_share: vshares[i],
+            commission: comm,
+            fee_share: fshares[i],
+            payout: values[i] - comm - fshares[i]
+        ))
+    }
+
+    return Settlement(sellers: out, payment_fee: fee, platform_net: commissions - voucher)
+}

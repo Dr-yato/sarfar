@@ -1,0 +1,98 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Parses "a-b-c" into [a, b, c] as ints.
+ymd(s: string) -> [int] {
+    parts := split(s, "-")
+    mut out: [int] := []
+    for part in &parts {
+        push(&mut out, parse_int(part))
+    }
+    return out
+}
+
+parse_int(s: string) -> int {
+    return to_int(parse_decimal(s).expect("bad date part"))
+}
+
+// Day number (days since 1970-01-01), proleptic Gregorian, valid for positive years.
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    sy := ymd(period_start)
+    ey := ymd(period_end)
+    ps := days_from_civil(sy[0], sy[1], sy[2])
+    pe := days_from_civil(ey[0], ey[1], ey[2])
+    total := pe - ps + 1
+
+    start_idx := sy[0] * 12 + sy[1] - 1
+    end_idx := ey[0] * 12 + ey[1] - 1
+
+    cancelled := len(last_service_day) > 0
+    mut cancel_idx := end_idx
+    mut refund := money(0.00d, "EUR")
+    if cancelled {
+        ly := ymd(last_service_day)
+        ls := days_from_civil(ly[0], ly[1], ly[2])
+        cancel_idx = ly[0] * 12 + ly[1] - 1
+        refund = prorate(invoice, pe - ls, total, Rounding.HalfUp)
+    }
+    revenue := invoice - refund
+    last_idx := cancel_idx
+
+    mut months: [MonthRevenue] := []
+    mut sum := money(0.00d, "EUR")
+    mut idx := start_idx
+    while idx <= last_idx {
+        yr := idx / 12
+        mo := idx % 12 + 1
+        nidx := idx + 1
+        first := days_from_civil(yr, mo, 1)
+        next_first := days_from_civil(nidx / 12, nidx % 12 + 1, 1)
+
+        lo := if first > ps { first } else { ps }
+        hi_full := next_first - 1
+        hi := if hi_full < pe { hi_full } else { pe }
+        ndays := hi - lo + 1
+
+        share := if idx < last_idx {
+            prorate(invoice, ndays, total, Rounding.HalfUp)
+        } else {
+            revenue - sum
+        }
+        if idx < last_idx {
+            sum = sum + share
+        }
+
+        label := to_string(yr) + "-" + pad2(mo)
+        push(&mut months, MonthRevenue(month: label, revenue: share))
+        idx = idx + 1
+    }
+
+    return Schedule(months: months, refund: refund)
+}

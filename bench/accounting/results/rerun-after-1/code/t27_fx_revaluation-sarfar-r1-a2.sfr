@@ -1,0 +1,109 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// Returns the date one year after the closing date, as a string, or an Err.
+one_year_limit(closing_date: string) -> Result[string, string] {
+    parts := split(closing_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad closing date")
+    }
+    ys := parts[0]
+    mm := parts[1]
+    mut dd := parts[2]
+    if mm == "02" && dd == "29" {
+        dd = "28"
+    }
+    mut found := -1
+    for n in 1000..=9999 {
+        if found < 0 && to_string(n) == ys {
+            found = n
+        }
+    }
+    if found < 0 {
+        return Result.Err(error: "bad closing date")
+    }
+    return Result.Ok(value: to_string(found + 1) + "-" + mm + "-" + dd)
+}
+
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    limit := one_year_limit(closing_date)?
+    zero := money(0d, "EUR")
+    mut results: [ItemResult] := []
+    mut codes: [string] := []
+    mut gmap: Map[string, money] := {}
+    mut lmap: Map[string, money] := {}
+    mut total_gains := zero
+    mut total_losses := zero
+
+    for it in &items {
+        amt := it.amount
+        cur := currency(amt)
+        rate_opt := closing_rates.get(cur)
+        if rate_opt.is_none() {
+            return Result.Err(error: "no closing rate for " + cur)
+        }
+        rate := rate_opt.unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "invalid closing rate for " + cur)
+        }
+        booked := it.booked_eur
+        value := convert_div(amt, "EUR", rate, Rounding.HalfUp)
+        mut diff := value - booked
+        if it.kind == "payable" {
+            diff = booked - value
+        }
+        mut final_value := value
+        mut booked_diff := diff
+        if diff > zero && it.due > limit {
+            final_value = booked
+            booked_diff = zero
+        }
+        if !gmap.has(cur) {
+            push(&mut codes, cur)
+            gmap.insert(cur, zero)
+            lmap.insert(cur, zero)
+        }
+        if booked_diff > zero {
+            g := gmap.get(cur).unwrap_or(zero)
+            gmap.insert(cur, g + booked_diff)
+            total_gains = total_gains + booked_diff
+        } else if booked_diff < zero {
+            l := lmap.get(cur).unwrap_or(zero)
+            lmap.insert(cur, l + booked_diff)
+            total_losses = total_losses + booked_diff
+        }
+        push(&mut results, ItemResult(number: it.number, value_eur: final_value, difference: booked_diff))
+    }
+
+    sort(&mut codes)
+    mut currs: [CurrencyResult] := []
+    for c in &codes {
+        push(&mut currs, CurrencyResult(currency: c, gains: gmap.get(c).unwrap_or(zero), losses: lmap.get(c).unwrap_or(zero)))
+    }
+
+    return Result.Ok(value: Revaluation(items: results, currencies: currs, total_gains: total_gains, total_losses: total_losses))
+}

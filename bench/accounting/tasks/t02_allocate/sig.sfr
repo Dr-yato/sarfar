@@ -1,0 +1,4 @@
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    // your code
+}

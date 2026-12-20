@@ -1,0 +1,62 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+is_exempt(supplier: string, date: string, certificates: &[Certificate]) -> bool {
+    n := len(certificates)
+    mut i := 0
+    while i < n {
+        if certificates[i].supplier == supplier && certificates[i].valid_from <= date && date <= certificates[i].valid_until {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    zero := money(0d, "EUR")
+    threshold := money(2400d, "EUR")
+    mut cum: Map[string, money] := {}
+    mut out: [Payout] := []
+    for p in &payments {
+        parts := split(p.date, "-")
+        year := parts[0]
+        supplier := p.supplier
+        date := p.date
+        key := supplier + "|" + year
+        prior := cum.get(key).unwrap_or(zero)
+        fee := p.fee
+        vat := p.vat
+        total := prior + fee
+        cum.insert(key, total)
+        over := total - threshold
+        mut taxable := zero
+        if over > zero {
+            taxable = min(over, fee)
+        }
+        mut w := zero
+        if !is_exempt(supplier, date, &certificates) {
+            w = mul(taxable, 0.15d, Rounding.HalfUp)
+        }
+        t := fee + vat - w
+        push(&mut out, Payout(withheld: w, transferred: t))
+    }
+    return out
+}

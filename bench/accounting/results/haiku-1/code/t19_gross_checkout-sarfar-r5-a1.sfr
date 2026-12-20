@@ -1,0 +1,83 @@
+// Commercial rounding of a decimal amount to the cent (half away from zero), as EUR money.
+cents(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// VAT contained in a gross amount: gross × rate / (100 + rate), rounded commercially to the cent.
+vat_of(gross: money, rate: decimal) -> money {
+    g := amount(gross)
+    return money(round_to(g * rate / (100d + rate), 2), "EUR")
+}
+
+struct CartItem {
+    quantity: int,
+    unit_price: money,  // EUR, gross (VAT included)
+    vat_rate: int       // 19 or 7
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,       // invoice total, gross
+    to_pay: money       // still to pay after the gift card
+}
+
+// `coupon_pct` is the coupon in percent (0 for none). `voucher` is the fixed-amount discount
+// voucher, `shipping_fee` the gross shipping fee and `gift_card` the gift card balance; each is
+// EUR and 0 when there is none. Every amount in the result is in EUR.
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    // Gross goods totals per VAT rate.
+    mut goods_19 := money(0d, "EUR")
+    mut goods_7 := money(0d, "EUR")
+    for item in &items {
+        line := item.unit_price * item.quantity
+        if item.vat_rate == 19 {
+            goods_19 = goods_19 + line
+        } else {
+            goods_7 = goods_7 + line
+        }
+    }
+
+    // Coupon: percentage of the goods at each rate, rounded to the cent.
+    coupon_19 := cents(amount(goods_19) * coupon_pct / 100d)
+    coupon_7 := cents(amount(goods_7) * coupon_pct / 100d)
+    after_19 := goods_19 - coupon_19
+    after_7 := goods_7 - coupon_7
+
+    // Voucher: capped at the goods remaining; split by goods share, 7% share rounded to the cent.
+    goods_after := after_19 + after_7
+    used := min(voucher, goods_after)
+    goods_after_d := amount(goods_after)
+    mut voucher_7 := money(0d, "EUR")
+    if goods_after_d > 0d {
+        voucher_7 = cents(amount(used) * amount(after_7) / goods_after_d)
+    }
+    voucher_19 := used - voucher_7
+    net_goods_19 := after_19 - voucher_19
+    net_goods_7 := after_7 - voucher_7
+
+    // Shipping: free when the goods after coupon and voucher come to 50.00 or more.
+    goods_final := net_goods_19 + net_goods_7
+    mut shipping := shipping_fee
+    if goods_final >= money(50d, "EUR") {
+        shipping = money(0d, "EUR")
+    }
+
+    // Invoice figures: shipping is invoiced at 19%.
+    gross_19 := net_goods_19 + shipping
+    gross_7 := net_goods_7
+    total := gross_19 + gross_7
+
+    vat_19 := vat_of(gross_19, 19d)
+    vat_7 := vat_of(gross_7, 7d)
+    net_19 := gross_19 - vat_19
+    net_7 := gross_7 - vat_7
+
+    // Gift card: a means of payment, pays as much of the invoice as it can.
+    applied := min(gift_card, total)
+    to_pay := total - applied
+
+    return CheckoutResult(net_19: net_19, vat_19: vat_19, net_7: net_7, vat_7: vat_7, total: total, to_pay: to_pay)
+}

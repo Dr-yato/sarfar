@@ -1,0 +1,65 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    pdate := parse_date(payment_date).expect("bad payment date")
+    mut available := payment
+    mut invoices: [OpenItem] := []
+    for it in &items {
+        if it.kind == "credit_note" {
+            available = available + it.amount
+        } else {
+            push(&mut invoices, clone(it))
+        }
+    }
+    sort_by(&mut invoices, fn(a: OpenItem, b: OpenItem) -> bool {
+        da := parse_date(a.date).expect("bad date")
+        db := parse_date(b.date).expect("bad date")
+        d := days_between(da, db)
+        if d != 0 {
+            d > 0
+        } else {
+            a.number < b.number
+        }
+    })
+    mut lines: [Applied] := []
+    zero := money(0d, "EUR")
+    for inv in &invoices {
+        if sign(available) > 0 {
+            idate := parse_date(inv.date).expect("bad date")
+            mut disc := zero
+            if inv.discount_pct > 0d {
+                if days_between(idate, pdate) <= inv.discount_days {
+                    disc = prorate(inv.amount, inv.discount_pct, 100d, Rounding.HalfUp)
+                }
+            }
+            net := inv.amount - disc
+            if available >= net {
+                push(&mut lines, Applied(number: inv.number, applied: net, discount: disc))
+                available = available - net
+            } else {
+                push(&mut lines, Applied(number: inv.number, applied: available, discount: zero))
+                available = zero
+            }
+        }
+    }
+    return Application(lines: lines, left_on_account: available)
+}

@@ -1,0 +1,136 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct OrderPlan {
+    order_id: int,
+    amount: money,
+    first: date,
+    step: int,
+    has_last: bool,
+    last: date
+}
+
+step_months(frequency: string) -> int {
+    if frequency == "quarterly" {
+        return 3
+    }
+    return 1
+}
+
+last_date_of(s: string, fallback: date) -> date {
+    if s == "" {
+        return fallback
+    }
+    return parse_date(s).expect("bad last_date")
+}
+
+// True when x is a due date of the schedule (before any weekend shift).
+// Each due date is computed from the first due date, not from the previous one.
+is_scheduled(first: date, step: int, has_last: bool, last: date, x: date) -> bool {
+    if has_last && x > last {
+        return false
+    }
+    diff := (year(x) - year(first)) * 12 + month(x) - month(first)
+    if diff < 0 {
+        return false
+    }
+    if diff % step != 0 {
+        return false
+    }
+    return add_months(first, diff, MonthEnd.Clamp) == x
+}
+
+// True when the bank runs the order on day d.
+// Weekend due dates run on the following Monday, so a Monday run may come from
+// a due date on the Monday itself, the Sunday before, or the Saturday before.
+runs_on(first: date, step: int, has_last: bool, last: date, d: date) -> bool {
+    wd := weekday(d)
+    if wd == 6 || wd == 7 {
+        return false
+    }
+    if is_scheduled(first, step, has_last, last, d) {
+        return true
+    }
+    if wd == 1 {
+        if is_scheduled(first, step, has_last, last, add_days(d, -1)) {
+            return true
+        }
+        if is_scheduled(first, step, has_last, last, add_days(d, -2)) {
+            return true
+        }
+    }
+    return false
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    start := parse_date(period_start).expect("bad period_start")
+    finish := parse_date(period_end).expect("bad period_end")
+
+    mut plans: [OrderPlan] := []
+    for o in &orders {
+        first := parse_date(o.first_date).expect("bad first_date")
+        has_last := o.last_date != ""
+        push(&mut plans, OrderPlan(order_id: o.order_id, amount: o.amount, first: first, step: step_months(o.frequency), has_last: has_last, last: last_date_of(o.last_date, first)))
+    }
+
+    mut executions: [Execution] := []
+    mut balance := opening_balance
+    mut total_executed := money(0d, "EUR")
+    mut total_skipped := money(0d, "EUR")
+
+    days := days_between(start, finish)
+    for i in 0..=days {
+        today := add_days(start, i)
+
+        // Money booked today is available for today's orders.
+        for c in &credits {
+            booked := parse_date(c.date).expect("bad credit date")
+            if booked == today {
+                balance = balance + c.amount
+            }
+        }
+
+        // Orders run in the order of the list.
+        for p in &plans {
+            if runs_on(p.first, p.step, p.has_last, p.last, today) {
+                if balance >= p.amount {
+                    balance = balance - p.amount
+                    total_executed = total_executed + p.amount
+                    push(&mut executions, Execution(date: to_string(today), order_id: p.order_id, amount: p.amount, status: "EXECUTED"))
+                } else {
+                    total_skipped = total_skipped + p.amount
+                    push(&mut executions, Execution(date: to_string(today), order_id: p.order_id, amount: p.amount, status: "SKIPPED"))
+                }
+            }
+        }
+    }
+
+    return Forecast(executions: executions, total_executed: total_executed, total_skipped: total_skipped, closing_balance: balance)
+}

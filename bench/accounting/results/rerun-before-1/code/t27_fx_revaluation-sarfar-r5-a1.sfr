@@ -1,0 +1,125 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+next_year_limit(closing_date: string) -> Result[string, string] {
+    parts := split(closing_date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad closing date")
+    }
+    year := clone(parts[0])
+    month := clone(parts[1])
+    day := clone(parts[2])
+    mut found := ""
+    mut ok := false
+    for y in 1000..=9998 {
+        if !ok {
+            if to_string(y) == year {
+                found = to_string(y + 1)
+                ok = true
+            }
+        }
+    }
+    if !ok {
+        return Result.Err(error: "bad closing year")
+    }
+    mut d := day
+    if month == "02" && day == "29" {
+        d = "28"
+    }
+    return Result.Ok(value: found + "-" + month + "-" + d)
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    limit := next_year_limit(closing_date)?
+    zero := 0.00d
+    mut results: [ItemResult] := []
+    mut codes: [string] := []
+    mut gains_by: Map[string, decimal] := {}
+    mut losses_by: Map[string, decimal] := {}
+    mut total_g := zero
+    mut total_l := zero
+    for it in &items {
+        c := currency(it.amount)
+        rate_opt := closing_rates.get(clone(c))
+        if rate_opt.is_none() {
+            return Result.Err(error: "no closing rate for " + c)
+        }
+        rate := rate_opt.unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "invalid closing rate for " + c)
+        }
+        booked := amount(it.booked_eur)
+        value := round_to(amount(it.amount) / rate, 2)
+        mut diff := value - booked
+        if it.kind == "payable" {
+            diff = booked - value
+        }
+        mut final_value := value
+        if diff > zero && it.due > limit {
+            diff = zero
+            final_value = booked
+        }
+        if !contains(codes, clone(c)) {
+            push(&mut codes, clone(c))
+            gains_by.insert(clone(c), zero)
+            losses_by.insert(clone(c), zero)
+        }
+        if diff > zero {
+            g := gains_by.get(clone(c)).unwrap_or(zero)
+            gains_by.insert(clone(c), g + diff)
+            total_g = total_g + diff
+        } else if diff < zero {
+            l := losses_by.get(clone(c)).unwrap_or(zero)
+            losses_by.insert(clone(c), l + diff)
+            total_l = total_l + diff
+        }
+        push(&mut results, ItemResult(
+            number: it.number,
+            value_eur: money(final_value, "EUR"),
+            difference: money(diff, "EUR")
+        ))
+    }
+    sort(&mut codes)
+    mut currs: [CurrencyResult] := []
+    for c in &codes {
+        g := gains_by.get(clone(c)).unwrap_or(zero)
+        l := losses_by.get(clone(c)).unwrap_or(zero)
+        push(&mut currs, CurrencyResult(
+            currency: clone(c),
+            gains: money(g, "EUR"),
+            losses: money(l, "EUR")
+        ))
+    }
+    return Result.Ok(value: Revaluation(
+        items: results,
+        currencies: currs,
+        total_gains: money(total_g, "EUR"),
+        total_losses: money(total_l, "EUR")
+    ))
+}

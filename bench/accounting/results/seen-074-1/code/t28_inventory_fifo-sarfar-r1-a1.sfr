@@ -1,0 +1,111 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+struct Lot {
+    orig_units: int,
+    orig_value: money,
+    units: int,
+    value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut lots: [Lot] := []
+    mut sale_costs: [money] := []
+    mut cost_by_ref: Map[string, money] := {}
+    mut units_by_ref: Map[string, int] := {}
+    mut sales_total := money(0d, "EUR")
+    mut returns_total := money(0d, "EUR")
+    mut stock := 0
+
+    for i in 0..len(movements) {
+        m := &movements[i]
+        qty := m.quantity
+        if qty <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if m.kind == "purchase" {
+            amt := m.invoice_amount
+            push(&mut lots, Lot(orig_units: qty, orig_value: amt, units: qty, value: amt))
+            stock = stock + qty
+        } else if m.kind == "sale" {
+            if qty > stock {
+                return Result.Err(error: "sale exceeds stock: " + m.reference)
+            }
+            mut remaining := qty
+            mut j := 0
+            mut cost := money(0d, "EUR")
+            while remaining > 0 {
+                lu := lots[j].units
+                if lu == 0 {
+                    j = j + 1
+                } else {
+                    mut take := remaining
+                    if lu < take {
+                        take = lu
+                    }
+                    mut c := lots[j].value
+                    if take != lu {
+                        c = prorate(lots[j].orig_value, take, lots[j].orig_units, Rounding.HalfUp)
+                    }
+                    newval := lots[j].value - c
+                    lots[j].value = newval
+                    lots[j].units = lu - take
+                    cost = cost + c
+                    remaining = remaining - take
+                }
+            }
+            stock = stock - qty
+            push(&mut sale_costs, cost)
+            sales_total = sales_total + cost
+            cost_by_ref.insert(m.reference, cost)
+            units_by_ref.insert(m.reference, qty)
+        } else if m.kind == "return" {
+            mut sold := 0
+            match units_by_ref.get(m.reference) {
+                Some(value) { sold = value }
+                None { return Result.Err(error: "return for unknown sale: " + m.reference) }
+            }
+            if qty > sold {
+                return Result.Err(error: "return exceeds units sold: " + m.reference)
+            }
+            mut sc := money(0d, "EUR")
+            match cost_by_ref.get(m.reference) {
+                Some(value) { sc = value }
+                None { return Result.Err(error: "return for unknown sale: " + m.reference) }
+            }
+            rv := prorate(sc, qty, sold, Rounding.HalfUp)
+            push(&mut lots, Lot(orig_units: qty, orig_value: rv, units: qty, value: rv))
+            stock = stock + qty
+            returns_total = returns_total + rv
+        } else {
+            return Result.Err(error: "unknown movement kind: " + m.kind)
+        }
+    }
+
+    mut closing_value := money(0d, "EUR")
+    mut closing_qty := 0
+    for k in 0..len(lots) {
+        closing_value = closing_value + lots[k].value
+        closing_qty = closing_qty + lots[k].units
+    }
+
+    return Result.Ok(value: FifoMonth(
+        sale_costs: sale_costs,
+        cost_of_sales: sales_total - returns_total,
+        closing_quantity: closing_qty,
+        closing_value: closing_value
+    ))
+}

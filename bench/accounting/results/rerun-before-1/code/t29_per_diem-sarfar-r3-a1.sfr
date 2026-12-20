@@ -1,0 +1,132 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+pad(n: int, w: int) -> string {
+    mut s := to_string(n)
+    while len(s) < w {
+        s = "0" + s
+    }
+    return s
+}
+
+to_n(s: string) -> int {
+    w := len(s)
+    mut lim := 1
+    for k in 0..w {
+        lim = lim * 10
+    }
+    for i in 0..lim {
+        if pad(i, w) == s {
+            return i
+        }
+    }
+    return 0
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+dim(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    p1 := split(departure, " ")
+    p2 := split(back_home, " ")
+    d1 := split(clone(p1[0]), "-")
+    d2 := split(clone(p2[0]), "-")
+    t1 := split(clone(p1[1]), ":")
+    t2 := split(clone(p2[1]), ":")
+
+    mut y := to_n(clone(d1[0]))
+    mut m := to_n(clone(d1[1]))
+    mut d := to_n(clone(d1[2]))
+    y2 := to_n(clone(d2[0]))
+    m2 := to_n(clone(d2[1]))
+    dd2 := to_n(clone(d2[2]))
+
+    mins1 := to_n(clone(t1[0])) * 60 + to_n(clone(t1[1]))
+    mins2 := to_n(clone(t2[0])) * 60 + to_n(clone(t2[1]))
+
+    same := y == y2 && m == m2 && d == dd2
+    cur := currency(full_day)
+    zero := money(0d, cur)
+
+    mut days: [money] := []
+    mut total := zero
+    mut first := true
+    mut done := false
+
+    while !done {
+        is_last := y == y2 && m == m2 && d == dd2
+        mut base := zero
+        if same {
+            if mins2 - mins1 > 480 {
+                base = reduced
+            }
+        } else if first || is_last {
+            base = reduced
+        } else {
+            base = full_day
+        }
+
+        day := pad(y, 4) + "-" + pad(m, 2) + "-" + pad(d, 2)
+        mut cuts := zero
+        for ml in &meals {
+            if ml.date == day {
+                mut rate := 0.4d
+                if ml.kind == "breakfast" {
+                    rate = 0.2d
+                }
+                cuts = cuts + money(round_to(amount(full_day) * rate, 2), cur)
+            }
+        }
+
+        mut result := zero
+        if base > cuts {
+            result = base - cuts
+        }
+        push(&mut days, result)
+        total = total + result
+
+        if is_last {
+            done = true
+        } else {
+            d = d + 1
+            if d > dim(y, m) {
+                d = 1
+                m = m + 1
+                if m > 12 {
+                    m = 1
+                    y = y + 1
+                }
+            }
+        }
+        first = false
+    }
+
+    return Allowance(days: days, total: total)
+}

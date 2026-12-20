@@ -1,0 +1,32 @@
+struct ScheduleYear {
+    year: int,
+    depreciation: money,  // EUR
+    book_value: money     // EUR, at the end of the year
+}
+
+// `cost` and `residual_value` are net EUR amounts (`residual_value` may be 0 and is below
+// `cost`). `useful_life` is in whole years (at least 1). The asset was bought in month
+// `purchase_month` (1 to 12) of `purchase_year`. Returns one entry per year, in order.
+depreciation_schedule(cost: money, residual_value: money, useful_life: int, purchase_year: int, purchase_month: int) -> [ScheduleYear] {
+    mut result: [ScheduleYear] := []
+    limit := money(800d, "EUR")
+    if cost <= limit {
+        push(&mut result, ScheduleYear(year: purchase_year, depreciation: cost, book_value: cost - cost))
+        return result
+    }
+    depreciable := cost - residual_value
+    total := useful_life * 12
+    n := if purchase_month == 1 { useful_life } else { useful_life + 1 }
+    mut book := cost
+    for i in 0..n {
+        dep := if i == n - 1 {
+            book - residual_value
+        } else {
+            months := if i == 0 { 13 - purchase_month } else { 12 }
+            prorate(depreciable, months, total, Rounding.HalfUp)
+        }
+        book = book - dep
+        push(&mut result, ScheduleYear(year: purchase_year + i, depreciation: dep, book_value: book))
+    }
+    return result
+}

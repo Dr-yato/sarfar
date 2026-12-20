@@ -1,0 +1,40 @@
+struct PayoffRequest {
+    balance: money,
+    annual_rate_pct: decimal,
+    last_instalment: string,
+    repayment_day: string,
+    term_end: string,
+    free_amount_left: money
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+// Interest at the contract rate for 30E/360 days from `from` to `to`.
+interest_30e(base: money, pct: decimal, from: date, to: date) -> money {
+    days := day_count(from, to, DayCount.Thirty360European)
+    return prorate(base, pct * to_decimal(days), 36000d, Rounding.HalfUp)
+}
+
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    pay := parse_date(req.repayment_day)?
+    end := parse_date(req.term_end)?
+    if pay < last || pay >= end {
+        return Result.Err(error: "the repayment day must be on or after the last instalment and before the end of the term")
+    }
+    interest := interest_30e(req.balance, req.annual_rate_pct, last, pay)
+    zero := money(0d, "EUR")
+    base := max(req.balance - req.free_amount_left, zero)
+    mut legal_pct := 0.5d
+    if end > add_years(pay, 1, MonthEnd.Clamp) {
+        legal_pct = 1d
+    }
+    by_law := prorate(base, legal_pct, 100d, Rounding.HalfUp)
+    lost := interest_30e(base, req.annual_rate_pct, pay, end)
+    compensation := min(by_law, lost)
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: compensation, total: req.balance + interest + compensation))
+}

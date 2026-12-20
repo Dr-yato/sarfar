@@ -1,0 +1,72 @@
+struct CostShare {
+    code: string,
+    percent: decimal,  // e.g. 33.33
+    vat_exempt: bool   // true for the training academy's cost centres
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+// Splits a decimal total by the key's percentages, rounding each part
+// half away from zero to the cent. The rounding difference goes to the
+// cost centre with the largest percentage (the first one on a tie).
+// Assumes the percentages already add up to 100.
+share_amounts(total: decimal, key: &[CostShare]) -> [decimal] {
+    n := len(key)
+    mut parts: [decimal] := []
+    mut best := 0
+    mut sum := 0d
+    for i in 0..n {
+        part := round_to(total * key[i].percent / 100d, 2)
+        push(&mut parts, part)
+        sum = sum + part
+        if key[i].percent > key[best].percent {
+            best = i
+        }
+    }
+    parts[best] = parts[best] + (total - sum)
+    return parts
+}
+
+// `net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+// Every amount in the result is in EUR. Return Result.Err with any message for an error.
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string] {
+    // The key must add up to exactly 100 percent; it is never scaled.
+    mut pct_sum := 0d
+    for k in &key {
+        pct_sum = pct_sum + k.percent
+    }
+    if pct_sum != 100d {
+        return Result.Err(error: "cost key percentages add up to " + to_string(pct_sum) + ", not 100")
+    }
+
+    net_parts := share_amounts(amount(net), &key)
+    vat_parts := share_amounts(amount(vat), &key)
+
+    mut bookings: [Booking] := []
+    mut recoverable := money(0d, "EUR")
+    for i in 0..len(key) {
+        net_m := money(net_parts[i], "EUR")
+        vat_m := money(vat_parts[i], "EUR")
+        // Academy cost centres cannot deduct input VAT, so their VAT is a cost.
+        // All other cost centres recover their VAT, which is not a cost.
+        mut cost := net_m
+        if key[i].vat_exempt {
+            cost = net_m + vat_m
+        } else {
+            recoverable = recoverable + vat_m
+        }
+        push(&mut bookings, Booking(code: clone(key[i].code), net: net_m, vat: vat_m, cost: cost))
+    }
+
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: recoverable))
+}

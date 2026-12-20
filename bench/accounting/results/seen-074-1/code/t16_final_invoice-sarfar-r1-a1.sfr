@@ -1,0 +1,49 @@
+struct Deposit {
+    net: money,   // as printed on the deposit invoice
+    vat: money,   // as printed on the deposit invoice
+    paid: money   // money received on this deposit invoice so far (0 if unpaid)
+}
+
+struct FinalInvoice {
+    net: money,
+    vat: money,
+    gross: money,
+    deposits_net: money,
+    deposits_vat: money,
+    remaining_net: money,
+    remaining_vat: money,
+    received: money,
+    amount_due: money
+}
+
+// `vat_pct` is the VAT rate of the final invoice in percent (19 means 19%). All amounts
+// are in EUR. Return Result.Err with any message when the final invoice must be rejected.
+final_invoice(contract_net: money, vat_pct: decimal, deposits: [Deposit]) -> Result[FinalInvoice, string] {
+    vat := prorate(contract_net, vat_pct, 100d, Rounding.HalfUp)
+    gross := contract_net + vat
+    mut dep_net := money(0d, "EUR")
+    mut dep_vat := money(0d, "EUR")
+    mut received := money(0d, "EUR")
+    for d in &deposits {
+        dep_net = dep_net + d.net
+        dep_vat = dep_vat + d.vat
+        received = received + d.paid
+    }
+    if dep_net > contract_net {
+        return Result.Err(error: "deposit invoices exceed contract net")
+    }
+    rem_net := contract_net - dep_net
+    rem_vat := vat - dep_vat
+    due := gross - received
+    return Result.Ok(value: FinalInvoice(
+        net: contract_net,
+        vat: vat,
+        gross: gross,
+        deposits_net: dep_net,
+        deposits_vat: dep_vat,
+        remaining_net: rem_net,
+        remaining_vat: rem_vat,
+        received: received,
+        amount_due: due
+    ))
+}

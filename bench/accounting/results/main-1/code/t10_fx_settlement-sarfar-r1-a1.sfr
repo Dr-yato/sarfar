@@ -1,0 +1,59 @@
+struct Invoice {
+    amount: money,       // invoice amount in the invoice currency (never EUR)
+    booked_eur: money    // the EUR amount the receivable was booked at
+}
+
+struct Payment {
+    amount: money,       // in the invoice currency, always positive
+    rate: decimal        // units of the invoice currency for 1 EUR on the payment day
+}
+
+struct PaymentResult {
+    eur_received: money,
+    cleared_eur: money,
+    difference: money    // gain positive, loss negative
+}
+
+struct Settlement {
+    lines: [PaymentResult],   // one per payment, in the same order
+    open_amount: money,       // still open, in the invoice currency
+    open_eur: money           // booked EUR still open
+}
+
+// Return Result.Err with any message for a rejected request.
+settle(invoice: Invoice, payments: [Payment]) -> Result[Settlement, string] {
+    cur := currency(invoice.amount)
+    total := amount(invoice.amount)
+    booked := amount(invoice.booked_eur)
+    if total <= 0d {
+        return Result.Err(error: "invalid invoice amount")
+    }
+    mut open_amt := invoice.amount
+    mut open_eur := invoice.booked_eur
+    mut lines: [PaymentResult] := []
+    for p in &payments {
+        if currency(p.amount) != cur {
+            return Result.Err(error: "currency mismatch")
+        }
+        if p.rate <= 0d {
+            return Result.Err(error: "invalid rate")
+        }
+        if amount(p.amount) <= 0d {
+            return Result.Err(error: "invalid payment amount")
+        }
+        if amount(p.amount) > amount(open_amt) {
+            return Result.Err(error: "payment exceeds open amount")
+        }
+        received := money(round_to(amount(p.amount) / p.rate, 2), "EUR")
+        new_open := open_amt - p.amount
+        mut cleared := open_eur
+        if amount(new_open) != 0d {
+            share := round_to(booked * amount(p.amount) / total, 2)
+            cleared = money(share, "EUR")
+        }
+        open_eur = open_eur - cleared
+        open_amt = new_open
+        push(&mut lines, PaymentResult(eur_received: received, cleared_eur: cleared, difference: received - cleared))
+    }
+    return Result.Ok(value: Settlement(lines: lines, open_amount: open_amt, open_eur: open_eur))
+}

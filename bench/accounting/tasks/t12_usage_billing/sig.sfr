@@ -1,0 +1,25 @@
+struct Tier {
+    up_to: int,            // last billable unit of this tier; 0 on the last tier, which has no upper limit
+    unit_price: decimal    // EUR per unit, up to four decimal places
+}
+
+struct Plan {
+    kind: string,          // "graduated" or "volume"
+    included_units: int,   // free units per month
+    tiers: [Tier],         // in ascending order; at least one
+    minimum_charge: money  // EUR per month, net
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// `units_used` is the month's metered usage (0 or more). Every amount in the result is in EUR.
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    // your code
+}

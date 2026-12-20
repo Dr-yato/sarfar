@@ -1,0 +1,449 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      2,
+      "10.00",
+      "0",
+      19
+     ],
+     [
+      1,
+      "5.50",
+      "10",
+      7
+     ]
+    ]
+   },
+   "expected": [
+    "24.95",
+    "4.15",
+    "29.10"
+   ]
+  },
+  {
+   "why": "public example 2: empty",
+   "input": {
+    "currency": "JPY",
+    "lines": []
+   },
+   "expected": [
+    "0",
+    "0",
+    "0"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "VAT per rate, not per line (3 x 0.99 at 19%)",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      1,
+      "0.99",
+      "0",
+      19
+     ],
+     [
+      1,
+      "0.99",
+      "0",
+      19
+     ],
+     [
+      1,
+      "0.99",
+      "0",
+      19
+     ]
+    ]
+   },
+   "expected": [
+    "2.97",
+    "0.56",
+    "3.53"
+   ]
+  },
+  {
+   "why": "line net exactly half a cent: 0.05 at 50% = 0.025 -> 0.03",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      1,
+      "0.05",
+      "50",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "0.03",
+    "0.00",
+    "0.03"
+   ]
+  },
+  {
+   "why": "VAT exactly half a cent, even digit (0.50 x 5% = 0.025 -> 0.03)",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      1,
+      "0.50",
+      "0",
+      5
+     ]
+    ]
+   },
+   "expected": [
+    "0.50",
+    "0.03",
+    "0.53"
+   ]
+  },
+  {
+   "why": "100% discount",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      3,
+      "49.99",
+      "100",
+      19
+     ]
+    ]
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "credit lines only",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      -1,
+      "19.99",
+      "0",
+      19
+     ],
+     [
+      -2,
+      "5.00",
+      "0",
+      7
+     ]
+    ]
+   },
+   "expected": [
+    "-29.99",
+    "-4.50",
+    "-34.49"
+   ]
+  },
+  {
+   "why": "negative half cent rounds away from zero",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      -1,
+      "0.05",
+      "50",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "-0.03",
+    "0.00",
+    "-0.03"
+   ]
+  },
+  {
+   "why": "negative VAT half cent at even digit (-0.50 x 5%)",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      -1,
+      "0.50",
+      "0",
+      5
+     ]
+    ]
+   },
+   "expected": [
+    "-0.50",
+    "-0.03",
+    "-0.53"
+   ]
+  },
+  {
+   "why": "credit cancels a sale at the same rate",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      2,
+      "12.34",
+      "0",
+      19
+     ],
+     [
+      -2,
+      "12.34",
+      "0",
+      19
+     ],
+     [
+      1,
+      "1.00",
+      "0",
+      7
+     ]
+    ]
+   },
+   "expected": [
+    "1.00",
+    "0.07",
+    "1.07"
+   ]
+  },
+  {
+   "why": "decimal discount 12.5%",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      3,
+      "19.99",
+      "12.5",
+      19
+     ]
+    ]
+   },
+   "expected": [
+    "52.47",
+    "9.97",
+    "62.44"
+   ]
+  },
+  {
+   "why": "JPY with discount (0 places)",
+   "input": {
+    "currency": "JPY",
+    "lines": [
+     [
+      3,
+      "333",
+      "15",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "849",
+    "85",
+    "934"
+   ]
+  },
+  {
+   "why": "JPY half yen: 1 at 50% = 0.5 -> 1",
+   "input": {
+    "currency": "JPY",
+    "lines": [
+     [
+      1,
+      "1",
+      "50",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "1",
+    "0",
+    "1"
+   ]
+  },
+  {
+   "why": "JPY VAT half yen: 25 x 10% = 2.5 -> 3",
+   "input": {
+    "currency": "JPY",
+    "lines": [
+     [
+      1,
+      "25",
+      "0",
+      10
+     ]
+    ]
+   },
+   "expected": [
+    "25",
+    "3",
+    "28"
+   ]
+  },
+  {
+   "why": "USD, three rates, mixed",
+   "input": {
+    "currency": "USD",
+    "lines": [
+     [
+      7,
+      "3.33",
+      "0",
+      0
+     ],
+     [
+      2,
+      "14.95",
+      "5",
+      7
+     ],
+     [
+      1,
+      "199.00",
+      "33.3",
+      19
+     ],
+     [
+      4,
+      "0.15",
+      "0",
+      19
+     ]
+    ]
+   },
+   "expected": [
+    "185.05",
+    "27.32",
+    "212.37"
+   ]
+  },
+  {
+   "why": "large quantity",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      1000000,
+      "12345.67",
+      "2.5",
+      19
+     ]
+    ]
+   },
+   "expected": [
+    "12037028250.00",
+    "2287035367.50",
+    "14324063617.50"
+   ]
+  },
+  {
+   "why": "only zero rate",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      5,
+      "2.20",
+      "0",
+      0
+     ]
+    ]
+   },
+   "expected": [
+    "11.00",
+    "0.00",
+    "11.00"
+   ]
+  },
+  {
+   "why": "many small lines at 7% where per-line rounding differs",
+   "input": {
+    "currency": "EUR",
+    "lines": [
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ],
+     [
+      1,
+      "0.07",
+      "0",
+      7
+     ]
+    ]
+   },
+   "expected": [
+    "0.70",
+    "0.05",
+    "0.75"
+   ]
+  }
+ ]
+}

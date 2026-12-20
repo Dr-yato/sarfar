@@ -1,0 +1,113 @@
+struct ExtraRepayment {
+    month: int,      // paid together with this month's instalment; at most one per month
+    amount: money    // EUR, positive
+}
+
+struct MonthLine {
+    month: int,          // 1, 2, 3, ...
+    paid: money,         // the instalment plus any extra repayment
+    interest: money,
+    repayment: money,    // everything paid that is not interest
+    balance: money       // still owed after this month's payment
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    nothing := money(0d, "EUR")
+
+    if principal <= nothing {
+        return Result.Err(error: "loan amount must be positive")
+    }
+    if instalment <= nothing {
+        return Result.Err(error: "instalment must be positive")
+    }
+    if annual_rate_pct < 0d {
+        return Result.Err(error: "interest rate must not be negative")
+    }
+
+    // Every month is one twelfth of a year.
+    rate := annual_rate_pct / 1200d
+
+    // The instalment must exceed the first month's interest, otherwise the loan is never repaid.
+    first_interest := mul(principal, rate, Rounding.HalfUp)
+    if instalment <= first_interest {
+        return Result.Err(error: "instalment does not exceed the first month's interest; the loan would never be repaid")
+    }
+
+    // Validate the extra repayments themselves.
+    for e in &extras {
+        if e.amount <= nothing {
+            return Result.Err(error: "extra repayment must be positive")
+        }
+    }
+    for i in 0..len(extras) {
+        for j in 0..len(extras) {
+            if i != j && extras[i].month == extras[j].month {
+                return Result.Err(error: "more than one extra repayment planned for month " + to_string(extras[i].month))
+            }
+        }
+    }
+
+    mut balance := principal
+    mut month := 1
+    mut total := nothing
+    mut lines: [MonthLine] := []
+
+    while balance > nothing {
+        interest := mul(balance, rate, Rounding.HalfUp)
+        owed := balance + interest
+
+        // The regular payment is the instalment, or the final amount owed if that is smaller.
+        mut regular := instalment
+        if owed <= instalment {
+            regular = owed
+        }
+
+        // Find the extra repayment planned for this month, if any.
+        mut extra := nothing
+        for e in &extras {
+            if e.month == month {
+                extra = e.amount
+            }
+        }
+
+        repay := regular - interest
+        after := balance - repay
+
+        // An extra repayment may not exceed what is still owed after this month's instalment.
+        if extra > after {
+            return Result.Err(error: "extra repayment in month " + to_string(month) + " is more than the amount still owed")
+        }
+
+        balance = after - extra
+        paid := regular + extra
+        total = total + interest
+
+        push(&mut lines, MonthLine(
+            month: month,
+            paid: paid,
+            interest: interest,
+            repayment: paid - interest,
+            balance: balance
+        ))
+
+        month = month + 1
+    }
+
+    // The loan was paid off after month - 1 months; any extra planned later is invalid.
+    last_month := month - 1
+    for e in &extras {
+        if e.month < 1 || e.month > last_month {
+            return Result.Err(error: "extra repayment planned for month " + to_string(e.month) + ", when the loan is already paid off")
+        }
+    }
+
+    return Result.Ok(value: Schedule(lines: lines, total_interest: total))
+}

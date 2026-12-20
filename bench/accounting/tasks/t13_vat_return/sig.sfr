@@ -1,0 +1,22 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    // your code
+}

@@ -1,0 +1,66 @@
+to_num(s: string) -> Result[int, string] {
+    d := parse_decimal(s)?
+    return Result.Ok(value: to_int(d))
+}
+
+day_number(date: string) -> Result[int, string] {
+    parts := split(date, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := to_num(parts[0])?
+    m := to_num(parts[1])?
+    d := to_num(parts[2])?
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return Result.Ok(value: era * 146097 + doe)
+}
+
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    mut eur: [money] := []
+    mut days: [int] := []
+    for i in 0..len(requests) {
+        amt := requests[i].amount
+        code := currency(amt)
+        if code == "EUR" {
+            push(&mut eur, amt)
+        } else {
+            r := rates.get(code)
+            if r.is_none() {
+                return Result.Err(error: "missing rate for " + code)
+            }
+            rate := r.unwrap_or(0d)
+            if rate <= 0d {
+                return Result.Err(error: "invalid rate for " + code)
+            }
+            push(&mut eur, convert(amt, "EUR", rate, Rounding.HalfUp))
+        }
+        dn := day_number(requests[i].date)?
+        push(&mut days, dn)
+    }
+    fin_limit := money(1000d, "EUR")
+    cfo_limit := money(10000d, "EUR")
+    mut out: [[string]] := []
+    for i in 0..len(requests) {
+        mut total := eur[i]
+        for j in 0..i {
+            diff := days[i] - days[j]
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id && diff >= 0 && diff <= 30 {
+                total = total + eur[j]
+            }
+        }
+        mut list: [string] := ["manager"]
+        if total > fin_limit {
+            push(&mut list, "finance")
+        }
+        if total > cfo_limit {
+            push(&mut list, "cfo")
+        }
+        push(&mut out, list)
+    }
+    return Result.Ok(value: out)
+}

@@ -1,0 +1,88 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+// Day number of a "YYYY-MM-DD" date (days since 1970-01-01), proleptic Gregorian.
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    year := to_int(parse_decimal(clone(parts[0])).expect("bad year"))
+    month := to_int(parse_decimal(clone(parts[1])).expect("bad month"))
+    day := to_int(parse_decimal(clone(parts[2])).expect("bad day"))
+    yy := if month <= 2 { year - 1 } else { year }
+    mp := if month > 2 { month - 3 } else { month + 9 }
+    era := yy / 400
+    yoe := yy - era * 400
+    doy := (153 * mp + 2) / 5 + day - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+
+    for inv in &invoices {
+        due := day_number(clone(inv.due_date))
+
+        // Payments on or before the due date reduce the balance from the start.
+        // Later payments reduce it from the day after they arrive.
+        mut balance := amount(inv.amount)
+        mut prev := due
+        mut day_sum := 0d
+        mut paid_day := due
+
+        for p in &inv.payments {
+            pd := day_number(clone(p.date))
+            paid_day = pd
+            if pd <= due {
+                balance = balance - amount(p.amount)
+            } else {
+                // The balance holds for days (prev, pd], since a payment on pd
+                // reduces it from pd + 1.
+                day_sum = day_sum + balance * to_decimal(pd - prev)
+                balance = balance - amount(p.amount)
+                prev = pd
+            }
+        }
+
+        mut days_late := 0
+        if paid_day > due {
+            days_late = paid_day - due
+        }
+
+        // Actual/365 simple interest, rounded once to the cent (half away from zero).
+        interest_dec := round_to(day_sum * rate_pct / 36500d, 2)
+        interest := money(interest_dec, "EUR")
+
+        mut fee := money(0d, "EUR")
+        if days_late > 0 {
+            fee = money(40.00d, "EUR")
+        }
+
+        push(&mut lines, LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+        total = total + interest + fee
+    }
+
+    return LateCharges(lines: lines, total: total)
+}

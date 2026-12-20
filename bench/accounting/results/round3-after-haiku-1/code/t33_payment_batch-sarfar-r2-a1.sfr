@@ -1,0 +1,105 @@
+struct Payment {
+    iban: string,       // the beneficiary's account, as it was typed
+    amount: money,      // EUR, above zero
+    reference: string   // the payment reference
+}
+
+struct BatchResult {
+    decisions: [string],     // one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int,
+    released_total: money,   // EUR
+    held_count: int,
+    held_total: money        // EUR
+}
+
+// Removes spaces and upper-cases an IBAN as typed.
+normalize_iban(raw: string) -> string {
+    return upper(replace(raw, " ", ""))
+}
+
+// Mod-97 check-digit test (ISO 13616). Letters count as 10..35.
+iban_valid(raw: string) -> bool {
+    s := normalize_iban(raw)
+    cs := chars(s)
+    n := len(cs)
+    if n == 0 {
+        return false
+    }
+    mut rem := 0
+    mut i := 0
+    while i < n {
+        // Move the first four characters to the end: read from index 4 onwards, then 0..3.
+        code := char_code(cs[(i + 4) % n])
+        if code >= 48 && code <= 57 {
+            rem = (rem * 10 + code - 48) % 97
+        } else if code >= 65 && code <= 90 {
+            rem = (rem * 100 + code - 55) % 97
+        } else {
+            return false
+        }
+        i = i + 1
+    }
+    return rem == 1
+}
+
+// `payment_limit` is the limit for a single payment and `daily_limit` the limit for one day, both in EUR.
+// `released_today` is what was already released today before this batch, in EUR (0 or more).
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    mut decisions: [string] := []
+    mut seen_ibans: [string] := []
+    mut seen_amounts: [money] := []
+    mut seen_refs: [string] := []
+    mut released_count := 0
+    mut held_count := 0
+    mut released_total := money(0d, "EUR")
+    mut held_total := money(0d, "EUR")
+    mut day_total := released_today
+
+    for p in &payments {
+        acct := normalize_iban(p.iban)
+        amt := p.amount
+
+        // Duplicate: same account, amount and reference as any earlier payment in the batch.
+        mut dup := false
+        mut j := 0
+        while j < len(seen_ibans) {
+            if dup == false && seen_ibans[j] == acct && seen_amounts[j] == amt && seen_refs[j] == p.reference {
+                dup = true
+            }
+            j = j + 1
+        }
+
+        mut decision := "RELEASE"
+        if iban_valid(p.iban) == false {
+            decision = "BAD_IBAN"
+        } else if dup {
+            decision = "DUPLICATE"
+        } else if amt > payment_limit {
+            decision = "OVER_PAYMENT_LIMIT"
+        } else if day_total + amt > daily_limit {
+            decision = "OVER_DAILY_LIMIT"
+        }
+
+        if decision == "RELEASE" {
+            day_total = day_total + amt
+            released_count = released_count + 1
+            released_total = released_total + amt
+        } else {
+            held_count = held_count + 1
+            held_total = held_total + amt
+        }
+
+        push(&mut decisions, decision)
+        push(&mut seen_ibans, acct)
+        push(&mut seen_amounts, amt)
+        push(&mut seen_refs, p.reference)
+    }
+
+    return BatchResult(
+        decisions: decisions,
+        released_count: released_count,
+        released_total: released_total,
+        held_count: held_count,
+        held_total: held_total
+    )
+}

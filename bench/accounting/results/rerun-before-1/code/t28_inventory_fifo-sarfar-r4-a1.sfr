@@ -1,0 +1,113 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut orig_units: [int] := []
+    mut orig_val: [decimal] := []
+    mut rem_units: [int] := []
+    mut rem_val: [decimal] := []
+    mut sale_refs: [string] := []
+    mut sale_units: [int] := []
+    mut sale_cost: [decimal] := []
+    mut head := 0
+    mut stock_units := 0
+    mut sales_total := 0.00d
+    mut returns_total := 0.00d
+
+    for mv in &movements {
+        if mv.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero")
+        }
+        if mv.kind == "purchase" {
+            v := amount(mv.invoice_amount)
+            push(&mut orig_units, mv.quantity)
+            push(&mut orig_val, v)
+            push(&mut rem_units, mv.quantity)
+            push(&mut rem_val, v)
+            stock_units = stock_units + mv.quantity
+        } else if mv.kind == "sale" {
+            if mv.quantity > stock_units {
+                return Result.Err(error: "sale exceeds stock")
+            }
+            mut need := mv.quantity
+            mut cost := 0.00d
+            while need > 0 {
+                avail := rem_units[head]
+                if avail == 0 {
+                    head = head + 1
+                } else {
+                    mut take := need
+                    if avail < need {
+                        take = avail
+                    }
+                    mut c := 0.00d
+                    if take == avail {
+                        c = rem_val[head]
+                    } else {
+                        c = round_to(orig_val[head] * to_decimal(take) / to_decimal(orig_units[head]), 2)
+                    }
+                    rem_units[head] = avail - take
+                    rem_val[head] = rem_val[head] - c
+                    cost = cost + c
+                    need = need - take
+                    stock_units = stock_units - take
+                }
+            }
+            push(&mut sale_refs, clone(mv.reference))
+            push(&mut sale_units, mv.quantity)
+            push(&mut sale_cost, cost)
+            sales_total = sales_total + cost
+        } else if mv.kind == "return" {
+            mut found := -1
+            for j in 0..len(sale_refs) {
+                if sale_refs[j] == mv.reference {
+                    found = j
+                }
+            }
+            if found < 0 {
+                return Result.Err(error: "return refers to unknown sale")
+            }
+            if mv.quantity > sale_units[found] {
+                return Result.Err(error: "return exceeds sale quantity")
+            }
+            v := round_to(sale_cost[found] * to_decimal(mv.quantity) / to_decimal(sale_units[found]), 2)
+            push(&mut orig_units, mv.quantity)
+            push(&mut orig_val, v)
+            push(&mut rem_units, mv.quantity)
+            push(&mut rem_val, v)
+            stock_units = stock_units + mv.quantity
+            returns_total = returns_total + v
+        } else {
+            return Result.Err(error: "unknown movement kind")
+        }
+    }
+
+    mut closing := 0.00d
+    for i in 0..len(rem_val) {
+        closing = closing + rem_val[i]
+    }
+    mut costs: [money] := []
+    for i in 0..len(sale_cost) {
+        push(&mut costs, money(sale_cost[i], "EUR"))
+    }
+    cos := sales_total - returns_total
+    return Result.Ok(value: FifoMonth(
+        sale_costs: costs,
+        cost_of_sales: money(cos, "EUR"),
+        closing_quantity: stock_units,
+        closing_value: money(closing, "EUR")
+    ))
+}

@@ -1,0 +1,122 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+// 30E/360 day number of a date: every month has 30 days, the 31st counts as the 30th.
+// The number of days from a to b is f360(b) - f360(a).
+f360(d: date) -> int {
+    dd := day(d)
+    capped := if dd > 30 { 30 } else { dd }
+    return 360 * year(d) + 30 * month(d) + capped
+}
+
+// Interest days that one actual calendar day d contributes under the convention.
+// Summed over consecutive days, these add up to the convention's day count.
+day_weight(d: date, convention: string) -> int {
+    if convention == "30E/360" {
+        next_d := add_days(d, 1)
+        return f360(next_d) - f360(d)
+    }
+    return 1
+}
+
+// `opening_balance` is the balance in EUR at the start of `period_start`, 0 or more.
+// `period_start` is the first day of a month and `period_end` the last day of a month ("YYYY-MM-DD").
+// `movements` are in booking order. `rates` is in date order; its first entry is on or before `period_start`.
+// `convention` is "ACT/365", "ACT/360" or "30E/360". Return Result.Err with any message for an error.
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unsupported convention: " + convention)
+    }
+    if currency(opening_balance) != "EUR" {
+        return Result.Err(error: "opening balance must be in EUR")
+    }
+
+    start_d := parse_date(period_start)?
+    end_d := parse_date(period_end)?
+    if end_d < start_d {
+        return Result.Err(error: "period_end is before period_start")
+    }
+
+    if len(rates) == 0 {
+        return Result.Err(error: "rate table is empty")
+    }
+    mut rate_dates: [date] := []
+    mut rate_vals: [decimal] := []
+    for rc in &rates {
+        rdate := parse_date(rc.valid_from)?
+        push(&mut rate_dates, rdate)
+        push(&mut rate_vals, rc.rate_pct)
+    }
+    if rate_dates[0] > start_d {
+        return Result.Err(error: "no rate applies at the start of the period")
+    }
+
+    mut mv_dates: [date] := []
+    mut mv_amts: [decimal] := []
+    for mv in &movements {
+        mdate := parse_date(mv.value_date)?
+        if mdate < start_d || mdate > end_d {
+            return Result.Err(error: "movement outside the period: " + mv.value_date)
+        }
+        if currency(mv.amount) != "EUR" {
+            return Result.Err(error: "movements must be in EUR")
+        }
+        push(&mut mv_dates, mdate)
+        push(&mut mv_amts, amount(mv.amount))
+    }
+
+    open_dec := amount(opening_balance)
+    basis := if convention == "ACT/365" { 365 } else { 360 }
+
+    // Interest accumulates as the exact sum of balance * rate * days (rate in percent).
+    // It is divided by 100 * basis once, at the end, and rounded once.
+    mut numerator := 0d
+    mut day_total := 0
+    mut d := start_d
+    while d <= end_d {
+        mut bal := open_dec
+        for j in 0..len(mv_dates) {
+            if mv_dates[j] <= d {
+                bal = bal + mv_amts[j]
+            }
+        }
+
+        mut pct := rate_vals[0]
+        for k in 0..len(rate_dates) {
+            if rate_dates[k] <= d {
+                pct = rate_vals[k]
+            }
+        }
+
+        w := day_weight(d, convention)
+        day_total = day_total + w
+        numerator = numerator + bal * pct * to_decimal(w)
+        d = add_days(d, 1)
+    }
+
+    divisor := to_decimal(100 * basis)
+    interest_dec := div(numerator, divisor, 2, Rounding.HalfUp)
+
+    mut end_bal := open_dec
+    for k in 0..len(mv_amts) {
+        end_bal = end_bal + mv_amts[k]
+    }
+
+    interest := money(interest_dec, "EUR")
+    closing := money(end_bal + interest_dec, "EUR")
+
+    return Result.Ok(value: InterestResult(interest_days: day_total, interest: interest, closing_balance: closing))
+}

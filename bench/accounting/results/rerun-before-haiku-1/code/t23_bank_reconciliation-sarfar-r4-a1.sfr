@@ -1,0 +1,163 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+// Splits every string in `items` at `sep` and returns all the pieces in order.
+split_all(items: [string], sep: string) -> [string] {
+    mut out: [string] := []
+    for item in items {
+        parts := split(item, sep)
+        for part in parts {
+            push(&mut out, part)
+        }
+    }
+    return out
+}
+
+// Removes every digit character from `s`.
+strip_digits(s: string) -> string {
+    mut t := s
+    for d in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        t = join(split(t, d), "")
+    }
+    return t
+}
+
+// True when `s` is non-empty and contains only digits.
+is_digits(s: string) -> bool {
+    return len(s) > 0 && strip_digits(s) == ""
+}
+
+// The full invoice numbers (INV-digits) written in a payment reference,
+// upper-cased, without repeats, in the order they appear.
+reference_numbers(reference: string) -> [string] {
+    mut pieces := split(upper(reference), " ")
+    for sep in [",", ";", ":", "(", ")", "[", "]", "/", ".", "#", "+", "&", "*", "!", "?", "|"] {
+        pieces = split_all(pieces, sep)
+    }
+    mut found: [string] := []
+    for piece in pieces {
+        rest := split(piece, "INV-")
+        if len(rest) >= 2 && rest[0] == "" {
+            tail := slice(rest, 1, len(rest))
+            for digits in tail {
+                if is_digits(digits) {
+                    number := "INV-" + digits
+                    if contains(found, number) == false {
+                        push(&mut found, number)
+                    }
+                }
+            }
+        }
+    }
+    return found
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    fifteen := money(15d, "EUR")
+
+    mut settled: [bool] := []
+    for j in 0..len(invoices) {
+        push(&mut settled, false)
+    }
+
+    // Start with an unmatched entry for every statement line.
+    mut lines: [LineMatch] := []
+    for i in 0..len(payments) {
+        none: [string] := []
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: none, charges: zero))
+    }
+
+    mut total_charges := zero
+
+    // Step 1: payments whose reference contains invoice numbers.
+    for i in 0..len(payments) {
+        refs := reference_numbers(clone(payments[i].reference))
+        if len(refs) > 0 {
+            mut ok := true
+            mut owed := zero
+            mut hits: [int] := []
+            for number in refs {
+                mut k := -1
+                for j in 0..len(invoices) {
+                    if invoices[j].number == number {
+                        k = j
+                    }
+                }
+                if k < 0 {
+                    ok = false
+                } else {
+                    if settled[k] {
+                        ok = false
+                    } else {
+                        push(&mut hits, k)
+                        owed = owed + invoices[k].open_amount
+                    }
+                }
+            }
+            gap := owed - payments[i].received
+            if ok && gap >= zero && gap <= fifteen {
+                sort(&mut hits)
+                mut names: [string] := []
+                for k in hits {
+                    settled[k] = true
+                    push(&mut names, clone(invoices[k].number))
+                }
+                lines[i] = LineMatch(id: payments[i].id, invoices: names, charges: gap)
+                total_charges = total_charges + gap
+            }
+        }
+    }
+
+    // Step 2: payments with no invoice number in the reference, matched by amount.
+    for i in 0..len(payments) {
+        refs := reference_numbers(clone(payments[i].reference))
+        if len(refs) == 0 {
+            mut count := 0
+            mut only := -1
+            for j in 0..len(invoices) {
+                if settled[j] == false && invoices[j].open_amount == payments[i].received {
+                    count = count + 1
+                    only = j
+                }
+            }
+            if count == 1 {
+                settled[only] = true
+                mut names: [string] := []
+                push(&mut names, clone(invoices[only].number))
+                lines[i] = LineMatch(id: payments[i].id, invoices: names, charges: zero)
+            }
+        }
+    }
+
+    mut still_open: [string] := []
+    for j in 0..len(invoices) {
+        if settled[j] == false {
+            push(&mut still_open, clone(invoices[j].number))
+        }
+    }
+
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_charges)
+}

@@ -1,0 +1,71 @@
+struct ScheduleYear {
+    year: int,
+    depreciation: money,  // EUR
+    book_value: money     // EUR, at the end of the year
+}
+
+// Builds a money value from a whole number of cents.
+money_from_cents(c: int, code: string) -> money {
+    return money(round_to(to_decimal(c) / 100d, 2), code)
+}
+
+// Divides and rounds half away from zero.
+round_div(num: int, den: int) -> int {
+    if num >= 0 {
+        return (2 * num + den) / (2 * den)
+    }
+    return -((2 * (-num) + den) / (2 * den))
+}
+
+// `cost` and `residual_value` are net EUR amounts (`residual_value` may be 0 and is below
+// `cost`). `useful_life` is in whole years (at least 1). The asset was bought in month
+// `purchase_month` (1 to 12) of `purchase_year`. Returns one entry per year, in order.
+depreciation_schedule(cost: money, residual_value: money, useful_life: int, purchase_year: int, purchase_month: int) -> [ScheduleYear] {
+    code := currency(cost)
+    cost_c := to_int(amount(cost) * 100d)
+    mut result: [ScheduleYear] := []
+
+    // Low-value assets (cost up to 800.00) are expensed in full in the year of purchase.
+    if cost_c <= 80000 {
+        push(&mut result, ScheduleYear(year: purchase_year, depreciation: money_from_cents(cost_c, clone(code)), book_value: money_from_cents(0, clone(code))))
+        return result
+    }
+
+    residual_c := to_int(amount(residual_value) * 100d)
+    dep_total := cost_c - residual_c
+    total_months := 12 * useful_life
+    // The month of purchase counts as a full month.
+    first_months := 13 - purchase_month
+
+    mut covered := 0
+    mut dep_sum := 0
+    mut year := purchase_year
+    mut first := true
+
+    while covered < total_months {
+        mut months := 12
+        if first {
+            months = first_months
+        }
+        if covered + months > total_months {
+            months = total_months - covered
+        }
+        covered = covered + months
+
+        // The final year takes whatever is left so the book value ends at the residual value.
+        mut dep := 0
+        if covered == total_months {
+            dep = dep_total - dep_sum
+        } else {
+            dep = round_div(dep_total * months, total_months)
+        }
+        dep_sum = dep_sum + dep
+
+        push(&mut result, ScheduleYear(year: year, depreciation: money_from_cents(dep, clone(code)), book_value: money_from_cents(cost_c - dep_sum, clone(code))))
+
+        year = year + 1
+        first = false
+    }
+
+    return result
+}

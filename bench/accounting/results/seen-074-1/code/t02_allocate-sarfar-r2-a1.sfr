@@ -1,0 +1,19 @@
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    if len(weights) == 0 {
+        return Result.Err(error: "no weights")
+    }
+    mut any_positive := false
+    for w in &weights {
+        if w < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        if w > 0 {
+            any_positive = true
+        }
+    }
+    if !any_positive {
+        return Result.Err(error: "all weights are zero")
+    }
+    parts := allocate(total, weights)
+    return Result.Ok(value: parts)
+}

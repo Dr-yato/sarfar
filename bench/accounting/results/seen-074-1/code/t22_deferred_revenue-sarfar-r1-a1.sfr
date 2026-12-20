@@ -1,0 +1,87 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+parse_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start := parse_day(period_start)
+    end := parse_day(period_end)
+    total := days_between(start, end) + 1
+    zero := invoice - invoice
+
+    mut names: [string] := []
+    mut shares: [money] := []
+    mut idxs: [int] := []
+    mut acc := zero
+    first := start_of_month(start)
+    mut i := 0
+    mut m := first
+    while m <= end {
+        ms := if m < start { start } else { m }
+        me := end_of_month(m)
+        e := if me > end { end } else { me }
+        n := days_between(ms, e) + 1
+        mut share := prorate(invoice, n, total, Rounding.HalfUp)
+        if me >= end {
+            share = invoice - acc
+        }
+        acc = acc + share
+        name := to_string(year(m)) + "-" + pad_start(to_string(month(m)), 2, "0")
+        push(&mut names, name)
+        push(&mut shares, share)
+        push(&mut idxs, year(m) * 12 + month(m))
+        i = i + 1
+        m = add_months(first, i, MonthEnd.Clamp)
+    }
+
+    mut refund := zero
+    mut result: [MonthRevenue] := []
+
+    if last_service_day == "" {
+        for k in 0..len(names) {
+            push(&mut result, MonthRevenue(month: names[k], revenue: shares[k]))
+        }
+        return Schedule(months: result, refund: refund)
+    }
+
+    last := parse_day(last_service_day)
+    mut unused := days_between(last, end)
+    if unused < 0 {
+        unused = 0
+    }
+    if unused > total {
+        unused = total
+    }
+    refund = prorate(invoice, unused, total, Rounding.HalfUp)
+    revenue := invoice - refund
+    lidx := year(last) * 12 + month(last)
+
+    mut earlier := zero
+    for k in 0..len(names) {
+        mut r := zero
+        if idxs[k] < lidx {
+            r = shares[k]
+            earlier = earlier + r
+        } else if idxs[k] == lidx {
+            r = revenue - earlier
+            earlier = earlier + r
+        }
+        push(&mut result, MonthRevenue(month: names[k], revenue: r))
+    }
+    return Schedule(months: result, refund: refund)
+}

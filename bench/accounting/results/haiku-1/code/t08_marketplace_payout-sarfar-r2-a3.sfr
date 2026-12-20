@@ -1,0 +1,162 @@
+struct Item {
+    seller_id: int,
+    quantity: int,
+    unit_price: money // EUR, the full price before any voucher
+}
+
+struct SellerLine {
+    seller_id: int,
+    voucher_share: money,
+    commission: money,
+    fee_share: money,
+    payout: money
+}
+
+struct Settlement {
+    sellers: [SellerLine], // one per seller, by seller number
+    payment_fee: money,
+    platform_net: money
+}
+
+// Converts an EUR money amount to whole cents.
+to_cents(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// Converts whole cents to an EUR money amount.
+from_cents(c: int) -> money {
+    return money(to_decimal(c) / 100d, "EUR")
+}
+
+// Splits `total` cents in proportion to `weights` (whole cents, rounded down), then hands out
+// the missing cents one at a time to the largest remainders. Ties go to the earlier index.
+// If all weights are zero, every share is zero.
+split_cents(total: int, weights: [int]) -> [int] {
+    n := len(weights)
+    mut sum_w := 0
+    for i in 0..n {
+        sum_w = sum_w + weights[i]
+    }
+    mut out: [int] := []
+    mut rems: [int] := []
+    mut given := 0
+    for i in 0..n {
+        if sum_w == 0 {
+            push(&mut out, 0)
+            push(&mut rems, 0)
+        } else {
+            prod := total * weights[i]
+            push(&mut out, prod / sum_w)
+            push(&mut rems, prod % sum_w)
+            given = given + prod / sum_w
+        }
+    }
+    mut left := 0
+    if sum_w != 0 {
+        left = total - given
+    }
+    while left > 0 {
+        mut best := 0
+        mut best_rem := -1
+        for j in 0..n {
+            if rems[j] > best_rem {
+                best = j
+                best_rem = rems[j]
+            }
+        }
+        out[best] = out[best] + 1
+        rems[best] = -1
+        left = left - 1
+    }
+    return out
+}
+
+// `items` are the order's items in the order they were added to the basket. `voucher` is
+// the voucher amount in EUR (0 for none). All amounts are EUR.
+settle_order(items: [Item], voucher: money) -> Settlement {
+    // Distinct sellers, sorted by seller number.
+    mut ids: [int] := []
+    for item in &items {
+        mut found := false
+        for s in &ids {
+            if s == item.seller_id {
+                found = true
+            }
+        }
+        if found == false {
+            push(&mut ids, item.seller_id)
+        }
+    }
+    sort(&mut ids)
+    n := len(ids)
+
+    // Item value per seller, in cents.
+    mut item_c: [int] := []
+    for k in 0..n {
+        mut total := 0
+        for item in &items {
+            if item.seller_id == ids[k] {
+                total = total + to_cents(item.unit_price) * item.quantity
+            }
+        }
+        push(&mut item_c, total)
+    }
+
+    mut gross_c := 0
+    for k in 0..n {
+        gross_c = gross_c + item_c[k]
+    }
+    voucher_c := to_cents(voucher)
+
+    // Voucher shares, in proportion to item value.
+    vs := split_cents(voucher_c, clone(item_c))
+
+    // What the customer paid for each seller's items, and in total.
+    mut paid_c: [int] := []
+    mut paid_total := 0
+    for k in 0..n {
+        share := item_c[k] - vs[k]
+        push(&mut paid_c, share)
+        paid_total = paid_total + share
+    }
+
+    // Payment fee: 1.2% of what the customer paid, rounded to the cent, plus 0.25.
+    payment_fee_c := (12 * paid_total + 500) / 1000 + 25
+
+    // Fee shares, in proportion to what the customer paid for each seller's items.
+    fs := split_cents(payment_fee_c, clone(paid_c))
+
+    // Commission: 15% of item value, rounded to the cent, at least 2.00.
+    mut comm_c: [int] := []
+    mut comm_total := 0
+    for k in 0..n {
+        mut c := (item_c[k] * 15 + 50) / 100
+        if c < 200 {
+            c = 200
+        }
+        push(&mut comm_c, c)
+        comm_total = comm_total + c
+    }
+
+    // One line per seller.
+    mut lines: [SellerLine] := []
+    for k in 0..n {
+        payout_c := item_c[k] - comm_c[k] - fs[k]
+        push(&mut lines, SellerLine(
+            seller_id: ids[k],
+            voucher_share: from_cents(vs[k]),
+            commission: from_cents(comm_c[k]),
+            fee_share: from_cents(fs[k]),
+            payout: from_cents(payout_c)
+        ))
+    }
+
+    // Our net: commission earned less the voucher.
+    net_c := comm_total - voucher_c
+
+    return Settlement(
+        sellers: lines,
+        payment_fee: from_cents(payment_fee_c),
+        platform_net: from_cents(net_c)
+    )
+}

@@ -1,0 +1,446 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "currency": "USD",
+    "amount": "10000.00",
+    "booked_eur": "9199.63",
+    "payments": [
+     [
+      "4000.00",
+      "1.0500"
+     ],
+     [
+      "6000.00",
+      "1.1000"
+     ]
+    ]
+   },
+   "expected": [
+    "3809.52 3679.85 129.67",
+    "5454.55 5519.78 -65.23",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "currency": "JPY",
+    "amount": "1500000",
+    "booked_eur": "9202.45",
+    "payments": [
+     [
+      "600000",
+      "165.20"
+     ]
+    ]
+   },
+   "expected": [
+    "3631.96 3680.98 -49.02",
+    "900000 5521.47"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "one payment of the whole invoice at a weaker USD: the whole booked amount is cleared, and the difference is a loss",
+   "rules": [
+    "R1",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "2500.00",
+    "booked_eur": "2314.81",
+    "payments": [
+     [
+      "2500.00",
+      "1.1050"
+     ]
+    ]
+   },
+   "expected": [
+    "2262.44 2314.81 -52.37",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "paid in full at the booking-day rate: no difference",
+   "rules": [
+    "R1",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "10000.00",
+    "booked_eur": "9199.63",
+    "payments": [
+     [
+      "10000.00",
+      "1.0870"
+     ]
+    ]
+   },
+   "expected": [
+    "9199.63 9199.63 0.00",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "three equal payments: the last one clears the 916.66 that is left, not another 916.67",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "3000.00",
+    "booked_eur": "2750.00",
+    "payments": [
+     [
+      "1000.00",
+      "1.0800"
+     ],
+     [
+      "1000.00",
+      "1.0750"
+     ],
+     [
+      "1000.00",
+      "1.0990"
+     ]
+    ]
+   },
+   "expected": [
+    "925.93 916.67 9.26",
+    "930.23 916.67 13.56",
+    "909.92 916.66 -6.74",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "two part payments, invoice still open: the second clears 2,500/6,000 of the booked amount (2,304.15), not 2,500/4,500 of what was open (2,304.14)",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "6000.00",
+    "booked_eur": "5529.95",
+    "payments": [
+     [
+      "1500.00",
+      "1.0920"
+     ],
+     [
+      "2500.00",
+      "1.0795"
+     ]
+    ]
+   },
+   "expected": [
+    "1373.63 1382.49 -8.86",
+    "2315.89 2304.15 11.74",
+    "2000.00 1843.31"
+   ]
+  },
+  {
+   "why": "EUR received is exactly 2,500.025 and rounds to 2,500.03 (half-even gives 2,500.02)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "currency": "AUD",
+    "amount": "10000.00",
+    "booked_eur": "6119.95",
+    "payments": [
+     [
+      "4000.04",
+      "1.6000"
+     ]
+    ]
+   },
+   "expected": [
+    "2500.03 2448.00 52.03",
+    "5999.96 3671.95"
+   ]
+  },
+  {
+   "why": "booked amount cleared is exactly 2,883.505 and rounds to 2,883.51 (half-even gives 2,883.50)",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "currency": "GBP",
+    "amount": "5000.00",
+    "booked_eur": "5767.01",
+    "payments": [
+     [
+      "2500.00",
+      "0.8500"
+     ]
+    ]
+   },
+   "expected": [
+    "2941.18 2883.51 57.67",
+    "2500.00 2883.50"
+   ]
+  },
+  {
+   "why": "a rate below 1 (GBP): the EUR received are more than the GBP paid",
+   "rules": [
+    "R1",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "currency": "GBP",
+    "amount": "8450.00",
+    "booked_eur": "9837.02",
+    "payments": [
+     [
+      "3000.00",
+      "0.8615"
+     ],
+     [
+      "5450.00",
+      "0.8532"
+     ]
+    ]
+   },
+   "expected": [
+    "3482.30 3492.43 -10.13",
+    "6387.72 6344.59 43.13",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "no payments yet: everything is still open",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "4321.00",
+    "booked_eur": "3975.16",
+    "payments": []
+   },
+   "expected": [
+    "4321.00 3975.16"
+   ]
+  },
+  {
+   "why": "a single payment one cent above the invoice amount is rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "2500.00",
+    "booked_eur": "2314.81",
+    "payments": [
+     [
+      "2500.01",
+      "1.0850"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the second payment is smaller than the invoice but larger than what is still open: rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "2500.00",
+    "booked_eur": "2314.81",
+    "payments": [
+     [
+      "1500.00",
+      "1.0850"
+     ],
+     [
+      "1200.00",
+      "1.0900"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a payment after the invoice is already settled is rejected",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "currency": "CHF",
+    "amount": "7300.00",
+    "booked_eur": "7765.96",
+    "payments": [
+     [
+      "7300.00",
+      "0.9550"
+     ],
+     [
+      "50.00",
+      "0.9550"
+     ]
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the last payment is exactly the open amount, to the cent: accepted, and it clears the rest",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "1234.56",
+    "booked_eur": "1135.33",
+    "payments": [
+     [
+      "400.00",
+      "1.0790"
+     ],
+     [
+      "834.56",
+      "1.0912"
+     ]
+    ]
+   },
+   "expected": [
+    "370.71 367.85 2.86",
+    "764.81 767.48 -2.67",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "JPY invoice (no decimals) paid in two parts",
+   "rules": [
+    "R1",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "currency": "JPY",
+    "amount": "2480000",
+    "booked_eur": "15214.72",
+    "payments": [
+     [
+      "1000000",
+      "161.35"
+     ],
+     [
+      "1480000",
+      "166.10"
+     ]
+    ]
+   },
+   "expected": [
+    "6197.71 6134.97 62.74",
+    "8910.30 9079.75 -169.45",
+    "0 0.00"
+   ]
+  },
+  {
+   "why": "KWD invoice (three decimals), part payment: the open amount keeps its fils",
+   "rules": [
+    "R1",
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "currency": "KWD",
+    "amount": "12500.000",
+    "booked_eur": "37313.43",
+    "payments": [
+     [
+      "4000.500",
+      "0.3362"
+     ]
+    ]
+   },
+   "expected": [
+    "11899.17 11941.79 -42.62",
+    "8499.500 25371.64"
+   ]
+  },
+  {
+   "why": "five payments of different sizes: each part payment is rounded on its own and the last one takes the rest",
+   "rules": [
+    "R2",
+    "R3",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "18750.00",
+    "booked_eur": "17201.83",
+    "payments": [
+     [
+      "1250.00",
+      "1.0885"
+     ],
+     [
+      "6250.00",
+      "1.0790"
+     ],
+     [
+      "3125.00",
+      "1.1010"
+     ],
+     [
+      "625.00",
+      "1.0940"
+     ],
+     [
+      "7500.00",
+      "1.0868"
+     ]
+    ]
+   },
+   "expected": [
+    "1148.37 1146.79 1.58",
+    "5792.40 5733.94 58.46",
+    "2838.33 2866.97 -28.64",
+    "571.30 573.39 -2.09",
+    "6900.99 6880.74 20.25",
+    "0.00 0.00"
+   ]
+  },
+  {
+   "why": "the difference is taken from the two rounded figures: 930.23 - 916.67 = 13.56 (rounding the unrounded difference gives 13.57)",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "currency": "USD",
+    "amount": "3000.00",
+    "booked_eur": "2750.00",
+    "payments": [
+     [
+      "1000.00",
+      "1.0750"
+     ]
+    ]
+   },
+   "expected": [
+    "930.23 916.67 13.56",
+    "2000.00 1833.33"
+   ]
+  }
+ ]
+}

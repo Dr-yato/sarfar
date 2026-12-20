@@ -1,0 +1,116 @@
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+parse_ymd(s: string) -> Result[Ymd, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: Ymd(y: y, m: m, d: d))
+}
+
+// Day serial number (proleptic Gregorian) from plain integers; only differences are meaningful.
+serial_days(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// Days counted under the convention (30E/360 uses 30-day months).
+accrual_days(convention: string, a: &Ymd, b: &Ymd) -> int {
+    if convention == "30E/360" {
+        d1 := if a.d == 31 { 30 } else { a.d }
+        d2 := if b.d == 31 { 30 } else { b.d }
+        return 360 * (b.y - a.y) + 30 * (b.m - a.m) + (d2 - d1)
+    }
+    return serial_days(b.y, b.m, b.d) - serial_days(a.y, a.m, a.d)
+}
+
+basis_for(convention: string) -> int {
+    if convention == "ACT/365F" {
+        return 365
+    }
+    return 360
+}
+
+// Applies the exemption, tax and surcharge to an interest amount.
+settle(principal: money, interest: money, exemption_left: money) -> Payout {
+    mut used := interest
+    if exemption_left < interest {
+        used = exemption_left
+    }
+    taxable := interest - used
+    tax := mul(taxable, 0.25d, Rounding.Down)
+    surcharge := mul(tax, 0.055d, Rounding.Down)
+    paid := principal + interest - tax - surcharge
+    return Payout(interest: interest, exemption_used: used, tax: tax, surcharge: surcharge, paid_out: paid)
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    if dep.convention != "ACT/360" && dep.convention != "ACT/365F" && dep.convention != "30E/360" {
+        return Result.Err(error: "unsupported convention: " + dep.convention)
+    }
+    if currency(dep.principal) != "EUR" || currency(exemption_left) != "EUR" {
+        return Result.Err(error: "amounts must be in EUR")
+    }
+    zero := money(0d, "EUR")
+    if exemption_left < zero {
+        return Result.Err(error: "negative exemption")
+    }
+    start := parse_ymd(dep.start_date)?
+    maturity := parse_ymd(dep.maturity)?
+    basis := to_decimal(basis_for(dep.convention)) * 100d
+
+    if dep.paid_back_on == "" {
+        days := accrual_days(dep.convention, &start, &maturity)
+        if days < 0 {
+            return Result.Err(error: "maturity before start date")
+        }
+        interest := prorate(dep.principal, to_decimal(days) * dep.annual_rate_pct, basis, Rounding.HalfUp)
+        return Result.Ok(value: settle(dep.principal, interest, exemption_left))
+    }
+
+    paid := parse_ymd(dep.paid_back_on)?
+    calendar := serial_days(paid.y, paid.m, paid.d) - serial_days(start.y, start.m, start.d)
+    if calendar < 0 {
+        return Result.Err(error: "paid back before start date")
+    }
+    mut interest := zero
+    if calendar >= 30 {
+        days := accrual_days(dep.convention, &start, &paid)
+        interest = prorate(dep.principal, to_decimal(days) * dep.break_rate_pct, basis, Rounding.HalfUp)
+    }
+    return Result.Ok(value: settle(dep.principal, interest, exemption_left))
+}

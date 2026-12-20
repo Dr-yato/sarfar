@@ -1,0 +1,150 @@
+struct Payment {
+    due_date: string, // "YYYY-MM-DD"
+    amount: money     // EUR
+}
+
+struct DateParts {
+    year: int,
+    month: int,
+    day: int
+}
+
+// Parses a non-negative whole number from a string piece.
+parse_part(s: string) -> Result[int, string] {
+    d := parse_decimal(s)?
+    n := to_int(d)
+    if to_decimal(n) != d {
+        return Result.Err(error: "invalid number in start_date")
+    }
+    return Result.Ok(value: n)
+}
+
+is_leap(year: int) -> bool {
+    return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+days_in_month(year: int, month: int) -> int {
+    if month == 2 {
+        if is_leap(year) {
+            return 29
+        }
+        return 28
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_date(s: string) -> Result[DateParts, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "start_date must be YYYY-MM-DD")
+    }
+    if len(parts[0]) != 4 || len(parts[1]) != 2 || len(parts[2]) != 2 {
+        return Result.Err(error: "start_date must be YYYY-MM-DD")
+    }
+    year := parse_part(parts[0])?
+    month := parse_part(parts[1])?
+    day := parse_part(parts[2])?
+    if month < 1 || month > 12 {
+        return Result.Err(error: "start_date has an invalid month")
+    }
+    if day < 1 {
+        return Result.Err(error: "start_date has an invalid day")
+    }
+    if day > days_in_month(year, month) {
+        return Result.Err(error: "start_date has an invalid day")
+    }
+    return Result.Ok(value: DateParts(year: year, month: month, day: day))
+}
+
+pad2(v: int) -> string {
+    if v < 10 {
+        return "0" + to_string(v)
+    }
+    return to_string(v)
+}
+
+pad4(v: int) -> string {
+    if v < 10 {
+        return "000" + to_string(v)
+    }
+    if v < 100 {
+        return "00" + to_string(v)
+    }
+    if v < 1000 {
+        return "0" + to_string(v)
+    }
+    return to_string(v)
+}
+
+format_date(year: int, month: int, day: int) -> string {
+    return pad4(year) + "-" + pad2(month) + "-" + pad2(day)
+}
+
+// Due date of the k-th monthly instalment (k >= 1): same day of month as the start,
+// clipped to the last day of shorter months, always counted from the start date.
+instalment_date(start: DateParts, k: int) -> string {
+    total_months := start.year * 12 + (start.month - 1) + k
+    y := total_months / 12
+    m := (total_months % 12) + 1
+    last := days_in_month(y, m)
+    mut dd := start.day
+    if dd > last {
+        dd = last
+    }
+    return format_date(y, m, dd)
+}
+
+// Converts a non-negative number of cents to an exact EUR money value.
+cents_money(c: int) -> Result[money, string] {
+    d := parse_decimal(to_string(c / 100) + "." + pad2(c % 100))?
+    return Result.Ok(value: money(d, "EUR"))
+}
+
+// `total` is the invoice total in EUR. `start_date` is "YYYY-MM-DD". `instalments` is the number
+// of monthly instalments. `down_payment_pct` is a percentage of the total (0 for no down payment).
+// Return Result.Err with any message for an error.
+payment_plan(total: money, start_date: string, instalments: int, down_payment_pct: decimal) -> Result[[Payment], string] {
+    if currency(total) != "EUR" {
+        return Result.Err(error: "total must be in EUR")
+    }
+    total_amt := amount(total)
+    if total_amt <= 0d {
+        return Result.Err(error: "total must be positive")
+    }
+    if instalments < 1 || instalments > 60 {
+        return Result.Err(error: "instalments must be between 1 and 60")
+    }
+    if down_payment_pct < 0d || down_payment_pct >= 100d {
+        return Result.Err(error: "down payment must be at least 0 and below 100 percent")
+    }
+    start := parse_date(start_date)?
+
+    total_cents := to_int(total_amt * 100d)
+    down_cents := to_int(round_to(total_amt * down_payment_pct / 100d, 2) * 100d)
+    rest := total_cents - down_cents
+    if rest <= 0 {
+        return Result.Err(error: "nothing is left to pay in instalments")
+    }
+
+    base := rest / instalments
+    extra := rest - base * instalments
+    if base < 2500 {
+        return Result.Err(error: "each monthly instalment must be at least 25.00 EUR")
+    }
+
+    mut payments: [Payment] := []
+    if down_cents > 0 {
+        push(&mut payments, Payment(due_date: format_date(start.year, start.month, start.day), amount: cents_money(down_cents)?))
+    }
+    for k in 1..=instalments {
+        mut c := base
+        if k == 1 {
+            c = base + extra
+        }
+        push(&mut payments, Payment(due_date: instalment_date(start, k), amount: cents_money(c)?))
+    }
+    return Result.Ok(value: payments)
+}

@@ -1,0 +1,585 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "lines": [
+     [
+      1,
+      "1190.00",
+      "Invoice INV-2001"
+     ],
+     [
+      2,
+      "250.00",
+      ""
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-2001",
+      "1190.00"
+     ],
+     [
+      "INV-2002",
+      "250.00"
+     ],
+     [
+      "INV-2003",
+      "99.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-2001 0.00",
+    "2 INV-2002 0.00",
+    "open INV-2003",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "lines": [
+     [
+      1,
+      "488.50",
+      "INV-3005 INV-3007"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-3005",
+      "300.00"
+     ],
+     [
+      "INV-3006",
+      "75.00"
+     ],
+     [
+      "INV-3007",
+      "200.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-3005,INV-3007 11.50",
+    "open INV-3006",
+    "charges 11.50"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "reference in lower case still matches",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "lines": [
+     [
+      7,
+      "640.00",
+      "inv-4410 thank you"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-4410",
+      "640.00"
+     ],
+     [
+      "INV-4411",
+      "640.00"
+     ]
+    ]
+   },
+   "expected": [
+    "7 INV-4410 0.00",
+    "open INV-4411",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "INV-1043 is not INV-104: the whole number must match (a substring test settles INV-104 too)",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "120.00",
+      "payment INV-1043"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-104",
+      "80.00"
+     ],
+     [
+      "INV-1043",
+      "120.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-1043 0.00",
+    "open INV-104",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "short by exactly 15.00: still within the bank-charge limit",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "lines": [
+     [
+      3,
+      "985.00",
+      "INV-5001"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-5001",
+      "1000.00"
+     ]
+    ]
+   },
+   "expected": [
+    "3 INV-5001 15.00",
+    "open -",
+    "charges 15.00"
+   ]
+  },
+  {
+   "why": "short by 15.01: left for us, and not matched by amount to the 984.99 invoice either",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "lines": [
+     [
+      3,
+      "984.99",
+      "INV-5001"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-5001",
+      "1000.00"
+     ],
+     [
+      "INV-5002",
+      "984.99"
+     ]
+    ]
+   },
+   "expected": [
+    "3 - 0.00",
+    "open INV-5001,INV-5002",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "overpayment by reference: left for us, the invoice stays open",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "lines": [
+     [
+      4,
+      "510.00",
+      "INV-6001"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-6001",
+      "500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "4 - 0.00",
+    "open INV-6001",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "references first: the line without a reference must not take the invoice a later line names",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "500.00",
+      ""
+     ],
+     [
+      2,
+      "500.00",
+      "INV-7002"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-7001",
+      "450.00"
+     ],
+     [
+      "INV-7002",
+      "500.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 - 0.00",
+    "2 INV-7002 0.00",
+    "open INV-7001",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "after the reference step only one 300.00 invoice is left, so the line without a reference gets it",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "300.00",
+      ""
+     ],
+     [
+      2,
+      "300.00",
+      "Rechnung INV-7102"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-7101",
+      "300.00"
+     ],
+     [
+      "INV-7102",
+      "300.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-7101 0.00",
+    "2 INV-7102 0.00",
+    "open -",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "two open invoices with the same amount: no guess, both stay open",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "99.00",
+      "monthly fee"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-7201",
+      "99.00"
+     ],
+     [
+      "INV-7202",
+      "99.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 - 0.00",
+    "open INV-7201,INV-7202",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "by amount only the exact amount counts, no bank-charge allowance (5.00 short)",
+   "rules": [
+    "R6",
+    "R3"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "395.00",
+      ""
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-7301",
+      "400.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 - 0.00",
+    "open INV-7301",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "duplicate payment: the second line naming a settled invoice is left for us, not matched to the other 200.00 invoice",
+   "rules": [
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "200.00",
+      "INV-8001"
+     ],
+     [
+      2,
+      "200.00",
+      "INV-8001"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-8001",
+      "200.00"
+     ],
+     [
+      "INV-8002",
+      "200.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-8001 0.00",
+    "2 - 0.00",
+    "open INV-8002",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "reference to an invoice that is not open: left for us even though the amount fits another invoice",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "150.00",
+      "INV-0999"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-1000",
+      "150.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 - 0.00",
+    "open INV-1000",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "several invoices named, one of them not open: the whole payment is left for us",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "300.00",
+      "INV-9001 INV-9009"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-9001",
+      "100.00"
+     ],
+     [
+      "INV-9002",
+      "200.00"
+     ]
+    ]
+   },
+   "expected": [
+    "1 - 0.00",
+    "open INV-9001,INV-9002",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "invoices listed in the order of the open items, not of the reference; charges add up over lines",
+   "rules": [
+    "R2",
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "lines": [
+     [
+      1,
+      "735.10",
+      "INV-9103 and INV-9101"
+     ],
+     [
+      2,
+      "49.00",
+      "INV-9102"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-9101",
+      "500.00"
+     ],
+     [
+      "INV-9102",
+      "60.00"
+     ],
+     [
+      "INV-9103",
+      "245.10"
+     ]
+    ]
+   },
+   "expected": [
+    "1 INV-9101,INV-9103 10.00",
+    "2 INV-9102 11.00",
+    "open -",
+    "charges 21.00"
+   ]
+  },
+  {
+   "why": "no payments: every invoice stays open",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "lines": [],
+    "invoices": [
+     [
+      "INV-9201",
+      "10.00"
+     ],
+     [
+      "INV-9202",
+      "20.00"
+     ]
+    ]
+   },
+   "expected": [
+    "open INV-9201,INV-9202",
+    "charges 0.00"
+   ]
+  },
+  {
+   "why": "a mixed statement: reference with charges, lower case, amount and unmatched lines",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "lines": [
+     [
+      11,
+      "80.00",
+      ""
+     ],
+     [
+      12,
+      "1487.30",
+      "Inv-9301 Inv-9302"
+     ],
+     [
+      13,
+      "75.00",
+      "payment"
+     ],
+     [
+      14,
+      "35.00",
+      "INV-9304"
+     ],
+     [
+      15,
+      "220.00",
+      "rent"
+     ]
+    ],
+    "invoices": [
+     [
+      "INV-9301",
+      "1000.00"
+     ],
+     [
+      "INV-9302",
+      "500.00"
+     ],
+     [
+      "INV-9303",
+      "80.00"
+     ],
+     [
+      "INV-9304",
+      "40.00"
+     ],
+     [
+      "INV-9305",
+      "220.00"
+     ]
+    ]
+   },
+   "expected": [
+    "11 INV-9303 0.00",
+    "12 INV-9301,INV-9302 12.70",
+    "13 - 0.00",
+    "14 INV-9304 5.00",
+    "15 INV-9305 0.00",
+    "open -",
+    "charges 17.70"
+   ]
+  }
+ ]
+}

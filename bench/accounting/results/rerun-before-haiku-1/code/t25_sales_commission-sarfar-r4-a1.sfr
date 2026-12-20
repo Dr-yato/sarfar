@@ -1,0 +1,113 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+// Commission on a net sales amount in EUR: banded rates, rounded half away from zero
+// to the cent, then capped at 12,000.00.
+commission_on(n: decimal) -> decimal {
+    if n <= 0d {
+        return 0d
+    }
+    mut band1 := n
+    if band1 > 100000d {
+        band1 = 100000d
+    }
+    mut band2 := n - 100000d
+    if band2 < 0d {
+        band2 = 0d
+    }
+    if band2 > 150000d {
+        band2 = 150000d
+    }
+    mut band3 := n - 250000d
+    if band3 < 0d {
+        band3 = 0d
+    }
+    raw := band1 * 0.02d + band2 * 0.035d + band3 * 0.05d
+    return min(round_to(raw, 2), 12000.00d)
+}
+
+// Clawback for one earlier quarter: commission paid on its last worked-out net sales,
+// minus the commission on those sales without the returned goods.
+clawback_for(earlier: decimal, returned: decimal) -> decimal {
+    return commission_on(earlier) - commission_on(earlier - returned)
+}
+
+// Total returned value for one quarter of sale.
+quarter_returned(returns: &[SalesReturn], q: string) -> decimal {
+    mut total := 0d
+    for i in 0..len(returns) {
+        if returns[i].sold_in == q {
+            total = total + amount(returns[i].amount)
+        }
+    }
+    return total
+}
+
+// True when no earlier entry in the list has the same quarter as entry i.
+first_occurrence(returns: &[SalesReturn], i: int) -> bool {
+    for j in 0..i {
+        if returns[j].sold_in == returns[i].sold_in {
+            return false
+        }
+    }
+    return true
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    // Net sales of this quarter after returns of this quarter's goods.
+    mut gross := 0d
+    for s in &sales {
+        gross = gross + amount(s)
+    }
+    mut returned_here := 0d
+    for r in &returns {
+        if r.sold_in == quarter {
+            returned_here = returned_here + amount(r.amount)
+        }
+    }
+    net_sales := gross - returned_here
+    commission := commission_on(net_sales)
+
+    // Clawbacks: one calculation per earlier quarter with returns.
+    mut clawback := 0d
+    for i in 0..len(returns) {
+        if returns[i].sold_in != quarter && first_occurrence(&returns, i) {
+            total_returned := quarter_returned(&returns, clone(returns[i].sold_in))
+            earlier := amount(earlier_sales.get(clone(returns[i].sold_in)).expect("missing earlier sales"))
+            clawback = clawback + clawback_for(earlier, total_returned)
+        }
+    }
+
+    // Clawbacks and brought-forward shortfall come off the commission; never pay back.
+    remaining := commission - clawback - amount(brought_forward)
+    mut payout_d := 0d
+    mut carry_d := 0d
+    if remaining >= 0d {
+        payout_d = remaining
+    } else {
+        carry_d = 0d - remaining
+    }
+
+    return Statement(
+        net_sales: money(net_sales, "EUR"),
+        commission: money(commission, "EUR"),
+        clawback: money(clawback, "EUR"),
+        payout: money(payout_d, "EUR"),
+        carried_forward: money(carry_d, "EUR")
+    )
+}

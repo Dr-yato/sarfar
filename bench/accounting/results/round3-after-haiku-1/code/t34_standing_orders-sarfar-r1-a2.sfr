@@ -1,0 +1,109 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct PendingEvent {
+    run_on: date,
+    is_credit: bool,
+    order_id: int,
+    amount: money
+}
+
+// The bank runs an order due on a Saturday on the Monday after, and on a Sunday on the Monday after.
+bank_run_day(due: date) -> date {
+    w := weekday(due)
+    if w == 6 {
+        return add_days(due, 2)
+    }
+    if w == 7 {
+        return add_days(due, 1)
+    }
+    return due
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    period_first := parse_date(period_start).expect("bad period start")
+    period_last := parse_date(period_end).expect("bad period end")
+
+    // Credits are added first, so that a stable sort by day puts them before the orders of that day.
+    mut events: [PendingEvent] := []
+    for c in &credits {
+        booked := parse_date(c.date).expect("bad credit date")
+        if booked >= period_first && booked <= period_last {
+            push(&mut events, PendingEvent(run_on: booked, is_credit: true, order_id: 0, amount: c.amount))
+        }
+    }
+
+    // Orders are added in list order, so a stable sort keeps the list order on equal days.
+    for o in &orders {
+        first_due := parse_date(o.first_date).expect("bad first date")
+        mut limit := period_last
+        if o.last_date != "" {
+            ends := parse_date(o.last_date).expect("bad last date")
+            if ends < limit {
+                limit = ends
+            }
+        }
+        step := if o.frequency == "quarterly" { 3 } else { 1 }
+
+        // Each due date is counted from the first due date, so the day returns after a short month.
+        mut k := 0
+        mut due := first_due
+        while due <= limit {
+            run := bank_run_day(due)
+            if run >= period_first && run <= period_last {
+                push(&mut events, PendingEvent(run_on: run, is_credit: false, order_id: o.order_id, amount: o.amount))
+            }
+            k = k + 1
+            due = add_months(first_due, k * step, MonthEnd.Clamp)
+        }
+    }
+
+    sort_by(&mut events, fn(a: PendingEvent, b: PendingEvent) -> bool { a.run_on < b.run_on })
+
+    mut balance := opening_balance
+    mut total_executed := money(0d, "EUR")
+    mut total_skipped := money(0d, "EUR")
+    mut executions: [Execution] := []
+
+    for e in &events {
+        if e.is_credit {
+            balance = balance + e.amount
+        } else if balance >= e.amount {
+            balance = balance - e.amount
+            total_executed = total_executed + e.amount
+            push(&mut executions, Execution(date: to_string(e.run_on), order_id: e.order_id, amount: e.amount, status: "EXECUTED"))
+        } else {
+            total_skipped = total_skipped + e.amount
+            push(&mut executions, Execution(date: to_string(e.run_on), order_id: e.order_id, amount: e.amount, status: "SKIPPED"))
+        }
+    }
+
+    return Forecast(executions: executions, total_executed: total_executed, total_skipped: total_skipped, closing_balance: balance)
+}

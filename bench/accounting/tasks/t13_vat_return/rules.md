@@ -1,0 +1,13 @@
+# t13 rules (never shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Output VAT at 19% (and at 7%) = the VAT on our sales invoices at that rate, less the VAT on our sales credit notes at that rate. It can be negative. | Ticket ("the VAT we charged is output VAT") | No |
+| R2 | The VAT on our own documents and on German suppliers' documents is taken as printed, never recalculated from the net. | Ticket ("Take the VAT exactly as printed … do not recalculate it from the net") | No. Two tests use printed VAT that differs by one or two cents from net × rate, as happens when an invoice is rounded per line. |
+| R3 | A credit note is subtracted from the figure its kind of document goes to: sales credit notes from output VAT at their rate (or from tax-free sales at 0%), German supplier credit notes from input VAT, EU supplier credit notes from both acquisition VAT and (if deductible) input VAT. Amounts are printed positive. | Ticket ("reverses … an invoice of the same kind", "printed as positive numbers, also on credit notes") | No |
+| R4 | VAT on an EU supplier's document = net × the document's rate, rounded to the cent per document, then added up. | Ticket ("work it out for each document … rounded commercially to the cent") | No. One test has three documents whose per-document rounding gives 57.00 and total rounding 57.01. |
+| R5 | Acquisition VAT is owed on every EU purchase at its own rate (7% included), whether or not it is deductible. It goes in the acquisition figure, never in output VAT at 19% or 7%. A deductible EU purchase adds the same amount to input VAT, so it nets to zero. | Ticket ("declare … ourselves as acquisition VAT, at the rate that applies … where we are entitled to deduct we claim the same amount back") and standard reverse-charge practice | No. Owing the tax and deducting it are separate steps in German VAT law. |
+| R6 | "Rounded commercially" means half away from zero. | Ticket, standard German usage (kaufmännisch runden) | Mild. Banker's rounding fails two tests (1,233.50 × 19% = 234.365 and 249.50 × 7% = 17.465). |
+| R7 | A purchase marked not deductible (German or EU, invoice or credit note) never changes input VAT. | Ticket ("we cannot deduct VAT on purchases for that part of the business") and R3: a credit note only corrects VAT that was deducted | No |
+| R8 | Our 0% sales (exports and reverse-charge sales) go to tax-free sales at their net value, less 0% credit notes. They add no VAT. | Ticket | No |
+| R9 | Balance = output VAT at 19% + output VAT at 7% + acquisition VAT − input VAT. Negative is a refund and is returned as a negative number. | Ticket | No |

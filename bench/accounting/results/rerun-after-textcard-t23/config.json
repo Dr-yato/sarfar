@@ -1,0 +1,14 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t23_bank_reconciliation"
+ ],
+ "langs": [
+  "sarfar"
+ ],
+ "sarfar_card": "sarfar-0.70-text.md",
+ "sarfar": "sarfar 0.70.0-rc1",
+ "python": "3.12.3"
+}

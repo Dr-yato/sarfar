@@ -1,0 +1,43 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t01_invoice_vat",
+  "t02_allocate",
+  "t03_approvals",
+  "t04_cash_application",
+  "t05_vat_treatment",
+  "t06_split_purchases",
+  "t07_credit_note",
+  "t08_marketplace_payout",
+  "t09_instalments",
+  "t10_fx_settlement",
+  "t11_expense_claim",
+  "t12_usage_billing",
+  "t13_vat_return",
+  "t14_late_interest",
+  "t15_cost_split",
+  "t16_final_invoice",
+  "t17_three_way_match",
+  "t18_journal_posting",
+  "t19_gross_checkout",
+  "t20_depreciation",
+  "t21_payroll_net_pay",
+  "t22_deferred_revenue",
+  "t23_bank_reconciliation",
+  "t24_withholding_tax",
+  "t25_sales_commission",
+  "t26_loan_schedule",
+  "t27_fx_revaluation",
+  "t28_inventory_fifo",
+  "t29_per_diem",
+  "t30_refund_allocation"
+ ],
+ "langs": [
+  "sarfar"
+ ],
+ "sarfar_card": "sarfar-0.74.md",
+ "sarfar": "sarfar 0.74.0",
+ "python": "3.12.3"
+}

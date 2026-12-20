@@ -1,0 +1,4 @@
+// Return Result.Err with any message for an error.
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    // your code
+}

@@ -1,0 +1,70 @@
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    n := len(weights)
+    if n == 0 {
+        return Result.Err(error: "no weights")
+    }
+
+    mut sum := 0
+    for i in 0..n {
+        if weights[i] < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + weights[i]
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+
+    // Work in cents (EUR has 2 minor units, so this is exact).
+    whole := to_int(amount(total) * 100d)
+    neg := whole < 0
+    cents := abs(whole)
+
+    mut bases: [int] := []
+    mut rems: [int] := []
+    mut given: [bool] := []
+    mut used := 0
+    for i in 0..n {
+        num := cents * weights[i]
+        push(&mut bases, num / sum)
+        push(&mut rems, num % sum)
+        push(&mut given, false)
+        used = used + num / sum
+    }
+
+    // Hand out the leftover cents by largest remainder; ties go to the earlier part.
+    mut leftover := cents - used
+    while leftover > 0 {
+        mut best := -1
+        for i in 0..n {
+            if given[i] == false && weights[i] > 0 {
+                if best < 0 {
+                    best = i
+                } else if rems[i] > rems[best] {
+                    best = i
+                }
+            }
+        }
+        if best < 0 {
+            return Result.Err(error: "internal allocation error")
+        }
+        given[best] = true
+        leftover = leftover - 1
+    }
+
+    cur := currency(total)
+    mut parts: [money] := []
+    for i in 0..n {
+        mut c := bases[i]
+        if given[i] {
+            c = c + 1
+        }
+        if neg {
+            c = 0 - c
+        }
+        push(&mut parts, money(round_to(to_decimal(c) / 100d, 2), cur))
+    }
+
+    return Result.Ok(value: parts)
+}

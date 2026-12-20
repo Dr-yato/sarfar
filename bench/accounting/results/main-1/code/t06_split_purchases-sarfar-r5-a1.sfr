@@ -1,0 +1,85 @@
+struct Request {
+    requester: string,
+    vendor_id: int,
+    date: string,   // "YYYY-MM-DD"
+    amount: money   // any currency
+}
+
+parse_num(s: string, maxv: int) -> int {
+    mut k := 0
+    while k <= maxv {
+        t := to_string(k)
+        if t == s || ("0" + t) == s || ("00" + t) == s || ("000" + t) == s {
+            return k
+        }
+        k = k + 1
+    }
+    return 0
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    y0 := parse_num(parts[0], 9999)
+    m := parse_num(parts[1], 12)
+    d := parse_num(parts[2], 31)
+    mut y := y0
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `rates` maps a currency code to EUR per unit. Return Result.Err with any message for an error.
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    mut eur: [decimal] := []
+    mut days: [int] := []
+    for r in &requests {
+        code := currency(r.amount)
+        if code == "EUR" {
+            push(&mut eur, amount(r.amount))
+        } else {
+            match rates.get(code) {
+                Some(value) {
+                    push(&mut eur, round_to(amount(r.amount) * value, 2))
+                }
+                None {
+                    return Result.Err(error: "missing rate for " + code)
+                }
+            }
+        }
+        push(&mut days, day_number(r.date))
+    }
+
+    mut out: [[string]] := []
+    n := len(requests)
+    mut i := 0
+    while i < n {
+        mut total := eur[i]
+        mut j := 0
+        while j < i {
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id {
+                diff := days[i] - days[j]
+                if diff >= 0 && diff <= 30 {
+                    total = total + eur[j]
+                }
+            }
+            j = j + 1
+        }
+        mut list: [string] := []
+        push(&mut list, "manager")
+        if total > 1000d {
+            push(&mut list, "finance")
+        }
+        if total > 10000d {
+            push(&mut list, "cfo")
+        }
+        push(&mut out, list)
+        i = i + 1
+    }
+    return Result.Ok(value: out)
+}

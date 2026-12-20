@@ -1,0 +1,107 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    zero := money(0d, "EUR")
+    start := parse_date(quarter_start).expect("quarter_start is not a valid date")
+    last := parse_date(quarter_end).expect("quarter_end is not a valid date")
+
+    // Booked days as dates. A sentinel far in the future keeps the index in range.
+    mut parsed: [date] := []
+    mut bals: [money] := []
+    for b in &balances {
+        push(&mut parsed, parse_date(b.date).expect("balance date is not a valid date"))
+        push(&mut bals, b.balance)
+    }
+    push(&mut parsed, date(9999, 12, 31))
+    push(&mut bals, zero)
+
+    mut j := 0
+    mut bal := opening_balance
+    mut d := start
+    mut cur_month := year(start) * 100 + month(start)
+    mut month_fee := zero
+    mut fees := zero
+    mut sum_within := zero
+    mut sum_over := zero
+    mut days_od := 0
+    mut days_ol := 0
+
+    while d <= last {
+        // Skip entries before this day, then take the closing balance if something was booked today.
+        while parsed[j] < d {
+            j = j + 1
+        }
+        if parsed[j] == d {
+            bal = bals[j]
+            j = j + 1
+        }
+
+        // Fees are capped per calendar month: settle the previous month when a new one starts.
+        key := year(d) * 100 + month(d)
+        if key != cur_month {
+            fees = fees + min(month_fee, terms.fee_cap_month)
+            month_fee = zero
+            cur_month = key
+        }
+
+        if sign(bal) < 0 {
+            days_od = days_od + 1
+            owed := zero - bal
+            mut within := zero
+            mut excess := zero
+            if owed > terms.limit {
+                within = terms.limit
+                excess = owed - terms.limit
+            } else {
+                within = owed
+            }
+            sum_within = sum_within + within
+            sum_over = sum_over + excess
+            if excess > zero {
+                days_ol = days_ol + 1
+                month_fee = month_fee + terms.fee_per_day
+            }
+        }
+
+        d = add_days(d, 1)
+    }
+
+    fees = fees + min(month_fee, terms.fee_cap_month)
+
+    // Each interest is (sum of daily balances) * rate / 100 / 360, rounded once to the cent.
+    interest_within := prorate(sum_within, terms.rate_within_pct, 36000d, Rounding.HalfUp)
+    interest_over := prorate(sum_over, terms.rate_over_pct, 36000d, Rounding.HalfUp)
+    total := interest_within + interest_over + fees
+
+    return Charges(
+        days_overdrawn: days_od,
+        days_over_limit: days_ol,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fees,
+        total: total
+    )
+}

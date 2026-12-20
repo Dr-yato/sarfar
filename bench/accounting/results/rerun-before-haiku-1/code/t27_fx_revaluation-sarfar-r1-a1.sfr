@@ -1,0 +1,148 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// "YYYY-MM-DD" as an integer YYYYMMDD, so dates compare as numbers.
+date_key(date: string) -> Result[int, string] {
+    digits := join(split(date, "-"), "")
+    number := parse_decimal(digits)?
+    return Result.Ok(value: to_int(number))
+}
+
+// The last date that still counts as "no later than one year after the closing date",
+// as YYYYMMDD. February 29 maps to February 28 in the following year.
+horizon_key(closing_date: string) -> Result[int, string] {
+    parts := split(clone(closing_date), "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad closing date: " + clone(closing_date))
+    }
+    year_dec := parse_decimal(parts[0])?
+    month_dec := parse_decimal(parts[1])?
+    day_dec := parse_decimal(parts[2])?
+    year := to_int(year_dec)
+    month := to_int(month_dec)
+    mut day := to_int(day_dec)
+    if month == 2 && day == 29 {
+        day = 28
+    }
+    return Result.Ok(value: (year + 1) * 10000 + month * 100 + day)
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    limit := horizon_key(clone(closing_date))?
+
+    mut item_results: [ItemResult] := []
+    mut codes: [string] := []
+    mut gains: Map[string, decimal] := {}
+    mut losses: Map[string, decimal] := {}
+    mut total_gains := 0.00d
+    mut total_losses := 0.00d
+
+    for item in &items {
+        code := currency(item.amount)
+
+        if closing_rates.has(clone(code)) == false {
+            return Result.Err(error: "no closing rate for " + clone(code))
+        }
+        rate := closing_rates.get(clone(code)).unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "closing rate must be above zero for " + clone(code))
+        }
+
+        open_dec := amount(item.amount)
+        booked_dec := amount(item.booked_eur)
+        // Each item is valued on its own, rounded commercially (half away from zero) to the cent.
+        value_dec := round_to(open_dec / rate, 2)
+
+        mut raw := 0.00d
+        if item.kind == "receivable" {
+            raw = value_dec - booked_dec
+        } else if item.kind == "payable" {
+            raw = booked_dec - value_dec
+        } else {
+            return Result.Err(error: "unknown kind for item " + to_string(item.number))
+        }
+
+        due := due_key(clone(item.due))?
+        long_term := due > limit
+
+        mut diff := raw
+        mut stands := value_dec
+        // Items due after the horizon: losses only. A gain stays at the booked amount.
+        if long_term && (raw > 0.00d) {
+            diff = 0.00d
+            stands = booked_dec
+        }
+
+        push(&mut item_results, ItemResult(
+            number: item.number,
+            value_eur: money(stands, "EUR"),
+            difference: money(diff, "EUR")
+        ))
+
+        if gains.has(clone(code)) == false {
+            gains.insert(clone(code), 0.00d)
+            losses.insert(clone(code), 0.00d)
+            push(&mut codes, clone(code))
+        }
+
+        if diff > 0.00d {
+            g := gains.get(clone(code)).unwrap_or(0.00d)
+            gains.insert(clone(code), g + diff)
+            total_gains = total_gains + diff
+        } else if diff < 0.00d {
+            l := losses.get(clone(code)).unwrap_or(0.00d)
+            losses.insert(clone(code), l + diff)
+            total_losses = total_losses + diff
+        }
+    }
+
+    sort(&mut codes)
+    mut currency_results: [CurrencyResult] := []
+    for code in &codes {
+        g := gains.get(clone(code)).unwrap_or(0.00d)
+        l := losses.get(clone(code)).unwrap_or(0.00d)
+        push(&mut currency_results, CurrencyResult(
+            currency: clone(code),
+            gains: money(g, "EUR"),
+            losses: money(l, "EUR")
+        ))
+    }
+
+    return Result.Ok(value: Revaluation(
+        items: item_results,
+        currencies: currency_results,
+        total_gains: money(total_gains, "EUR"),
+        total_losses: money(total_losses, "EUR")
+    ))
+}
+
+// Helper: due date as YYYYMMDD integer, with a Result for malformed input.
+due_key(due: string) -> Result[int, string] {
+    return date_key(due)
+}

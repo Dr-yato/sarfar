@@ -1,0 +1,79 @@
+struct ExtraRepayment {
+    month: int,      // paid together with this month's instalment; at most one per month
+    amount: money    // EUR, positive
+}
+
+struct MonthLine {
+    month: int,          // 1, 2, 3, ...
+    paid: money,         // the instalment plus any extra repayment
+    interest: money,
+    repayment: money,    // everything paid that is not interest
+    balance: money       // still owed after this month's payment
+}
+
+struct Schedule {
+    lines: [MonthLine],
+    total_interest: money
+}
+
+extra_for(extras: &[ExtraRepayment], m: int) -> decimal {
+    mut t := 0d
+    n := len(extras)
+    for i in 0..n {
+        if extras[i].month == m {
+            t = t + amount(extras[i].amount)
+        }
+    }
+    return t
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+// `principal` is the loan amount; it and `instalment` are in EUR and positive.
+// `annual_rate_pct` is the nominal rate in percent per year (4.5 means 4.5%), 0 or more.
+// Return Result.Err with any message for a loan that must be rejected.
+loan_schedule(principal: money, annual_rate_pct: decimal, instalment: money, extras: [ExtraRepayment]) -> Result[Schedule, string] {
+    for e in &extras {
+        if e.month < 1 {
+            return Result.Err(error: "invalid extra repayment month")
+        }
+    }
+    inst := amount(instalment)
+    mut balance := amount(principal)
+    mut lines: [MonthLine] := []
+    mut total := 0d
+    mut month := 1
+    while balance > 0d {
+        interest := round_to(balance * annual_rate_pct / 1200d, 2)
+        if month == 1 {
+            if inst <= interest {
+                return Result.Err(error: "instalment does not exceed interest")
+            }
+        }
+        due := balance + interest
+        mut pay := inst
+        mut after := due - inst
+        if due <= inst {
+            pay = due
+            after = 0d
+        }
+        ex := extra_for(&extras, month)
+        if ex > after {
+            return Result.Err(error: "extra repayment too high")
+        }
+        paid := pay + ex
+        repayment := paid - interest
+        balance = after - ex
+        total = total + interest
+        push(&mut lines, MonthLine(month: month, paid: eur(paid), interest: eur(interest), repayment: eur(repayment), balance: eur(balance)))
+        month = month + 1
+    }
+    for e in &extras {
+        if e.month >= month {
+            return Result.Err(error: "extra repayment after loan is paid off")
+        }
+    }
+    return Result.Ok(value: Schedule(lines: lines, total_interest: eur(total)))
+}

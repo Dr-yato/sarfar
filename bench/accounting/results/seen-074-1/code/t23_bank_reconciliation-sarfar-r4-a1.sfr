@@ -1,0 +1,140 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+has_number(reference: string, number: string) -> bool {
+    r := chars(upper(reference))
+    p := chars(upper(number))
+    n := len(r)
+    m := len(p)
+    if m == 0 {
+        return false
+    }
+    mut i := 0
+    while i + m <= n {
+        mut ok := true
+        mut j := 0
+        while j < m {
+            if r[i + j] != p[j] {
+                ok = false
+            }
+            j = j + 1
+        }
+        if ok {
+            if i + m == n {
+                return true
+            }
+            if is_digit(r[i + m]) == false {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// `payments` are one customer's incoming payments in statement order; `invoices` is
+// that customer's open-items list. Invoice numbers are unique.
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15.00d, "EUR")
+    np := len(payments)
+    ni := len(invoices)
+    mut settled: [bool] := []
+    for i in 0..ni {
+        settled.push(false)
+    }
+    mut matched: [[int]] := []
+    mut line_charges: [money] := []
+    mut has_ref: [bool] := []
+    for k in 0..np {
+        ids: [int] := []
+        matched.push(ids)
+        line_charges.push(zero)
+        refs: [int] := []
+        for i in 0..ni {
+            if has_number(payments[k].reference, invoices[i].number) {
+                refs.push(i)
+            }
+        }
+        has_ref.push(len(refs) > 0)
+        if len(refs) > 0 {
+            mut all_open := true
+            mut total := zero
+            for idx in &refs {
+                if settled[idx] {
+                    all_open = false
+                }
+                total = total + invoices[idx].open_amount
+            }
+            received := payments[k].received
+            if all_open {
+                if received <= total {
+                    if total - received <= limit {
+                        for idx in &refs {
+                            settled[idx] = true
+                        }
+                        line_charges[k] = total - received
+                        matched[k] = refs
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..np {
+        if has_ref[k] == false {
+            received := payments[k].received
+            mut count := 0
+            mut found := 0
+            for i in 0..ni {
+                if settled[i] == false {
+                    if invoices[i].open_amount == received {
+                        count = count + 1
+                        found = i
+                    }
+                }
+            }
+            if count == 1 {
+                settled[found] = true
+                one: [int] := [found]
+                matched[k] = one
+            }
+        }
+    }
+    mut lines: [LineMatch] := []
+    mut total_charges := zero
+    for k in 0..np {
+        mut names: [string] := []
+        for idx in &matched[k] {
+            names.push(invoices[idx].number)
+        }
+        total_charges = total_charges + line_charges[k]
+        lines.push(LineMatch(id: payments[k].id, invoices: names, charges: line_charges[k]))
+    }
+    mut still: [string] := []
+    for i in 0..ni {
+        if settled[i] == false {
+            still.push(invoices[i].number)
+        }
+    }
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

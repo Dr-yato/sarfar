@@ -1,0 +1,119 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+// Months between two due dates of an order: 1 for monthly, 3 for quarterly.
+order_step_months(o: &StandingOrder) -> int {
+    if o.frequency == "quarterly" {
+        return 3
+    }
+    return 1
+}
+
+// True when the due date c is one of the scheduled due dates of the order.
+// Each due date is computed from the first due date, so a day-31 order falls
+// on the last day of short months and returns to day 31 afterwards.
+is_due(o: &StandingOrder, c: date) -> bool {
+    base := parse_date(o.first_date).expect("bad first_date")
+    months := (year(c) - year(base)) * 12 + month(c) - month(base)
+    if months < 0 {
+        return false
+    }
+    if months % order_step_months(o) != 0 {
+        return false
+    }
+    if add_months(base, months, MonthEnd.Clamp) != c {
+        return false
+    }
+    // The last date limits the due dates, not the days the bank runs them.
+    if o.last_date != "" {
+        last := parse_date(o.last_date).expect("bad last_date")
+        if c > last {
+            return false
+        }
+    }
+    return true
+}
+
+// True when the bank runs the order on day d. A due date on a Saturday or
+// Sunday is run on the following Monday.
+runs_on(o: &StandingOrder, d: date) -> bool {
+    if weekday(d) > 5 {
+        return false
+    }
+    if is_due(o, d) {
+        return true
+    }
+    if weekday(d) == 1 {
+        if is_due(o, add_days(d, -2)) {
+            return true
+        }
+        if is_due(o, add_days(d, -1)) {
+            return true
+        }
+    }
+    return false
+}
+
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    mut balance := opening_balance
+    mut total_executed := money(0d, "EUR")
+    mut total_skipped := money(0d, "EUR")
+    mut executions: [Execution] := []
+
+    first_day := parse_date(period_start).expect("bad period_start")
+    last_day := parse_date(period_end).expect("bad period_end")
+
+    mut d := first_day
+    while d <= last_day {
+        ds := to_string(d)
+
+        // Money booked on the day is there for the orders of that day.
+        for c in &credits {
+            if c.date == ds {
+                balance = balance + c.amount
+            }
+        }
+
+        // Orders that run on the same day are run in list order.
+        for o in &orders {
+            if runs_on(o, d) {
+                if balance >= o.amount {
+                    balance = balance - o.amount
+                    total_executed = total_executed + o.amount
+                    push(&mut executions, Execution(date: ds, order_id: o.order_id, amount: o.amount, status: "EXECUTED"))
+                } else {
+                    total_skipped = total_skipped + o.amount
+                    push(&mut executions, Execution(date: ds, order_id: o.order_id, amount: o.amount, status: "SKIPPED"))
+                }
+            }
+        }
+
+        d = add_days(d, 1)
+    }
+
+    return Forecast(executions: executions, total_executed: total_executed, total_skipped: total_skipped, closing_balance: balance)
+}

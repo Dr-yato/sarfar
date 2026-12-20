@@ -1,0 +1,58 @@
+struct SalesReturn {
+    amount: money,
+    sold_in: string
+}
+
+struct Statement {
+    net_sales: money,
+    commission: money,
+    clawback: money,
+    payout: money,
+    carried_forward: money
+}
+
+// What a quarter's statement shows for these net sales: the three bands, rounded to the cent, then the cap.
+quarter_commission(net_sales: money) -> money {
+    s := amount(net_sales)
+    mut raw := s * 0.02d
+    if s > 100000d {
+        raw = 2000d + (s - 100000d) * 0.035d
+    }
+    if s > 250000d {
+        raw = 7250d + (s - 250000d) * 0.05d
+    }
+    return min(money(round_to(raw, 2), "EUR"), money(12000d, "EUR"))
+}
+
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    zero := money(0d, "EUR")
+    mut net := zero
+    for s in &sales {
+        net = net + s
+    }
+    // Returns of earlier quarters' goods, added up per quarter.
+    mut back: Map[string, money] := {}
+    for r in &returns {
+        if r.sold_in == quarter {
+            net = net - r.amount
+        } else {
+            so_far := back.get(clone(r.sold_in)).unwrap_or(zero)
+            back.insert(clone(r.sold_in), so_far + r.amount)
+        }
+    }
+    earned := quarter_commission(net)
+    mut clawback := zero
+    for q, returned in &back {
+        before := earlier_sales.get(clone(q)).expect("net sales of the earlier quarter")
+        clawback = clawback + quarter_commission(before) - quarter_commission(before - returned)
+    }
+    deductions := clawback + brought_forward
+    mut payout := zero
+    mut carried := zero
+    if deductions > earned {
+        carried = deductions - earned
+    } else {
+        payout = earned - deductions
+    }
+    return Statement(net_sales: net, commission: earned, clawback: clawback, payout: payout, carried_forward: carried)
+}

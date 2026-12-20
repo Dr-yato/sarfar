@@ -1,0 +1,110 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct Dated {
+    day: date,
+    order_id: int,
+    amount: money
+}
+
+// The bank moves a Saturday or Sunday due date to the following Monday.
+bank_run_day(due: date) -> date {
+    w := weekday(due)
+    if w == 6 {
+        return add_days(due, 2)
+    }
+    if w == 7 {
+        return add_days(due, 1)
+    }
+    return due
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    start_d := parse_date(period_start).expect("bad period start")
+    end_d := parse_date(period_end).expect("bad period end")
+
+    // Every bank run in the period, in list order per day (stable sort afterwards).
+    mut dues: [Dated] := []
+    for o in &orders {
+        first_d := parse_date(o.first_date).expect("bad first date")
+        step := if o.frequency == "quarterly" { 3 } else { 1 }
+        mut limit := end_d
+        if len(o.last_date) > 0 {
+            last_d := parse_date(o.last_date).expect("bad last date")
+            if last_d < limit {
+                limit = last_d
+            }
+        }
+        mut k := 0
+        mut due := first_d
+        while due <= limit {
+            run := bank_run_day(due)
+            if run >= start_d && run <= end_d {
+                push(&mut dues, Dated(day: run, order_id: o.order_id, amount: o.amount))
+            }
+            k = k + 1
+            due = add_months(first_d, k * step, MonthEnd.Clamp)
+        }
+    }
+    sort_by(&mut dues, fn(a: Dated, b: Dated) -> bool { a.day < b.day })
+
+    mut credits_d: [Dated] := []
+    for c in &credits {
+        push(&mut credits_d, Dated(day: parse_date(c.date).expect("bad credit date"), order_id: 0, amount: c.amount))
+    }
+
+    mut balance := opening_balance
+    mut total_exec := money(0d, "EUR")
+    mut total_skip := money(0d, "EUR")
+    mut executions: [Execution] := []
+    mut ci := 0
+    for ex in &dues {
+        // Money booked on a day is available for that day's orders.
+        while ci < len(credits_d) && credits_d[ci].day <= ex.day {
+            balance = balance + credits_d[ci].amount
+            ci = ci + 1
+        }
+        if balance >= ex.amount {
+            balance = balance - ex.amount
+            total_exec = total_exec + ex.amount
+            push(&mut executions, Execution(date: to_string(ex.day), order_id: ex.order_id, amount: ex.amount, status: "EXECUTED"))
+        } else {
+            total_skip = total_skip + ex.amount
+            push(&mut executions, Execution(date: to_string(ex.day), order_id: ex.order_id, amount: ex.amount, status: "SKIPPED"))
+        }
+    }
+    // Credits booked after the last execution but within the period.
+    while ci < len(credits_d) && credits_d[ci].day <= end_d {
+        balance = balance + credits_d[ci].amount
+        ci = ci + 1
+    }
+
+    return Forecast(executions: executions, total_executed: total_exec, total_skipped: total_skip, closing_balance: balance)
+}

@@ -1,0 +1,71 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    for e in &entries {
+        mut dsum := 0d
+        mut csum := 0d
+        for l in &e.lines {
+            if l.side == "D" {
+                dsum = dsum + amount(l.amount)
+            } else {
+                csum = csum + amount(l.amount)
+            }
+        }
+        if dsum != csum {
+            return Result.Err(error: "unbalanced entry")
+        }
+    }
+
+    mut net: Map[int, decimal] := {}
+    for e in &entries {
+        mut deur := 0d
+        mut ceur := 0d
+        for l in &e.lines {
+            m := l.amount
+            eur := if currency(m) == "EUR" { m } else { convert(m, "EUR", e.rate, Rounding.HalfUp) }
+            a := amount(eur)
+            cur := net.get(l.account).unwrap_or(0d)
+            if l.side == "D" {
+                deur = deur + a
+                net.insert(l.account, cur + a)
+            } else {
+                ceur = ceur + a
+                net.insert(l.account, cur - a)
+            }
+        }
+        diff := deur - ceur
+        if diff != 0d {
+            rc := net.get(rounding_account).unwrap_or(0d)
+            net.insert(rounding_account, rc - diff)
+        }
+    }
+
+    mut ks := net.keys()
+    sort(&mut ks)
+    mut out: [Balance] := []
+    for k in &ks {
+        n := net.get(k).unwrap_or(0d)
+        if n != 0d {
+            side := if n > 0d { "D" } else { "C" }
+            push(&mut out, Balance(account: k, side: side, amount: money(abs(n), "EUR")))
+        }
+    }
+    return Result.Ok(value: out)
+}

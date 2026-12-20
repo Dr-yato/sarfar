@@ -1,0 +1,64 @@
+struct CartItem {
+    quantity: int,
+    unit_price: money,
+    vat_rate: int
+}
+
+struct CheckoutResult {
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    total: money,
+    to_pay: money
+}
+
+eur(d: decimal) -> money {
+    return money(d, "EUR")
+}
+
+// Commercial rounding (half away from zero) of m * pct / 100.
+percent_of(m: money, pct: decimal) -> money {
+    return eur(round_to(amount(m) * pct / 100d, 2))
+}
+
+// VAT contained in a gross amount at `rate` percent.
+vat_in(gross: money, rate: int) -> money {
+    r := to_decimal(rate)
+    return prorate(gross, r, 100d + r, Rounding.HalfUp)
+}
+
+checkout(items: [CartItem], coupon_pct: decimal, voucher: money, shipping_fee: money, gift_card: money) -> CheckoutResult {
+    zero := eur(0d)
+    mut goods_19 := zero
+    mut goods_7 := zero
+    for it in &items {
+        line := it.unit_price * it.quantity
+        if it.vat_rate == 19 {
+            goods_19 = goods_19 + line
+        } else {
+            goods_7 = goods_7 + line
+        }
+    }
+    // Coupon per rate on the goods totals.
+    after_19 := goods_19 - percent_of(goods_19, coupon_pct)
+    after_7 := goods_7 - percent_of(goods_7, coupon_pct)
+    // Voucher: capped at the goods, 7% share rounded, rest on 19%.
+    all_goods := after_19 + after_7
+    used := min(voucher, all_goods)
+    mut v7 := zero
+    if all_goods > zero {
+        v7 = prorate(used, after_7, all_goods, Rounding.HalfUp)
+    }
+    v19 := used - v7
+    mut gross_19 := after_19 - v19
+    gross_7 := after_7 - v7
+    if gross_19 + gross_7 < eur(50d) {
+        gross_19 = gross_19 + shipping_fee
+    }
+    vat_19 := vat_in(gross_19, 19)
+    vat_7 := vat_in(gross_7, 7)
+    total := gross_19 + gross_7
+    to_pay := max(total - gift_card, zero)
+    return CheckoutResult(net_19: gross_19 - vat_19, vat_19: vat_19, net_7: gross_7 - vat_7, vat_7: vat_7, total: total, to_pay: to_pay)
+}

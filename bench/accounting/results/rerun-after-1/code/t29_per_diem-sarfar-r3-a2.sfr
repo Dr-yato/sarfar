@@ -1,0 +1,125 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+build_nums() -> Map[string, int] {
+    mut m: Map[string, int] := {}
+    for i in 0..2201 {
+        m.insert(to_string(i), i)
+        if i < 10 {
+            m.insert("0" + to_string(i), i)
+        }
+    }
+    return m
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+dim(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+day_amount(base: money, full_day: money, ds: string, meals: &[Meal]) -> money {
+    mut cur := base
+    for i in 0..len(meals) {
+        if meals[i].date == ds {
+            mut cut := mul(full_day, 0.4d, Rounding.HalfUp)
+            if meals[i].kind == "breakfast" {
+                cut = mul(full_day, 0.2d, Rounding.HalfUp)
+            }
+            cur = cur - cut
+        }
+    }
+    if sign(cur) < 0 {
+        return full_day - full_day
+    }
+    return cur
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    nums := build_nums()
+    dp := split(departure, " ")
+    bp := split(back_home, " ")
+    dd := split(dp[0], "-")
+    bd := split(bp[0], "-")
+    dt := split(dp[1], ":")
+    bt := split(bp[1], ":")
+    mut y := nums.get(dd[0]).unwrap_or(0)
+    mut mo := nums.get(dd[1]).unwrap_or(0)
+    mut d := nums.get(dd[2]).unwrap_or(0)
+    start_str := dp[0]
+    end_str := bp[0]
+    zero := full_day - full_day
+    mut days: [money] := []
+    mut total := zero
+    if start_str == end_str {
+        h1 := nums.get(dt[0]).unwrap_or(0)
+        m1 := nums.get(dt[1]).unwrap_or(0)
+        h2 := nums.get(bt[0]).unwrap_or(0)
+        m2 := nums.get(bt[1]).unwrap_or(0)
+        mins := (h2 * 60 + m2) - (h1 * 60 + m1)
+        if mins > 480 {
+            a := day_amount(reduced, full_day, start_str, &meals)
+            push(&mut days, a)
+            total = total + a
+        } else {
+            push(&mut days, zero)
+        }
+        return Allowance(days: days, total: total)
+    }
+    mut cur := fmt_date(y, mo, d)
+    while true {
+        base := if cur == start_str || cur == end_str { reduced } else { full_day }
+        a := day_amount(base, full_day, cur, &meals)
+        push(&mut days, a)
+        total = total + a
+        if cur == end_str {
+            break
+        }
+        d = d + 1
+        if d > dim(y, mo) {
+            d = 1
+            mo = mo + 1
+            if mo > 12 {
+                mo = 1
+                y = y + 1
+            }
+        }
+        cur = fmt_date(y, mo, d)
+    }
+    return Allowance(days: days, total: total)
+}

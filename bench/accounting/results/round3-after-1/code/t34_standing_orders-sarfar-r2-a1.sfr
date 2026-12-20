@@ -1,0 +1,100 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct Event {
+    d: date,
+    idx: int
+}
+
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    ps := parse_date(period_start).expect("bad date")
+    pe := parse_date(period_end).expect("bad date")
+    mut events: [Event] := []
+    for i in 0..len(orders) {
+        o := &orders[i]
+        first := parse_date(o.first_date).expect("bad date")
+        has_last := o.last_date != ""
+        mut last := first
+        if has_last {
+            last = parse_date(o.last_date).expect("bad date")
+        }
+        step := if o.frequency == "monthly" { 1 } else { 3 }
+        mut k := 0
+        mut go := true
+        while go {
+            due := add_months(first, k * step, MonthEnd.Clamp)
+            if due > pe {
+                go = false
+            } else if has_last && due > last {
+                go = false
+            } else {
+                wd := weekday(due)
+                run := if wd == 6 { add_days(due, 2) } else if wd == 7 { add_days(due, 1) } else { due }
+                if run >= ps && run <= pe {
+                    push(&mut events, Event(d: run, idx: i))
+                }
+                k = k + 1
+            }
+        }
+    }
+    sort_by(&mut events, fn(a: Event, b: Event) -> bool {
+        if a.d == b.d { a.idx < b.idx } else { a.d < b.d }
+    })
+
+    mut balance := opening_balance
+    mut total_exec := money(0d, "EUR")
+    mut total_skip := money(0d, "EUR")
+    mut result: [Execution] := []
+    mut ci := 0
+    for e in &events {
+        mut more := true
+        while more && ci < len(credits) {
+            cd := parse_date(credits[ci].date).expect("bad date")
+            if cd <= e.d {
+                balance = balance + credits[ci].amount
+                ci = ci + 1
+            } else {
+                more = false
+            }
+        }
+        o := &orders[e.idx]
+        amt := o.amount
+        if amt <= balance {
+            balance = balance - amt
+            total_exec = total_exec + amt
+            push(&mut result, Execution(date: to_string(e.d), order_id: o.order_id, amount: amt, status: "EXECUTED"))
+        } else {
+            total_skip = total_skip + amt
+            push(&mut result, Execution(date: to_string(e.d), order_id: o.order_id, amount: amt, status: "SKIPPED"))
+        }
+    }
+    while ci < len(credits) {
+        balance = balance + credits[ci].amount
+        ci = ci + 1
+    }
+    return Forecast(executions: result, total_executed: total_exec, total_skipped: total_skip, closing_balance: balance)
+}

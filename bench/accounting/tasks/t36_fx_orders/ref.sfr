@@ -1,0 +1,50 @@
+struct Order {
+    number: int,
+    side: string,
+    currency: string,
+    given: money
+}
+
+struct PricedOrder {
+    number: int,
+    rate: decimal,
+    foreign: money,
+    eur: money,
+    fee: money
+}
+
+struct Batch {
+    orders: [PricedOrder],
+    total_fees: money
+}
+
+price_orders(orders: [Order], mid_rates: Map[string, decimal]) -> Result[Batch, string] {
+    minimum := money(5d, "EUR")
+    zero := money(0d, "EUR")
+    mut priced: [PricedOrder] := []
+    mut total := zero
+    for o in &orders {
+        mid := mid_rates.get(clone(o.currency)).ok_or("no mid rate for " + o.currency)?
+        // Rates are foreign units per EUR: buying foreign currency gives fewer units, selling needs more.
+        mut customer_rate := round_to(mid * 0.985d, 4)
+        if o.side == "sell" {
+            customer_rate = round_to(mid * 1.01d, 4)
+        }
+        mut foreign := o.given
+        mut eur := o.given
+        if currency(o.given) == "EUR" {
+            foreign = convert(o.given, clone(o.currency), customer_rate, Rounding.HalfUp)
+        } else {
+            eur = convert_div(o.given, "EUR", customer_rate, Rounding.HalfUp)
+        }
+        at_mid := convert_div(foreign, "EUR", mid, Rounding.HalfUp)
+        mut margin := eur - at_mid
+        if o.side == "sell" {
+            margin = at_mid - eur
+        }
+        fee := max(minimum - margin, zero)
+        total = total + fee
+        priced.push(PricedOrder(number: o.number, rate: customer_rate, foreign: foreign, eur: eur, fee: fee))
+    }
+    return Result.Ok(value: Batch(orders: priced, total_fees: total))
+}

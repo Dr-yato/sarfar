@@ -1,0 +1,108 @@
+struct PoLine {
+    line_no: int,
+    price: money,     // PO unit price
+    received: int,    // quantity received so far
+    invoiced: int     // quantity already invoiced on earlier invoices (never more than received)
+}
+
+struct InvoiceLine {
+    po_line: int,     // the `line_no` of the PO line this invoice line bills
+    quantity: int,    // invoiced quantity, always positive
+    price: money      // invoiced unit price
+}
+
+struct LineResult {
+    status: string,   // "OK", "PRICE", "QUANTITY" or "BOTH"
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],   // one per invoice line, in the order of the invoice
+    decision: string,      // "PAY", "HOLD" or "PARTIAL"
+    approved: money
+}
+
+// `tolerance_pct` is the price limit in percent (2 means 2%). `tolerance_abs` is the limit
+// for the extra cost of a line. All amounts are net amounts in EUR.
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    // Open quantity per PO line, in the order of po_lines.
+    mut open_qty: [int] := []
+    for pl in &po_lines {
+        push(&mut open_qty, pl.received - pl.invoiced)
+    }
+
+    zero := money(0.00d, "EUR")
+    abs_limit := amount(tolerance_abs)
+    mut results: [LineResult] := []
+    mut total := zero
+    mut all_ok := true
+
+    for il in &invoice_lines {
+        // Locate the PO line this invoice line bills.
+        mut idx := -1
+        for i in 0..len(po_lines) {
+            if po_lines[i].line_no == il.po_line {
+                idx = i
+            }
+        }
+        if idx < 0 {
+            panic("invoice line refers to unknown PO line")
+        }
+
+        // Quantity check: the open quantity can be used only once, in invoice order.
+        avail := open_qty[idx]
+        mut qty_bad := false
+        mut take := il.quantity
+        if il.quantity > avail {
+            qty_bad = true
+            take = avail
+        }
+        // Every line takes its quantity out of the open quantity, clamped at zero.
+        open_qty[idx] = avail - take
+
+        // Price check against the tolerance limits.
+        po_dec := amount(po_lines[idx].price)
+        inv_dec := amount(il.price)
+        limit := po_dec * (100d + tolerance_pct) / 100d
+        extra := (inv_dec - po_dec) * to_decimal(il.quantity)
+        mut price_bad := false
+        if inv_dec > limit {
+            price_bad = true
+        }
+        if extra > abs_limit {
+            price_bad = true
+        }
+
+        mut status := "OK"
+        mut approved := zero
+        if price_bad {
+            if qty_bad {
+                status = "BOTH"
+            } else {
+                status = "PRICE"
+            }
+            approved = zero
+        } else {
+            if qty_bad {
+                status = "QUANTITY"
+            }
+            approved = il.price * take
+        }
+
+        if status != "OK" {
+            all_ok = false
+        }
+        total = total + approved
+        push(&mut results, LineResult(status: status, approved: approved))
+    }
+
+    mut decision := "PARTIAL"
+    if amount(total) == 0.00d {
+        decision = "HOLD"
+    }
+    if all_ok && len(results) > 0 {
+        decision = "PAY"
+    }
+
+    return MatchResult(lines: results, decision: decision, approved: total)
+}

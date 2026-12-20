@@ -1,0 +1,86 @@
+struct Work {
+    number: int,
+    day: int,
+    face: decimal,
+    pct: decimal,
+    days: int
+}
+
+int_of(s: string) -> int {
+    d := parse_decimal(s).expect("not a whole number")
+    return to_int(d)
+}
+
+// Day count from a "YYYY-MM-DD" date. Only differences between dates matter.
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    y := int_of(clone(parts[0]))
+    m := int_of(clone(parts[1]))
+    d := int_of(clone(parts[2]))
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    pay_day := day_number(clone(payment_date))
+
+    // Credit notes join the payment; invoices are collected for settlement.
+    mut pool := amount(payment)
+    mut works: [Work] := []
+    for i in 0..len(items) {
+        if items[i].kind == "credit_note" {
+            pool = pool + amount(items[i].amount)
+        } else if items[i].kind == "invoice" {
+            push(&mut works, Work(
+                number: items[i].number,
+                day: day_number(clone(items[i].date)),
+                face: amount(items[i].amount),
+                pct: items[i].discount_pct,
+                days: items[i].discount_days
+            ))
+        }
+    }
+
+    // Oldest invoice date first; ties go to the lower invoice number.
+    sort_by(&mut works, fn(a: Work, b: Work) -> bool {
+        if a.day != b.day { a.day < b.day } else { a.number < b.number }
+    })
+
+    mut lines: [Applied] := []
+    for i in 0..len(works) {
+        w := clone(works[i])
+        // Early-payment discount, if the payment is in time.
+        offer := if w.pct > 0d && pay_day - w.day <= w.days {
+            round_to(w.face * w.pct / 100d, 2)
+        } else {
+            0d
+        }
+        due := w.face - offer
+        if pool > 0d && due > 0d {
+            if pool >= due {
+                push(&mut lines, Applied(
+                    number: w.number,
+                    applied: money(due, "EUR"),
+                    discount: money(offer, "EUR")
+                ))
+                pool = pool - due
+            } else {
+                // Part payment: no discount.
+                push(&mut lines, Applied(
+                    number: w.number,
+                    applied: money(pool, "EUR"),
+                    discount: money(0d, "EUR")
+                ))
+                pool = 0d
+            }
+        }
+    }
+
+    return Application(lines: lines, left_on_account: money(pool, "EUR"))
+}

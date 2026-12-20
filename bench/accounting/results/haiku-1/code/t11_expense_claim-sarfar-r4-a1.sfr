@@ -1,0 +1,90 @@
+struct ClaimLine {
+    day: int,           // day of the trip: 1, 2, 3, ...
+    category: string,   // "meal", "hotel", "mileage" or "other"
+    amount: money,      // the receipt amount, in EUR or the trip's foreign currency; 0.00 EUR on a mileage line
+    quantity: int,      // hotel: number of nights; mileage: km driven; otherwise 1
+    has_receipt: bool   // always false on a mileage line
+}
+
+struct Payout {
+    paid: money,            // EUR
+    not_paid: money,        // EUR
+    approvals: [string]
+}
+
+// EUR value of an amount. Foreign amounts go through the trip's rate,
+// rounded half away from zero to the cent.
+to_eur(m: money, rate: decimal) -> decimal {
+    a := amount(m)
+    if currency(m) == "EUR" {
+        return a
+    }
+    return round_to(a * rate, 2)
+}
+
+// What a line is claimed for, in EUR. Mileage is km times 0.30.
+claimed_eur(category: string, m: money, quantity: int, rate: decimal) -> decimal {
+    if category == "mileage" {
+        return to_decimal(quantity) * 0.30d
+    }
+    return to_eur(m, rate)
+}
+
+// What a line may be paid for before category limits, applying the receipt rule.
+eligible_eur(category: string, m: money, has_receipt: bool, quantity: int, rate: decimal) -> decimal {
+    if category == "mileage" {
+        return to_decimal(quantity) * 0.30d
+    }
+    e := to_eur(m, rate)
+    if has_receipt == false && e > 10.00d {
+        return 0d
+    }
+    return e
+}
+
+// `rate` is EUR for 1 unit of the trip's foreign currency (1 when the claim has no
+// foreign receipts).
+expense_payout(lines: [ClaimLine], rate: decimal) -> Payout {
+    mut claimed := 0d
+    mut paid := 0d
+    mut max_day := 0
+
+    // Non-meal lines. Hotels are capped per night for each bill; other lines are paid as eligible.
+    for line in &lines {
+        claimed = claimed + claimed_eur(clone(line.category), line.amount, line.quantity, rate)
+        if line.day > max_day {
+            max_day = line.day
+        }
+        if line.category == "hotel" {
+            e := eligible_eur(clone(line.category), line.amount, line.has_receipt, line.quantity, rate)
+            paid = paid + min(e, to_decimal(line.quantity) * 150d)
+        } else if line.category != "meal" {
+            paid = paid + eligible_eur(clone(line.category), line.amount, line.has_receipt, line.quantity, rate)
+        }
+    }
+
+    // Meals: the cap applies per day, so total each day's meals and cap that total.
+    for d in 1..=max_day {
+        mut day_meals := 0d
+        for line in &lines {
+            if line.category == "meal" && line.day == d {
+                day_meals = day_meals + eligible_eur(clone(line.category), line.amount, line.has_receipt, line.quantity, rate)
+            }
+        }
+        paid = paid + min(day_meals, 40d)
+    }
+
+    paid_out := round_to(paid, 2)
+    not_paid_out := round_to(claimed - paid, 2)
+
+    mut approvals: [string] := []
+    push(&mut approvals, "manager")
+    if paid_out > 500.00d {
+        push(&mut approvals, "department_head")
+    }
+    if paid_out > 2500.00d {
+        push(&mut approvals, "finance_director")
+    }
+
+    return Payout(paid: money(paid_out, "EUR"), not_paid: money(not_paid_out, "EUR"), approvals: approvals)
+}

@@ -1,0 +1,80 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// Day number of a "YYYY-MM-DD" date (days since a fixed epoch), so that
+// differences between dates are exact calendar-day differences.
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    y := parse_int(parts[0]).expect("bad year")
+    m := parse_int(parts[1]).expect("bad month")
+    d := parse_int(parts[2]).expect("bad day")
+    yy := if m <= 2 { y - 1 } else { y }
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    era := yy / 400
+    yoe := yy - era * 400
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    n := len(deposits)
+    mut reports: [Report] := []
+    mut reported: [bool] := []
+    mut days: [int] := []
+
+    for i in 0..n {
+        push(&mut reported, false)
+    }
+    for dep in &deposits {
+        push(&mut days, day_number(dep.date))
+    }
+
+    for i in 0..n {
+        ci := deposits[i].customer
+        dep_amount := deposits[i].amount
+
+        if dep_amount >= threshold {
+            // Large deposit: reported on its own.
+            mut single_ids: [string] := []
+            push(&mut single_ids, deposits[i].id)
+            push(&mut reports, Report(kind: "SINGLE", customer: ci, date: deposits[i].date, total: dep_amount, deposit_ids: single_ids))
+            reported[i] = true
+        } else {
+            // Smaller deposit: check the customer's unreported deposits in the window ending today.
+            lower := days[i] - window_days + 1
+            end := i + 1
+            mut cands: [int] := []
+            mut total := money(0d, "EUR")
+            for j in 0..end {
+                if reported[j] == false && deposits[j].customer == ci && (j == i || days[j] >= lower) {
+                    push(&mut cands, j)
+                    total = total + deposits[j].amount
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                for k in &cands {
+                    reported[k] = true
+                    push(&mut ids, deposits[k].id)
+                }
+                push(&mut reports, Report(kind: "LINKED", customer: ci, date: deposits[i].date, total: total, deposit_ids: ids))
+            }
+        }
+    }
+
+    return reports
+}

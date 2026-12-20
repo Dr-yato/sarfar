@@ -1,0 +1,78 @@
+struct Payment {
+    date: string,  // "YYYY-MM-DD", the day the money reached us
+    amount: money  // EUR, positive
+}
+
+struct Invoice {
+    number: int,
+    amount: money,       // EUR, positive
+    due_date: string,    // "YYYY-MM-DD"
+    payments: [Payment]  // in date order; they add up to the invoice amount
+}
+
+struct LateCharge {
+    number: int,
+    days_late: int,
+    interest: money,
+    fee: money
+}
+
+struct LateCharges {
+    lines: [LateCharge],
+    total: money
+}
+
+// Day count from a fixed epoch for a "YYYY-MM-DD" string. Only differences matter.
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    y := to_int(parse_decimal(parts[0]).expect("bad date year"))
+    m := to_int(parse_decimal(parts[1]).expect("bad date month"))
+    d := to_int(parse_decimal(parts[2]).expect("bad date day"))
+    yy := if m <= 2 { y - 1 } else { y }
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    era := yy / 400
+    yoe := yy - era * 400
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Late charge for one invoice. Interest accrues on each day from the day after
+// the due date up to and including the day of the final payment. A payment on
+// day p reduces the bearing balance from day p + 1 onward.
+charge_for(inv: &Invoice, rate_pct: decimal) -> LateCharge {
+    due := day_number(inv.due_date)
+    mut balance := amount(inv.amount)
+    mut cursor := due + 1
+    mut weighted := 0d
+    mut last := due
+    for p in &inv.payments {
+        pd := day_number(p.date)
+        n := pd - cursor + 1
+        if n > 0 {
+            weighted = weighted + balance * to_decimal(n)
+            cursor = pd + 1
+        }
+        balance = balance - amount(p.amount)
+        if pd > last {
+            last = pd
+        }
+    }
+    days_late := if last > due { last - due } else { 0 }
+    interest_raw := weighted * rate_pct / 36500d
+    interest_amt := money(round_to(interest_raw, 2), "EUR")
+    fee := if days_late > 0 { money(40d, "EUR") } else { money(0d, "EUR") }
+    return LateCharge(number: inv.number, days_late: days_late, interest: interest_amt, fee: fee)
+}
+
+// `rate_pct` is the annual interest rate in percent, e.g. 11.27. Every amount is in EUR.
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    mut lines: [LateCharge] := []
+    mut total := money(0d, "EUR")
+    for inv in &invoices {
+        line := charge_for(&inv, rate_pct)
+        total = total + line.interest + line.fee
+        push(&mut lines, line)
+    }
+    return LateCharges(lines: lines, total: total)
+}

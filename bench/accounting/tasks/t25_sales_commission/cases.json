@@ -1,0 +1,519 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "quarter": "2025-Q3",
+    "sales": [
+     "80000.00",
+     "95000.00",
+     "45000.00"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "220000.00",
+    "6200.00",
+    "0.00",
+    "6200.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "quarter": "2025-Q3",
+    "sales": [
+     "60000.00",
+     "30000.00"
+    ],
+    "returns": [
+     [
+      "5000.00",
+      "2025-Q3"
+     ],
+     [
+      "20000.00",
+      "2025-Q2"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q2": "110000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "85000.00",
+    "1700.00",
+    "550.00",
+    "1150.00",
+    "0.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "first band: 2% of 50,000.25 is exactly 1,000.005 and rounds up to 1,000.01 (half-even gives 1,000.00); boundary on commercial rounding",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "quarter": "2025-Q1",
+    "sales": [
+     "20000.10",
+     "30000.15"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "50000.25",
+    "1000.01",
+    "0.00",
+    "1000.01",
+    "0.00"
+   ]
+  },
+  {
+   "why": "second band: 3.5% of the 3.00 above 100,000.00 is exactly 0.105, so 2,000.11 (half-even gives 2,000.10); boundary on commercial rounding",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "quarter": "2025-Q1",
+    "sales": [
+     "100003.00"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "100003.00",
+    "2000.11",
+    "0.00",
+    "2000.11",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the bands apply to the quarter's total, not to each invoice: 3 x 60,000.00 earns 4,800.00 (2% of each invoice would be 3,600.00)",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "60000.00",
+     "60000.00",
+     "60000.00"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "180000.00",
+    "4800.00",
+    "0.00",
+    "4800.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "over the cap: 400,000.00 would earn 14,750.00 and is capped at 12,000.00",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "quarter": "2025-Q4",
+    "sales": [
+     "180000.00",
+     "220000.00"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "400000.00",
+    "12000.00",
+    "0.00",
+    "12000.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a return of this quarter's goods reduces the sales before the bands: 120,000.00 - 30,000.00 = 90,000.00 earns 1,800.00, and there is no clawback",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "70000.00",
+     "50000.00"
+    ],
+    "returns": [
+     [
+      "30000.00",
+      "2025-Q2"
+     ]
+    ],
+    "earlier_sales": {},
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "90000.00",
+    "1800.00",
+    "0.00",
+    "1800.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "a return of last quarter's goods comes off the top of that quarter: 2,700.00 - 1,800.00 = 900.00 (not 600.00 at 2% or 1,050.00 at 3.5%), and this quarter's sales stay 150,000.00",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "150000.00"
+    ],
+    "returns": [
+     [
+      "30000.00",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "120000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "150000.00",
+    "3750.00",
+    "900.00",
+    "2850.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "two returns to the same earlier quarter are taken out together: 3,050.00 - 1,700.00 = 1,350.00 (each on its own from 130,000.00 gives 700.00 + 875.00 = 1,575.00)",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "quarter": "2025-Q3",
+    "sales": [
+     "90000.00",
+     "35500.00"
+    ],
+    "returns": [
+     [
+      "20000.00",
+      "2025-Q2"
+     ],
+     [
+      "25000.00",
+      "2025-Q2"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q2": "130000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "125500.00",
+    "2892.50",
+    "1350.00",
+    "1542.50",
+    "0.00"
+   ]
+  },
+  {
+   "why": "returns to two earlier quarters and one of this quarter's goods, in mixed order: each earlier quarter is recalculated on its own (380.00 + 400.00)",
+   "rules": [
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "quarter": "2025-Q4",
+    "sales": [
+     "200000.00"
+    ],
+    "returns": [
+     [
+      "12000.00",
+      "2025-Q2"
+     ],
+     [
+      "8000.00",
+      "2025-Q3"
+     ],
+     [
+      "2500.00",
+      "2025-Q4"
+     ],
+     [
+      "4000.00",
+      "2025-Q2"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q2": "104000.00",
+     "2025-Q3": "260000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "197500.00",
+    "5412.50",
+    "780.00",
+    "4632.50",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the earlier quarter was far over the cap: 370,000.00 still earns 12,000.00, so nothing is clawed back (5% of 30,000.00 would be 1,500.00)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "quarter": "2026-Q1",
+    "sales": [
+     "80000.00"
+    ],
+    "returns": [
+     [
+      "30000.00",
+      "2025-Q4"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q4": "400000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "80000.00",
+    "1600.00",
+    "0.00",
+    "1600.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the earlier quarter was over the cap and the return brings it under: 12,000.00 was paid and 300,000.00 earns 9,750.00, so 2,250.00 (not 14,750.00 - 9,750.00 = 5,000.00)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "quarter": "2026-Q1",
+    "sales": [
+     "210000.00"
+    ],
+    "returns": [
+     [
+      "100000.00",
+      "2025-Q4"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q4": "400000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "210000.00",
+    "5850.00",
+    "2250.00",
+    "3600.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the cap comes before the deductions: 365,000.00 earns 13,000.00, capped at 12,000.00, less the clawback of 900.00 = 11,100.00 (capping after the deduction gives 12,000.00)",
+   "rules": [
+    "R2",
+    "R8"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "365000.00"
+    ],
+    "returns": [
+     [
+      "30000.00",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "120000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "365000.00",
+    "12000.00",
+    "900.00",
+    "11100.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "the clawback (900.00) is more than the commission (250.00): the payout is 0.00 and 650.00 is carried forward",
+   "rules": [
+    "R5",
+    "R9"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "12500.00"
+    ],
+    "returns": [
+     [
+      "30000.00",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "120000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "12500.00",
+    "250.00",
+    "900.00",
+    "0.00",
+    "650.00"
+   ]
+  },
+  {
+   "why": "a shortfall brought forward is deducted from the commission: 1,900.00 - 650.00",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "quarter": "2025-Q3",
+    "sales": [
+     "95000.00"
+    ],
+    "returns": [],
+    "earlier_sales": {},
+    "brought_forward": "650.00"
+   },
+   "expected": [
+    "95000.00",
+    "1900.00",
+    "0.00",
+    "1250.00",
+    "0.00"
+   ]
+  },
+  {
+   "why": "shortfall brought forward plus a new clawback are more than the commission: 600.00 - 200.00 - 450.50 leaves 50.50 to carry forward",
+   "rules": [
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "quarter": "2025-Q3",
+    "sales": [
+     "30000.00"
+    ],
+    "returns": [
+     [
+      "10000.00",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "60000.00"
+    },
+    "brought_forward": "450.50"
+   },
+   "expected": [
+    "30000.00",
+    "600.00",
+    "200.00",
+    "0.00",
+    "50.50"
+   ]
+  },
+  {
+   "why": "the clawback is the difference of two commissions as paid: 1,200.01 - 1,000.00 = 200.01 (2% of the 10,000.10 returned is 200.002, which rounds to 200.00)",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [
+     "75000.00"
+    ],
+    "returns": [
+     [
+      "10000.10",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "60000.30"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "75000.00",
+    "1500.00",
+    "200.01",
+    "1299.99",
+    "0.00"
+   ]
+  },
+  {
+   "why": "no sales this quarter, only a return of last quarter's goods: nothing is paid and the clawback of 120.00 is carried forward",
+   "rules": [
+    "R5",
+    "R9"
+   ],
+   "input": {
+    "quarter": "2025-Q2",
+    "sales": [],
+    "returns": [
+     [
+      "6000.00",
+      "2025-Q1"
+     ]
+    ],
+    "earlier_sales": {
+     "2025-Q1": "40000.00"
+    },
+    "brought_forward": "0.00"
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "120.00",
+    "0.00",
+    "120.00"
+   ]
+  }
+ ]
+}

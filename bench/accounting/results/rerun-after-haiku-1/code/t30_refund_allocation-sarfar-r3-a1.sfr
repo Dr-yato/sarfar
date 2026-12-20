@@ -1,0 +1,120 @@
+// Refund calculation for a return of an order paid with several payment methods.
+
+zero_eur() -> money {
+    return money(0.00d, "EUR")
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    if currency(shipping) != "EUR" {
+        return Result.Err(error: "shipping must be in EUR")
+    }
+    if shipping < zero_eur() {
+        return Result.Err(error: "shipping must not be negative")
+    }
+
+    // Validate lines before any arithmetic that could stop the program.
+    for l in &lines {
+        if currency(l.unit_price) != "EUR" {
+            return Result.Err(error: "unit price must be in EUR")
+        }
+        if l.quantity < 0 || l.returned_before < 0 || l.returned_now < 0 {
+            return Result.Err(error: "negative quantity")
+        }
+        if l.vat_rate != 19 && l.vat_rate != 7 {
+            return Result.Err(error: "VAT rate must be 19 or 7")
+        }
+        if l.returned_before + l.returned_now > l.quantity {
+            return Result.Err(error: "more units returned than still available on a line")
+        }
+    }
+
+    // Validate payments.
+    n := len(payments)
+    for p in &payments {
+        if currency(p.paid) != "EUR" || currency(p.refunded_before) != "EUR" {
+            return Result.Err(error: "payment amounts must be in EUR")
+        }
+        if p.method != "card" && p.method != "gift_card" && p.method != "store_credit" {
+            return Result.Err(error: "unknown payment method: " + p.method)
+        }
+        if p.paid < zero_eur() || p.refunded_before < zero_eur() {
+            return Result.Err(error: "payment amounts must not be negative")
+        }
+    }
+    for i in 0..n {
+        for j in 0..n {
+            if i != j && payments[i].method == payments[j].method {
+                return Result.Err(error: "payment method listed twice: " + payments[i].method)
+            }
+        }
+    }
+
+    // Did the order come fully back before this return, and does it after?
+    mut all_back_before := true
+    mut all_back_now := true
+    for l in &lines {
+        if l.returned_before != l.quantity {
+            all_back_before = false
+        }
+        if l.returned_before + l.returned_now != l.quantity {
+            all_back_now = false
+        }
+    }
+
+    // Gross amounts per VAT rate for the units coming back.
+    mut gross_19 := zero_eur()
+    mut gross_7 := zero_eur()
+    for l in &lines {
+        line_gross := l.unit_price * l.returned_now
+        if l.vat_rate == 19 {
+            gross_19 = gross_19 + line_gross
+        } else {
+            gross_7 = gross_7 + line_gross
+        }
+    }
+
+    // Shipping (19%) is refunded only in the return that completes the order.
+    mut shipping_due := all_back_now
+    if all_back_before {
+        shipping_due = false
+    }
+    if shipping_due {
+        gross_19 = gross_19 + shipping
+    }
+
+    // VAT correction: gross × rate / (100 + rate), rounded commercially to the cent.
+    vat_19 := prorate(gross_19, 19, 119, Rounding.HalfUp)
+    vat_7 := prorate(gross_7, 7, 107, Rounding.HalfUp)
+
+    // Allocate the refund: card first, then gift card, then store credit.
+    total := gross_19 + gross_7
+    mut to_payments: [money] := []
+    for p in &payments {
+        push(&mut to_payments, zero_eur())
+    }
+
+    mut remaining := total
+    methods: [string] := ["card", "gift_card", "store_credit"]
+    for method in &methods {
+        for i in 0..n {
+            if payments[i].method == method {
+                avail := max(zero_eur(), payments[i].paid - payments[i].refunded_before)
+                take := min(remaining, avail)
+                to_payments[i] = take
+                remaining = remaining - take
+            }
+        }
+    }
+
+    if remaining > zero_eur() {
+        return Result.Err(error: "refund exceeds the amount still available on the payments")
+    }
+
+    return Result.Ok(value: Refund(
+        to_payments: to_payments,
+        gross_19: gross_19,
+        vat_19: vat_19,
+        gross_7: gross_7,
+        vat_7: vat_7
+    ))
+}

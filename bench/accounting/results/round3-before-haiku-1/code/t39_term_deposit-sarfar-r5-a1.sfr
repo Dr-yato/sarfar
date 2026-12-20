@@ -1,0 +1,169 @@
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+is_leap(y: int) -> bool {
+    if y % 400 == 0 {
+        return true
+    }
+    if y % 100 == 0 {
+        return false
+    }
+    return y % 4 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+parse_date(s: string) -> Result[Ymd, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > days_in_month(y, m) {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: Ymd(y: y, m: m, d: d))
+}
+
+// Day number from a proleptic Gregorian civil date (absolute day count).
+day_number(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = yy - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mut mp := m + 9
+    if m > 2 {
+        mp = m - 3
+    }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// 30E/360 (Eurobond basis): day-of-month capped at 30 on both ends.
+thirty_e_360_days(y1: int, m1: int, d1: int, y2: int, m2: int, d2: int) -> int {
+    mut a := d1
+    if a > 30 {
+        a = 30
+    }
+    mut b := d2
+    if b > 30 {
+        b = 30
+    }
+    return 360 * (y2 - y1) + 30 * (m2 - m1) + (b - a)
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    if currency(dep.principal) != "EUR" || currency(exemption_left) != "EUR" {
+        return Result.Err(error: "amounts must be in EUR")
+    }
+
+    mut basis := 360
+    if dep.convention == "ACT/360" {
+        basis = 360
+    } else if dep.convention == "ACT/365F" {
+        basis = 365
+    } else if dep.convention == "30E/360" {
+        basis = 360
+    } else {
+        return Result.Err(error: "unsupported convention: " + dep.convention)
+    }
+
+    start := parse_date(dep.start_date)?
+    maturity := parse_date(dep.maturity)?
+
+    mut stop_y := maturity.y
+    mut stop_m := maturity.m
+    mut stop_d := maturity.d
+    mut broken := false
+    if dep.paid_back_on != "" {
+        paid := parse_date(dep.paid_back_on)?
+        broken = true
+        stop_y = paid.y
+        stop_m = paid.m
+        stop_d = paid.d
+    }
+
+    start_n := day_number(start.y, start.m, start.d)
+    stop_n := day_number(stop_y, stop_m, stop_d)
+    mat_n := day_number(maturity.y, maturity.m, maturity.d)
+    if mat_n <= start_n {
+        return Result.Err(error: "maturity must be after start date")
+    }
+    if stop_n < start_n || stop_n > mat_n {
+        return Result.Err(error: "paid_back_on is outside the term")
+    }
+
+    // Day count under the convention.
+    mut days := stop_n - start_n
+    if dep.convention == "30E/360" {
+        days = thirty_e_360_days(start.y, start.m, start.d, stop_y, stop_m, stop_d)
+    }
+
+    // Interest: nothing for a break less than 30 calendar days after placement.
+    mut interest := money(0d, "EUR")
+    if broken == false || stop_n - start_n >= 30 {
+        mut rate := dep.annual_rate_pct
+        if broken {
+            rate = dep.break_rate_pct
+        }
+        interest = prorate(dep.principal, rate * to_decimal(days), 100d * to_decimal(basis), Rounding.HalfUp)
+    }
+
+    // Exemption: only the part of interest above what is left is taxed.
+    mut ex := exemption_left
+    if ex < money(0d, "EUR") {
+        ex = money(0d, "EUR")
+    }
+    used := min(interest, ex)
+    taxable := interest - used
+
+    tax := mul(taxable, 0.25d, Rounding.Down)
+    surcharge := mul(tax, 0.055d, Rounding.Down)
+    paid_out := dep.principal + interest - tax - surcharge
+
+    return Result.Ok(value: Payout(
+        interest: interest,
+        exemption_used: used,
+        tax: tax,
+        surcharge: surcharge,
+        paid_out: paid_out
+    ))
+}

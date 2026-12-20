@@ -1,0 +1,219 @@
+struct Civil {
+    year: int,
+    month: int,
+    day: int
+}
+
+is_leap(y: int) -> bool {
+    if y % 4 != 0 {
+        return false
+    }
+    if y % 100 != 0 {
+        return true
+    }
+    return y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 {
+        return 30
+    }
+    if m == 6 {
+        return 30
+    }
+    if m == 9 {
+        return 30
+    }
+    if m == 11 {
+        return 30
+    }
+    return 31
+}
+
+bad_date(s: string) -> Result[Civil, string] {
+    return Result.Err(error: "invalid date: " + s)
+}
+
+// Parses "YYYY-MM-DD" and checks that the date exists.
+parse_civil(s: string) -> Result[Civil, string] {
+    if len(s) != 10 {
+        return bad_date(s)
+    }
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return bad_date(s)
+    }
+    if len(parts[0]) != 4 {
+        return bad_date(s)
+    }
+    if len(parts[1]) != 2 {
+        return bad_date(s)
+    }
+    if len(parts[2]) != 2 {
+        return bad_date(s)
+    }
+    if is_digit(parts[0]) == false {
+        return bad_date(s)
+    }
+    if is_digit(parts[1]) == false {
+        return bad_date(s)
+    }
+    if is_digit(parts[2]) == false {
+        return bad_date(s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 {
+        return bad_date(s)
+    }
+    if m > 12 {
+        return bad_date(s)
+    }
+    if d < 1 {
+        return bad_date(s)
+    }
+    if d > days_in_month(y, m) {
+        return bad_date(s)
+    }
+    return Result.Ok(value: Civil(year: y, month: m, day: d))
+}
+
+// Julian day number: differences give actual calendar days.
+jdn(y: int, m: int, d: int) -> int {
+    a := (14 - m) / 12
+    y2 := y + 4800 - a
+    m2 := m + 12 * a - 3
+    return d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045
+}
+
+// 30E/360 (Eurobond) day count.
+days_30e360(y1: int, m1: int, d1: int, y2: int, m2: int, d2: int) -> int {
+    mut a := d1
+    mut b := d2
+    if a > 30 {
+        a = 30
+    }
+    if b > 30 {
+        b = 30
+    }
+    return 360 * (y2 - y1) + 30 * (m2 - m1) + (b - a)
+}
+
+struct Deposit {
+    principal: money,           // EUR
+    annual_rate_pct: decimal,   // agreed rate, e.g. 3.0 for 3% a year
+    break_rate_pct: decimal,    // rate paid when the deposit is broken
+    start_date: string,         // "YYYY-MM-DD"
+    maturity: string,           // "YYYY-MM-DD"
+    convention: string,         // day-count convention, e.g. "ACT/360"
+    paid_back_on: string        // "YYYY-MM-DD" when broken early, "" when held to maturity
+}
+
+struct Payout {
+    interest: money,
+    exemption_used: money,
+    tax: money,
+    surcharge: money,
+    paid_out: money
+}
+
+// `exemption_left` is the EUR not used yet of this year's exemption order. Return Result.Err with any message for an error.
+payout(dep: Deposit, exemption_left: money) -> Result[Payout, string] {
+    mut basis := 0
+    if dep.convention == "ACT/360" {
+        basis = 360
+    }
+    if dep.convention == "ACT/365F" {
+        basis = 365
+    }
+    if dep.convention == "30E/360" {
+        basis = 360
+    }
+    if basis == 0 {
+        return Result.Err(error: "unsupported day-count convention: " + dep.convention)
+    }
+    if currency(dep.principal) != "EUR" {
+        return Result.Err(error: "principal must be in EUR")
+    }
+    if currency(exemption_left) != "EUR" {
+        return Result.Err(error: "exemption must be in EUR")
+    }
+    if sign(dep.principal) < 1 {
+        return Result.Err(error: "principal must be positive")
+    }
+    if dep.annual_rate_pct < 0d {
+        return Result.Err(error: "agreed rate must not be negative")
+    }
+    if dep.break_rate_pct < 0d {
+        return Result.Err(error: "break rate must not be negative")
+    }
+
+    start := parse_civil(dep.start_date)?
+    maturity := parse_civil(dep.maturity)?
+    start_jdn := jdn(start.year, start.month, start.day)
+    maturity_jdn := jdn(maturity.year, maturity.month, maturity.day)
+    if maturity_jdn <= start_jdn {
+        return Result.Err(error: "maturity must be after the start date")
+    }
+
+    mut end_year := maturity.year
+    mut end_month := maturity.month
+    mut end_day := maturity.day
+    mut rate := dep.annual_rate_pct
+
+    if dep.paid_back_on != "" {
+        paid := parse_civil(dep.paid_back_on)?
+        paid_jdn := jdn(paid.year, paid.month, paid.day)
+        if paid_jdn < start_jdn {
+            return Result.Err(error: "paid back before the start date")
+        }
+        if paid_jdn > maturity_jdn {
+            return Result.Err(error: "paid back after maturity")
+        }
+        end_year = paid.year
+        end_month = paid.month
+        end_day = paid.day
+        rate = dep.break_rate_pct
+        // Broken less than 30 calendar days after placement: no interest.
+        if paid_jdn - start_jdn < 30 {
+            rate = 0d
+        }
+    }
+
+    mut days := jdn(end_year, end_month, end_day) - start_jdn
+    if dep.convention == "30E/360" {
+        days = days_30e360(start.year, start.month, start.day, end_year, end_month, end_day)
+    }
+
+    // interest = principal * rate% * days / (100 * basis), exact, rounded once to the cent.
+    interest := prorate(dep.principal, rate * to_decimal(days), to_decimal(basis * 100), Rounding.HalfUp)
+
+    zero := money(0d, "EUR")
+    mut exempt := exemption_left
+    if exempt < zero {
+        exempt = zero
+    }
+    used := min(interest, exempt)
+    taxable := interest - used
+
+    // Tax and surcharge are each rounded down to the cent.
+    tax := prorate(taxable, 25d, 100d, Rounding.Down)
+    surcharge := prorate(tax, 55d, 1000d, Rounding.Down)
+
+    paid_out := dep.principal + interest - tax - surcharge
+
+    return Result.Ok(value: Payout(
+        interest: interest,
+        exemption_used: used,
+        tax: tax,
+        surcharge: surcharge,
+        paid_out: paid_out
+    ))
+}

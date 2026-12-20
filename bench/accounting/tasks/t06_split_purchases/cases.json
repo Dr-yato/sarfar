@@ -1,0 +1,549 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "requests": [
+     [
+      "alice",
+      7,
+      "2025-03-01",
+      "EUR",
+      "800.00"
+     ],
+     [
+      "alice",
+      7,
+      "2025-03-05",
+      "EUR",
+      "300.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "requests": [
+     [
+      "bob",
+      3,
+      "2025-03-01",
+      "GBP",
+      "100.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "exactly 1,000.00 is not over the limit",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "requests": [
+     [
+      "carol",
+      1,
+      "2025-04-01",
+      "EUR",
+      "1000.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager"
+   ]
+  },
+  {
+   "why": "1,000.01 needs Finance",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "requests": [
+     [
+      "carol",
+      1,
+      "2025-04-01",
+      "EUR",
+      "1000.01"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "same person, same vendor, 3 days apart: the second needs Finance, the first keeps its approvals",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "requests": [
+     [
+      "dan",
+      5,
+      "2025-04-01",
+      "EUR",
+      "600.00"
+     ],
+     [
+      "dan",
+      5,
+      "2025-04-04",
+      "EUR",
+      "600.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "same person, different vendor: not added",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "requests": [
+     [
+      "dan",
+      5,
+      "2025-04-01",
+      "EUR",
+      "600.00"
+     ],
+     [
+      "dan",
+      6,
+      "2025-04-04",
+      "EUR",
+      "600.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager"
+   ]
+  },
+  {
+   "why": "different person, same vendor: not added",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "requests": [
+     [
+      "dan",
+      5,
+      "2025-04-01",
+      "EUR",
+      "600.00"
+     ],
+     [
+      "erin",
+      5,
+      "2025-04-04",
+      "EUR",
+      "600.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager"
+   ]
+  },
+  {
+   "why": "31 days apart: not added",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "requests": [
+     [
+      "fay",
+      2,
+      "2025-05-01",
+      "EUR",
+      "600.00"
+     ],
+     [
+      "fay",
+      2,
+      "2025-06-01",
+      "EUR",
+      "600.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager"
+   ]
+  },
+  {
+   "why": "exactly 30 days apart: added",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "requests": [
+     [
+      "fay",
+      2,
+      "2025-05-01",
+      "EUR",
+      "600.00"
+     ],
+     [
+      "fay",
+      2,
+      "2025-05-31",
+      "EUR",
+      "600.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "three requests of 4,000.00: the third crosses 10,000.00",
+   "rules": [
+    "R2",
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "requests": [
+     [
+      "gus",
+      9,
+      "2025-06-01",
+      "EUR",
+      "4000.00"
+     ],
+     [
+      "gus",
+      9,
+      "2025-06-05",
+      "EUR",
+      "4000.00"
+     ],
+     [
+      "gus",
+      9,
+      "2025-06-10",
+      "EUR",
+      "4000.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager,finance",
+    "manager,finance",
+    "manager,finance,cfo"
+   ]
+  },
+  {
+   "why": "a total of exactly 10,000.00 does not need the CFO",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "requests": [
+     [
+      "gus",
+      9,
+      "2025-06-01",
+      "EUR",
+      "6000.00"
+     ],
+     [
+      "gus",
+      9,
+      "2025-06-05",
+      "EUR",
+      "4000.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager,finance",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "USD 1,086.96 x 0.92 = 1,000.0032 rounds to 1,000.00: no Finance",
+   "rules": [
+    "R7",
+    "R2"
+   ],
+   "input": {
+    "requests": [
+     [
+      "hal",
+      4,
+      "2025-07-01",
+      "USD",
+      "1086.96"
+     ]
+    ],
+    "rates": {
+     "USD": "0.92"
+    }
+   },
+   "expected": [
+    "manager"
+   ]
+  },
+  {
+   "why": "convert each request before adding: 500.01 + 500.00 = 1,000.01 (adding first gives 1,000.00)",
+   "rules": [
+    "R7",
+    "R3"
+   ],
+   "input": {
+    "requests": [
+     [
+      "hal",
+      4,
+      "2025-07-01",
+      "USD",
+      "1000.01"
+     ],
+     [
+      "hal",
+      4,
+      "2025-07-02",
+      "USD",
+      "999.99"
+     ]
+    ],
+    "rates": {
+     "USD": "0.5"
+    }
+   },
+   "expected": [
+    "manager",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "the window slides: the third request only adds the second",
+   "rules": [
+    "R12",
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "requests": [
+     [
+      "ida",
+      8,
+      "2025-01-01",
+      "EUR",
+      "900.00"
+     ],
+     [
+      "ida",
+      8,
+      "2025-01-21",
+      "EUR",
+      "200.00"
+     ],
+     [
+      "ida",
+      8,
+      "2025-02-05",
+      "EUR",
+      "200.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager,finance",
+    "manager"
+   ]
+  },
+  {
+   "why": "leap year: 2024-01-31 to 2024-03-02 is 31 days, so not added",
+   "rules": [
+    "R11",
+    "R4"
+   ],
+   "input": {
+    "requests": [
+     [
+      "jo",
+      1,
+      "2024-01-31",
+      "EUR",
+      "800.00"
+     ],
+     [
+      "jo",
+      1,
+      "2024-03-02",
+      "EUR",
+      "300.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager"
+   ]
+  },
+  {
+   "why": "missing rate later in the batch rejects the whole batch",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "requests": [
+     [
+      "kim",
+      1,
+      "2025-02-01",
+      "EUR",
+      "50.00"
+     ],
+     [
+      "kim",
+      1,
+      "2025-02-02",
+      "CHF",
+      "50.00"
+     ]
+    ],
+    "rates": {
+     "USD": "0.92"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "same-day requests: the earlier one counts for the later one only",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "requests": [
+     [
+      "lee",
+      3,
+      "2025-03-03",
+      "EUR",
+      "700.00"
+     ],
+     [
+      "lee",
+      3,
+      "2025-03-03",
+      "EUR",
+      "700.00"
+     ]
+    ],
+    "rates": {}
+   },
+   "expected": [
+    "manager",
+    "manager,finance"
+   ]
+  },
+  {
+   "why": "interleaved people, vendors and currencies",
+   "rules": [
+    "R3",
+    "R7",
+    "R10"
+   ],
+   "input": {
+    "requests": [
+     [
+      "max",
+      1,
+      "2025-08-01",
+      "EUR",
+      "400.00"
+     ],
+     [
+      "nia",
+      1,
+      "2025-08-02",
+      "GBP",
+      "500.00"
+     ],
+     [
+      "max",
+      2,
+      "2025-08-03",
+      "EUR",
+      "900.00"
+     ],
+     [
+      "max",
+      1,
+      "2025-08-04",
+      "USD",
+      "700.00"
+     ],
+     [
+      "nia",
+      1,
+      "2025-08-10",
+      "GBP",
+      "400.00"
+     ]
+    ],
+    "rates": {
+     "USD": "0.92",
+     "GBP": "1.17"
+    }
+   },
+   "expected": [
+    "manager",
+    "manager",
+    "manager",
+    "manager,finance",
+    "manager,finance"
+   ]
+  }
+ ]
+}

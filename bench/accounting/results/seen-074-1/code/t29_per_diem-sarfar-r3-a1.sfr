@@ -1,0 +1,61 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+to_minutes(t: string) -> int {
+    parts := split(t, ":")
+    h := parse_int(parts[0]).expect("bad hour")
+    m := parse_int(parts[1]).expect("bad minute")
+    return h * 60 + m
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dp := split(departure, " ")
+    bp := split(back_home, " ")
+    d1 := parse_date(dp[0]).expect("bad departure date")
+    d2 := parse_date(bp[0]).expect("bad return date")
+    n := days_between(d1, d2)
+    zero := money(0d, "EUR")
+    breakfast_cut := mul(full_day, 0.2d, Rounding.HalfUp)
+    other_cut := mul(full_day, 0.4d, Rounding.HalfUp)
+    mut days: [money] := []
+    mut total := zero
+    for i in 0..=n {
+        mut base := zero
+        if n == 0 {
+            elapsed := to_minutes(bp[1]) - to_minutes(dp[1])
+            if elapsed > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == n {
+            base = reduced
+        } else {
+            base = full_day
+        }
+        ds := to_string(add_days(d1, i))
+        mut amt := base
+        for m in &meals {
+            if m.date == ds {
+                if m.kind == "breakfast" {
+                    amt = amt - breakfast_cut
+                } else {
+                    amt = amt - other_cut
+                }
+            }
+        }
+        if amt < zero {
+            amt = zero
+        }
+        total = total + amt
+        days.push(amt)
+    }
+    return Allowance(days: days, total: total)
+}

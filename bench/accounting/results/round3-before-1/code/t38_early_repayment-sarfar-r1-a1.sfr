@@ -1,0 +1,72 @@
+struct PayoffRequest {
+    balance: money,             // EUR still owed after the last instalment
+    annual_rate_pct: decimal,   // contract rate, e.g. 4.5 for 4.5% a year
+    last_instalment: string,    // "YYYY-MM-DD"
+    repayment_day: string,      // "YYYY-MM-DD"
+    term_end: string,           // "YYYY-MM-DD", agreed end of the term
+    free_amount_left: money     // EUR of this year's free special repayments not used yet
+}
+
+struct PayoffQuote {
+    interest: money,
+    compensation: money,
+    total: money
+}
+
+parse_date(s: string) -> Result[[int], string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: [y, m, d])
+}
+
+date_key(a: &[int]) -> int {
+    return a[0] * 10000 + a[1] * 100 + a[2]
+}
+
+days360(a: &[int], b: &[int]) -> int {
+    d1 := min(a[2], 30)
+    d2 := min(b[2], 30)
+    return 360 * (b[0] - a[0]) + 30 * (b[1] - a[1]) + (d2 - d1)
+}
+
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    rep := parse_date(req.repayment_day)?
+    term := parse_date(req.term_end)?
+
+    if date_key(&rep) < date_key(&last) {
+        return Result.Err(error: "repayment day before last instalment")
+    }
+    if date_key(&rep) >= date_key(&term) {
+        return Result.Err(error: "not an early repayment")
+    }
+
+    days_i := days360(&last, &rep)
+    interest := prorate(req.balance, req.annual_rate_pct * to_decimal(days_i), 36000d, Rounding.HalfUp)
+
+    zero := req.balance - req.balance
+    mut comp := zero
+    if req.balance > req.free_amount_left {
+        excess := req.balance - req.free_amount_left
+        one_year := (rep[0] + 1) * 10000 + rep[1] * 100 + rep[2]
+        mut pct := 0.01d
+        if date_key(&term) <= one_year {
+            pct = 0.005d
+        }
+        charge := mul(excess, pct, Rounding.HalfUp)
+        days_t := days360(&rep, &term)
+        cap := prorate(excess, req.annual_rate_pct * to_decimal(days_t), 36000d, Rounding.HalfUp)
+        comp = min(charge, cap)
+    }
+
+    total := req.balance + interest + comp
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: comp, total: total))
+}

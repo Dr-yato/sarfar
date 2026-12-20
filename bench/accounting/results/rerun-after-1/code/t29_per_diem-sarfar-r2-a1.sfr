@@ -1,0 +1,116 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+pi(s: string) -> int {
+    r := match parse_decimal(s) {
+        Ok(value) { to_int(value) }
+        Err(error) { 0 }
+    }
+    return r
+}
+
+pad(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+fmt_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad(m) + "-" + pad(d)
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        leap := (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        if leap {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+minutes_of(t: string) -> int {
+    parts := split(t, ":")
+    return pi(parts[0]) * 60 + pi(parts[1])
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dp := split(departure, " ")
+    bp := split(back_home, " ")
+    start_date := dp[0]
+    end_date := bp[0]
+    zero := money(0d, "EUR")
+
+    dparts := split(start_date, "-")
+    mut y := pi(dparts[0])
+    mut m := pi(dparts[1])
+    mut d := pi(dparts[2])
+
+    same_day := start_date == end_date
+    mut days: [money] := []
+    mut total := zero
+    mut cur := start_date
+    mut idx := 0
+    mut done := false
+
+    while !done {
+        is_last := cur == end_date
+        mut base := zero
+        if same_day {
+            mins := minutes_of(bp[1]) - minutes_of(dp[1])
+            if mins > 480 {
+                base = reduced
+            }
+        } else if idx == 0 || is_last {
+            base = reduced
+        } else {
+            base = full_day
+        }
+
+        mut amt := base
+        for ml in &meals {
+            if ml.date == cur {
+                mut cut := mul(full_day, 0.4d, Rounding.HalfUp)
+                if ml.kind == "breakfast" {
+                    cut = mul(full_day, 0.2d, Rounding.HalfUp)
+                }
+                amt = amt - cut
+            }
+        }
+        if amt < zero {
+            amt = zero
+        }
+        push(&mut days, amt)
+        total = total + amt
+
+        if is_last {
+            done = true
+        } else {
+            d = d + 1
+            if d > days_in_month(y, m) {
+                d = 1
+                m = m + 1
+                if m > 12 {
+                    m = 1
+                    y = y + 1
+                }
+            }
+            cur = fmt_date(y, m, d)
+            idx = idx + 1
+        }
+    }
+
+    return Allowance(days: days, total: total)
+}

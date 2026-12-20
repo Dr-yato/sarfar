@@ -1,0 +1,76 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// Converts "YYYY-MM-DD" to an integer key YYYYMMDD so dates compare numerically.
+date_key(d: string) -> int {
+    parts := split(d, "-")
+    y := to_int(parse_decimal(clone(parts[0])).expect("bad date"))
+    m := to_int(parse_decimal(clone(parts[1])).expect("bad date"))
+    dd := to_int(parse_decimal(clone(parts[2])).expect("bad date"))
+    return y * 10000 + m * 100 + dd
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400.00d, "EUR")
+    zero := money(0.00d, "EUR")
+    rate := 0.15d
+    mut totals: Map[string, money] := {}
+    mut out: [Payout] := []
+
+    for p in &payments {
+        dk := date_key(clone(p.date))
+        year := dk / 10000
+        k := clone(p.supplier) + "|" + to_string(year)
+
+        // Fees already paid to this supplier in this calendar year.
+        before := totals.get(clone(k)).unwrap_or(zero)
+        after := before + p.fee
+
+        // The part of this fee that lies above the 2,400.00 threshold.
+        mut excess := zero
+        if after > threshold {
+            if before >= threshold {
+                excess = p.fee
+            } else {
+                excess = after - threshold
+            }
+        }
+
+        // Is there a certificate covering this payment date?
+        mut exempt := false
+        for c in &certificates {
+            if c.supplier == p.supplier && dk >= date_key(clone(c.valid_from)) && dk <= date_key(clone(c.valid_until)) {
+                exempt = true
+            }
+        }
+
+        mut withheld := zero
+        if exempt == false {
+            withheld = money(round_to(amount(excess) * rate, 2), "EUR")
+        }
+
+        totals.insert(k, after)
+
+        transferred := p.fee + p.vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+
+    return out
+}

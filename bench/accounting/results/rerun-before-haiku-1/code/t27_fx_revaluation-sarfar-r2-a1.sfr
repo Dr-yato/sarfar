@@ -1,0 +1,72 @@
+struct Booking {
+    code: string,
+    diff: money
+}
+
+date_key(s: string) -> Result[int, string] {
+    digits := join(split(s, "-"), "")
+    d := parse_decimal(digits)?
+    return Result.Ok(value: to_int(d))
+}
+
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    closing_key := date_key(clone(closing_date))?
+    limit := closing_key + 10000
+    zero := money(0.00d, "EUR")
+    mut results: [ItemResult] := []
+    mut bookings: [Booking] := []
+    for item in &items {
+        code := currency(item.amount)
+        rate_opt := closing_rates.get(clone(code))
+        if rate_opt.is_none() {
+            return Result.Err(error: "no closing rate for " + clone(code))
+        }
+        rate := rate_opt.unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "closing rate must be above zero for " + clone(code))
+        }
+        value_eur := money(round_to(amount(item.amount) / rate, 2), "EUR")
+        booked := item.booked_eur
+        mut signed := value_eur - booked
+        if item.kind == "payable" {
+            signed = booked - value_eur
+        }
+        due_key := date_key(clone(item.due))?
+        mut stands := value_eur
+        mut difference := signed
+        if due_key > limit && signed > zero {
+            stands = booked
+            difference = zero
+        }
+        push(&mut results, ItemResult(number: item.number, value_eur: stands, difference: difference))
+        push(&mut bookings, Booking(code: code, diff: difference))
+    }
+    mut codes: [string] := []
+    for b in &bookings {
+        if !contains(codes, clone(b.code)) {
+            push(&mut codes, clone(b.code))
+        }
+    }
+    sort(&mut codes)
+    mut currencies: [CurrencyResult] := []
+    mut total_gains := zero
+    mut total_losses := zero
+    for code in &codes {
+        mut gains := zero
+        mut losses := zero
+        for b in &bookings {
+            if b.code == clone(code) {
+                if b.diff > zero {
+                    gains = gains + b.diff
+                }
+                if b.diff < zero {
+                    losses = losses + b.diff
+                }
+            }
+        }
+        total_gains = total_gains + gains
+        total_losses = total_losses + losses
+        push(&mut currencies, CurrencyResult(currency: clone(code), gains: gains, losses: losses))
+    }
+    return Result.Ok(value: Revaluation(items: results, currencies: currencies, total_gains: total_gains, total_losses: total_losses))
+}

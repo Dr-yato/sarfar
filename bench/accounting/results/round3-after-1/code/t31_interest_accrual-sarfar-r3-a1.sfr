@@ -1,0 +1,97 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+parse_day(s: string) -> Result[date, string] {
+    return parse_date(s)
+}
+
+seg_days(a: date, b: date, convention: string) -> int {
+    if convention == "30E/360" {
+        return day_count(a, b, DayCount.Thirty360European)
+    }
+    return days_between(a, b)
+}
+
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    if convention != "ACT/365" && convention != "ACT/360" && convention != "30E/360" {
+        return Result.Err(error: "unsupported convention")
+    }
+    start := parse_day(period_start)?
+    last := parse_day(period_end)?
+    if last < start {
+        return Result.Err(error: "period end before start")
+    }
+    end_excl := add_days(last, 1)
+
+    mut pts: [date] := [start]
+    mut mdates: [date] := []
+    for m in &movements {
+        d := parse_day(m.value_date)?
+        if d < start || d > last {
+            return Result.Err(error: "movement outside period")
+        }
+        push(&mut mdates, d)
+        push(&mut pts, d)
+    }
+    mut rdates: [date] := []
+    for r in &rates {
+        d := parse_day(r.valid_from)?
+        push(&mut rdates, d)
+        if d > start && d <= last {
+            push(&mut pts, d)
+        }
+    }
+    if len(rdates) == 0 || rdates[0] > start {
+        return Result.Err(error: "no rate for period start")
+    }
+    push(&mut pts, end_excl)
+    sort_by(&mut pts, fn(a: date, b: date) -> bool { a < b })
+
+    denom := if convention == "ACT/365" { 36500d } else { 36000d }
+
+    mut total := 0d
+    for i in 0..(len(pts) - 1) {
+        a := pts[i]
+        b := pts[i + 1]
+        if a < b {
+            mut bal := opening_balance
+            for j, m in &movements {
+                if mdates[j] <= a {
+                    bal = bal + m.amount
+                }
+            }
+            mut rate := 0d
+            for j, r in &rates {
+                if rdates[j] <= a {
+                    rate = r.rate_pct
+                }
+            }
+            days := seg_days(a, b, convention)
+            total = total + amount(bal) * rate * to_decimal(days)
+        }
+    }
+    interest_dec := div(total, denom, 2, Rounding.HalfUp)
+    interest := money(interest_dec, "EUR", Rounding.HalfUp)
+
+    mut closing := opening_balance
+    for m in &movements {
+        closing = closing + m.amount
+    }
+    closing = closing + interest
+
+    total_days := seg_days(start, end_excl, convention)
+    return Result.Ok(value: InterestResult(interest_days: total_days, interest: interest, closing_balance: closing))
+}

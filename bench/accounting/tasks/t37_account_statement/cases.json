@@ -1,0 +1,734 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "1000.00",
+    "overdraft": "500.00",
+    "entries": [
+     [
+      "RENT",
+      "2025-03-01",
+      "2025-03-01",
+      "-900.00"
+     ],
+     [
+      "SALARY",
+      "2025-03-28",
+      "2025-03-28",
+      "2500.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-30",
+      "45.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "RENT -900.00 100.00",
+    "SALARY 2500.00 2600.00",
+    "2600.00",
+    "2600.00",
+    "45.00",
+    "3055.00"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "start": "2025-04-01",
+    "end": "2025-04-30",
+    "opening": "-200.00",
+    "overdraft": "1000.00",
+    "entries": [
+     [
+      "CARD-881",
+      "2025-04-02",
+      "2025-04-01",
+      "-35.00"
+     ],
+     [
+      "TRANSFER",
+      "2025-04-15",
+      "2025-04-15",
+      "300.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H7",
+      "2025-04-10",
+      "60.00",
+      "2025-04-12"
+     ]
+    ]
+   },
+   "expected": [
+    "CARD-881 -35.00 -235.00",
+    "TRANSFER 300.00 65.00",
+    "65.00",
+    "65.00",
+    "0.00",
+    "1065.00"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "entries come out of order: sort by booking date (not value date), and same-day entries keep the order given",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "500.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "C",
+      "2025-03-12",
+      "2025-03-12",
+      "-20.00"
+     ],
+     [
+      "A",
+      "2025-03-05",
+      "2025-03-07",
+      "100.00"
+     ],
+     [
+      "B2",
+      "2025-03-09",
+      "2025-03-09",
+      "-50.00"
+     ],
+     [
+      "B1",
+      "2025-03-09",
+      "2025-03-04",
+      "-30.00"
+     ],
+     [
+      "B3",
+      "2025-03-09",
+      "2025-03-08",
+      "15.00"
+     ]
+    ],
+    "holds": []
+   },
+   "expected": [
+    "A 100.00 600.00",
+    "B2 -50.00 550.00",
+    "B1 -30.00 520.00",
+    "B3 15.00 535.00",
+    "C -20.00 515.00",
+    "515.00",
+    "515.00",
+    "0.00",
+    "515.00"
+   ]
+  },
+  {
+   "why": "entries booked the day before and the day after the period are left out; the first and last day are in",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "300.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "FEB",
+      "2025-02-28",
+      "2025-02-28",
+      "-40.00"
+     ],
+     [
+      "FIRST",
+      "2025-03-01",
+      "2025-03-01",
+      "10.00"
+     ],
+     [
+      "LAST",
+      "2025-03-31",
+      "2025-03-31",
+      "-5.00"
+     ],
+     [
+      "APR",
+      "2025-04-01",
+      "2025-04-01",
+      "70.00"
+     ]
+    ],
+    "holds": []
+   },
+   "expected": [
+    "FIRST 10.00 310.00",
+    "LAST -5.00 305.00",
+    "305.00",
+    "305.00",
+    "0.00",
+    "305.00"
+   ]
+  },
+  {
+   "why": "a cheque paid in on the last day with value date 2 April: in the booked balance, not in the value-dated balance, not available",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "1200.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "ATM",
+      "2025-03-20",
+      "2025-03-20",
+      "-200.00"
+     ],
+     [
+      "CHEQUE",
+      "2025-03-31",
+      "2025-04-02",
+      "750.00"
+     ]
+    ],
+    "holds": []
+   },
+   "expected": [
+    "ATM -200.00 1000.00",
+    "CHEQUE 750.00 1750.00",
+    "1750.00",
+    "1000.00",
+    "0.00",
+    "1000.00"
+   ]
+  },
+  {
+   "why": "a debit booked on the last day with value date 1 April: left out of the value-dated balance, but it already reduces the available balance",
+   "rules": [
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "800.00",
+    "overdraft": "200.00",
+    "entries": [
+     [
+      "TAX",
+      "2025-03-31",
+      "2025-04-01",
+      "-300.00"
+     ],
+     [
+      "REFUND",
+      "2025-03-14",
+      "2025-03-14",
+      "25.00"
+     ]
+    ],
+    "holds": []
+   },
+   "expected": [
+    "REFUND 25.00 825.00",
+    "TAX -300.00 525.00",
+    "525.00",
+    "825.00",
+    "0.00",
+    "725.00"
+   ]
+  },
+  {
+   "why": "a correction booked in the period with a value date before the period counts like any other entry",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "100.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "FEE-REV",
+      "2025-03-03",
+      "2025-02-26",
+      "12.50"
+     ],
+     [
+      "TRANSFER",
+      "2025-03-10",
+      "2025-03-10",
+      "-60.00"
+     ]
+    ],
+    "holds": []
+   },
+   "expected": [
+    "FEE-REV 12.50 112.50",
+    "TRANSFER -60.00 52.50",
+    "52.50",
+    "52.50",
+    "0.00",
+    "52.50"
+   ]
+  },
+  {
+   "why": "a hold authorised on 24 March is still open at the end of 31 March, the seventh day after (boundary of the lapse rule)",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "400.00",
+    "overdraft": "0.00",
+    "entries": [],
+    "holds": [
+     [
+      "H1",
+      "2025-03-24",
+      "80.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "400.00",
+    "400.00",
+    "80.00",
+    "320.00"
+   ]
+  },
+  {
+   "why": "a hold authorised on 23 March lapsed at the end of 30 March",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "400.00",
+    "overdraft": "0.00",
+    "entries": [],
+    "holds": [
+     [
+      "H1",
+      "2025-03-23",
+      "80.00",
+      ""
+     ],
+     [
+      "H2",
+      "2025-03-29",
+      "19.99",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "400.00",
+    "400.00",
+    "19.99",
+    "380.01"
+   ]
+  },
+  {
+   "why": "a hold collected on the last day is gone; one collected on 1 April is still open; one authorised on 1 April does not count yet",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "1000.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "SHOP",
+      "2025-03-31",
+      "2025-03-31",
+      "-64.10"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-28",
+      "64.10",
+      "2025-03-31"
+     ],
+     [
+      "H2",
+      "2025-03-30",
+      "120.00",
+      "2025-04-01"
+     ],
+     [
+      "H3",
+      "2025-04-01",
+      "33.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "SHOP -64.10 935.90",
+    "935.90",
+    "935.90",
+    "120.00",
+    "815.90"
+   ]
+  },
+  {
+   "why": "leap year: at the end of 1 March 2024, a hold from 23 February is in its seventh day and open; one from 22 February has lapsed",
+   "rules": [
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "start": "2024-02-01",
+    "end": "2024-03-01",
+    "opening": "250.00",
+    "overdraft": "0.00",
+    "entries": [
+     [
+      "GROCER",
+      "2024-02-26",
+      "2024-02-26",
+      "-48.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2024-02-23",
+      "30.00",
+      ""
+     ],
+     [
+      "H2",
+      "2024-02-22",
+      "45.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "GROCER -48.00 202.00",
+    "202.00",
+    "202.00",
+    "30.00",
+    "172.00"
+   ]
+  },
+  {
+   "why": "overdrawn account: holds and a credit not yet valued take the available balance below zero",
+   "rules": [
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "-150.00",
+    "overdraft": "300.00",
+    "entries": [
+     [
+      "LOAN",
+      "2025-03-15",
+      "2025-03-15",
+      "-400.00"
+     ],
+     [
+      "DEPOSIT",
+      "2025-03-31",
+      "2025-04-01",
+      "200.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-29",
+      "95.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "LOAN -400.00 -550.00",
+    "DEPOSIT 200.00 -350.00",
+    "-350.00",
+    "-550.00",
+    "95.00",
+    "-345.00"
+   ]
+  },
+  {
+   "why": "no entries booked in the period, only one booked after it: the closing figures are the opening balance, with the holds taken off the available balance",
+   "rules": [
+    "R3",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "start": "2025-03-01",
+    "end": "2025-03-31",
+    "opening": "75.25",
+    "overdraft": "100.00",
+    "entries": [
+     [
+      "LATE",
+      "2025-04-02",
+      "2025-04-02",
+      "500.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-27",
+      "20.25",
+      ""
+     ],
+     [
+      "H2",
+      "2025-03-25",
+      "5.00",
+      "2025-03-26"
+     ]
+    ]
+   },
+   "expected": [
+    "75.25",
+    "75.25",
+    "20.25",
+    "155.00"
+   ]
+  },
+  {
+   "why": "year end: December statement with a credit valued in January, an entry booked in January left out, and a hold from 26 December",
+   "rules": [
+    "R3",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "start": "2025-12-01",
+    "end": "2025-12-31",
+    "opening": "3000.00",
+    "overdraft": "1500.00",
+    "entries": [
+     [
+      "XMAS",
+      "2025-12-22",
+      "2025-12-22",
+      "-499.99"
+     ],
+     [
+      "BONUS",
+      "2025-12-31",
+      "2026-01-02",
+      "1250.00"
+     ],
+     [
+      "JAN",
+      "2026-01-02",
+      "2026-01-02",
+      "-100.00"
+     ],
+     [
+      "INTEREST",
+      "2025-12-31",
+      "2025-12-31",
+      "0.37"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-12-26",
+      "210.00",
+      ""
+     ],
+     [
+      "H2",
+      "2025-12-23",
+      "15.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "XMAS -499.99 2500.01",
+    "BONUS 1250.00 3750.01",
+    "INTEREST 0.37 3750.38",
+    "3750.38",
+    "2500.38",
+    "210.00",
+    "3790.38"
+   ]
+  },
+  {
+   "why": "a quarter's statement: many entries in mixed order, a credit and a debit both valued after the end",
+   "rules": [
+    "R1",
+    "R2",
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "start": "2025-01-01",
+    "end": "2025-03-31",
+    "opening": "5432.10",
+    "overdraft": "2000.00",
+    "entries": [
+     [
+      "FEB-1",
+      "2025-02-03",
+      "2025-02-03",
+      "-1200.00"
+     ],
+     [
+      "JAN-1",
+      "2025-01-02",
+      "2025-01-02",
+      "-89.90"
+     ],
+     [
+      "MAR-2",
+      "2025-03-31",
+      "2025-04-01",
+      "-310.00"
+     ],
+     [
+      "JAN-2",
+      "2025-01-31",
+      "2025-01-31",
+      "2900.00"
+     ],
+     [
+      "MAR-1",
+      "2025-03-31",
+      "2025-04-03",
+      "640.00"
+     ],
+     [
+      "FEB-2",
+      "2025-02-28",
+      "2025-02-27",
+      "-15.75"
+     ],
+     [
+      "DEC",
+      "2024-12-31",
+      "2024-12-31",
+      "-60.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-31",
+      "42.00",
+      ""
+     ]
+    ]
+   },
+   "expected": [
+    "JAN-1 -89.90 5342.20",
+    "JAN-2 2900.00 8242.20",
+    "FEB-1 -1200.00 7042.20",
+    "FEB-2 -15.75 7026.45",
+    "MAR-2 -310.00 6716.45",
+    "MAR-1 640.00 7356.45",
+    "7356.45",
+    "7026.45",
+    "42.00",
+    "8674.45"
+   ]
+  },
+  {
+   "why": "weekly statement: a hold authorised before the period started is still open; one collected before the period is not",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "start": "2025-03-03",
+    "end": "2025-03-09",
+    "opening": "640.00",
+    "overdraft": "250.00",
+    "entries": [
+     [
+      "TAXI",
+      "2025-03-04",
+      "2025-03-04",
+      "-23.40"
+     ],
+     [
+      "HOTEL",
+      "2025-03-07",
+      "2025-03-07",
+      "-389.00"
+     ]
+    ],
+    "holds": [
+     [
+      "H1",
+      "2025-03-02",
+      "55.00",
+      ""
+     ],
+     [
+      "H2",
+      "2025-02-28",
+      "389.00",
+      "2025-03-07"
+     ],
+     [
+      "H3",
+      "2025-02-27",
+      "18.00",
+      "2025-03-01"
+     ]
+    ]
+   },
+   "expected": [
+    "TAXI -23.40 616.60",
+    "HOTEL -389.00 227.60",
+    "227.60",
+    "227.60",
+    "55.00",
+    "422.60"
+   ]
+  }
+ ]
+}

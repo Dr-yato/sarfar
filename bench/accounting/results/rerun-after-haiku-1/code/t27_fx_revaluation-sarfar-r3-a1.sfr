@@ -1,0 +1,140 @@
+struct OpenItem {
+    number: int,
+    kind: string,        // "receivable" or "payable"
+    amount: money,       // open amount in the item's currency (never EUR), positive
+    booked_eur: money,   // EUR amount the open amount is booked at, positive (also for a payable)
+    due: string          // due date, "YYYY-MM-DD"
+}
+
+struct ItemResult {
+    number: int,
+    value_eur: money,    // EUR amount the item stands at after the run, positive
+    difference: money    // booked gain positive, booked loss negative
+}
+
+struct CurrencyResult {
+    currency: string,
+    gains: money,        // 0 or positive
+    losses: money        // 0 or negative
+}
+
+struct Revaluation {
+    items: [ItemResult],            // one per open item, in the order given
+    currencies: [CurrencyResult],   // one per currency that has open items, by currency code
+    total_gains: money,
+    total_losses: money
+}
+
+// Converts "YYYY-MM-DD" into the key year * 10000 + month * 100 + day,
+// so that dates can be compared as integers.
+date_key(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := to_int(parse_decimal(parts[0])?)
+    m := to_int(parse_decimal(parts[1])?)
+    d := to_int(parse_decimal(parts[2])?)
+    return Result.Ok(value: y * 10000 + m * 100 + d)
+}
+
+// `closing_date` is "YYYY-MM-DD". `closing_rates` maps a currency code to the units of that
+// currency for 1 EUR. Return Result.Err with any message when the run must be stopped.
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    closing_key := date_key(closing_date)?
+
+    // One year after the closing date; a 29 February closing date ends on 28 February.
+    mut cutoff := closing_key + 10000
+    if closing_key % 100 == 29 && (closing_key / 100) % 100 == 2 {
+        cutoff = cutoff - 1
+    }
+
+    zero := money(0d, "EUR")
+    mut total_gains := zero
+    mut total_losses := zero
+    mut results: [ItemResult] := []
+    mut gains_by: Map[string, money] := {}
+    mut losses_by: Map[string, money] := {}
+
+    for item in &items {
+        if item.kind != "receivable" && item.kind != "payable" {
+            return Result.Err(error: "unknown kind for item " + to_string(item.number))
+        }
+        if currency(item.booked_eur) != "EUR" {
+            return Result.Err(error: "booked amount of item " + to_string(item.number) + " is not in EUR")
+        }
+
+        code := currency(item.amount)
+        if code == "EUR" {
+            return Result.Err(error: "open amount of item " + to_string(item.number) + " is in EUR")
+        }
+
+        rate_opt := closing_rates.get(code)
+        if rate_opt.is_none() {
+            return Result.Err(error: "no closing rate for " + code)
+        }
+        rate := rate_opt.unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "closing rate for " + code + " must be above zero")
+        }
+
+        value := convert_div(item.amount, "EUR", rate, Rounding.HalfUp)
+
+        // Raw change in EUR: positive is a gain, negative is a loss.
+        mut raw := zero
+        if item.kind == "receivable" {
+            raw = value - item.booked_eur
+        } else {
+            raw = item.booked_eur - value
+        }
+
+        due_key := date_key(item.due)?
+        long_term := due_key > cutoff
+
+        mut stands := value
+        mut diff := zero
+        if raw > zero {
+            if long_term {
+                // Gains on items due after one year are not shown.
+                stands = item.booked_eur
+            } else {
+                diff = raw
+            }
+        } else if raw < zero {
+            diff = raw
+        }
+
+        if gains_by.has(code) == false {
+            gains_by.insert(code, zero)
+            losses_by.insert(code, zero)
+        }
+
+        if diff > zero {
+            cur_g := gains_by.get(code).unwrap_or(zero)
+            gains_by.insert(code, cur_g + diff)
+            total_gains = total_gains + diff
+        } else if diff < zero {
+            cur_l := losses_by.get(code).unwrap_or(zero)
+            losses_by.insert(code, cur_l + diff)
+            total_losses = total_losses + diff
+        }
+
+        push(&mut results, ItemResult(number: item.number, value_eur: stands, difference: diff))
+    }
+
+    mut codes := gains_by.keys()
+    sort(&mut codes)
+    mut cur_results: [CurrencyResult] := []
+    for code in &codes {
+        g := gains_by.get(code).unwrap_or(zero)
+        l := losses_by.get(code).unwrap_or(zero)
+        push(&mut cur_results, CurrencyResult(currency: code, gains: g, losses: l))
+    }
+
+    return Result.Ok(value: Revaluation(
+        items: results,
+        currencies: cur_results,
+        total_gains: total_gains,
+        total_losses: total_losses
+    ))
+}

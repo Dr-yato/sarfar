@@ -1,0 +1,65 @@
+struct CostShare {
+    code: string,
+    percent: decimal,  // e.g. 33.33
+    vat_exempt: bool   // true for the training academy's cost centres
+}
+
+struct Booking {
+    code: string,
+    net: money,
+    vat: money,
+    cost: money
+}
+
+struct CostSplit {
+    bookings: [Booking],
+    recoverable_vat: money
+}
+
+split_parts(total: money, key: &[CostShare]) -> [money] {
+    mut parts: [money] := []
+    mut sum := money(0d, "EUR")
+    mut idx := 0
+    for i, k in key {
+        p := prorate(total, k.percent, 100d, Rounding.HalfUp)
+        push(&mut parts, p)
+        sum = sum + p
+        if k.percent > key[idx].percent {
+            idx = i
+        }
+    }
+    diff := total - sum
+    parts[idx] = parts[idx] + diff
+    return parts
+}
+
+// `net` and `vat` are the invoice's amounts in EUR, negative on a credit note.
+// Every amount in the result is in EUR. Return Result.Err with any message for an error.
+split_invoice(net: money, vat: money, key: [CostShare]) -> Result[CostSplit, string] {
+    if len(key) == 0 {
+        return Result.Err(error: "empty key")
+    }
+    mut total := 0d
+    for k in &key {
+        total = total + k.percent
+    }
+    if total != 100d {
+        return Result.Err(error: "key does not add up to 100")
+    }
+    nets := split_parts(net, &key)
+    vats := split_parts(vat, &key)
+    mut bookings: [Booking] := []
+    mut recoverable := money(0d, "EUR")
+    for i, k in &key {
+        n := nets[i]
+        v := vats[i]
+        mut cost := n
+        if k.vat_exempt {
+            cost = n + v
+        } else {
+            recoverable = recoverable + v
+        }
+        push(&mut bookings, Booking(code: k.code, net: n, vat: v, cost: cost))
+    }
+    return Result.Ok(value: CostSplit(bookings: bookings, recoverable_vat: recoverable))
+}

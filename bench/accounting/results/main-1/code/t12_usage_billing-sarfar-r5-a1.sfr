@@ -1,0 +1,77 @@
+struct Tier {
+    up_to: int,            // last billable unit of this tier; 0 on the last tier, which has no upper limit
+    unit_price: decimal    // EUR per unit, up to four decimal places
+}
+
+struct Plan {
+    kind: string,          // "graduated" or "volume"
+    included_units: int,   // free units per month
+    tiers: [Tier],         // in ascending order; at least one
+    minimum_charge: money  // EUR per month, net
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// `units_used` is the month's metered usage (0 or more). Every amount in the result is in EUR.
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    mut billable := units_used - plan.included_units
+    if billable < 0 {
+        billable = 0
+    }
+
+    mut charge := 0d
+    n := len(plan.tiers)
+
+    if plan.kind == "graduated" {
+        mut prev := 0
+        for i in 0..n {
+            up := plan.tiers[i].up_to
+            price := plan.tiers[i].unit_price
+            mut hi := billable
+            if up != 0 && up < billable {
+                hi = up
+            }
+            if hi > prev {
+                charge = charge + to_decimal(hi - prev) * price
+                prev = hi
+            }
+        }
+    } else {
+        mut found := false
+        mut price := 0d
+        for i in 0..n {
+            up := plan.tiers[i].up_to
+            if !found && (up == 0 || billable <= up) {
+                price = plan.tiers[i].unit_price
+                found = true
+            }
+        }
+        charge = to_decimal(billable) * price
+    }
+
+    usage := money(round_to(charge, 2), "EUR")
+    minimum := plan.minimum_charge
+    mut top_up := money(0.00d, "EUR")
+    if usage < minimum {
+        top_up = minimum - usage
+    }
+    net := usage + top_up
+    vat := money(round_to(amount(net) * 0.19d, 2), "EUR")
+    gross := net + vat
+
+    return UsageInvoice(
+        billable_units: billable,
+        usage_charge: usage,
+        top_up: top_up,
+        net: net,
+        vat: vat,
+        gross: gross
+    )
+}

@@ -1,0 +1,43 @@
+struct Pending {
+    id: string,
+    customer: string,
+    dt: date,
+    amount: money
+}
+
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut reports: [Report] := []
+    mut pending: [Pending] := []
+    for d in &deposits {
+        dt := parse_date(d.date).expect("invalid date")
+        if d.amount >= threshold {
+            mut single_ids: [string] := []
+            push(&mut single_ids, d.id)
+            push(&mut reports, Report(kind: "SINGLE", customer: d.customer, date: d.date, total: d.amount, deposit_ids: single_ids))
+        } else {
+            mut total := d.amount
+            for p in &pending {
+                if p.customer == d.customer && days_between(p.dt, dt) < window_days {
+                    total = total + p.amount
+                }
+            }
+            if total >= threshold {
+                mut ids: [string] := []
+                mut kept: [Pending] := []
+                for p in &pending {
+                    if p.customer == d.customer && days_between(p.dt, dt) < window_days {
+                        push(&mut ids, p.id)
+                    } else {
+                        push(&mut kept, Pending(id: p.id, customer: p.customer, dt: p.dt, amount: p.amount))
+                    }
+                }
+                push(&mut ids, d.id)
+                pending = kept
+                push(&mut reports, Report(kind: "LINKED", customer: d.customer, date: d.date, total: total, deposit_ids: ids))
+            } else {
+                push(&mut pending, Pending(id: d.id, customer: d.customer, dt: dt, amount: d.amount))
+            }
+        }
+    }
+    return reports
+}

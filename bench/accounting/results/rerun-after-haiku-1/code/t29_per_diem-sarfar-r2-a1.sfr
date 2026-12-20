@@ -1,0 +1,123 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+struct Civil {
+    y: int,
+    m: int,
+    d: int
+}
+
+// Parses a non-negative integer from a string such as "05" or "2025".
+num(s: string) -> int {
+    return to_int(parse_decimal(s).expect("invalid number"))
+}
+
+// Days since 1970-01-01 for a proleptic Gregorian date (years are positive here).
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Inverse of days_from_civil.
+civil_from_days(z0: int) -> Civil {
+    z := z0 + 719468
+    era := z / 146097
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    yr := if m <= 2 { y + 1 } else { y }
+    return Civil(y: yr, m: m, d: d)
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+date_string(z: int) -> string {
+    c := civil_from_days(z)
+    return to_string(c.y) + "-" + pad2(c.m) + "-" + pad2(c.d)
+}
+
+// Day number of a "YYYY-MM-DD HH:MM" stamp.
+stamp_day(s: string) -> int {
+    parts := split(s, " ")
+    dp := split(parts[0], "-")
+    return days_from_civil(num(dp[0]), num(dp[1]), num(dp[2]))
+}
+
+// Minutes since 1970-01-01 00:00 for a "YYYY-MM-DD HH:MM" stamp.
+stamp_minutes(s: string) -> int {
+    parts := split(s, " ")
+    tp := split(parts[1], ":")
+    return stamp_day(s) * 1440 + num(tp[0]) * 60 + num(tp[1])
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep_day := stamp_day(departure)
+    back_day := stamp_day(back_home)
+    span_minutes := stamp_minutes(back_home) - stamp_minutes(departure)
+    n := back_day - dep_day + 1
+
+    zero := money(0d, "EUR")
+    breakfast_cut := mul(full_day, 0.20d, Rounding.HalfUp)
+    meal_cut := mul(full_day, 0.40d, Rounding.HalfUp)
+
+    mut days: [money] := []
+    mut total := zero
+
+    for i in 0..n {
+        day_str := date_string(dep_day + i)
+
+        // Base allowance before meal cuts.
+        mut base := zero
+        if n == 1 {
+            if span_minutes > 480 {
+                base = reduced
+            }
+        } else if i == 0 || i == n - 1 {
+            base = reduced
+        } else {
+            base = full_day
+        }
+
+        // Total cut for meals given on this day.
+        mut cut := zero
+        for meal in &meals {
+            if meal.date == day_str {
+                if meal.kind == "breakfast" {
+                    cut = cut + breakfast_cut
+                } else if meal.kind == "lunch" || meal.kind == "dinner" {
+                    cut = cut + meal_cut
+                }
+            }
+        }
+
+        allowance := max(base - cut, zero)
+        push(&mut days, allowance)
+        total = total + allowance
+    }
+
+    return Allowance(days: days, total: total)
+}

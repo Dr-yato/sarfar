@@ -1,0 +1,117 @@
+struct PoLine {
+    line_no: int,
+    price: money,     // PO unit price
+    received: int,    // quantity received so far
+    invoiced: int     // quantity already invoiced on earlier invoices (never more than received)
+}
+
+struct InvoiceLine {
+    po_line: int,     // the `line_no` of the PO line this invoice line bills
+    quantity: int,    // invoiced quantity, always positive
+    price: money      // invoiced unit price
+}
+
+struct LineResult {
+    status: string,   // "OK", "PRICE", "QUANTITY" or "BOTH"
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],   // one per invoice line, in the order of the invoice
+    decision: string,      // "PAY", "HOLD" or "PARTIAL"
+    approved: money
+}
+
+// `tolerance_pct` is the price limit in percent (2 means 2%). `tolerance_abs` is the limit
+// for the extra cost of a line. All amounts are net amounts in EUR.
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    // Open quantity per PO line (by position in po_lines), consumed as invoice lines are processed.
+    mut remaining: [int] := []
+    for p in &po_lines {
+        push(&mut remaining, p.received - p.invoiced)
+    }
+
+    zero := money(0.00d, "EUR")
+    mut results: [LineResult] := []
+    mut total := zero
+    mut all_ok := true
+
+    for line in &invoice_lines {
+        // Find the PO line this invoice line bills.
+        mut idx := -1
+        for i in 0..len(po_lines) {
+            if po_lines[i].line_no == line.po_line {
+                idx = i
+            }
+        }
+
+        // Unmatched invoice lines have no open quantity and cannot be price-checked.
+        mut qty_problem := true
+        mut price_problem := true
+        mut avail := 0
+        mut po_price := zero
+
+        if idx >= 0 {
+            avail = remaining[idx]
+            qty_problem = line.quantity > avail
+
+            po_price = po_lines[idx].price
+            price_problem = false
+            diff := amount(line.price) - amount(po_price)
+            if diff > 0d {
+                // Percentage limit: (invoiced - po) / po * 100 > tolerance_pct
+                // rewritten without division: diff * 100 > tolerance_pct * po.
+                if diff * 100d > tolerance_pct * amount(po_price) {
+                    price_problem = true
+                }
+                // Absolute limit: extra cost of the line > tolerance_abs.
+                diff_money := line.price - po_price
+                if diff_money * line.quantity > tolerance_abs {
+                    price_problem = true
+                }
+            }
+
+            // Every invoice line consumes its quantity from the open quantity, clamped at zero.
+            mut left := remaining[idx] - line.quantity
+            if left < 0 {
+                left = 0
+            }
+            remaining[idx] = left
+        }
+
+        mut status := "OK"
+        if qty_problem && price_problem {
+            status = "BOTH"
+        } else if price_problem {
+            status = "PRICE"
+        } else if qty_problem {
+            status = "QUANTITY"
+        }
+
+        // A line with a price problem approves nothing. A quantity-only line is approved
+        // for the open quantity at the invoiced price. An OK line is approved in full.
+        mut approved := zero
+        if price_problem == false {
+            if qty_problem {
+                approved = line.price * avail
+            } else {
+                approved = line.price * line.quantity
+            }
+        }
+
+        if status != "OK" {
+            all_ok = false
+        }
+        total = total + approved
+        push(&mut results, LineResult(status: status, approved: approved))
+    }
+
+    mut decision := "PARTIAL"
+    if all_ok {
+        decision = "PAY"
+    } else if amount(total) == 0d {
+        decision = "HOLD"
+    }
+
+    return MatchResult(lines: results, decision: decision, approved: total)
+}

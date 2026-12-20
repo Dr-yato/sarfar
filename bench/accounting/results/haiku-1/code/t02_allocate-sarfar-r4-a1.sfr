@@ -1,0 +1,75 @@
+// `total` is always in EUR. Return Result.Err with any message for an error.
+allocate_payment(total: money, weights: [int]) -> Result[[money], string] {
+    n := len(weights)
+    if n == 0 {
+        return Result.Err(error: "no weights")
+    }
+
+    mut sum := 0
+    for i in 0..n {
+        if weights[i] < 0 {
+            return Result.Err(error: "negative weight")
+        }
+        sum = sum + weights[i]
+    }
+    if sum == 0 {
+        return Result.Err(error: "all weights are zero")
+    }
+
+    // Work in cents (EUR has 2 minor units).
+    amt := amount(total)
+    negative := amt < 0d
+    cents := to_int(amt * 100d)
+    abs_cents := abs(cents)
+
+    // Rule 1: whole-cent floor of each exact share.
+    mut bases: [int] := []
+    mut rems: [int] := []
+    mut given := 0
+    for i in 0..n {
+        num := abs_cents * weights[i]
+        base := num / sum
+        push(&mut bases, base)
+        push(&mut rems, num % sum)
+        given = given + base
+    }
+
+    // Rule 2: hand out leftover cents by largest remainder, ties to earlier part.
+    mut leftover := abs_cents - given
+    mut extra: [bool] := []
+    for i in 0..n {
+        push(&mut extra, false)
+    }
+    while leftover > 0 {
+        mut best := -1
+        for i in 0..n {
+            if weights[i] > 0 {
+                if extra[i] == false {
+                    if best < 0 {
+                        best = i
+                    } else if rems[i] > rems[best] {
+                        best = i
+                    }
+                }
+            }
+        }
+        if best < 0 {
+            leftover = 0
+        } else {
+            extra[best] = true
+            bases[best] = bases[best] + 1
+            leftover = leftover - 1
+        }
+    }
+
+    // Rule 4: split the absolute value, then negate every part for a refund.
+    mut parts: [money] := []
+    for i in 0..n {
+        c := bases[i]
+        signed := if negative { 0 - c } else { c }
+        value := round_to(to_decimal(signed) / 100d, 2)
+        push(&mut parts, money(value, "EUR"))
+    }
+
+    return Result.Ok(value: parts)
+}

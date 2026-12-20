@@ -1,0 +1,79 @@
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+parse_num(s: string) -> int {
+    return match parse_decimal(s) {
+        Ok(value) { to_int(value) }
+        Err(error) { 0 }
+    }
+}
+
+day_number(date: string) -> int {
+    parts := split(date, "-")
+    y := parse_num(parts[0])
+    m := parse_num(parts[1])
+    d := parse_num(parts[2])
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    mut available := payment
+    mut invoices: [OpenItem] := []
+    for it in &items {
+        if it.kind == "credit_note" {
+            available = available + it.amount
+        } else {
+            push(&mut invoices, OpenItem(number: it.number, kind: it.kind, date: it.date, amount: it.amount, discount_pct: it.discount_pct, discount_days: it.discount_days))
+        }
+    }
+    sort_by(&mut invoices, fn(a: OpenItem, b: OpenItem) -> bool {
+        if a.date != b.date {
+            return a.date < b.date
+        }
+        return a.number < b.number
+    })
+    pay_day := day_number(payment_date)
+    zero := money(0d, "EUR")
+    mut lines: [Applied] := []
+    for it in &invoices {
+        if sign(available) > 0 {
+            mut disc := zero
+            if it.discount_pct > 0d && pay_day <= day_number(it.date) + it.discount_days {
+                disc = mul(it.amount, it.discount_pct / 100d, Rounding.HalfUp)
+            }
+            net := it.amount - disc
+            if available >= net {
+                push(&mut lines, Applied(number: it.number, applied: net, discount: disc))
+                available = available - net
+            } else {
+                push(&mut lines, Applied(number: it.number, applied: available, discount: zero))
+                available = zero
+            }
+        }
+    }
+    return Application(lines: lines, left_on_account: available)
+}

@@ -1,0 +1,72 @@
+vat_part(g: money, rate: int) -> money {
+    d := amount(g) * to_decimal(rate) / to_decimal(100 + rate)
+    return money(round_to(d, 2), "EUR")
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    zero := money(0d, "EUR")
+    mut g19 := zero
+    mut g7 := zero
+    mut all_back := true
+    mut any_now := false
+    for i in 0..len(lines) {
+        q := lines[i].quantity
+        b := lines[i].returned_before
+        n := lines[i].returned_now
+        if n < 0 || b < 0 || b + n > q {
+            return Result.Err(error: "too many units returned")
+        }
+        if b + n != q {
+            all_back = false
+        }
+        if n > 0 {
+            any_now = true
+        }
+        part := lines[i].unit_price * n
+        if lines[i].vat_rate == 19 {
+            g19 = g19 + part
+        } else {
+            g7 = g7 + part
+        }
+    }
+    if all_back && any_now {
+        g19 = g19 + shipping
+    }
+    total := g19 + g7
+
+    mut amounts: [money] := []
+    for i in 0..len(payments) {
+        m := payments[i].method
+        if m != "card" && m != "gift_card" && m != "store_credit" {
+            return Result.Err(error: "unknown payment method")
+        }
+        push(&mut amounts, zero)
+    }
+
+    mut remaining := total
+    order := ["card", "gift_card", "store_credit"]
+    for name in &order {
+        for i in 0..len(payments) {
+            if payments[i].method == name {
+                mut cap := payments[i].paid - payments[i].refunded_before
+                if cap < zero {
+                    cap = zero
+                }
+                take := min(cap, remaining)
+                amounts[i] = take
+                remaining = remaining - take
+            }
+        }
+    }
+    if remaining > zero {
+        return Result.Err(error: "refund exceeds refundable payments")
+    }
+
+    return Result.Ok(value: Refund(
+        to_payments: amounts,
+        gross_19: g19,
+        vat_19: vat_part(g19, 19),
+        gross_7: g7,
+        vat_7: vat_part(g7, 7)
+    ))
+}

@@ -1,0 +1,62 @@
+struct Line {
+    account: int,
+    side: string,     // "D" for debit, "C" for credit
+    amount: money     // in the entry's currency, always positive
+}
+
+struct Entry {
+    rate: decimal,    // EUR per unit of the entry's currency; 1 for EUR
+    lines: [Line]     // all lines of an entry are in the same currency
+}
+
+struct Balance {
+    account: int,
+    side: string,     // "D" or "C"
+    amount: money     // EUR, always positive
+}
+
+// `rounding_account` is the number of the rounding differences account.
+// Return Result.Err with any message when the batch must be rejected.
+post_batch(entries: [Entry], rounding_account: int) -> Result[[Balance], string] {
+    mut net: Map[int, decimal] := {}
+    for e in &entries {
+        mut origD := 0d
+        mut origC := 0d
+        mut eurD := 0d
+        mut eurC := 0d
+        for line in &e.lines {
+            a := amount(line.amount)
+            eur := round_to(a * e.rate, 2)
+            cur := net.get(line.account).unwrap_or(0d)
+            if line.side == "D" {
+                origD = origD + a
+                eurD = eurD + eur
+                net.insert(line.account, cur + eur)
+            } else {
+                origC = origC + a
+                eurC = eurC + eur
+                net.insert(line.account, cur - eur)
+            }
+        }
+        if origD != origC {
+            return Result.Err(error: "entry out of balance")
+        }
+        d := eurD - eurC
+        if d != 0d {
+            cur := net.get(rounding_account).unwrap_or(0d)
+            net.insert(rounding_account, cur - d)
+        }
+    }
+    mut ks := net.keys()
+    sort(&mut ks)
+    mut out: [Balance] := []
+    for k in &ks {
+        v := net.get(k).unwrap_or(0d)
+        if v > 0d {
+            push(&mut out, Balance(account: k, side: "D", amount: money(v, "EUR")))
+        } else if v < 0d {
+            push(&mut out, Balance(account: k, side: "C", amount: money(abs(v), "EUR")))
+        }
+    }
+    return Result.Ok(value: out)
+}

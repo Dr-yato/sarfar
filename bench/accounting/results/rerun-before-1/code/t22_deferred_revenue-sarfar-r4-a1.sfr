@@ -1,0 +1,118 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+pint(s: string) -> int {
+    mut n := 0
+    match parse_decimal(s) {
+        Ok(value) { n = to_int(value) }
+        Err(error) { panic(error) }
+    }
+    return n
+}
+
+parse_ymd(s: string) -> [int] {
+    parts := split(s, "-")
+    y := pint(clone(parts[0]))
+    m := pint(clone(parts[1]))
+    d := pint(clone(parts[2]))
+    return [y, m, d]
+}
+
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := (m + 9) % 12
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        return if is_leap(y) { 29 } else { 28 }
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+month_label(y: int, m: int) -> string {
+    ms := if m < 10 { "0" + to_string(m) } else { to_string(m) }
+    return to_string(y) + "-" + ms
+}
+
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    cur := currency(invoice)
+    inv := amount(invoice)
+    s := parse_ymd(period_start)
+    e := parse_ymd(period_end)
+    sd := days_from_civil(s[0], s[1], s[2])
+    ed := days_from_civil(e[0], e[1], e[2])
+    total := ed - sd + 1
+    cancel := len(last_service_day) > 0
+
+    mut fy := e[0]
+    mut fm := e[1]
+    mut refund := round_to(0d, 2)
+    mut total_rev := inv
+
+    if cancel {
+        l := parse_ymd(last_service_day)
+        mut ld := days_from_civil(l[0], l[1], l[2])
+        if ld > ed {
+            ld = ed
+        }
+        if ld >= ed {
+            fy = e[0]
+            fm = e[1]
+        } else {
+            fy = l[0]
+            fm = l[1]
+        }
+        unused := ed - ld
+        refund = round_to(inv * to_decimal(unused) / to_decimal(total), 2)
+        total_rev = inv - refund
+    }
+
+    mut months: [MonthRevenue] := []
+    mut acc := round_to(0d, 2)
+    mut y := s[0]
+    mut m := s[1]
+    mut done := false
+    while !done {
+        ms := days_from_civil(y, m, 1)
+        me := ms + days_in_month(y, m) - 1
+        if y == fy && m == fm {
+            rev := total_rev - acc
+            push(&mut months, MonthRevenue(month: month_label(y, m), revenue: money(rev, cur)))
+            done = true
+        } else {
+            lo := if sd > ms { sd } else { ms }
+            hi := if ed < me { ed } else { me }
+            days := hi - lo + 1
+            share := round_to(inv * to_decimal(days) / to_decimal(total), 2)
+            acc = acc + share
+            push(&mut months, MonthRevenue(month: month_label(y, m), revenue: money(share, cur)))
+            if m == 12 {
+                m = 1
+                y = y + 1
+            } else {
+                m = m + 1
+            }
+        }
+    }
+    return Schedule(months: months, refund: money(refund, cur))
+}

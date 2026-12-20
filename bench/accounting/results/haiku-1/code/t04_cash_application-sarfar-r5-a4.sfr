@@ -1,0 +1,97 @@
+// Helpers for reading "YYYY-MM-DD" dates as day numbers.
+
+int_of(s: string) -> int {
+    match parse_decimal(s) {
+        Ok(value) { return to_int(value) }
+        Err(error) { panic(error) }
+    }
+}
+
+// Days since 1970-01-01 (proleptic Gregorian calendar).
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+days_of(s: string) -> int {
+    parts := split(s, "-")
+    return days_from_civil(int_of(clone(parts[0])), int_of(clone(parts[1])), int_of(clone(parts[2])))
+}
+
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    // Open credit notes are used up together with the payment.
+    mut pool := amount(payment)
+    mut invoices: [OpenItem] := []
+    for it in items {
+        if it.kind == "credit_note" {
+            pool = pool + amount(it.amount)
+        } else {
+            push(&mut invoices, clone(it))
+        }
+    }
+
+    // Oldest invoice date first; ties go to the lower invoice number.
+    sort_by(&mut invoices, fn(a: OpenItem, b: OpenItem) -> bool {
+        days_of(clone(a.date)) < days_of(clone(b.date)) || (days_of(clone(a.date)) == days_of(clone(b.date)) && a.number < b.number)
+    })
+
+    // Payment day number, computed once outside the loop.
+    pay_day := days_of(clone(payment_date))
+
+    mut lines: [Applied] := []
+    for i in 0..len(invoices) {
+        if pool > 0d {
+            inv := clone(invoices[i])
+            full := amount(inv.amount)
+
+            // Early-payment discount, only if paid in time.
+            mut disc := 0d
+            inv_day := days_of(clone(inv.date))
+            if inv.discount_pct > 0d && pay_day - inv_day <= inv.discount_days {
+                disc = round_to(full * inv.discount_pct / 100d, 2)
+            }
+            cost := full - disc
+
+            if pool >= cost {
+                // Fully settled, with discount if granted.
+                pool = pool - cost
+                push(&mut lines, Applied(number: inv.number, applied: money(cost, "EUR"), discount: money(disc, "EUR")))
+            } else {
+                // Part payment: no discount.
+                push(&mut lines, Applied(number: inv.number, applied: money(pool, "EUR"), discount: money(0d, "EUR")))
+                pool = 0d
+            }
+        }
+    }
+
+    return Application(lines: lines, left_on_account: money(pool, "EUR"))
+}

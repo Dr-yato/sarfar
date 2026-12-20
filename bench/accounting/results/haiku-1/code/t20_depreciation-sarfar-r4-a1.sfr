@@ -1,0 +1,73 @@
+struct ScheduleYear {
+    year: int,
+    depreciation: money,  // EUR
+    book_value: money     // EUR, at the end of the year
+}
+
+// Whole cents of an EUR amount (EUR amounts have two places).
+cents_of(m: money) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// EUR money from a whole number of cents.
+eur_from_cents(c: int) -> money {
+    return money(round_to(to_decimal(c) / 100d, 2), "EUR")
+}
+
+// depreciable * months / total, in cents, rounded half away from zero.
+// All values are positive here.
+round_share(depreciable: int, months: int, total: int) -> int {
+    num := depreciable * months
+    mut q := num / total
+    r := num % total
+    if 2 * r >= total {
+        q = q + 1
+    }
+    return q
+}
+
+// `cost` and `residual_value` are net EUR amounts (`residual_value` may be 0 and is below
+// `cost`). `useful_life` is in whole years (at least 1). The asset was bought in month
+// `purchase_month` (1 to 12) of `purchase_year`. Returns one entry per year, in order.
+depreciation_schedule(cost: money, residual_value: money, useful_life: int, purchase_year: int, purchase_month: int) -> [ScheduleYear] {
+    mut out: [ScheduleYear] := []
+    cost_c := cents_of(cost)
+
+    // Low-value assets (cost up to 800.00) are expensed in full in the year of purchase.
+    if cost_c <= 80000 {
+        push(&mut out, ScheduleYear(year: purchase_year, depreciation: eur_from_cents(cost_c), book_value: eur_from_cents(0)))
+        return out
+    }
+
+    depreciable_c := cost_c - cents_of(residual_value)
+    months_total := 12 * useful_life
+
+    mut remaining := months_total
+    mut months_in_year := 13 - purchase_month
+    mut accumulated := 0
+    mut year := purchase_year
+
+    while remaining > 0 {
+        mut m := months_in_year
+        if m > remaining {
+            m = remaining
+        }
+        remaining = remaining - m
+
+        mut dep := 0
+        if remaining == 0 {
+            // Final year takes whatever is left, so the book value ends at residual value.
+            dep = depreciable_c - accumulated
+        } else {
+            dep = round_share(depreciable_c, m, months_total)
+        }
+
+        accumulated = accumulated + dep
+        push(&mut out, ScheduleYear(year: year, depreciation: eur_from_cents(dep), book_value: eur_from_cents(cost_c - accumulated)))
+
+        year = year + 1
+        months_in_year = 12
+    }
+
+    return out
+}

@@ -1,0 +1,78 @@
+year_of(s: string) -> int {
+    for y in 0..=9999 {
+        if to_string(y) == s {
+            return y
+        }
+    }
+    return 0
+}
+
+one_year_after(date: string) -> string {
+    parts := split(date, "-")
+    y := year_of(parts[0])
+    mut day := parts[2]
+    if parts[1] == "02" && parts[2] == "29" {
+        day = "28"
+    }
+    return to_string(y + 1) + "-" + parts[1] + "-" + day
+}
+
+revalue(closing_date: string, items: [OpenItem], closing_rates: Map[string, decimal]) -> Result[Revaluation, string] {
+    zero := money(0d, "EUR")
+    limit := one_year_after(closing_date)
+    mut codes: [string] := []
+    mut g: Map[string, money] := {}
+    mut l: Map[string, money] := {}
+
+    for it in &items {
+        c := currency(it.amount)
+        rate := closing_rates.get(c).unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "no closing rate for " + c)
+        }
+        if !contains(codes, c) {
+            push(&mut codes, c)
+            g.insert(c, zero)
+            l.insert(c, zero)
+        }
+    }
+    sort(&mut codes)
+
+    mut results: [ItemResult] := []
+    mut tg := zero
+    mut tl := zero
+
+    for it in &items {
+        c := currency(it.amount)
+        rate := closing_rates.get(c).unwrap_or(0d)
+        new_value := money(round_to(amount(it.amount) / rate, 2), "EUR")
+        mut diff := zero
+        if it.kind == "receivable" {
+            diff = new_value - it.booked_eur
+        } else {
+            diff = it.booked_eur - new_value
+        }
+        short_term := it.due <= limit
+        mut value := new_value
+        mut booked := diff
+        if diff > zero && !short_term {
+            value = it.booked_eur
+            booked = zero
+        }
+        if booked > zero {
+            tg = tg + booked
+            g.insert(c, g.get(c).unwrap_or(zero) + booked)
+        } else if booked < zero {
+            tl = tl + booked
+            l.insert(c, l.get(c).unwrap_or(zero) + booked)
+        }
+        push(&mut results, ItemResult(number: it.number, value_eur: value, difference: booked))
+    }
+
+    mut curs: [CurrencyResult] := []
+    for c in &codes {
+        push(&mut curs, CurrencyResult(currency: clone(c), gains: g.get(c).unwrap_or(zero), losses: l.get(c).unwrap_or(zero)))
+    }
+
+    return Result.Ok(value: Revaluation(items: results, currencies: curs, total_gains: tg, total_losses: tl))
+}

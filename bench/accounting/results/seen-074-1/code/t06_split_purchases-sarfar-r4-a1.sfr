@@ -1,0 +1,59 @@
+struct Request {
+    requester: string,
+    vendor_id: int,
+    date: string,   // "YYYY-MM-DD"
+    amount: money   // any currency
+}
+
+// `rates` maps a currency code to EUR per unit. Return Result.Err with any message for an error.
+approvals(requests: [Request], rates: Map[string, decimal]) -> Result[[[string]], string] {
+    mut dates: [date] := []
+    mut eur: [money] := []
+    for r in &requests {
+        match parse_date(r.date) {
+            Ok(value) { push(&mut dates, value) }
+            Err(error) { return Result.Err(error: error) }
+        }
+        c := currency(r.amount)
+        if c == "EUR" {
+            push(&mut eur, r.amount)
+        } else {
+            match rates.get(c) {
+                Some(value) {
+                    if value <= 0d {
+                        return Result.Err(error: "invalid rate for " + c)
+                    }
+                    push(&mut eur, convert(r.amount, "EUR", value, Rounding.HalfUp))
+                }
+                None {
+                    return Result.Err(error: "no rate for " + c)
+                }
+            }
+        }
+    }
+
+    limit_finance := money(1000d, "EUR")
+    limit_cfo := money(10000d, "EUR")
+    mut out: [[string]] := []
+    n := len(requests)
+    for i in 0..n {
+        mut total := eur[i]
+        for j in 0..i {
+            if requests[j].requester == requests[i].requester && requests[j].vendor_id == requests[i].vendor_id {
+                d := days_between(dates[j], dates[i])
+                if d >= 0 && d <= 30 {
+                    total = total + eur[j]
+                }
+            }
+        }
+        mut list: [string] := ["manager"]
+        if total > limit_finance {
+            push(&mut list, "finance")
+        }
+        if total > limit_cfo {
+            push(&mut list, "cfo")
+        }
+        push(&mut out, list)
+    }
+    return Result.Ok(value: out)
+}

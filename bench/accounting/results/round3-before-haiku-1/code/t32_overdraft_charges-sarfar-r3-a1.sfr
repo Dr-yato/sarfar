@@ -1,0 +1,167 @@
+struct DayBalance {
+    date: string,     // "YYYY-MM-DD", a day of the quarter on which something was booked
+    balance: money    // EUR, the closing balance of that day; negative when the account is overdrawn
+}
+
+struct Terms {
+    limit: money,              // EUR, the agreed overdraft limit, 0 or more (5000.00: the account may go down to -5,000.00)
+    rate_within_pct: decimal,  // percent per year on the overdraft up to the limit
+    rate_over_pct: decimal,    // percent per year on the part above the limit
+    fee_per_day: money,        // EUR, for each day the account closes over the limit
+    fee_cap_month: money       // EUR, the most that these fees can come to in one calendar month
+}
+
+struct Charges {
+    days_overdrawn: int,       // days that closed with a balance below zero
+    days_over_limit: int,      // days that closed over the limit
+    interest_within: money,    // EUR
+    interest_over: money,      // EUR
+    fees: money,               // EUR
+    total: money               // EUR
+}
+
+// Converts a "YYYY-MM-DD" string into its year, month and day numbers.
+parse_number(s: string) -> int {
+    return parse_int(s).expect("bad number")
+}
+
+ymd(s: string) -> [int] {
+    parts := split(s, "-")
+    return [parse_number(parts[0]), parse_number(parts[1]), parse_number(parts[2])]
+}
+
+// A sortable integer for a calendar day: YYYYMMDD.
+day_key(y: int, m: int, d: int) -> int {
+    return y * 10000 + m * 100 + d
+}
+
+date_key(s: string) -> int {
+    p := ymd(s)
+    return day_key(p[0], p[1], p[2])
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        mut leap := false
+        if y % 4 == 0 {
+            leap = true
+            if y % 100 == 0 {
+                leap = false
+                if y % 400 == 0 {
+                    leap = true
+                }
+            }
+        }
+        if leap {
+            return 29
+        }
+        return 28
+    }
+    if contains([4, 6, 9, 11], m) {
+        return 30
+    }
+    return 31
+}
+
+// `opening_balance` is the closing balance in EUR of the last day before the quarter.
+// `quarter_start` and `quarter_end` are the first and the last day of the quarter ("YYYY-MM-DD").
+// `balances` is in date order, with at most one entry per day.
+overdraft_charges(opening_balance: money, quarter_start: string, quarter_end: string, balances: [DayBalance], terms: Terms) -> Charges {
+    first := ymd(quarter_start)
+    last := ymd(quarter_end)
+    last_key := day_key(last[0], last[1], last[2])
+
+    // Booking days as sortable keys, with the closing balance of each.
+    // A sentinel key after the quarter lets the walk below stop without bounds checks.
+    mut keys: [int] := []
+    mut vals: [decimal] := []
+    for b in &balances {
+        push(&mut keys, date_key(b.date))
+        push(&mut vals, amount(b.balance))
+    }
+    push(&mut keys, 99999999)
+    push(&mut vals, 0d)
+
+    lim := amount(terms.limit)
+    rate_in := terms.rate_within_pct
+    rate_out := terms.rate_over_pct
+    fee := amount(terms.fee_per_day)
+    cap := amount(terms.fee_cap_month)
+
+    mut cur_amt := amount(opening_balance)
+    mut bi := 0
+    mut days_od := 0
+    mut days_over := 0
+    mut sum_within := 0d    // sum over overdrawn days of the amount up to the limit
+    mut sum_over := 0d      // sum over days of the amount above the limit
+    mut fees := 0d
+    mut month_count := 0    // days over the limit in the current calendar month
+
+    mut y := first[0]
+    mut m := first[1]
+    mut d := first[2]
+    mut cur := day_key(y, m, d)
+
+    while cur <= last_key {
+        // Take the closing balance of the latest booking on or before this day.
+        while keys[bi] <= cur {
+            cur_amt = vals[bi]
+            bi = bi + 1
+        }
+
+        if cur_amt < 0d {
+            days_od = days_od + 1
+            depth := 0d - cur_amt
+            inside := min(depth, lim)
+            sum_within = sum_within + inside
+            if depth > lim {
+                days_over = days_over + 1
+                sum_over = sum_over + (depth - lim)
+                month_count = month_count + 1
+            }
+        }
+
+        // Close the calendar month (or the quarter): apply the fee cap once per month.
+        mut close_month := false
+        if d == days_in_month(y, m) {
+            close_month = true
+        }
+        if cur == last_key {
+            close_month = true
+        }
+        if close_month {
+            fees = fees + min(to_decimal(month_count) * fee, cap)
+            month_count = 0
+        }
+
+        // Advance to the next calendar day.
+        d = d + 1
+        if d > days_in_month(y, m) {
+            d = 1
+            m = m + 1
+            if m > 12 {
+                m = 1
+                y = y + 1
+            }
+        }
+        cur = day_key(y, m, d)
+    }
+
+    // Interest = (sum of daily amounts) * rate / 100 / 360, rounded once to the cent.
+    inside_interest := round_to(sum_within * rate_in / 36000d, 2)
+    above_interest := round_to(sum_over * rate_out / 36000d, 2)
+
+    interest_within := money(inside_interest, "EUR")
+    interest_over := money(above_interest, "EUR")
+    fee_total := money(round_to(fees, 2), "EUR")
+    total := interest_within + interest_over + fee_total
+
+    return Charges(
+        days_overdrawn: days_od,
+        days_over_limit: days_over,
+        interest_within: interest_within,
+        interest_over: interest_over,
+        fees: fee_total,
+        total: total
+    )
+}

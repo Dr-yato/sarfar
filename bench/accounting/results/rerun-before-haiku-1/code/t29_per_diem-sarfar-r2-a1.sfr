@@ -1,0 +1,114 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+// Parses a non-negative integer from a string such as "05" or "2025".
+parse_int(s: string) -> int {
+    r := parse_decimal(s)
+    mut out := 0
+    match r {
+        Ok(value) { out = to_int(value) }
+        Err(error) { panic("bad number: " + s) }
+    }
+    return out
+}
+
+// Days from 1970-01-01 to the given civil date (proleptic Gregorian calendar).
+days_from_civil(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// "YYYY-MM-DD" -> day number.
+date_number(s: string) -> int {
+    parts := split(s, "-")
+    return days_from_civil(parse_int(parts[0]), parse_int(parts[1]), parse_int(parts[2]))
+}
+
+// "HH:MM" -> minutes since midnight.
+clock_minutes(s: string) -> int {
+    parts := split(s, ":")
+    return parse_int(parts[0]) * 60 + parse_int(parts[1])
+}
+
+// The cut for one meal, taken from the full-day rate, rounded to the cent.
+cut_for(kind: string, full_day: money) -> money {
+    mut pct := 0.40d
+    if kind == "breakfast" {
+        pct = 0.20d
+    } else if kind != "lunch" && kind != "dinner" {
+        panic("unknown meal kind: " + kind)
+    }
+    amt := round_to(amount(full_day) * pct, 2)
+    return money(amt, currency(full_day))
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep_parts := split(departure, " ")
+    back_parts := split(back_home, " ")
+    dep_day := date_number(dep_parts[0])
+    ret_day := date_number(back_parts[0])
+    dep_min := clock_minutes(dep_parts[1])
+    ret_min := clock_minutes(back_parts[1])
+
+    count := ret_day - dep_day + 1
+    away := (ret_day - dep_day) * 1440 + ret_min - dep_min
+    nothing := money(0.00d, "EUR")
+
+    mut days: [money] := []
+    mut total := nothing
+    mut i := 0
+    while i < count {
+        day := dep_day + i
+
+        // Base allowance for this calendar day.
+        mut base := full_day
+        if count == 1 {
+            if away > 480 {
+                base = reduced
+            } else {
+                base = nothing
+            }
+        } else if i == 0 {
+            base = reduced
+        } else if i == count - 1 {
+            base = reduced
+        }
+
+        // Cuts for meals given on this day.
+        mut cuts := nothing
+        for meal in &meals {
+            if date_number(meal.date) == day {
+                cuts = cuts + cut_for(meal.kind, full_day)
+            }
+        }
+
+        // The allowance cannot go below zero.
+        mut owed := base - cuts
+        if owed < nothing {
+            owed = nothing
+        }
+
+        push(&mut days, owed)
+        total = total + owed
+        i = i + 1
+    }
+
+    return Allowance(days: days, total: total)
+}

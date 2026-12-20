@@ -1,0 +1,74 @@
+struct Meal {
+    date: string,
+    kind: string
+}
+
+struct Allowance {
+    days: [money],
+    total: money
+}
+
+// Days since 1970-01-01 (Howard Hinnant's days_from_civil), from "YYYY-MM-DD".
+day_number(text: string) -> int {
+    parts := split(text, "-")
+    mut y := parse_int(parts[0]).unwrap_or(0)
+    m := parse_int(parts[1]).unwrap_or(0)
+    d := parse_int(parts[2]).unwrap_or(0)
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mut mp := m - 3
+    if m <= 2 {
+        mp = m + 9
+    }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Minutes since 1970-01-01 00:00, from "YYYY-MM-DD HH:MM".
+minute_number(text: string) -> int {
+    parts := split(text, " ")
+    hm := split(clone(parts[1]), ":")
+    h := parse_int(hm[0]).unwrap_or(0)
+    mi := parse_int(hm[1]).unwrap_or(0)
+    return day_number(clone(parts[0])) * 1440 + h * 60 + mi
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    start := minute_number(clone(departure))
+    finish := minute_number(clone(back_home))
+    first := start / 1440
+    last := finish / 1440
+    zero := eur(0d)
+    mut days: [money] := []
+    mut total := zero
+    for day in first..=last {
+        mut rate := full_day
+        if first == last {
+            rate = if finish - start > 8 * 60 { reduced } else { zero }
+        } else if day == first || day == last {
+            rate = reduced
+        }
+        mut cut := zero
+        for m in &meals {
+            if day_number(clone(m.date)) == day {
+                share := if m.kind == "breakfast" { 0.20d } else { 0.40d }
+                cut = cut + eur(amount(full_day) * share)
+            }
+        }
+        mut pay := rate - cut
+        if pay < zero {
+            pay = zero
+        }
+        push(&mut days, pay)
+        total = total + pay
+    }
+    return Allowance(days: days, total: total)
+}

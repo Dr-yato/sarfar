@@ -1,0 +1,59 @@
+struct CashDeposit {
+    id: string,
+    customer: string,
+    date: string,       // "YYYY-MM-DD"
+    amount: money       // EUR, always positive
+}
+
+struct Report {
+    kind: string,            // "SINGLE" or "LINKED"
+    customer: string,
+    date: string,            // "YYYY-MM-DD", the deposit that caused the report
+    total: money,
+    deposit_ids: [string]
+}
+
+// `threshold` is in EUR; `window_days` is the window length in calendar days.
+cash_reports(deposits: [CashDeposit], threshold: money, window_days: int) -> [Report] {
+    mut out: [Report] := []
+    mut pending: [int] := []
+    for i in 0..len(deposits) {
+        cur_amount := deposits[i].amount
+        cur_customer := deposits[i].customer
+        cur_date_s := deposits[i].date
+        cur_id := deposits[i].id
+        if cur_amount >= threshold {
+            ids1: [string] := [cur_id]
+            out.push(Report(kind: "SINGLE", customer: cur_customer, date: cur_date_s, total: cur_amount, deposit_ids: ids1))
+        } else {
+            cur := parse_date(cur_date_s).expect("bad date")
+            mut ids: [string] := []
+            mut members: [int] := []
+            mut total := cur_amount
+            for j in &pending {
+                if deposits[j].customer == cur_customer {
+                    pd := parse_date(deposits[j].date).expect("bad date")
+                    if days_between(pd, cur) < window_days {
+                        ids.push(deposits[j].id)
+                        members.push(j)
+                        total = total + deposits[j].amount
+                    }
+                }
+            }
+            ids.push(cur_id)
+            if total >= threshold {
+                out.push(Report(kind: "LINKED", customer: cur_customer, date: cur_date_s, total: total, deposit_ids: ids))
+                mut rest: [int] := []
+                for j in &pending {
+                    if !contains(members, j) {
+                        rest.push(j)
+                    }
+                }
+                pending = rest
+            } else {
+                pending.push(i)
+            }
+        }
+    }
+    return out
+}

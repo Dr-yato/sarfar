@@ -1,0 +1,36 @@
+struct Payslip {
+    social: money,    // employee social contribution
+    taxable: money,   // taxable pay, in whole euros
+    tax: money,       // income tax
+    net: money        // what we transfer to the employee
+}
+
+// All amounts are in EUR and never negative (0 when there is none). `allowance` is the
+// monthly tax-free allowance from the employee's tax card.
+payslip(cash_pay: money, benefit_in_kind: money, expense_refunds: money, allowance: money) -> Payslip {
+    zero := money(0d, "EUR")
+    social_cap := money(6000d, "EUR")
+
+    // Gross pay includes the benefit in kind, which is taxed but not paid out.
+    gross := cash_pay + benefit_in_kind
+
+    // Social contribution: 9.3% of gross up to the ceiling, rounded commercially to the cent.
+    capped := min(gross, social_cap)
+    social := mul(capped, 0.093d, Rounding.HalfUp)
+
+    // Taxable pay: gross less social contribution and allowance, not below zero, whole euros.
+    pre_tax := gross - social - allowance
+    taxable := round_to(max(pre_tax, zero), 0, Rounding.Down)
+
+    // Progressive income tax on the taxable pay, summed exactly, then rounded down to the cent.
+    t := amount(taxable)
+    band1 := min(t, 2000d) * 0.125d
+    band2 := max(0d, min(t, 5000d) - 2000d) * 0.275d
+    band3 := max(0d, t - 5000d) * 0.4175d
+    tax := money(round_to(band1 + band2 + band3, 2, Rounding.Down), "EUR")
+
+    // Net pay: cash pay less social contribution and tax, plus expense refunds (which carry no tax).
+    net := cash_pay - social - tax + expense_refunds
+
+    return Payslip(social: social, taxable: taxable, tax: tax, net: net)
+}

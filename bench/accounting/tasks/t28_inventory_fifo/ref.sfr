@@ -1,0 +1,92 @@
+struct Movement {
+    kind: string,
+    reference: string,
+    quantity: int,
+    invoice_amount: money
+}
+
+struct FifoMonth {
+    sale_costs: [money],
+    cost_of_sales: money,
+    closing_quantity: int,
+    closing_value: money
+}
+
+// A lot on the shelf: what it came in with, and what is still left of it.
+struct Lot {
+    units_in: int,
+    value_in: money,
+    units_left: int,
+    value_left: money
+}
+
+struct Sold {
+    reference: string,
+    units: int,
+    cost: money
+}
+
+eur(d: decimal) -> money {
+    return money(round_to(d, 2), "EUR")
+}
+
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut lots: [Lot] := []
+    mut sold: [Sold] := []
+    mut sale_costs: [money] := []
+    mut cogs := eur(0d)
+    for mv in &movements {
+        if mv.kind == "purchase" {
+            push(&mut lots, Lot(units_in: mv.quantity, value_in: mv.invoice_amount, units_left: mv.quantity, value_left: mv.invoice_amount))
+        } else if mv.kind == "sale" {
+            mut on_hand := 0
+            for l in &lots {
+                on_hand = on_hand + l.units_left
+            }
+            if mv.quantity > on_hand {
+                return Result.Err(error: "sale {mv.reference} is for more units than are in stock")
+            }
+            mut still := mv.quantity
+            mut cost := eur(0d)
+            for l in &mut lots {
+                if still == 0 {
+                    break
+                }
+                if l.units_left == 0 {
+                    continue
+                }
+                mut take := l.units_left
+                if still < take {
+                    take = still
+                }
+                mut part := l.value_left
+                if take < l.units_left {
+                    part = prorate(l.value_in, take, l.units_in, Rounding.HalfUp)
+                }
+                l.units_left = l.units_left - take
+                l.value_left = l.value_left - part
+                cost = cost + part
+                still = still - take
+            }
+            push(&mut sale_costs, cost)
+            push(&mut sold, Sold(reference: clone(mv.reference), units: mv.quantity, cost: cost))
+            cogs = cogs + cost
+        } else {
+            mut back := eur(0d)
+            for s in &sold {
+                if s.reference == mv.reference {
+                    back = prorate(s.cost, mv.quantity, s.units, Rounding.HalfUp)
+                }
+            }
+            push(&mut lots, Lot(units_in: mv.quantity, value_in: back, units_left: mv.quantity, value_left: back))
+            cogs = cogs - back
+        }
+    }
+    mut units := 0
+    mut value := eur(0d)
+    for l in &lots {
+        units = units + l.units_left
+        value = value + l.value_left
+    }
+    return Result.Ok(value: FifoMonth(sale_costs: sale_costs, cost_of_sales: cogs, closing_quantity: units, closing_value: value))
+}

@@ -1,0 +1,162 @@
+struct StandingOrder {
+    order_id: int,
+    amount: money,       // EUR, above zero
+    frequency: string,   // "monthly" or "quarterly"
+    first_date: string,  // "YYYY-MM-DD", the first due date
+    last_date: string    // "YYYY-MM-DD", or "" when the order runs until further notice
+}
+
+struct Credit {
+    date: string,    // "YYYY-MM-DD", the booking day, a working day inside the period
+    amount: money    // EUR, above zero
+}
+
+struct Execution {
+    date: string,    // "YYYY-MM-DD", the day the bank runs the order
+    order_id: int,
+    amount: money,   // EUR
+    status: string   // "EXECUTED" or "SKIPPED"
+}
+
+struct Forecast {
+    executions: [Execution],
+    total_executed: money,    // EUR
+    total_skipped: money,     // EUR
+    closing_balance: money    // EUR, the balance at the end of the period
+}
+
+struct Ymd {
+    y: int,
+    m: int,
+    d: int
+}
+
+struct Event {
+    day: int,          // day serial (days since 1970-01-01)
+    is_credit: bool,
+    order_id: int,
+    amount: money
+}
+
+// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+days_from_civil(y: int, m: int, d: int) -> int {
+    yy := if m <= 2 { y - 1 } else { y }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Civil date for a day serial.
+to_ymd(z: int) -> Ymd {
+    zz := z + 719468
+    era := zz / 146097
+    doe := zz - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    year := if m <= 2 { y + 1 } else { y }
+    return Ymd(y: year, m: m, d: d)
+}
+
+date_serial(s: string) -> int {
+    parts := split(s, "-")
+    y := parse_int(parts[0]).expect("bad date")
+    m := parse_int(parts[1]).expect("bad date")
+    d := parse_int(parts[2]).expect("bad date")
+    return days_from_civil(y, m, d)
+}
+
+format_day(z: int) -> string {
+    c := to_ymd(z)
+    return pad_start(to_string(c.y), 4, "0") + "-" + pad_start(to_string(c.m), 2, "0") + "-" + pad_start(to_string(c.d), 2, "0")
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        leap := (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        if leap {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// `opening_balance` is the balance in EUR at the start of the period, 0 or more.
+// `period_start` and `period_end` are the first and the last day of the period ("YYYY-MM-DD").
+// `credits` are the expected incoming payments, in date order.
+forecast_orders(opening_balance: money, period_start: string, period_end: string, orders: [StandingOrder], credits: [Credit]) -> Forecast {
+    ps := date_serial(period_start)
+    pe := date_serial(period_end)
+
+    // Credits first, so that a stable sort by day keeps them ahead of orders on the same day.
+    mut events: [Event] := []
+    for c in &credits {
+        push(&mut events, Event(day: date_serial(c.date), is_credit: true, order_id: 0, amount: c.amount))
+    }
+
+    // Generate every due date from the first due date onward, then keep those that run in the period.
+    for o in &orders {
+        fc := to_ymd(date_serial(o.first_date))
+        step := if o.frequency == "quarterly" { 3 } else { 1 }
+        has_last := len(o.last_date) > 0
+        last_serial := if has_last { date_serial(o.last_date) } else { 0 }
+        base := fc.y * 12 + fc.m - 1
+
+        mut running := true
+        mut k := 0
+        while running {
+            mi := base + k * step
+            yy := mi / 12
+            mm := mi % 12 + 1
+            dim := days_in_month(yy, mm)
+            dd := if fc.d < dim { fc.d } else { dim }
+            due := days_from_civil(yy, mm, dd)
+            if due > pe || (has_last && due > last_serial) {
+                running = false
+            } else {
+                // Weekday with Monday = 0: 1970-01-01 was a Thursday (3).
+                wd := (due + 3) % 7
+                run_day := if wd == 5 { due + 2 } else { if wd == 6 { due + 1 } else { due } }
+                if run_day >= ps && run_day <= pe {
+                    push(&mut events, Event(day: run_day, is_credit: false, order_id: o.order_id, amount: o.amount))
+                }
+                k = k + 1
+            }
+        }
+    }
+
+    // Stable sort: by day, credits before orders, orders in list order.
+    sort_by(&mut events, fn(a: Event, b: Event) -> bool { a.day < b.day })
+
+    mut balance := opening_balance
+    mut total_executed := money(0d, "EUR")
+    mut total_skipped := money(0d, "EUR")
+    mut executions: [Execution] := []
+
+    for e in &events {
+        if e.is_credit {
+            balance = balance + e.amount
+        } else {
+            if balance >= e.amount {
+                balance = balance - e.amount
+                total_executed = total_executed + e.amount
+                push(&mut executions, Execution(date: format_day(e.day), order_id: e.order_id, amount: e.amount, status: "EXECUTED"))
+            } else {
+                total_skipped = total_skipped + e.amount
+                push(&mut executions, Execution(date: format_day(e.day), order_id: e.order_id, amount: e.amount, status: "SKIPPED"))
+            }
+        }
+    }
+
+    return Forecast(executions: executions, total_executed: total_executed, total_skipped: total_skipped, closing_balance: balance)
+}

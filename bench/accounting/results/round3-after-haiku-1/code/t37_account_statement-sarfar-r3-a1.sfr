@@ -1,0 +1,77 @@
+// Period statement for one current account (ticket CA-77).
+// Dates are "YYYY-MM-DD" strings. `date_key` turns one into an int (YYYYMMDD)
+// so that dates can be compared and sorted.
+
+date_key(s: string) -> int {
+    return parse_int(replace(s, "-", "")).expect("invalid date")
+}
+
+// A card hold is open on the end day when it was authorised on or before that
+// day, has not been collected by that day, and is at most seven days old.
+hold_is_open(h: &CardHold, end_key: int, end_date: date) -> bool {
+    auth_key := date_key(h.authorised)
+    if auth_key > end_key {
+        return false
+    }
+    if h.settled != "" && date_key(h.settled) <= end_key {
+        return false
+    }
+    auth_date := parse_date(h.authorised).expect("invalid authorised date")
+    return days_between(auth_date, end_date) <= 7
+}
+
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    start_key := date_key(period_start)
+    end_key := date_key(period_end)
+    end_date := parse_date(period_end).expect("invalid period end")
+    zero := money(0d, "EUR")
+
+    // Pass over all entries booked up to the period end. Collect those booked
+    // inside the period, and total what is not yet value-dated at the period end.
+    mut inside: [Entry] := []
+    mut future_value := zero
+    mut future_credits := zero
+    for e in entries {
+        bk := date_key(e.booking_date)
+        if bk <= end_key {
+            vk := date_key(e.value_date)
+            if vk > end_key {
+                future_value = future_value + e.amount
+                if sign(e.amount) > 0 {
+                    future_credits = future_credits + e.amount
+                }
+            }
+            if bk >= start_key {
+                push(&mut inside, e)
+            }
+        }
+    }
+
+    // Stable sort by booking date: same-day entries keep the core system's order.
+    sort_by(&mut inside, fn(a: Entry, b: Entry) -> bool {
+        date_key(a.booking_date) < date_key(b.booking_date)
+    })
+
+    // Running balance from the opening balance.
+    mut running := opening_balance
+    mut lines: [StatementLine] := []
+    for e in inside {
+        running = running + e.amount
+        push(&mut lines, StatementLine(reference: e.reference, amount: e.amount, balance: running))
+    }
+
+    booked := running
+    value_dated := booked - future_value
+
+    // Card holds still open at the end of the period.
+    mut holds_open := zero
+    for h in &holds {
+        if hold_is_open(h, end_key, end_date) {
+            holds_open = holds_open + h.amount
+        }
+    }
+
+    available := booked + overdraft_limit - holds_open - future_credits
+
+    return Statement(lines: lines, booked_balance: booked, value_dated_balance: value_dated, open_holds: holds_open, available: available)
+}

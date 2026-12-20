@@ -1,0 +1,22 @@
+approvers(expense: money, rates: Map[string, decimal]) -> Result[[string], string] {
+    amt := amount(expense)
+    if amt <= 0d {
+        return Result.Err(error: "amount must be positive")
+    }
+    cur := currency(expense)
+    mut eur := amt
+    if cur != "EUR" {
+        rate := rates.get(cur).unwrap_or(0d)
+        if rate <= 0d {
+            return Result.Err(error: "missing or invalid rate")
+        }
+        eur = mul(amt, rate, 2, Rounding.HalfUp)
+    }
+    if eur < 500.00d {
+        return Result.Ok(value: ["manager"])
+    }
+    if eur <= 5000.00d {
+        return Result.Ok(value: ["manager", "finance"])
+    }
+    return Result.Ok(value: ["manager", "finance", "cfo"])
+}

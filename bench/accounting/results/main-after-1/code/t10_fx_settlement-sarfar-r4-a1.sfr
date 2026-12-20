@@ -1,0 +1,46 @@
+struct Invoice {
+    amount: money,       // invoice amount in the invoice currency (never EUR)
+    booked_eur: money    // the EUR amount the receivable was booked at
+}
+
+struct Payment {
+    amount: money,       // in the invoice currency, always positive
+    rate: decimal        // units of the invoice currency for 1 EUR on the payment day
+}
+
+struct PaymentResult {
+    eur_received: money,
+    cleared_eur: money,
+    difference: money    // gain positive, loss negative
+}
+
+struct Settlement {
+    lines: [PaymentResult],   // one per payment, in the same order
+    open_amount: money,       // still open, in the invoice currency
+    open_eur: money           // booked EUR still open
+}
+
+// Return Result.Err with any message for a rejected request.
+settle(invoice: Invoice, payments: [Payment]) -> Result[Settlement, string] {
+    total := invoice.amount
+    booked := invoice.booked_eur
+    mut open_amount := invoice.amount
+    mut open_eur := invoice.booked_eur
+    mut lines: [PaymentResult] := []
+    for p in &payments {
+        pay := p.amount
+        if pay > open_amount {
+            return Result.Err(error: "payment exceeds open amount")
+        }
+        received := convert_div(pay, "EUR", p.rate, Rounding.HalfUp)
+        mut cleared := open_eur
+        if pay != open_amount {
+            cleared = prorate(booked, pay, total, Rounding.HalfUp)
+        }
+        diff := received - cleared
+        open_amount = open_amount - pay
+        open_eur = open_eur - cleared
+        push(&mut lines, PaymentResult(eur_received: received, cleared_eur: cleared, difference: diff))
+    }
+    return Result.Ok(value: Settlement(lines: lines, open_amount: open_amount, open_eur: open_eur))
+}

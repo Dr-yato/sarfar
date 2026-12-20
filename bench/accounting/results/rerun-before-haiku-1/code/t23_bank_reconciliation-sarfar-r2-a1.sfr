@@ -1,0 +1,134 @@
+// Bank statement reconciliation for one customer (AR-377).
+
+// Invoice numbers mentioned in a payment reference: each word that starts
+// with "INV-", upper-cased. Punctuation is turned into spaces first, so an
+// invoice number only counts as a whole word.
+ref_tokens(reference: string) -> [string] {
+    mut t := upper(reference)
+    t = join(split(t, ","), " ")
+    t = join(split(t, "."), " ")
+    t = join(split(t, ";"), " ")
+    t = join(split(t, ":"), " ")
+    t = join(split(t, "/"), " ")
+    t = join(split(t, "("), " ")
+    t = join(split(t, ")"), " ")
+    t = join(split(t, "!"), " ")
+    t = join(split(t, "?"), " ")
+    t = join(split(t, "#"), " ")
+    t = join(split(t, "'"), " ")
+    mut found: [string] := []
+    words := split(t, " ")
+    for w in &words {
+        parts := split(clone(w), "-")
+        if len(parts) >= 2 && parts[0] == "INV" {
+            push(&mut found, clone(w))
+        }
+    }
+    return found
+}
+
+// Position of the invoice with this number in the open-items list, or -1.
+find_open(invoices: &[OpenInvoice], number: string) -> int {
+    for j in 0..len(invoices) {
+        if invoices[j].number == number {
+            return j
+        }
+    }
+    return -1
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    n := len(payments)
+    m := len(invoices)
+    zero := money(0.00d, "EUR")
+    limit := money(15.00d, "EUR")
+
+    // Whether each open invoice (by list position) is still open.
+    mut open_now: [bool] := []
+    for j in 0..m {
+        push(&mut open_now, true)
+    }
+
+    // One result per statement line, unmatched until shown otherwise.
+    mut lines: [LineMatch] := []
+    for i in 0..n {
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: [], charges: zero))
+    }
+
+    // Step 1: by reference.
+    for i in 0..n {
+        toks := ref_tokens(clone(payments[i].reference))
+        if len(toks) > 0 {
+            mut ok := true
+            mut picked: [int] := []
+            for k in 0..len(toks) {
+                j := find_open(&invoices, clone(toks[k]))
+                if j < 0 {
+                    ok = false
+                } else {
+                    if open_now[j] == false {
+                        ok = false
+                    }
+                    if contains(picked, j) == false {
+                        push(&mut picked, j)
+                    }
+                }
+            }
+            if ok {
+                mut total := zero
+                for k in 0..len(picked) {
+                    total = total + invoices[picked[k]].open_amount
+                }
+                received := payments[i].received
+                gap := total - received
+                // Paid in full, or short by at most 15.00 (bank charges).
+                if received <= total && gap <= limit {
+                    mut list: [string] := []
+                    for j in 0..m {
+                        if contains(picked, j) {
+                            push(&mut list, clone(invoices[j].number))
+                        }
+                    }
+                    for k in 0..len(picked) {
+                        open_now[picked[k]] = false
+                    }
+                    lines[i] = LineMatch(id: payments[i].id, invoices: list, charges: gap)
+                }
+            }
+        }
+    }
+
+    // Step 2: by amount, only for payments with no invoice number in the reference.
+    for i in 0..n {
+        toks := ref_tokens(clone(payments[i].reference))
+        if len(toks) == 0 {
+            received := payments[i].received
+            mut hits := 0
+            mut hit := -1
+            for j in 0..m {
+                if open_now[j] && invoices[j].open_amount == received {
+                    hits = hits + 1
+                    hit = j
+                }
+            }
+            if hits == 1 {
+                open_now[hit] = false
+                lines[i] = LineMatch(id: payments[i].id, invoices: [clone(invoices[hit].number)], charges: zero)
+            }
+        }
+    }
+
+    mut still: [string] := []
+    for j in 0..m {
+        if open_now[j] {
+            push(&mut still, clone(invoices[j].number))
+        }
+    }
+
+    mut total_charges := zero
+    for i in 0..n {
+        total_charges = total_charges + lines[i].charges
+    }
+
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

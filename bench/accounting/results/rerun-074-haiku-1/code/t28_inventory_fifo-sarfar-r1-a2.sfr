@@ -1,0 +1,128 @@
+struct Movement {
+    kind: string,            // "purchase", "sale" or "return"
+    reference: string,       // purchase or sale reference; on a return, the reference of the sale it belongs to
+    quantity: int,           // units, always above zero
+    invoice_amount: money    // purchase: EUR paid for the whole lot (net); EUR 0.00 on a sale or a return
+}
+
+struct FifoMonth {
+    sale_costs: [money],     // the cost of each sale, in the order of the sales
+    cost_of_sales: money,    // the sales less the returns
+    closing_quantity: int,   // units
+    closing_value: money
+}
+
+// Returns the cost of taking `take` units from a lot. Taking the last units of a
+// lot takes the value still left in it; otherwise it is units x unit cost, rounded
+// commercially to the cent.
+lot_take_cost(orig_value: money, orig_units: int, left_units: int, left_value: money, take: int) -> money {
+    if take == left_units {
+        return left_value
+    }
+    return prorate(orig_value, take, orig_units, Rounding.HalfUp)
+}
+
+// Index of the first sale with this reference, or -1 when there is none.
+find_sale_index(refs: &[string], ref_name: string) -> int {
+    mut i := 0
+    while i < len(refs) {
+        if refs[i] == ref_name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// `movements` are one article's stock movements for the month, in the order they happened.
+// Return Result.Err with any message for an error.
+fifo_month(movements: [Movement]) -> Result[FifoMonth, string] {
+    mut lot_orig_units: [int] := []
+    mut lot_orig_value: [money] := []
+    mut lot_left_units: [int] := []
+    mut lot_left_value: [money] := []
+    mut sale_refs: [string] := []
+    mut sale_qty: [int] := []
+    mut sale_cost: [money] := []
+    mut sale_returned: [int] := []
+    mut stock := 0
+    mut cost_of_sales := money(0d, "EUR")
+
+    for m in &movements {
+        if m.quantity <= 0 {
+            return Result.Err(error: "quantity must be above zero for " + m.reference)
+        }
+        if m.kind == "purchase" {
+            push(&mut lot_orig_units, m.quantity)
+            push(&mut lot_orig_value, m.invoice_amount)
+            push(&mut lot_left_units, m.quantity)
+            push(&mut lot_left_value, m.invoice_amount)
+            stock = stock + m.quantity
+        } else if m.kind == "sale" {
+            if m.quantity > stock {
+                return Result.Err(error: "sale " + m.reference + " takes more units than are in stock")
+            }
+            mut need := m.quantity
+            mut sale_total := money(0d, "EUR")
+            mut i := 0
+            while need > 0 {
+                if lot_left_units[i] == 0 {
+                    i = i + 1
+                } else {
+                    mut take := need
+                    if lot_left_units[i] < take {
+                        take = lot_left_units[i]
+                    }
+                    c := lot_take_cost(lot_orig_value[i], lot_orig_units[i], lot_left_units[i], lot_left_value[i], take)
+                    sale_total = sale_total + c
+                    lot_left_value[i] = lot_left_value[i] - c
+                    lot_left_units[i] = lot_left_units[i] - take
+                    need = need - take
+                    i = i + 1
+                }
+            }
+            push(&mut sale_refs, m.reference)
+            push(&mut sale_qty, m.quantity)
+            push(&mut sale_cost, sale_total)
+            push(&mut sale_returned, 0)
+            cost_of_sales = cost_of_sales + sale_total
+            stock = stock - m.quantity
+        } else if m.kind == "return" {
+            s := find_sale_index(&sale_refs, m.reference)
+            if s < 0 {
+                return Result.Err(error: "return refers to unknown sale " + m.reference)
+            }
+            if sale_returned[s] + m.quantity > sale_qty[s] {
+                return Result.Err(error: "more units returned than sold on " + m.reference)
+            }
+            value := prorate(sale_cost[s], m.quantity, sale_qty[s], Rounding.HalfUp)
+            push(&mut lot_orig_units, m.quantity)
+            push(&mut lot_orig_value, value)
+            push(&mut lot_left_units, m.quantity)
+            push(&mut lot_left_value, value)
+            sale_returned[s] = sale_returned[s] + m.quantity
+            cost_of_sales = cost_of_sales - value
+            stock = stock + m.quantity
+        } else {
+            return Result.Err(error: "unknown movement kind " + m.kind)
+        }
+    }
+
+    mut closing_quantity := 0
+    mut closing_value := money(0d, "EUR")
+    mut j := 0
+    while j < len(lot_left_units) {
+        closing_quantity = closing_quantity + lot_left_units[j]
+        closing_value = closing_value + lot_left_value[j]
+        j = j + 1
+    }
+
+    month: FifoMonth := FifoMonth(
+        sale_costs: sale_cost,
+        cost_of_sales: cost_of_sales,
+        closing_quantity: closing_quantity,
+        closing_value: closing_value
+    )
+    result: Result[FifoMonth, string] := Result.Ok(value: month)
+    return result
+}

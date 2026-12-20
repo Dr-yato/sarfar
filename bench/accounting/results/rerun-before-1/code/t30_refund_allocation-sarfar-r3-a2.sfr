@@ -1,0 +1,78 @@
+struct OrderLine {
+    unit_price: money,     // EUR, including VAT
+    quantity: int,         // units ordered
+    vat_rate: int,         // 19 or 7
+    returned_before: int,  // units of this line sent back on earlier returns of the order
+    returned_now: int      // units of this line coming back now (may be 0)
+}
+
+struct Payment {
+    method: string,          // "card", "gift_card" or "store_credit"; each at most once per order
+    paid: money,             // EUR paid with this method for the order
+    refunded_before: money   // EUR already refunded to this method for earlier returns
+}
+
+struct Refund {
+    to_payments: [money],    // refunded to each payment, in the order of `payments`
+    gross_19: money,
+    vat_19: money,
+    gross_7: money,
+    vat_7: money
+}
+
+vat_part(gross: money, rate: int) -> money {
+    r := to_decimal(rate)
+    v := round_to(amount(gross) * r / (to_decimal(100) + r), 2)
+    return money(v, "EUR")
+}
+
+refund_return(lines: [OrderLine], shipping: money, payments: [Payment]) -> Result[Refund, string] {
+    zero := money(0d, "EUR")
+    mut g19 := zero
+    mut g7 := zero
+    mut whole := true
+    for i in 0..len(lines) {
+        q := lines[i].quantity
+        rb := lines[i].returned_before
+        rn := lines[i].returned_now
+        if rn < 0 || rb < 0 || rn > q - rb {
+            return Result.Err(error: "too many units returned")
+        }
+        if rb + rn != q {
+            whole = false
+        }
+        part := lines[i].unit_price * rn
+        if lines[i].vat_rate == 19 {
+            g19 = g19 + part
+        } else {
+            g7 = g7 + part
+        }
+    }
+    if whole {
+        g19 = g19 + shipping
+    }
+    mut remaining := g19 + g7
+    mut out: [money] := []
+    for i in 0..len(payments) {
+        push(&mut out, zero)
+    }
+    names := ["card", "gift_card", "store_credit"]
+    for k in 0..3 {
+        for i in 0..len(payments) {
+            if payments[i].method == names[k] {
+                cap := payments[i].paid - payments[i].refunded_before
+                if cap > zero && remaining > zero {
+                    take := min(cap, remaining)
+                    out[i] = take
+                    remaining = remaining - take
+                }
+            }
+        }
+    }
+    if remaining > zero {
+        return Result.Err(error: "refund exceeds refundable payments")
+    }
+    v19 := vat_part(g19, 19)
+    v7 := vat_part(g7, 7)
+    return Result.Ok(value: Refund(to_payments: out, gross_19: g19, vat_19: v19, gross_7: g7, vat_7: v7))
+}

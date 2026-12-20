@@ -1,0 +1,92 @@
+// solution.sfr
+// AR-212: auto-apply customer payments without a remittance advice.
+
+struct OpenItem {
+    number: int,
+    kind: string,          // "invoice" or "credit_note"
+    date: string,          // "YYYY-MM-DD"
+    amount: money,         // EUR, always positive (also for a credit note)
+    discount_pct: decimal, // 0 for no discount; always 0 on a credit note
+    discount_days: int
+}
+
+struct Applied {
+    number: int,
+    applied: money,
+    discount: money
+}
+
+struct Application {
+    lines: [Applied],
+    left_on_account: money
+}
+
+// Day count from a fixed epoch for a "YYYY-MM-DD" date (proleptic Gregorian).
+day_number(s: string) -> int {
+    parts := split(s, "-")
+    mut y := to_int(parse_decimal(parts[0]).expect("bad year"))
+    m := to_int(parse_decimal(parts[1]).expect("bad month"))
+    d := to_int(parse_decimal(parts[2]).expect("bad day"))
+    if m <= 2 {
+        y = y - 1
+    }
+    era := y / 400
+    yoe := y - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+// `payment` is in EUR and positive; `payment_date` is "YYYY-MM-DD".
+apply_payment(payment: money, payment_date: string, items: [OpenItem]) -> Application {
+    pay_day := day_number(payment_date)
+    zero := money(0d, "EUR")
+
+    // Open credit notes join the payment as available funds.
+    mut pool := payment
+    mut invoices: [OpenItem] := []
+    for it in items {
+        if it.kind == "credit_note" {
+            pool = pool + it.amount
+        } else {
+            push(&mut invoices, it)
+        }
+    }
+
+    // Oldest invoice date first; ties go to the lower invoice number.
+    sort_by(&mut invoices, fn(a: OpenItem, b: OpenItem) -> bool {
+        da := day_number(a.date)
+        db := day_number(b.date)
+        if da != db { da < db } else { a.number < b.number }
+    })
+
+    mut lines: [Applied] := []
+    for inv in invoices {
+        if pool > zero {
+            amt := inv.amount
+            amt_d := amount(amt)
+            // Discount applies only if paid within discount_days of the invoice date.
+            early := inv.discount_pct > 0d && pay_day <= day_number(inv.date) + inv.discount_days
+            mut net_d := amt_d
+            if early {
+                net_d = round_to(amt_d * (1d - inv.discount_pct / 100d), 2)
+            }
+            net := money(net_d, "EUR")
+            // Full settlement: pay the net amount; the difference is the discount.
+            mut applied := net
+            mut disc := amt - net
+            // Not enough left: part payment, no discount.
+            if pool < net {
+                applied = pool
+                disc = zero
+            }
+            if applied > zero {
+                push(&mut lines, Applied(number: inv.number, applied: applied, discount: disc))
+            }
+            pool = pool - applied
+        }
+    }
+
+    return Application(lines: lines, left_on_account: pool)
+}

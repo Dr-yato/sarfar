@@ -1,0 +1,49 @@
+struct Payment {
+    supplier: string,
+    date: string,
+    fee: money,
+    vat: money
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,
+    valid_until: string
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+// ISO dates compare correctly as text.
+exempt_on(certificates: &[Certificate], supplier: &string, day: &string) -> bool {
+    for c in &certificates {
+        if c.supplier == supplier && c.valid_from <= day && day <= c.valid_until {
+            return true
+        }
+    }
+    return false
+}
+
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400d, "EUR")
+    zero := money(0d, "EUR")
+    // fees paid so far, per supplier and calendar year
+    mut paid_so_far: Map[string, money] := {}
+    mut out: [Payout] := []
+    for p in &payments {
+        key := p.supplier + "|" + slice(clone(p.date), 0, 4)
+        before := paid_so_far.get(clone(key)).unwrap_or(zero)
+        after := before + p.fee
+        paid_so_far.insert(key, after)
+        // the part of this fee above the threshold
+        subject := max(after - max(before, threshold), zero)
+        mut tax := zero
+        if !exempt_on(&certificates, &p.supplier, &p.date) {
+            tax = money(round_to(amount(subject) * 0.15d, 2), "EUR")
+        }
+        push(&mut out, Payout(withheld: tax, transferred: p.fee + p.vat - tax))
+    }
+    return out
+}

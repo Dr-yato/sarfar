@@ -1,0 +1,86 @@
+struct SalesReturn {
+    amount: money,    // EUR net value of the returned goods, positive
+    sold_in: string   // the quarter the goods were sold in, e.g. "2025-Q1"
+}
+
+struct Statement {
+    net_sales: money,        // this quarter's sales less returns of this quarter's goods
+    commission: money,       // on this quarter's net sales, after the cap
+    clawback: money,         // total for returns of goods sold in earlier quarters, 0 or positive
+    payout: money,
+    carried_forward: money   // shortfall for the next statement, 0 or positive
+}
+
+// Commission on a net sales amount (EUR): banded rates, capped at 12,000.00, rounded to the cent.
+plan_commission(net: decimal) -> decimal {
+    if net <= 0d {
+        return 0d
+    }
+    mut c := min(net, 100000d) * 0.02d
+    if net > 100000d {
+        c = c + (min(net, 250000d) - 100000d) * 0.035d
+    }
+    if net > 250000d {
+        c = c + (net - 250000d) * 0.05d
+    }
+    if c > 12000d {
+        c = 12000d
+    }
+    return round_to(c, 2)
+}
+
+// `quarter` is the statement's quarter, e.g. "2025-Q3". `sales` are the net amounts of the
+// quarter's invoices. `earlier_sales` gives, for each earlier quarter that has returns, the net
+// sales its commission was last worked out on. `brought_forward` is the shortfall from the last
+// statement, 0 or positive. All amounts are in EUR. Returns are never more than the sales of
+// their quarter.
+commission_statement(quarter: string, sales: [money], returns: [SalesReturn], earlier_sales: Map[string, money], brought_forward: money) -> Statement {
+    mut gross := 0d
+    for s in &sales {
+        gross = gross + amount(s)
+    }
+
+    mut this_returns := 0d
+    mut returned: Map[string, decimal] := {}
+    for r in &returns {
+        if r.sold_in == quarter {
+            this_returns = this_returns + amount(r.amount)
+        } else {
+            key := clone(r.sold_in)
+            lookup := clone(r.sold_in)
+            prev := returned.get(lookup).unwrap_or(0d)
+            returned.insert(key, prev + amount(r.amount))
+        }
+    }
+
+    net_sales := gross - this_returns
+    comm := plan_commission(net_sales)
+
+    mut clawback := 0d
+    for k in returned.keys() {
+        ret := returned.get(clone(k)).unwrap_or(0d)
+        prior := amount(earlier_sales.get(clone(k)).expect("missing earlier_sales entry"))
+        paid := plan_commission(prior)
+        recalc := plan_commission(prior - ret)
+        clawback = clawback + (paid - recalc)
+    }
+
+    bf := amount(brought_forward)
+    total := comm - clawback - bf
+
+    mut payout := 0d
+    mut carried := 0d
+    if total >= 0d {
+        payout = total
+    } else {
+        carried = 0d - total
+    }
+
+    return Statement(
+        net_sales: money(net_sales, "EUR"),
+        commission: money(comm, "EUR"),
+        clawback: money(clawback, "EUR"),
+        payout: money(payout, "EUR"),
+        carried_forward: money(carried, "EUR")
+    )
+}

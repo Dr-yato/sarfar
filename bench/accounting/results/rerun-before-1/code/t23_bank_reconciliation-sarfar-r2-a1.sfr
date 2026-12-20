@@ -1,0 +1,139 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+tokenize(s: string) -> [string] {
+    mut toks: [string] := [upper(s)]
+    seps := [" ", ",", ";", ":", ".", "(", ")", "/", "[", "]"]
+    for si in 0..len(seps) {
+        sep := clone(seps[si])
+        mut next: [string] := []
+        for ti in 0..len(toks) {
+            parts := split(clone(toks[ti]), clone(sep))
+            for pi in 0..len(parts) {
+                push(&mut next, clone(parts[pi]))
+            }
+        }
+        toks = next
+    }
+    return toks
+}
+
+has_tok(toks: &[string], num: string) -> bool {
+    for i in 0..len(toks) {
+        if clone(toks[i]) == num {
+            return true
+        }
+    }
+    return false
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    fifteen := money(15d, "EUR")
+    n := len(payments)
+    m := len(invoices)
+
+    mut settled: [bool] := []
+    for k in 0..m {
+        push(&mut settled, false)
+    }
+    mut res_inv: [[string]] := []
+    mut res_chg: [money] := []
+    mut handled: [bool] := []
+    for i in 0..n {
+        empty: [string] := []
+        push(&mut res_inv, empty)
+        push(&mut res_chg, zero)
+        push(&mut handled, false)
+    }
+
+    // Step 1: by reference
+    for i in 0..n {
+        toks := tokenize(clone(payments[i].reference))
+        mut idxs: [int] := []
+        for k in 0..m {
+            num := upper(clone(invoices[k].number))
+            if has_tok(&toks, num) {
+                push(&mut idxs, k)
+            }
+        }
+        if len(idxs) > 0 {
+            handled[i] = true
+            mut ok := true
+            mut total := zero
+            for j in 0..len(idxs) {
+                k := idxs[j]
+                if settled[k] {
+                    ok = false
+                }
+                total = total + invoices[k].open_amount
+            }
+            recv := payments[i].received
+            if ok && recv <= total && (total - recv) <= fifteen {
+                mut names: [string] := []
+                for j in 0..len(idxs) {
+                    k := idxs[j]
+                    settled[k] = true
+                    push(&mut names, clone(invoices[k].number))
+                }
+                res_inv[i] = names
+                res_chg[i] = total - recv
+            }
+        }
+    }
+
+    // Step 2: by amount
+    for i in 0..n {
+        if !handled[i] {
+            recv := payments[i].received
+            mut cnt := 0
+            mut found := 0
+            for k in 0..m {
+                if !settled[k] && invoices[k].open_amount == recv {
+                    cnt = cnt + 1
+                    found = k
+                }
+            }
+            if cnt == 1 {
+                settled[found] = true
+                mut names: [string] := []
+                push(&mut names, clone(invoices[found].number))
+                res_inv[i] = names
+            }
+        }
+    }
+
+    mut lines: [LineMatch] := []
+    mut total_chg := zero
+    for i in 0..n {
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: clone(res_inv[i]), charges: res_chg[i]))
+        total_chg = total_chg + res_chg[i]
+    }
+    mut still_open: [string] := []
+    for k in 0..m {
+        if !settled[k] {
+            push(&mut still_open, clone(invoices[k].number))
+        }
+    }
+    return Reconciliation(lines: lines, still_open: still_open, charges: total_chg)
+}

@@ -1,0 +1,87 @@
+struct Payment {
+    iban: string,       // the beneficiary's account, as it was typed
+    amount: money,      // EUR, above zero
+    reference: string   // the payment reference
+}
+
+struct BatchResult {
+    decisions: [string],     // one per payment, in batch order: "RELEASE", "BAD_IBAN", "DUPLICATE", "OVER_PAYMENT_LIMIT" or "OVER_DAILY_LIMIT"
+    released_count: int,
+    released_total: money,   // EUR
+    held_count: int,
+    held_total: money        // EUR
+}
+
+normalize_iban(s: string) -> string {
+    return upper(replace(s, " ", ""))
+}
+
+iban_ok(n: string) -> bool {
+    cs := chars(n)
+    total := len(cs)
+    if total < 5 {
+        return false
+    }
+    mut order: [string] := []
+    for i in 4..total {
+        push(&mut order, cs[i])
+    }
+    for i in 0..4 {
+        push(&mut order, cs[i])
+    }
+    mut rem := 0
+    for c in &order {
+        code := char_code(c)
+        if code >= 48 && code <= 57 {
+            rem = (rem * 10 + (code - 48)) % 97
+        } else if code >= 65 && code <= 90 {
+            rem = (rem * 100 + (code - 55)) % 97
+        } else {
+            return false
+        }
+    }
+    return rem == 1
+}
+
+// `payment_limit` is the limit for a single payment and `daily_limit` the limit for one day, both in EUR.
+// `released_today` is what was already released today before this batch, in EUR (0 or more).
+check_batch(payments: [Payment], payment_limit: money, daily_limit: money, released_today: money) -> BatchResult {
+    mut decisions: [string] := []
+    mut seen: Map[string, bool] := {}
+    mut day := released_today
+    zero := money(0d, "EUR")
+    mut rc := 0
+    mut rt := zero
+    mut hc := 0
+    mut ht := zero
+    for p in &payments {
+        n := normalize_iban(p.iban)
+        mut decision := "RELEASE"
+        if !iban_ok(n) {
+            decision = "BAD_IBAN"
+        } else {
+            key := n + "|" + to_string(p.amount) + "|" + p.reference
+            if seen.has(key) {
+                decision = "DUPLICATE"
+            } else {
+                seen.insert(key, true)
+                if p.amount > payment_limit {
+                    decision = "OVER_PAYMENT_LIMIT"
+                } else if day + p.amount > daily_limit {
+                    decision = "OVER_DAILY_LIMIT"
+                } else {
+                    day = day + p.amount
+                }
+            }
+        }
+        if decision == "RELEASE" {
+            rc = rc + 1
+            rt = rt + p.amount
+        } else {
+            hc = hc + 1
+            ht = ht + p.amount
+        }
+        push(&mut decisions, decision)
+    }
+    return BatchResult(decisions: decisions, released_count: rc, released_total: rt, held_count: hc, held_total: ht)
+}

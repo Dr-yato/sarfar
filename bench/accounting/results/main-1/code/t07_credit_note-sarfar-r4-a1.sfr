@@ -1,0 +1,81 @@
+struct InvoiceLine {
+    quantity: int,     // units invoiced
+    unit_price: money, // EUR, net, before the invoice discount
+    vat_rate: int      // 19 or 7
+}
+
+struct CreditNote {
+    line_credits: [money], // net credited for each invoice line, in invoice order
+    net_19: money,
+    vat_19: money,
+    net_7: money,
+    vat_7: money,
+    gross: money
+}
+
+share_of(charged: decimal, r: int, q: int) -> decimal {
+    return round_to(charged * to_decimal(r) / to_decimal(q), 2)
+}
+
+credit_note(invoice_lines: [InvoiceLine], discount_pct: decimal, earlier_returns: [[int]], returned: [int]) -> Result[CreditNote, string] {
+    n := len(invoice_lines)
+    if len(returned) != n {
+        return Result.Err(error: "returned length mismatch")
+    }
+    mut credits: [money] := []
+    mut net19 := round_to(0d, 2)
+    mut net7 := round_to(0d, 2)
+    for i in 0..n {
+        q := invoice_lines[i].quantity
+        charged := round_to(amount(invoice_lines[i].unit_price) * to_decimal(q) * (100d - discount_pct) * 0.01d, 2)
+        mut prev := 0
+        mut credited := round_to(0d, 2)
+        for e in &earlier_returns {
+            if len(e) != n {
+                return Result.Err(error: "earlier returns length mismatch")
+            }
+            r := e[i]
+            if r < 0 || prev + r > q {
+                return Result.Err(error: "invalid earlier return")
+            }
+            if r > 0 {
+                if prev + r == q {
+                    credited = credited + (charged - credited)
+                } else {
+                    credited = credited + share_of(charged, r, q)
+                }
+            }
+            prev = prev + r
+        }
+        now := returned[i]
+        if now < 0 || prev + now > q {
+            return Result.Err(error: "return exceeds units outstanding")
+        }
+        mut cur := round_to(0d, 2)
+        if now > 0 {
+            if prev + now == q {
+                cur = charged - credited
+            } else {
+                cur = share_of(charged, now, q)
+            }
+        }
+        cur = round_to(cur, 2)
+        push(&mut credits, money(cur, "EUR"))
+        if invoice_lines[i].vat_rate == 19 {
+            net19 = net19 + cur
+        } else {
+            net7 = net7 + cur
+        }
+    }
+    vat19 := round_to(net19 * 0.19d, 2)
+    vat7 := round_to(net7 * 0.07d, 2)
+    gross := net19 + vat19 + net7 + vat7
+    return Result.Ok(value: CreditNote(
+        line_credits: credits,
+        net_19: money(net19, "EUR"),
+        vat_19: money(vat19, "EUR"),
+        net_7: money(net7, "EUR"),
+        vat_7: money(vat7, "EUR"),
+        gross: money(round_to(gross, 2), "EUR")
+    ))
+}

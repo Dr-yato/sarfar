@@ -1,0 +1,90 @@
+struct Tier {
+    up_to: int,            // last billable unit of this tier; 0 on the last tier, which has no upper limit
+    unit_price: decimal    // EUR per unit, up to four decimal places
+}
+
+struct Plan {
+    kind: string,          // "graduated" or "volume"
+    included_units: int,   // free units per month
+    tiers: [Tier],         // in ascending order; at least one
+    minimum_charge: money  // EUR per month, net
+}
+
+struct UsageInvoice {
+    billable_units: int,
+    usage_charge: money,
+    top_up: money,
+    net: money,
+    vat: money,
+    gross: money
+}
+
+// Graduated: each tier's billable units are charged at that tier's price.
+graduated_charge(plan: &Plan, billable: int) -> decimal {
+    mut total := 0d
+    mut lo := 0
+    for t in &plan.tiers {
+        mut hi := billable
+        if t.up_to > 0 && t.up_to < billable {
+            hi = t.up_to
+        }
+        mut count := hi - lo
+        if count < 0 {
+            count = 0
+        }
+        total = total + to_decimal(count) * t.unit_price
+        if t.up_to > 0 {
+            lo = t.up_to
+        }
+    }
+    return total
+}
+
+// Volume: all billable units are charged at the price of the tier the quantity falls into.
+volume_charge(plan: &Plan, billable: int) -> decimal {
+    mut price := plan.tiers[len(plan.tiers) - 1].unit_price
+    mut found := false
+    for t in &plan.tiers {
+        if found == false && (t.up_to == 0 || billable <= t.up_to) {
+            price = t.unit_price
+            found = true
+        }
+    }
+    return to_decimal(billable) * price
+}
+
+// `units_used` is the month's metered usage (0 or more). Every amount in the result is in EUR.
+usage_invoice(plan: Plan, units_used: int) -> UsageInvoice {
+    mut billable := units_used - plan.included_units
+    if billable < 0 {
+        billable = 0
+    }
+
+    raw := if plan.kind == "volume" {
+        volume_charge(&plan, billable)
+    } else {
+        graduated_charge(&plan, billable)
+    }
+
+    // Exact sum, rounded once, commercially (half away from zero) to the cent.
+    usage := money(round_to(raw, 2), "EUR")
+
+    zero := money(0.00d, "EUR")
+    mut top := zero
+    if usage < plan.minimum_charge {
+        top = plan.minimum_charge - usage
+    }
+
+    net := usage + top
+    vat := money(round_to(amount(net) * 0.19d, 2), "EUR")
+    gross := net + vat
+
+    return UsageInvoice(
+        billable_units: billable,
+        usage_charge: usage,
+        top_up: top,
+        net: net,
+        vat: vat,
+        gross: gross
+    )
+}

@@ -1,0 +1,578 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "items": [
+     [
+      2,
+      "12.90",
+      19
+     ],
+     [
+      1,
+      "9.99",
+      7
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "23.67",
+    "4.50",
+    "8.40",
+    "0.59",
+    "37.16",
+    "37.16"
+   ]
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "items": [
+     [
+      1,
+      "59.00",
+      19
+     ],
+     [
+      2,
+      "7.49",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "10.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "42.87",
+    "8.15",
+    "12.11",
+    "0.85",
+    "63.98",
+    "63.98"
+   ]
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a gift card leaves the invoice and VAT unchanged and only lowers the amount to pay (not a 25.00 discount)",
+   "rules": [
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "89.00",
+      19
+     ],
+     [
+      1,
+      "24.00",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "25.00"
+   },
+   "expected": [
+    "74.79",
+    "14.21",
+    "22.43",
+    "1.57",
+    "113.00",
+    "88.00"
+   ]
+  },
+  {
+   "why": "a gift card larger than the invoice: nothing left to pay, the rest stays on the card",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "19.90",
+      19
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "50.00"
+   },
+   "expected": [
+    "20.88",
+    "3.97",
+    "0.00",
+    "0.00",
+    "24.85",
+    "0.00"
+   ]
+  },
+  {
+   "why": "VAT per rate on the totals: 3 x 1.99 plus shipping gives 1.74 (per line 1.75)",
+   "rules": [
+    "R1",
+    "R2",
+    "R7"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "1.99",
+      19
+     ],
+     [
+      1,
+      "1.99",
+      19
+     ],
+     [
+      1,
+      "1.99",
+      19
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "9.18",
+    "1.74",
+    "0.00",
+    "0.00",
+    "10.92",
+    "10.92"
+   ]
+  },
+  {
+   "why": "VAT is extracted from gross (x 7/107), not added on top (x 7%)",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "items": [
+     [
+      4,
+      "13.75",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "0.00",
+    "shipping_fee": "0.00",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "0.00",
+    "0.00",
+    "51.40",
+    "3.60",
+    "55.00",
+    "55.00"
+   ]
+  },
+  {
+   "why": "the coupon does not reduce shipping",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "30.00",
+      19
+     ],
+     [
+      1,
+      "10.00",
+      7
+     ]
+    ],
+    "coupon_pct": "20",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "24.33",
+    "4.62",
+    "7.48",
+    "0.52",
+    "36.95",
+    "36.95"
+   ]
+  },
+  {
+   "why": "coupon 10% of 12.25 = 1.225 rounds up to 1.23 (half-even gives 1.22); boundary on commercial rounding",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "12.25",
+      19
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "0.00",
+    "shipping_fee": "0.00",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "9.26",
+    "1.76",
+    "0.00",
+    "0.00",
+    "11.02",
+    "11.02"
+   ]
+  },
+  {
+   "why": "coupon on the goods total at each rate: 10% of 2 x 1.14 = 0.23 (per item 0.22)",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "1.14",
+      19
+     ],
+     [
+      1,
+      "1.14",
+      19
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "0.00",
+    "shipping_fee": "0.00",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "1.72",
+    "0.33",
+    "0.00",
+    "0.00",
+    "2.05",
+    "2.05"
+   ]
+  },
+  {
+   "why": "coupon first, then voucher: 100.00 - 10% - 10.00 = 80.00 (voucher first gives 81.00)",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "100.00",
+      19
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "10.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "67.23",
+    "12.77",
+    "0.00",
+    "0.00",
+    "80.00",
+    "80.00"
+   ]
+  },
+  {
+   "why": "voucher share at 7% is exactly half a cent: 0.025 rounds to 0.03 and 19% gets the rest 0.02; boundary on rounding",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "30.00",
+      19
+     ],
+     [
+      1,
+      "30.00",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "0.05",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "25.19",
+    "4.79",
+    "28.01",
+    "1.96",
+    "59.95",
+    "59.95"
+   ]
+  },
+  {
+   "why": "voucher split by the goods after the coupon: 7% share 10.00 x 4.99 / 36.04 = 1.38 (before the coupon 1.39)",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "34.50",
+      19
+     ],
+     [
+      1,
+      "5.55",
+      7
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "10.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "23.01",
+    "4.37",
+    "3.37",
+    "0.24",
+    "30.99",
+    "30.99"
+   ]
+  },
+  {
+   "why": "voucher on 7% goods only lowers the 7% VAT; shipping stays at 19%",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "items": [
+     [
+      3,
+      "8.99",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "5.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "4.16",
+    "0.79",
+    "20.53",
+    "1.44",
+    "26.92",
+    "26.92"
+   ]
+  },
+  {
+   "why": "voucher larger than the goods: goods go to zero, shipping is still charged, the rest of the voucher is lost",
+   "rules": [
+    "R5",
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "12.00",
+      19
+     ],
+     [
+      1,
+      "6.00",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "25.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "4.16",
+    "0.79",
+    "0.00",
+    "0.00",
+    "4.95",
+    "4.95"
+   ]
+  },
+  {
+   "why": "goods of exactly 50.00 after the coupon ship free",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "62.50",
+      19
+     ]
+    ],
+    "coupon_pct": "20",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "42.02",
+    "7.98",
+    "0.00",
+    "0.00",
+    "50.00",
+    "50.00"
+   ]
+  },
+  {
+   "why": "goods of 52.00 before but 46.80 after the coupon: shipping is charged",
+   "rules": [
+    "R8",
+    "R3"
+   ],
+   "input": {
+    "items": [
+     [
+      2,
+      "26.00",
+      19
+     ]
+    ],
+    "coupon_pct": "10",
+    "voucher": "0.00",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "43.49",
+    "8.26",
+    "0.00",
+    "0.00",
+    "51.75",
+    "51.75"
+   ]
+  },
+  {
+   "why": "the voucher can push the goods under the free-shipping limit",
+   "rules": [
+    "R8",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "items": [
+     [
+      1,
+      "40.00",
+      19
+     ],
+     [
+      1,
+      "15.00",
+      7
+     ]
+    ],
+    "coupon_pct": "0",
+    "voucher": "5.01",
+    "shipping_fee": "4.95",
+    "gift_card": "0.00"
+   },
+   "expected": [
+    "34.71",
+    "6.60",
+    "12.74",
+    "0.89",
+    "54.94",
+    "54.94"
+   ]
+  },
+  {
+   "why": "full order: coupon, voucher split by goods after the coupon, free shipping and a gift card",
+   "rules": [
+    "R1",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "items": [
+     [
+      3,
+      "17.95",
+      19
+     ],
+     [
+      2,
+      "4.49",
+      7
+     ],
+     [
+      1,
+      "129.00",
+      19
+     ],
+     [
+      5,
+      "2.39",
+      7
+     ]
+    ],
+    "coupon_pct": "15",
+    "voucher": "20.00",
+    "shipping_fee": "4.95",
+    "gift_card": "30.00"
+   },
+   "expected": [
+    "115.52",
+    "21.95",
+    "14.71",
+    "1.03",
+    "153.21",
+    "123.21"
+   ]
+  }
+ ]
+}

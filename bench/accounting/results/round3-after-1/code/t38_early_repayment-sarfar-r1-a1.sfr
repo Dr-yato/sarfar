@@ -1,0 +1,35 @@
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    repay := parse_date(req.repayment_day)?
+    term_end := parse_date(req.term_end)?
+    if repay < last {
+        return Result.Err(error: "repayment day before last instalment")
+    }
+    if repay >= term_end {
+        return Result.Err(error: "not an early repayment")
+    }
+    days := day_count(last, repay, DayCount.Thirty360European)
+    interest := prorate(req.balance, to_decimal(days) * req.annual_rate_pct, 36000d, Rounding.HalfUp)
+
+    zero := money(0d, "EUR")
+    mut base := zero
+    if req.balance > req.free_amount_left {
+        base = req.balance - req.free_amount_left
+    }
+
+    mut comp := zero
+    if base > zero {
+        one_year := add_years(repay, 1, MonthEnd.Clamp)
+        mut pct := 0.005d
+        if term_end > one_year {
+            pct = 0.01d
+        }
+        raw := mul(base, pct, Rounding.HalfUp)
+        left_days := day_count(repay, term_end, DayCount.Thirty360European)
+        cap := prorate(base, to_decimal(left_days) * req.annual_rate_pct, 36000d, Rounding.HalfUp)
+        comp = min(raw, cap)
+    }
+
+    total := req.balance + interest + comp
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: comp, total: total))
+}

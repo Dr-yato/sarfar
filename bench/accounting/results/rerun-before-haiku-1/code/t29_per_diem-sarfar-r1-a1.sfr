@@ -1,0 +1,133 @@
+struct Meal {
+    date: string,   // "YYYY-MM-DD", a day of the trip
+    kind: string    // "breakfast", "lunch" or "dinner"
+}
+
+struct Allowance {
+    days: [money],  // one per calendar day, from the day of departure to the day of return
+    total: money
+}
+
+parse_int(s: string) -> int {
+    d := parse_decimal(s).expect("not a number")
+    return to_int(d)
+}
+
+pad2(n: int) -> string {
+    if n < 10 {
+        return "0" + to_string(n)
+    }
+    return to_string(n)
+}
+
+format_date(y: int, m: int, d: int) -> string {
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+is_leap(y: int) -> bool {
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    return 31
+}
+
+// `departure` and `back_home` are local times "YYYY-MM-DD HH:MM"; `back_home` is after `departure`.
+// `full_day` and `reduced` are the country's rates in EUR.
+per_diem(departure: string, back_home: string, full_day: money, reduced: money, meals: [Meal]) -> Allowance {
+    dep_parts := split(departure, " ")
+    back_parts := split(back_home, " ")
+    dep_ymd := split(dep_parts[0], "-")
+    back_ymd := split(back_parts[0], "-")
+    dep_hm := split(dep_parts[1], ":")
+    back_hm := split(back_parts[1], ":")
+
+    start_y := parse_int(dep_ymd[0])
+    start_m := parse_int(dep_ymd[1])
+    start_d := parse_int(dep_ymd[2])
+    end_y := parse_int(back_ymd[0])
+    end_m := parse_int(back_ymd[1])
+    end_d := parse_int(back_ymd[2])
+    dep_min := parse_int(dep_hm[0]) * 60 + parse_int(dep_hm[1])
+    back_min := parse_int(back_hm[0]) * 60 + parse_int(back_hm[1])
+
+    start_str := format_date(start_y, start_m, start_d)
+    end_str := format_date(end_y, end_m, end_d)
+    same_day := start_str == end_str
+
+    full := amount(full_day)
+    red := amount(reduced)
+    zero := full - full
+    breakfast_cut := round_to(full * 0.20d, 2)
+    meal_cut := round_to(full * 0.40d, 2)
+
+    mut days: [money] := []
+    mut total := zero
+    mut y := start_y
+    mut m := start_m
+    mut d := start_d
+    mut done := false
+    mut is_first := true
+
+    while done == false {
+        cur := format_date(y, m, d)
+        is_last := cur == end_str
+
+        mut base := zero
+        if same_day {
+            if back_min - dep_min > 480 {
+                base = red
+            }
+        } else if is_first || is_last {
+            base = red
+        } else {
+            base = full
+        }
+
+        mut cut := zero
+        for ml in &meals {
+            if ml.date == cur {
+                if ml.kind == "breakfast" {
+                    cut = cut + breakfast_cut
+                } else if ml.kind == "lunch" || ml.kind == "dinner" {
+                    cut = cut + meal_cut
+                }
+            }
+        }
+
+        mut day_amt := round_to(base - cut, 2)
+        if day_amt < zero {
+            day_amt = zero
+        }
+        push(&mut days, money(day_amt, "EUR"))
+        total = total + day_amt
+
+        if is_last {
+            done = true
+        } else {
+            if d < days_in_month(y, m) {
+                d = d + 1
+            } else {
+                d = 1
+                if m == 12 {
+                    m = 1
+                    y = y + 1
+                } else {
+                    m = m + 1
+                }
+            }
+        }
+        is_first = false
+    }
+
+    return Allowance(days: days, total: money(round_to(total, 2), "EUR"))
+}

@@ -1,0 +1,36 @@
+parse_day(s: string) -> date {
+    match parse_date(s) {
+        Ok(value) { return value }
+        Err(error) { panic("bad date: " + error) }
+    }
+}
+
+late_charges(invoices: [Invoice], rate_pct: decimal) -> LateCharges {
+    zero := money(0d, "EUR")
+    mut lines: [LateCharge] := []
+    mut total := zero
+    for inv in &invoices {
+        due := parse_day(inv.due_date)
+        mut weighted := zero
+        mut days_late := 0
+        for p in &inv.payments {
+            pdate := parse_day(p.date)
+            d := days_between(due, pdate)
+            if d > 0 {
+                weighted = weighted + p.amount * d
+                if d > days_late {
+                    days_late = d
+                }
+            }
+        }
+        mut interest := zero
+        mut fee := zero
+        if days_late > 0 {
+            interest = prorate(weighted, rate_pct, 36500d, Rounding.HalfUp)
+            fee = money(40d, "EUR")
+        }
+        total = total + interest + fee
+        push(&mut lines, LateCharge(number: inv.number, days_late: days_late, interest: interest, fee: fee))
+    }
+    return LateCharges(lines: lines, total: total)
+}

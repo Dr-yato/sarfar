@@ -1,0 +1,88 @@
+struct Document {
+    kind: string,      // "sale" (ours), "purchase" (German supplier) or "eu_purchase" (supplier in another EU country)
+    credit_note: bool, // true for a credit note, false for an invoice
+    rate: int,         // 19, 7 or 0
+    net: money,        // EUR, positive, as printed
+    vat: money,        // EUR, positive, as printed; 0 when no VAT is printed
+    deductible: bool   // purchases only: false when the purchase is for the VAT-exempt rentals; always true on sales
+}
+
+struct VatReturn {
+    output_vat_19: money,
+    output_vat_7: money,
+    tax_free_sales: money,
+    acquisition_vat: money,
+    input_vat: money,
+    balance: money
+}
+
+// German VAT on an EU purchase: net times the rate, rounded commercially to the cent.
+eu_vat(net: money, rate: int) -> money {
+    return money(round_to(amount(net) * to_decimal(rate) / 100d, 2), "EUR")
+}
+
+// Every amount in the result is in EUR.
+vat_return(documents: [Document]) -> VatReturn {
+    mut out19 := money(0d, "EUR")
+    mut out7 := money(0d, "EUR")
+    mut taxfree := money(0d, "EUR")
+    mut acq := money(0d, "EUR")
+    mut input := money(0d, "EUR")
+
+    for d in &documents {
+        if d.kind == "sale" {
+            if d.rate == 19 {
+                if d.credit_note {
+                    out19 = out19 - d.vat
+                } else {
+                    out19 = out19 + d.vat
+                }
+            } else if d.rate == 7 {
+                if d.credit_note {
+                    out7 = out7 - d.vat
+                } else {
+                    out7 = out7 + d.vat
+                }
+            } else {
+                if d.credit_note {
+                    taxfree = taxfree - d.net
+                } else {
+                    taxfree = taxfree + d.net
+                }
+            }
+        } else if d.kind == "purchase" {
+            if d.deductible {
+                if d.credit_note {
+                    input = input - d.vat
+                } else {
+                    input = input + d.vat
+                }
+            }
+        } else if d.kind == "eu_purchase" {
+            v := eu_vat(d.net, d.rate)
+            if d.credit_note {
+                acq = acq - v
+            } else {
+                acq = acq + v
+            }
+            if d.deductible {
+                if d.credit_note {
+                    input = input - v
+                } else {
+                    input = input + v
+                }
+            }
+        }
+    }
+
+    balance := out19 + out7 + acq - input
+
+    return VatReturn(
+        output_vat_19: out19,
+        output_vat_7: out7,
+        tax_free_sales: taxfree,
+        acquisition_vat: acq,
+        input_vat: input,
+        balance: balance
+    )
+}

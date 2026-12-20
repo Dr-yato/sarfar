@@ -1,0 +1,63 @@
+parse_date(s: string) -> Result[[int], string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date: " + s)
+    }
+    return Result.Ok(value: [y, m, d])
+}
+
+date_key(a: &[int]) -> int {
+    return a[0] * 10000 + a[1] * 100 + a[2]
+}
+
+days360(a: &[int], b: &[int]) -> int {
+    d1 := min(a[2], 30)
+    d2 := min(b[2], 30)
+    return 360 * (b[0] - a[0]) + 30 * (b[1] - a[1]) + (d2 - d1)
+}
+
+payoff_quote(req: PayoffRequest) -> Result[PayoffQuote, string] {
+    last := parse_date(req.last_instalment)?
+    rep := parse_date(req.repayment_day)?
+    end := parse_date(req.term_end)?
+
+    if date_key(&rep) < date_key(&last) {
+        return Result.Err(error: "repayment day before last instalment")
+    }
+    if date_key(&rep) >= date_key(&end) {
+        return Result.Err(error: "repayment day not before end of term")
+    }
+
+    rate := req.annual_rate_pct
+    days_int := days360(&last, &rep)
+    interest := prorate(req.balance, to_decimal(days_int) * rate, 36000d, Rounding.HalfUp)
+
+    zero := money(0d, "EUR")
+    base := if req.balance > req.free_amount_left {
+        req.balance - req.free_amount_left
+    } else {
+        zero
+    }
+
+    comp := zero
+    if base > zero {
+        one_year := [rep[0] + 1, rep[1], rep[2]]
+        pct_comp := if date_key(&one_year) < date_key(&end) {
+            prorate(base, 1, 100, Rounding.HalfUp)
+        } else {
+            prorate(base, 1, 200, Rounding.HalfUp)
+        }
+        days_left := days360(&rep, &end)
+        cap := prorate(base, to_decimal(days_left) * rate, 36000d, Rounding.HalfUp)
+        comp = min(pct_comp, cap)
+    }
+
+    total := req.balance + interest + comp
+    return Result.Ok(value: PayoffQuote(interest: interest, compensation: comp, total: total))
+}

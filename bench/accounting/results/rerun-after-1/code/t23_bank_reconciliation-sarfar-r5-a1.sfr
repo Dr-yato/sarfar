@@ -1,0 +1,118 @@
+struct StatementLine {
+    id: int,
+    received: money,     // EUR, always positive
+    reference: string    // the payer's text, words separated by single spaces; may be ""
+}
+
+struct OpenInvoice {
+    number: string,      // e.g. "INV-1043"
+    open_amount: money   // EUR, always positive
+}
+
+struct LineMatch {
+    id: int,
+    invoices: [string],  // the invoices this line settles; empty when it stays unmatched
+    charges: money       // bank charges booked for this line (0 when none)
+}
+
+struct Reconciliation {
+    lines: [LineMatch],      // one per statement line, in statement order
+    still_open: [string],    // invoices left open, in the order of the open-items list
+    charges: money           // total bank charges
+}
+
+ref_indices(reference: string, invoices: &[OpenInvoice]) -> [int] {
+    mut s := upper(reference)
+    seps := [",", ".", ";", ":", "/", "(", ")", "#", "!", "?", "\"", "'", "[", "]", "_", "*", "&", "=", "+", "\\", "|"]
+    for sep in &seps {
+        s = join(split(s, sep), " ")
+    }
+    toks := split(s, " ")
+    mut idx: [int] := []
+    for tok in &toks {
+        for j in 0..len(invoices) {
+            if upper(invoices[j].number) == tok {
+                if !contains(idx, j) {
+                    push(&mut idx, j)
+                }
+            }
+        }
+    }
+    sort(&mut idx)
+    return idx
+}
+
+reconcile(payments: [StatementLine], invoices: [OpenInvoice]) -> Reconciliation {
+    zero := money(0d, "EUR")
+    limit := money(15.00d, "EUR")
+    mut settled: [bool] := []
+    for j in 0..len(invoices) {
+        push(&mut settled, false)
+    }
+    mut lines: [LineMatch] := []
+    for i in 0..len(payments) {
+        empty: [string] := []
+        push(&mut lines, LineMatch(id: payments[i].id, invoices: empty, charges: zero))
+    }
+    mut hasref: [bool] := []
+    mut total_charges := zero
+
+    // Step 1: by reference
+    for i in 0..len(payments) {
+        idx := ref_indices(payments[i].reference, &invoices)
+        if len(idx) == 0 {
+            push(&mut hasref, false)
+        } else {
+            push(&mut hasref, true)
+            mut all_open := true
+            mut total := zero
+            for j in &idx {
+                if settled[j] {
+                    all_open = false
+                }
+                total = total + invoices[j].open_amount
+            }
+            received := payments[i].received
+            if all_open && received <= total {
+                diff := total - received
+                if diff <= limit {
+                    mut names: [string] := []
+                    for j in &idx {
+                        settled[j] = true
+                        push(&mut names, invoices[j].number)
+                    }
+                    lines[i] = LineMatch(id: payments[i].id, invoices: names, charges: diff)
+                    total_charges = total_charges + diff
+                }
+            }
+        }
+    }
+
+    // Step 2: by amount
+    for i in 0..len(payments) {
+        if !hasref[i] {
+            mut count := 0
+            mut found := -1
+            for j in 0..len(invoices) {
+                if !settled[j] && invoices[j].open_amount == payments[i].received {
+                    count = count + 1
+                    found = j
+                }
+            }
+            if count == 1 {
+                settled[found] = true
+                mut names: [string] := []
+                push(&mut names, invoices[found].number)
+                lines[i] = LineMatch(id: payments[i].id, invoices: names, charges: zero)
+            }
+        }
+    }
+
+    mut still: [string] := []
+    for j in 0..len(invoices) {
+        if !settled[j] {
+            push(&mut still, invoices[j].number)
+        }
+    }
+    return Reconciliation(lines: lines, still_open: still, charges: total_charges)
+}

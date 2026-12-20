@@ -1,0 +1,1 @@
+{"suite": "holdout2", "flag_tests": ["exactly one calendar year left, over a leap day (366 days): one year or less, so 0.5% (counting 365 days gives 1%); boundary on 'more than one year'"]}

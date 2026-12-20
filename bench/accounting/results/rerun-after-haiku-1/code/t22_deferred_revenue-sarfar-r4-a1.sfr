@@ -1,0 +1,114 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// Days since a fixed epoch for a civil date (proleptic Gregorian).
+day_number(y: int, m: int, d: int) -> int {
+    mut yy := y
+    if m <= 2 {
+        yy = y - 1
+    }
+    era := yy / 400
+    yoe := yy - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+int_max(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+int_min(a: int, b: int) -> int {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+// Number of days shared by two inclusive day ranges.
+overlap_days(a_start: int, a_end: int, b_start: int, b_end: int) -> int {
+    n := int_min(a_end, b_end) - int_max(a_start, b_start) + 1
+    return int_max(0, n)
+}
+
+// Splits "YYYY-MM-DD" into [year, month, day].
+ymd_parts(s: string) -> [int] {
+    parts := split(s, "-")
+    mut out: [int] := []
+    for p in &parts {
+        push(&mut out, to_int(parse_decimal(p).expect("bad date")))
+    }
+    return out
+}
+
+// "YYYY-MM" label.
+month_label(y: int, m: int) -> string {
+    if m < 10 {
+        return to_string(y) + "-0" + to_string(m)
+    }
+    return to_string(y) + "-" + to_string(m)
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    sp := ymd_parts(period_start)
+    ep := ymd_parts(period_end)
+    s := day_number(sp[0], sp[1], sp[2])
+    e := day_number(ep[0], ep[1], ep[2])
+    total_days := e - s + 1
+
+    eur_zero := money(0d, "EUR")
+    mut refund := eur_zero
+    mut revenue := invoice
+
+    // Month index (year * 12 + month - 1) of the last month that gets a row.
+    mut last_k := ep[0] * 12 + ep[1] - 1
+
+    if last_service_day != "" {
+        lp := ymd_parts(last_service_day)
+        l := day_number(lp[0], lp[1], lp[2])
+        unused := e - l
+        refund = prorate(invoice, unused, total_days, Rounding.HalfUp)
+        revenue = invoice - refund
+        last_k = lp[0] * 12 + lp[1] - 1
+    }
+
+    first_k := sp[0] * 12 + sp[1] - 1
+    mut months: [MonthRevenue] := []
+    mut accumulated := eur_zero
+    mut k := first_k
+
+    while k <= last_k {
+        y := k / 12
+        m := k % 12 + 1
+        ms := day_number(y, m, 1)
+        me := day_number((k + 1) / 12, (k + 1) % 12 + 1, 1) - 1
+        label := month_label(y, m)
+
+        if k < last_k {
+            share_days := overlap_days(ms, me, s, e)
+            share := prorate(invoice, share_days, total_days, Rounding.HalfUp)
+            accumulated = accumulated + share
+            push(&mut months, MonthRevenue(month: label, revenue: share))
+        } else {
+            push(&mut months, MonthRevenue(month: label, revenue: revenue - accumulated))
+        }
+
+        k = k + 1
+    }
+
+    return Schedule(months: months, refund: refund)
+}

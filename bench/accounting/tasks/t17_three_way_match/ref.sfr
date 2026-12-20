@@ -1,0 +1,84 @@
+struct PoLine {
+    line_no: int,
+    price: money,
+    received: int,
+    invoiced: int
+}
+
+struct InvoiceLine {
+    po_line: int,
+    quantity: int,
+    price: money
+}
+
+struct LineResult {
+    status: string,
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],
+    decision: string,
+    approved: money
+}
+
+// True when the invoiced price keeps within both limits. The percentage is compared on
+// decimals: `money * decimal` would round the limit to the cent.
+price_within(invoiced: money, ordered: money, quantity: int, tolerance_pct: decimal, tolerance_abs: money) -> bool {
+    if invoiced <= ordered {
+        return true
+    }
+    extra := invoiced - ordered
+    if amount(extra) * 100d > amount(ordered) * tolerance_pct {
+        return false
+    }
+    return extra * quantity <= tolerance_abs
+}
+
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    zero := money(0d, "EUR")
+    mut ordered: Map[int, money] := {}
+    mut still_open: Map[int, int] := {}
+    for p in &po_lines {
+        ordered.insert(p.line_no, p.price)
+        still_open.insert(p.line_no, p.received - p.invoiced)
+    }
+    mut lines: [LineResult] := []
+    mut total := zero
+    mut all_ok := true
+    for l in &invoice_lines {
+        po_price := ordered.get(l.po_line).unwrap_or(zero)
+        left := still_open.get(l.po_line).unwrap_or(0)
+        mut matched := l.quantity
+        if matched > left {
+            matched = left
+        }
+        still_open.insert(l.po_line, left - matched)
+        price_ok := price_within(l.price, po_price, l.quantity, tolerance_pct, tolerance_abs)
+        quantity_ok := l.quantity <= left
+        mut status := "OK"
+        mut approved := zero
+        if price_ok && quantity_ok {
+            approved = l.price * l.quantity
+        } else if price_ok {
+            status = "QUANTITY"
+            approved = l.price * matched
+        } else if quantity_ok {
+            status = "PRICE"
+        } else {
+            status = "BOTH"
+        }
+        if status != "OK" {
+            all_ok = false
+        }
+        total = total + approved
+        push(&mut lines, LineResult(status: status, approved: approved))
+    }
+    mut decision := "PARTIAL"
+    if all_ok {
+        decision = "PAY"
+    } else if total == zero {
+        decision = "HOLD"
+    }
+    return MatchResult(lines: lines, decision: decision, approved: total)
+}

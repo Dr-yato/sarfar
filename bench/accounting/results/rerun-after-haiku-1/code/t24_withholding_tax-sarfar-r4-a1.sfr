@@ -1,0 +1,63 @@
+struct Payment {
+    supplier: string,
+    date: string,     // "YYYY-MM-DD", the day we pay
+    fee: money,       // EUR, the fee before VAT, always positive
+    vat: money        // EUR, the VAT on the fee (0 for freelancers who charge none)
+}
+
+struct Certificate {
+    supplier: string,
+    valid_from: string,  // "YYYY-MM-DD"
+    valid_until: string  // "YYYY-MM-DD"
+}
+
+struct Payout {
+    withheld: money,
+    transferred: money
+}
+
+year_of(date: string) -> string {
+    parts := split(date, "-")
+    return parts[0]
+}
+
+is_exempt(supplier: string, date: string, certificates: [Certificate]) -> bool {
+    for c in &certificates {
+        if c.supplier == supplier && date >= c.valid_from && date <= c.valid_until {
+            return true
+        }
+    }
+    return false
+}
+
+// `payments` are in date order and include every earlier payment of each year they
+// cover. Return one Payout per payment, in the same order.
+withholding(payments: [Payment], certificates: [Certificate]) -> [Payout] {
+    threshold := money(2400d, "EUR")
+    zero := money(0d, "EUR")
+    mut out: [Payout] := []
+    for i in 0..len(payments) {
+        yr := year_of(payments[i].date)
+        // Fees already paid to this supplier earlier in the same calendar year.
+        mut prior := zero
+        for j in 0..i {
+            if payments[j].supplier == payments[i].supplier && year_of(payments[j].date) == yr {
+                prior = prior + payments[j].fee
+            }
+        }
+        fee := payments[i].fee
+        mut withheld := zero
+        if is_exempt(payments[i].supplier, payments[i].date, certificates) {
+            withheld = zero
+        } else {
+            // Only the part of this fee that lies above the 2,400.00 threshold is taxable.
+            new_total := prior + fee
+            above := max(zero, new_total - threshold)
+            taxable := min(fee, above)
+            withheld = mul(taxable, 0.15d, Rounding.HalfUp)
+        }
+        transferred := payments[i].fee + payments[i].vat - withheld
+        push(&mut out, Payout(withheld: withheld, transferred: transferred))
+    }
+    return out
+}

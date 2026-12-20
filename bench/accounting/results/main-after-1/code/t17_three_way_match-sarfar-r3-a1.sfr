@@ -1,0 +1,102 @@
+struct PoLine {
+    line_no: int,
+    price: money,     // PO unit price
+    received: int,    // quantity received so far
+    invoiced: int     // quantity already invoiced on earlier invoices (never more than received)
+}
+
+struct InvoiceLine {
+    po_line: int,     // the `line_no` of the PO line this invoice line bills
+    quantity: int,    // invoiced quantity, always positive
+    price: money      // invoiced unit price
+}
+
+struct LineResult {
+    status: string,   // "OK", "PRICE", "QUANTITY" or "BOTH"
+    approved: money
+}
+
+struct MatchResult {
+    lines: [LineResult],   // one per invoice line, in the order of the invoice
+    decision: string,      // "PAY", "HOLD" or "PARTIAL"
+    approved: money
+}
+
+// `tolerance_pct` is the price limit in percent (2 means 2%). `tolerance_abs` is the limit
+// for the extra cost of a line. All amounts are net amounts in EUR.
+match_invoice(po_lines: [PoLine], invoice_lines: [InvoiceLine], tolerance_pct: decimal, tolerance_abs: money) -> MatchResult {
+    mut remaining: [int] := []
+    for p in &po_lines {
+        push(&mut remaining, p.received - p.invoiced)
+    }
+    mut results: [LineResult] := []
+    mut total := money(0d, "EUR")
+    mut all_ok := true
+
+    for line in &invoice_lines {
+        mut idx := -1
+        for i in 0..len(po_lines) {
+            if po_lines[i].line_no == line.po_line {
+                idx = i
+            }
+        }
+        if idx < 0 {
+            all_ok = false
+            push(&mut results, LineResult(status: "BOTH", approved: money(0d, "EUR")))
+        } else {
+            po_price := po_lines[idx].price
+            open := remaining[idx]
+            q := line.quantity
+            qty_bad := q > open
+
+            mut price_bad := false
+            if line.price > po_price {
+                diff := line.price - po_price
+                pct_bad := amount(diff) * 100d > amount(po_price) * tolerance_pct
+                abs_bad := diff * q > tolerance_abs
+                price_bad = pct_bad || abs_bad
+            }
+
+            // consume open quantity
+            if qty_bad {
+                remaining[idx] = 0
+            } else {
+                remaining[idx] = open - q
+            }
+
+            status := if price_bad && qty_bad {
+                "BOTH"
+            } else if price_bad {
+                "PRICE"
+            } else if qty_bad {
+                "QUANTITY"
+            } else {
+                "OK"
+            }
+
+            approved := if price_bad {
+                line.price * 0
+            } else if qty_bad {
+                line.price * open
+            } else {
+                line.price * q
+            }
+
+            if status != "OK" {
+                all_ok = false
+            }
+            total = total + approved
+            push(&mut results, LineResult(status: status, approved: approved))
+        }
+    }
+
+    decision := if all_ok {
+        "PAY"
+    } else if sign(total) == 0 {
+        "HOLD"
+    } else {
+        "PARTIAL"
+    }
+
+    return MatchResult(lines: results, decision: decision, approved: total)
+}

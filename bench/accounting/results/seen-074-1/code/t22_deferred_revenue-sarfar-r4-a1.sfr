@@ -1,0 +1,56 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    start := parse_date(period_start).expect("bad start date")
+    end := parse_date(period_end).expect("bad end date")
+    total := days_between(start, end) + 1
+    zero := invoice - invoice
+    end_month := start_of_month(end)
+    mut refund := zero
+    mut final_month := end_month
+    mut target := invoice
+    if len(last_service_day) > 0 {
+        last := parse_date(last_service_day).expect("bad last service day")
+        mut unused := days_between(last, end)
+        if unused < 0 {
+            unused = 0
+        }
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        target = invoice - refund
+        final_month = start_of_month(last)
+    }
+    first_month := start_of_month(start)
+    mut months: [MonthRevenue] := []
+    mut acc := zero
+    mut i := 0
+    mut done := false
+    while !done {
+        ms := add_months(first_month, i, MonthEnd.Clamp)
+        a := if ms < start { start } else { ms }
+        me := end_of_month(ms)
+        b := if me > end { end } else { me }
+        label := to_string(year(ms)) + "-" + pad_start(to_string(month(ms)), 2, "0")
+        if ms >= final_month || ms >= end_month {
+            months.push(MonthRevenue(month: label, revenue: target - acc))
+            done = true
+        } else {
+            days := days_between(a, b) + 1
+            share := prorate(invoice, days, total, Rounding.HalfUp)
+            acc = acc + share
+            months.push(MonthRevenue(month: label, revenue: share))
+        }
+        i = i + 1
+    }
+    return Schedule(months: months, refund: refund)
+}

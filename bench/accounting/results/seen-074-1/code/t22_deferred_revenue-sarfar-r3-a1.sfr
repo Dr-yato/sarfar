@@ -1,0 +1,58 @@
+struct MonthRevenue {
+    month: string,    // "YYYY-MM"
+    revenue: money
+}
+
+struct Schedule {
+    months: [MonthRevenue],   // in calendar order
+    refund: money
+}
+
+// `invoice` is the net invoice amount in EUR, always positive. Dates are "YYYY-MM-DD";
+// `period_end` is the last day of the service period. `last_service_day` is "" when the
+// customer did not cancel.
+revenue_schedule(invoice: money, period_start: string, period_end: string, last_service_day: string) -> Schedule {
+    s := parse_date(period_start).expect("bad start")
+    e := parse_date(period_end).expect("bad end")
+    total := days_between(s, e) + 1
+    zero := invoice - invoice
+    mut refund := zero
+    mut stop := e
+    if last_service_day != "" {
+        l := parse_date(last_service_day).expect("bad last service day")
+        unused := days_between(l, e)
+        refund = prorate(invoice, unused, total, Rounding.HalfUp)
+        stop = l
+    }
+    target := invoice - refund
+    stop_month := start_of_month(stop)
+    first_month := start_of_month(s)
+    mut months: [MonthRevenue] := []
+    mut acc := zero
+    mut k := 0
+    mut done := false
+    while !done {
+        cur := add_months(first_month, k, MonthEnd.Clamp)
+        mut first := cur
+        if s > first {
+            first = s
+        }
+        mut last := end_of_month(cur)
+        if e < last {
+            last = e
+        }
+        days := days_between(first, last) + 1
+        label := to_string(year(cur)) + "-" + pad_start(to_string(month(cur)), 2, "0")
+        if cur == stop_month {
+            rev := target - acc
+            push(&mut months, MonthRevenue(month: label, revenue: rev))
+            done = true
+        } else {
+            share := prorate(invoice, days, total, Rounding.HalfUp)
+            acc = acc + share
+            push(&mut months, MonthRevenue(month: label, revenue: share))
+        }
+        k = k + 1
+    }
+    return Schedule(months: months, refund: refund)
+}

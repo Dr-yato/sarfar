@@ -1,0 +1,142 @@
+struct Movement {
+    value_date: string,   // "YYYY-MM-DD", a day inside the period
+    amount: money         // EUR; a deposit is positive, a withdrawal is negative
+}
+
+struct RateChange {
+    valid_from: string,   // "YYYY-MM-DD", the first day the rate applies
+    rate_pct: decimal     // percent per year (1.75 means 1.75%)
+}
+
+struct InterestResult {
+    interest_days: int,       // the days of the whole period, counted by the convention
+    interest: money,          // EUR
+    closing_balance: money    // the balance at the end of the period plus the interest
+}
+
+parse_date(s: string) -> Result[int, string] {
+    parts := split(s, "-")
+    if len(parts) != 3 {
+        return Result.Err(error: "bad date")
+    }
+    y := parse_int(parts[0])?
+    m := parse_int(parts[1])?
+    d := parse_int(parts[2])?
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > 31 {
+        return Result.Err(error: "bad date")
+    }
+    return Result.Ok(value: y * 10000 + m * 100 + d)
+}
+
+civil_days(k: int) -> int {
+    y := k / 10000
+    m := (k / 100) % 100
+    d := k % 100
+    y2 := if m <= 2 { y - 1 } else { y }
+    era := y2 / 400
+    yoe := y2 - era * 400
+    mp := if m > 2 { m - 3 } else { m + 9 }
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe
+}
+
+day_diff(a: int, b: int, conv: string) -> int {
+    if conv == "30E/360" {
+        y1 := a / 10000
+        m1 := (a / 100) % 100
+        d1 := min(a % 100, 30)
+        y2 := b / 10000
+        m2 := (b / 100) % 100
+        d2 := min(b % 100, 30)
+        return 360 * (y2 - y1) + 30 * (m2 - m1) + (d2 - d1)
+    }
+    return civil_days(b) - civil_days(a)
+}
+
+period_interest(opening_balance: money, period_start: string, period_end: string, movements: [Movement], rates: [RateChange], convention: string) -> Result[InterestResult, string] {
+    mut den := 0
+    if convention == "ACT/365" {
+        den = 365
+    } else if convention == "ACT/360" {
+        den = 360
+    } else if convention == "30E/360" {
+        den = 360
+    } else {
+        return Result.Err(error: "unknown convention")
+    }
+    if len(rates) == 0 {
+        return Result.Err(error: "no rates")
+    }
+    sk := parse_date(period_start)?
+    ek := parse_date(period_end)?
+    if ek < sk {
+        return Result.Err(error: "period reversed")
+    }
+    ey := ek / 10000
+    em := (ek / 100) % 100
+    endnext := if em == 12 { (ey + 1) * 10000 + 101 } else { ey * 10000 + (em + 1) * 100 + 1 }
+
+    mut mkeys: [int] := []
+    for mv in &movements {
+        k := parse_date(mv.value_date)?
+        if k < sk || k > ek {
+            return Result.Err(error: "movement outside period")
+        }
+        push(&mut mkeys, k)
+    }
+    mut rkeys: [int] := []
+    for r in &rates {
+        k := parse_date(r.valid_from)?
+        push(&mut rkeys, k)
+    }
+
+    mut bps: [int] := [sk]
+    for k in &mkeys {
+        push(&mut bps, k)
+    }
+    for k in &rkeys {
+        if k > sk && k <= ek {
+            push(&mut bps, k)
+        }
+    }
+    sort(&mut bps)
+
+    mut total := 0d
+    n := len(bps)
+    for i in 0..n {
+        s := bps[i]
+        e := if i + 1 < n { bps[i + 1] } else { endnext }
+        days := day_diff(s, e, convention)
+        if days != 0 {
+            mut bal := amount(opening_balance)
+            for j in 0..len(mkeys) {
+                if mkeys[j] <= s {
+                    bal = bal + amount(movements[j].amount)
+                }
+            }
+            mut rate := rates[0].rate_pct
+            for j in 0..len(rkeys) {
+                if rkeys[j] <= s {
+                    rate = rates[j].rate_pct
+                }
+            }
+            total = total + bal * rate * to_decimal(days)
+        }
+    }
+    raw := total / to_decimal(100 * den)
+    rounded := round_to(raw, 2, Rounding.HalfUp)
+    interest := money(rounded, "EUR")
+
+    mut closing := opening_balance
+    for mv in &movements {
+        closing = closing + mv.amount
+    }
+    closing = closing + interest
+
+    return Result.Ok(value: InterestResult(
+        interest_days: day_diff(sk, endnext, convention),
+        interest: interest,
+        closing_balance: closing
+    ))
+}

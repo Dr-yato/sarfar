@@ -1,0 +1,106 @@
+struct Entry {
+    reference: string,
+    booking_date: string,  // "YYYY-MM-DD"
+    value_date: string,    // "YYYY-MM-DD"
+    amount: money          // EUR; a credit is positive, a debit negative
+}
+
+struct CardHold {
+    reference: string,
+    authorised: string,    // "YYYY-MM-DD"
+    amount: money,         // EUR, positive
+    settled: string        // "YYYY-MM-DD" when the merchant collected the money, "" if not (yet)
+}
+
+struct StatementLine {
+    reference: string,
+    amount: money,
+    balance: money         // the running balance after this entry
+}
+
+struct Statement {
+    lines: [StatementLine],
+    booked_balance: money,
+    value_dated_balance: money,
+    open_holds: money,
+    available: money
+}
+
+to_date(s: string) -> date {
+    return parse_date(s).expect("invalid date")
+}
+
+date_key(d: date) -> int {
+    return year(d) * 10000 + month(d) * 100 + day(d)
+}
+
+// A hold is open on `to_day` if it was authorised on or before that day, the merchant
+// has not collected it by then, and it is no older than seven days (day 8 on, it is gone).
+hold_open_at(h: &CardHold, to_day: date) -> bool {
+    auth := to_date(h.authorised)
+    if auth > to_day {
+        return false
+    }
+    if to_day > add_days(auth, 7) {
+        return false
+    }
+    if h.settled != "" {
+        if to_date(h.settled) <= to_day {
+            return false
+        }
+    }
+    return true
+}
+
+// `period_start` and `period_end` are "YYYY-MM-DD", both days included. `overdraft_limit` is 0 or positive.
+account_statement(opening_balance: money, period_start: string, period_end: string, overdraft_limit: money, entries: [Entry], holds: [CardHold]) -> Statement {
+    from_day := to_date(period_start)
+    to_day := to_date(period_end)
+
+    // Keys combine booking date and position, so sorting them keeps same-day entries in input order.
+    mut sort_keys: [int] := []
+    for i in 0..len(entries) {
+        b := to_date(entries[i].booking_date)
+        if b >= from_day && b <= to_day {
+            push(&mut sort_keys, date_key(b) * 1000000 + i)
+        }
+    }
+    sort(&mut sort_keys)
+
+    mut balance := opening_balance
+    mut lines: [StatementLine] := []
+    for k in &sort_keys {
+        idx := k % 1000000
+        balance = balance + entries[idx].amount
+        push(&mut lines, StatementLine(reference: entries[idx].reference, amount: entries[idx].amount, balance: balance))
+    }
+
+    booked := balance
+
+    // Entries booked by the end of the period (including earlier ones already in the opening balance)
+    // whose value date falls after the period.
+    mut value_gap := money(0d, "EUR")
+    mut credit_gap := money(0d, "EUR")
+    for i in 0..len(entries) {
+        b := to_date(entries[i].booking_date)
+        v := to_date(entries[i].value_date)
+        if b <= to_day && v > to_day {
+            value_gap = value_gap + entries[i].amount
+            if sign(entries[i].amount) == 1 {
+                credit_gap = credit_gap + entries[i].amount
+            }
+        }
+    }
+    value_dated := booked - value_gap
+
+    mut open_holds := money(0d, "EUR")
+    for h in &holds {
+        if hold_open_at(h, to_day) {
+            open_holds = open_holds + h.amount
+        }
+    }
+
+    available := booked + overdraft_limit - open_holds - credit_gap
+
+    return Statement(lines: lines, booked_balance: booked, value_dated_balance: value_dated, open_holds: open_holds, available: available)
+}

@@ -1,0 +1,56 @@
+struct ScheduleYear {
+    year: int,
+    depreciation: money,  // EUR
+    book_value: money     // EUR, at the end of the year
+}
+
+// `cost` and `residual_value` are net EUR amounts (`residual_value` may be 0 and is below
+// `cost`). `useful_life` is in whole years (at least 1). The asset was bought in month
+// `purchase_month` (1 to 12) of `purchase_year`. Returns one entry per year, in order.
+depreciation_schedule(cost: money, residual_value: money, useful_life: int, purchase_year: int, purchase_month: int) -> [ScheduleYear] {
+    mut result: [ScheduleYear] := []
+
+    if amount(cost) <= 800.00d {
+        // Low-value assets (cost up to 800.00) are expensed in full in the year of purchase.
+        push(&mut result, ScheduleYear(year: purchase_year, depreciation: money(amount(cost), currency(cost)), book_value: money(0.00d, "EUR")))
+    } else {
+        // Work in integer cents so that rounding is exact.
+        total_months := useful_life * 12
+        first_months := 13 - purchase_month
+        cost_cents := to_int(amount(cost) * 100d)
+        dep_cents := to_int((amount(cost) - amount(residual_value)) * 100d)
+
+        // Month index (0-based from January of purchase_year) of the last month of depreciation.
+        last_offset := (purchase_month - 1 + total_months - 1) / 12
+        year_count := last_offset + 1
+
+        mut cum_months := 0
+        mut cum_cents := 0
+
+        for k in 0..year_count {
+            // Months depreciated up to and including calendar year (purchase_year + k).
+            mut upto := first_months + 12 * k
+            if upto > total_months {
+                upto = total_months
+            }
+            months := upto - cum_months
+
+            // Round the year's share half away from zero (amounts are non-negative);
+            // the final year takes the remainder so the book value ends at residual value.
+            dep_c := if k == year_count - 1 {
+                dep_cents - cum_cents
+            } else {
+                (2 * dep_cents * months + total_months) / (2 * total_months)
+            }
+
+            cum_cents = cum_cents + dep_c
+            cum_months = upto
+
+            book_c := cost_cents - cum_cents
+
+            push(&mut result, ScheduleYear(year: purchase_year + k, depreciation: money(to_decimal(dep_c) * 0.01d, "EUR"), book_value: money(to_decimal(book_c) * 0.01d, "EUR")))
+        }
+    }
+
+    return result
+}
