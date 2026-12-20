@@ -406,7 +406,12 @@ fn function_symbol(f: &Function, kind: SymbolKind, place: &Place<'_>) -> FileSym
     let symbol = leaf(
         declared_name(&f.name).to_string(),
         kind,
-        format!("{}{}", public(f.public), function_signature(f)),
+        format!(
+            "{}{}{}",
+            if f.entry.is_some() { "@entry " } else { "" },
+            public(f.public),
+            function_signature(f)
+        ),
         f.span,
         f.name_span,
         place,

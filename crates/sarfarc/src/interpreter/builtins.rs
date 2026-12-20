@@ -134,6 +134,9 @@ impl Vm<'_> {
             }
             Builtin::Args
             | Builtin::ReadLine
+            | Builtin::ReadInput
+            | Builtin::EntryInput
+            | Builtin::EntryOutput
             | Builtin::Print
             | Builtin::ReadFile
             | Builtin::WriteFile

@@ -2,9 +2,8 @@
 //! `print` / `echo` streaming, and `read_file` / `write_file` behind the
 //! permissions in [`RunOptions`], as `env` (v0.67) is.
 
-use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::value::Value;
@@ -16,28 +15,83 @@ use crate::span::Span;
 
 pub(super) struct Io<'a> {
     options: &'a RunOptions,
-    /// Lines of `Input::Text` not read yet.
-    lines: VecDeque<String>,
+    /// What is left of `Input::Text`, not read yet.
+    rest: String,
+    /// Lines `read_line` has read, for a message about the next one.
+    lines_read: u64,
+    /// The JSON text of the result of a call of an entry (v0.78),
+    /// once the compiler's code has handed it over.
+    pub(super) result: Option<String>,
 }
+
+/// A line of standard input that is not UTF-8 (v0.78): which line
+/// it is, from 1.
+pub(super) struct NotUtf8(pub(super) u64);
 
 impl<'a> Io<'a> {
     pub(super) fn new(options: &'a RunOptions) -> Self {
-        let lines = match &options.stdin {
-            Input::Text(text) => split_lines(text),
-            Input::Inherit => VecDeque::new(),
+        let rest = match &options.stdin {
+            Input::Text(text) => text.clone(),
+            Input::Inherit => String::new(),
         };
-        Io { options, lines }
+        Io {
+            options,
+            rest,
+            lines_read: 0,
+            result: None,
+        }
     }
 
-    fn read_line(&mut self) -> Option<String> {
-        match self.options.stdin {
-            Input::Text(_) => self.lines.pop_front(),
-            Input::Inherit => {
-                let mut line = String::new();
-                match std::io::stdin().lock().read_line(&mut line) {
-                    Ok(0) | Err(_) => None,
-                    Ok(_) => Some(trim_newline(line)),
+    /// The next line, without its line ending. A line that is not UTF-8
+    /// is an error, never the end of the input (v0.78; before, it
+    /// ended the input without a word).
+    fn read_line(&mut self) -> Result<Option<String>, NotUtf8> {
+        let line = match self.options.stdin {
+            Input::Text(_) => {
+                if self.rest.is_empty() {
+                    return Ok(None);
                 }
+                let line = match self.rest.find('\n') {
+                    Some(at) => {
+                        let line = self.rest[..at].to_string();
+                        self.rest.drain(..=at);
+                        line
+                    }
+                    None => std::mem::take(&mut self.rest),
+                };
+                line.trim_end_matches('\r').to_string()
+            }
+            Input::Inherit => {
+                let mut bytes = Vec::new();
+                match std::io::stdin().lock().read_until(b'\n', &mut bytes) {
+                    Ok(0) | Err(_) => return Ok(None),
+                    Ok(_) => match String::from_utf8(bytes) {
+                        Ok(line) => trim_newline(line),
+                        Err(_) => return Err(NotUtf8(self.lines_read + 1)),
+                    },
+                }
+            }
+        };
+        self.lines_read += 1;
+        Ok(Some(line))
+    }
+
+    /// All of standard input that is left (v0.78), or why it is
+    /// not text: the offset of the first byte that is not UTF-8.
+    fn read_input(&mut self) -> Result<String, String> {
+        match self.options.stdin {
+            Input::Text(_) => Ok(std::mem::take(&mut self.rest)),
+            Input::Inherit => {
+                let mut bytes = Vec::new();
+                if let Err(err) = std::io::stdin().lock().read_to_end(&mut bytes) {
+                    return Err(format!("cannot read standard input: {err}"));
+                }
+                String::from_utf8(bytes).map_err(|err| {
+                    format!(
+                        "standard input is not UTF-8: the byte at offset {} does not start a UTF-8 character, or ends one too early",
+                        err.utf8_error().valid_up_to()
+                    )
+                })
             }
         }
     }
@@ -159,9 +213,38 @@ impl Vm<'_> {
                     .collect(),
             )),
             Builtin::ReadLine => match self.io.read_line() {
-                Some(line) => self.variant("Option.Some", vec![Value::Str(line)], span),
-                None => self.variant("Option.None", Vec::new(), span),
+                Ok(Some(line)) => self.variant("Option.Some", vec![Value::Str(line)], span),
+                Ok(None) => self.variant("Option.None", Vec::new(), span),
+                Err(NotUtf8(line)) => Err(self.diag(
+                    ErrorId::InvalidArgument,
+                    span,
+                    format!("`read_line` read line {line} of standard input, which is not UTF-8 text"),
+                    Some("Read the input with `read_input()`, which returns the whole input as a `Result[string, string]` with an `Err` that says where it is not UTF-8, and handle that `Err` with `match` or `?`. `read_line` stops here rather than end the input early: the lines after this one would be lost without a word.".into()),
+                )),
             },
+            // All of standard input (v0.78).
+            Builtin::ReadInput => {
+                let read = self.io.read_input();
+                self.result(read.map(Value::Str), span)
+            }
+            // A call of an entry (v0.78): the host's JSON text,
+            // only ever read by the code the compiler writes for the call.
+            Builtin::EntryInput => Ok(Value::Str(
+                self.io.options.entry_arguments.clone().unwrap_or_default(),
+            )),
+            Builtin::EntryOutput => {
+                let text = self.pop_str(span)?;
+                self.io.result = Some(text);
+                Ok(Value::Struct {
+                    shape: std::rc::Rc::new(super::value::Shape {
+                        name: String::new(),
+                        fields: Vec::new(),
+                        display: String::new(),
+                        owner: String::new(),
+                    }),
+                    fields: super::value::Fields(Vec::new()),
+                })
+            }
             Builtin::Print => {
                 let value = self.pop(span)?;
                 let text = self.shown(&value, "`print`", span)?;
@@ -446,18 +529,6 @@ fn io_error(path: &str, need: Need, err: &std::io::Error) -> String {
             Need::Write => "write",
         }
     )
-}
-
-fn split_lines(text: &str) -> VecDeque<String> {
-    let mut lines: VecDeque<String> = text
-        .split('\n')
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-    // A final newline ends the last line; it does not start an empty one.
-    if text.ends_with('\n') || text.is_empty() {
-        lines.pop_back();
-    }
-    lines
 }
 
 fn trim_newline(mut line: String) -> String {

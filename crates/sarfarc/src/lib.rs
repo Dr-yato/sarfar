@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.77.
+//! SARFAR compiler library (`sarfarc`) v0.78.
 //!
 //! Pipeline implemented here:
 //!
@@ -22,6 +22,7 @@ pub mod currency;
 pub mod date;
 pub mod decimal;
 pub mod diagnostics;
+pub mod entry;
 pub mod interpreter;
 pub mod json;
 pub mod lexer;
@@ -213,6 +214,209 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         Report::failure(exec.stdout, compiled.map.fix_all(exec.diagnostics))
     };
     report.with_capabilities(listed)
+}
+
+/// The most bytes of arguments a call of an entry reads (v0.78),
+/// as for a file `read_file` reads.
+pub const MAX_ARGUMENT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Call the `@entry` function `function` of the file at `path` (this
+/// version) with `arguments`, the JSON text of an object with one key for
+/// each parameter, and give back its result as the JSON `to_json` writes
+/// (`to_json_numbers` with `numbers`). The program is checked as a test
+/// file is, so it needs no `main`; it gets the access `options` grants,
+/// narrowed to what it declares, as for [`run_source_with`], and its
+/// step limit. See `docs/calling.md`.
+pub fn call_source_with(
+    path: &str,
+    source: &str,
+    function: &str,
+    arguments: &str,
+    options: &RunOptions,
+    numbers: bool,
+) -> entry::CallReport {
+    let size = arguments.len() as u64;
+    on_compiler_stack(|| call_here(path, source, function, arguments, size, options, numbers))
+}
+
+/// [`call_source_with`] for arguments of `bytes` bytes that were not
+/// read because they are more than [`MAX_ARGUMENT_BYTES`] (v0.78): the
+/// same refusal, `SFR-E0122`, as for arguments of that size passed as
+/// text, so every route gives one id and one exit code.
+pub fn call_source_too_large(
+    path: &str,
+    source: &str,
+    function: &str,
+    bytes: u64,
+    options: &RunOptions,
+) -> entry::CallReport {
+    on_compiler_stack(|| call_here(path, source, function, "", bytes, options, false))
+}
+
+fn call_here(
+    path: &str,
+    source: &str,
+    function: &str,
+    arguments: &str,
+    size: u64,
+    options: &RunOptions,
+    numbers: bool,
+) -> entry::CallReport {
+    use entry::{CallReport, CallStatus};
+    let report = |status, diagnostics: Vec<Diagnostic>| CallReport {
+        ok: false,
+        status,
+        function: entry::shown_name(function),
+        result: None,
+        stdout: String::new(),
+        diagnostics,
+        capabilities: Vec::new(),
+    };
+    let (loaded, map) = sources::load_with(path, source, &options.imports, &|_| None);
+    let program = match loaded {
+        Ok(program) => program,
+        Err(diagnostics) => return report(CallStatus::DoesNotCheck, diagnostics),
+    };
+    // Only an entry of the file named: never a function of a file it
+    // imports, a method, or anything the prelude declares.
+    let found = program.items.iter().find_map(|item| match item {
+        ast::Item::Function(f)
+            if f.name == function
+                && f.entry.is_some()
+                && sources::in_main_file(f.span.start.line) =>
+        {
+            Some(f.clone())
+        }
+        _ => None,
+    });
+    let Some(func) = found else {
+        let diag = map.fix(entry::not_an_entry(path, source, &program, function));
+        return report(CallStatus::Refused, vec![diag]);
+    };
+    // Too much to read: refused before anything is compiled or read.
+    if size > MAX_ARGUMENT_BYTES as u64 {
+        let diag = map.fix(Diagnostic::new(
+            path,
+            source,
+            diagnostics::ErrorId::EntryArguments,
+            func.name_span,
+            format!(
+                "the arguments of `{function}` are {size} bytes, more than the {MAX_ARGUMENT_BYTES} a call reads"
+            ),
+            Some("Pass less data in one call: split the work into several calls.".into()),
+        ));
+        return report(CallStatus::Refused, vec![diag]);
+    }
+    // A mark that cannot be called is reported by the checker; no code is
+    // written for it.
+    let callable = func.type_params.is_empty()
+        && !func
+            .params
+            .iter()
+            .any(|p| matches!(p.ty, ast::Type::RefMut(_)));
+    let driver = callable.then(|| entry::driver(&func, numbers));
+    let extra = driver.as_ref().map(|d| d.items.clone()).unwrap_or_default();
+    let compiled = compile_loaded(path, source, Mode::Tests, Ok(program), map, extra);
+    let listed = compiled.declared.listed(path, &options.imports);
+    let map = &compiled.map;
+    let (program, types, checks, json) = match compiled.result {
+        Ok(compiled) => compiled,
+        Err(diagnostics) => {
+            // What the code written for the call cannot do repeats what
+            // the checker said about the mark.
+            let own: Vec<Diagnostic> = diagnostics
+                .iter()
+                .filter(|d| !entry::in_driver(d.span.start.line))
+                .cloned()
+                .collect();
+            let shown = if own.is_empty() { diagnostics } else { own };
+            let mut out = report(CallStatus::DoesNotCheck, shown);
+            out.capabilities = listed;
+            return out;
+        }
+    };
+    let (Some(driver), Some(sig)) = (driver, compiled.entries.iter().find(|e| e.name == function))
+    else {
+        let diag = map.fix(Diagnostic::new(
+            path,
+            source,
+            diagnostics::ErrorId::Internal,
+            func.name_span,
+            format!("`{function}` checked, but its call could not be written"),
+            None,
+        ));
+        return report(CallStatus::DoesNotCheck, vec![diag]);
+    };
+    let granted = match capabilities::grant(path, source, &compiled.declared, options) {
+        Ok(narrowed) => narrowed,
+        Err(diagnostics) => {
+            let mut out = report(CallStatus::DoesNotStart, diagnostics);
+            out.capabilities = listed;
+            return out;
+        }
+    };
+    let run = RunOptions {
+        stream: false,
+        entry_arguments: Some(arguments.to_string()),
+        ..granted
+    };
+    let exec = interpreter::execute_entry(path, source, &program, &types, &checks, &json, &run);
+    let mut out = report(CallStatus::Returned, Vec::new());
+    out.stdout = exec.stdout;
+    out.capabilities = listed;
+    let Some(diag) = exec.diagnostics.into_iter().next() else {
+        let result = exec.result.unwrap_or_else(|| "null".to_string());
+        if sig.returns_result && result.starts_with("{\"Err\":") {
+            out.status = CallStatus::ReturnedErr;
+        }
+        out.ok = true;
+        out.result = Some(result);
+        return out;
+    };
+    let (status, diag) = entry::classify(path, source, &func, &driver, diag);
+    out.status = status;
+    out.diagnostics = vec![map.fix(diag)];
+    out
+}
+
+/// The `@entry` functions of the file at `path` (v0.78), with the
+/// types and the JSON Schema of their parameters and results and their
+/// contracts, for `sarfar call --list` and the `sarfar_entries` tool.
+/// Only when the program checks; else its diagnostics.
+pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> entry::EntriesReport {
+    on_compiler_stack(|| {
+        let compiled = compile_as(path, source, Mode::Tests, &options.imports, &|_| None);
+        match compiled.result {
+            Ok(_) => entry::EntriesReport {
+                ok: true,
+                // Types as the file writes them (v0.78): a name an
+                // import list brings in, `Q` for `(P as Q)`, not `lib.P`.
+                entries: compiled
+                    .entries
+                    .iter()
+                    .filter(|e| sources::in_main_file(e.name_span.start.line))
+                    .map(|e| {
+                        let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
+                        let mut info = entry::EntryInfo::of(e, path);
+                        info.signature = named(&info.signature);
+                        for param in &mut info.parameters {
+                            param.ty = named(&param.ty);
+                        }
+                        if let Some(result) = &mut info.result {
+                            result.ty = named(&result.ty);
+                        }
+                        info
+                    })
+                    .collect(),
+                diagnostics: Vec::new(),
+            },
+            Err(diagnostics) => entry::EntriesReport {
+                ok: false,
+                entries: Vec::new(),
+                diagnostics,
+            },
+        }
+    })
 }
 
 /// Check `source` like [`check_source`], without requiring `main`, then run
@@ -593,6 +797,15 @@ type Compiled = Result<
     Vec<Diagnostic>,
 >;
 
+/// Whether the file you check declares an `@entry` function (this
+/// version), which makes it a library: it needs no `main`.
+fn declares_entries(program: &Program) -> bool {
+    program.items.iter().any(|item| {
+        matches!(item, ast::Item::Function(f)
+            if f.entry.is_some() && sources::in_main_file(f.span.start.line))
+    })
+}
+
 /// What a program is compiled for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -619,6 +832,8 @@ struct Compilation {
     map: sources::SourceMap,
     /// The program's `@allow` declarations (v0.52), known once it loaded.
     declared: capabilities::Declared,
+    /// Its `@entry` functions (v0.78), when it checked.
+    entries: Vec<entry::EntrySig>,
 }
 
 /// Load the program and its imports (v0.20), read as `imports` says (v0.44)
@@ -634,10 +849,25 @@ fn compile_as(
     open: &dyn Fn(&std::path::Path) -> Option<String>,
 ) -> Compilation {
     let (loaded, map) = sources::load_with(path, source, imports, open);
+    compile_loaded(path, source, mode, loaded, map, Vec::new())
+}
+
+/// [`compile_as`] for a program already loaded, with `extra`, the code
+/// the compiler writes for a call of an entry (v0.78), after the
+/// program's own items.
+fn compile_loaded(
+    path: &str,
+    source: &str,
+    mode: Mode,
+    loaded: Result<Program, Vec<Diagnostic>>,
+    map: sources::SourceMap,
+    extra: Vec<ast::Item>,
+) -> Compilation {
     let done = |result: Compiled, map, declared| Compilation {
         result,
         map,
         declared,
+        entries: Vec::new(),
     };
     let program = match loaded {
         Ok(program) => program,
@@ -645,11 +875,14 @@ fn compile_as(
     };
     let mut declared = capabilities::Declared::collect(&program);
     declared.attach(&map);
-    let program = prelude::with_prelude(program);
+    let mut program = prelude::with_prelude(program);
+    program.items.extend(extra);
     let typed = match mode {
         // A file with a `pub` item, declared or re-exported, and no `main`
         // is a library (v0.64), which needs no `main`, as in a package.
-        Mode::Check if map.namespaces().has_pub_items(0) => {
+        // So is a file with an `@entry` function (v0.78): a host
+        // calls it, and nothing runs it as a program.
+        Mode::Check if map.namespaces().has_pub_items(0) || declares_entries(&program) => {
             types::typecheck_tests(path, source, &program)
         }
         Mode::Check => types::typecheck(path, source, &program),
@@ -695,8 +928,8 @@ fn compile_as(
         let diagnostics = map.fix_all(undeclared);
         return done(Err(diagnostics), map, declared);
     }
-    done(
-        Ok((
+    Compilation {
+        result: Ok((
             typed.lowered,
             typed.types_by_span,
             typed.currency_checks,
@@ -704,5 +937,6 @@ fn compile_as(
         )),
         map,
         declared,
-    )
+        entries: typed.entries,
+    }
 }

@@ -473,6 +473,11 @@ pub struct Function {
     /// `pub name(...)` (v0.53): a top-level function usable through an
     /// import alias. Always false for a method.
     pub public: bool,
+    /// `@entry` on the line before (v0.78): the span of the mark.
+    /// A host may call the function with JSON arguments (`sarfar call`,
+    /// the `sarfar_call` tool); nothing else can be called that way.
+    /// Always `None` for a method.
+    pub entry: Option<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

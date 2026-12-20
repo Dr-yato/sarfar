@@ -20,6 +20,7 @@ mod currency;
 mod dates;
 mod desugar;
 mod division;
+mod entry;
 mod generics;
 mod json;
 mod loop_vars;
@@ -76,6 +77,9 @@ pub struct TypeCheck {
     /// reads or writes (v0.77), by the span of the call: the interpreter
     /// decodes and encodes by this table alone.
     pub json: crate::json::Codecs,
+    /// The `@entry` functions (v0.78) whose marks checked, with
+    /// what a call of each reads and writes.
+    pub entries: Vec<crate::entry::EntrySig>,
 }
 
 pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnostic> {
@@ -215,6 +219,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         soft_branches: false,
         branch_soft: false,
         secret_display: None,
+        entries: Vec::new(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -256,6 +261,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         lowered,
         currency_checks: cx.currency_checks,
         json: cx.json,
+        entries: cx.entries,
     }
 }
 
@@ -508,6 +514,9 @@ struct Checker {
     /// A secret there is reported as shown, with `mask` or `redact` in the
     /// fix, not as read. `check_expr` consumes it.
     secret_display: Option<&'static str>,
+    /// The `@entry` functions that checked (v0.78), in program
+    /// order, with what a call of each decodes and encodes.
+    entries: Vec<crate::entry::EntrySig>,
 }
 
 impl Checker {
@@ -538,6 +547,10 @@ impl Checker {
             match item {
                 // Checked after functions, below (v0.36).
                 Item::Const(_) => {}
+                // The code written for a call of an entry (v0.78)
+                // is a test no program can name, whatever its own tests
+                // are called.
+                Item::Test(test) if crate::entry::in_driver(test.name_span.start.line) => {}
                 Item::Test(test) => {
                     if let Some(first) = test_names.get(test.name.as_str()) {
                         let line = crate::sources::local_line(first.start.line);
@@ -659,7 +672,24 @@ impl Checker {
         };
         if mains == 0 && required {
             let entry = "an entry block:\nmain {\n    echo(\"hello\")\n}";
-            let fix = if test_file {
+            // A file of `@entry` functions (v0.78) is called, not run.
+            let called = program.items.iter().find_map(|item| match item {
+                Item::Function(f)
+                    if f.entry.is_some() && crate::sources::in_main_file(f.span.start.line) =>
+                {
+                    Some(f.name.clone())
+                }
+                _ => None,
+            });
+            let fix = if let Some(name) = called {
+                let how = match self.main_rule {
+                    MainRule::Always(Interface::Mcp) => {
+                        format!("the `sarfar_call` tool with `\"function\": \"{name}\"`")
+                    }
+                    _ => format!("`sarfar call {} {name} --args '{{...}}'`", self.file),
+                };
+                format!("This file has `@entry` functions and no `main`: call one with {how}, or add {entry}")
+            } else if test_file {
                 format!("This file has `test` blocks and no `main`: run its tests with {how_to_test}, or add {entry}")
             } else {
                 format!("Add {entry}")
@@ -709,6 +739,7 @@ impl Checker {
 
     fn check_function_body(&mut self, func: &Function) {
         self.scopes.push(HashMap::new());
+        let mut resolved = Vec::with_capacity(func.params.len());
         for param in &func.params {
             let nested = if param.ty.is_ref() {
                 param.ty.referent().contains_ref()
@@ -719,6 +750,7 @@ impl Checker {
                 self.ref_outside_param(param.span, &param.ty, "inside another type");
             }
             let ty = self.resolve_type(&param.ty, param.span);
+            resolved.push(ty.clone());
             self.define(&param.name, ty, false, param.name_span);
         }
         // A function may return `&T` / `&mut T` (v0.6), but not a type that
@@ -733,6 +765,8 @@ impl Checker {
         }
         self.param_scope = Some(self.scopes.len() - 1);
         let ret = self.resolve_type(&func.ret, func.name_span);
+        // What a host may call (v0.78).
+        self.check_entry(func, &resolved, &ret);
         // The clauses see the parameters, never the body's locals (v0.74).
         self.check_contracts(func, &ret);
         let outer_ret = self.current_ret.replace(ret.clone());

@@ -43,6 +43,7 @@ impl Build {
             .map(|(i, v)| (v.display.clone(), i))
             .collect();
         self.add(Shape::Enum {
+            ty: name.into(),
             display: name.into(),
             variants,
             by_name,
@@ -1106,6 +1107,7 @@ impl Rng {
                     .map(|(i, v)| (v.display.clone(), i))
                     .collect();
                 Shape::Enum {
+                    ty: "E".into(),
                     display: "E".into(),
                     variants,
                     by_name,

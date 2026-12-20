@@ -12,4 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 sarfarc = { path = "../sarfarc" }
-serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+# `raw_value` (v0.78): the result of `sarfar call --output json` and of
+# `sarfar_call` is the exact text `to_json` wrote, in declared order and
+# with every digit, not a value read back and written again.
+serde_json = { version = "1.0", features = ["raw_value"] }

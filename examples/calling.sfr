@@ -1,0 +1,69 @@
+// Rules a host system calls (docs/calling.md): an ERP passes the arguments
+// as one JSON object and reads the result as JSON.
+//
+//   sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}'
+//   sarfar call examples/calling.sfr --list
+//
+// The arguments are decoded into the declared types before any code runs:
+// an amount in dollars, half a cent, or an invoice with nothing open is
+// refused (SFR-E0122), and so are arguments that break a `requires`.
+
+struct Invoice {
+    number: string,
+    open: money[EUR]
+    invariant sign(open) > 0
+}
+
+struct Allocation {
+    number: string,
+    paid: money[EUR]
+}
+
+struct Applied {
+    allocations: [Allocation],
+    unapplied: money[EUR]
+}
+
+// The VAT of a net amount, rounded half up to the cent.
+@entry
+vat(net: money[EUR], rate: decimal) -> money[EUR]
+    requires rate >= 0d && rate <= 1d
+    ensures sign(result) == sign(net) || sign(result) == 0
+{
+    return mul(net, rate, Rounding.HalfUp)
+}
+
+// A payment applied to open invoices in the order given; what is left
+// over is returned as unapplied, never dropped.
+@entry
+apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
+    requires sign(payment) > 0
+    requires len(invoices) > 0
+    ensures result.unapplied + paid_total(&result.allocations) == payment
+{
+    mut left := payment
+    mut out: [Allocation] := []
+    for invoice in &invoices {
+        paid := min(left, invoice.open)
+        if sign(paid) > 0 {
+            push(&mut out, Allocation(number: invoice.number, paid: paid))
+        }
+        left = left - paid
+    }
+    return Applied(allocations: out, unapplied: left)
+}
+
+paid_total(allocations: &[Allocation]) -> money[EUR] {
+    mut total := money(0d, "EUR")
+    for a in allocations {
+        total = total + a.paid
+    }
+    return total
+}
+
+// The last four characters of an account a host passes: the account is a
+// secret inside the function, so no code here can print it whole.
+@entry
+account_tail(account: secret[string]) -> string {
+    return mask(account, 4)
+}

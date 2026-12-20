@@ -4220,3 +4220,50 @@ fn typed_json_of_v0_77_hovers_completes_helps_and_reports_like_check() {
         .unwrap()
         .contains("field `run` of `Job` is a function"));
 }
+
+#[test]
+fn an_entry_says_so_in_hover_and_in_the_outline() {
+    // This version: `@entry` marks a function a host may call.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/entry.sfr";
+    let text = "@entry\nvat(net: decimal) -> decimal\n    requires net >= 0d\n{\n    return net\n}\n\n@entry\nplain(n: int) -> int {\n    return n\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, 1)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(
+        hover("vat(net"),
+        "```sarfar\n@entry vat(net: decimal) -> decimal\n    requires net >= 0d\n```"
+    );
+    // Without a contract too.
+    assert_eq!(
+        hover("plain(n"),
+        "```sarfar\n@entry plain(n: int) -> int\n```"
+    );
+    let reply = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let details: Vec<&str> = reply["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["detail"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        details,
+        [
+            "@entry vat(net: decimal) -> decimal",
+            "@entry plain(n: int) -> int"
+        ]
+    );
+    client.finish();
+}

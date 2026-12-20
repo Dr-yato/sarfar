@@ -192,6 +192,18 @@ pub enum ErrorId {
     /// function, a `dyn` value, a type parameter, a map whose keys are
     /// not strings or dates, an `Option` directly inside an `Option`.
     JsonType,
+    /// An `@entry` mark that is not allowed (v0.78): on anything
+    /// but a top-level function, on a generic function, with a `&mut`
+    /// parameter, or twice.
+    EntryMark,
+    /// `sarfar call` or `sarfar_call` names a function that is not an
+    /// entry of the file (v0.78): the caller's mistake.
+    NotAnEntry,
+    /// The arguments of a call of an entry are refused (v0.78):
+    /// not an object of the parameters, a value that does not decode
+    /// into its parameter's type, or a `requires` of the function that
+    /// they do not meet. The caller's mistake, found before the body runs.
+    EntryArguments,
 }
 
 impl ErrorId {
@@ -297,6 +309,9 @@ impl ErrorId {
         ErrorId::RevealNotDeclared,
         ErrorId::MaskTooMuch,
         ErrorId::JsonType,
+        ErrorId::EntryMark,
+        ErrorId::NotAnEntry,
+        ErrorId::EntryArguments,
     ];
 
     pub fn code(self) -> &'static str {
@@ -402,6 +417,9 @@ impl ErrorId {
             ErrorId::RevealNotDeclared => "SFR-E0118",
             ErrorId::MaskTooMuch => "SFR-E0119",
             ErrorId::JsonType => "SFR-E0114",
+            ErrorId::EntryMark => "SFR-E0120",
+            ErrorId::NotAnEntry => "SFR-E0121",
+            ErrorId::EntryArguments => "SFR-E0122",
         }
     }
 
@@ -508,6 +526,9 @@ impl ErrorId {
             ErrorId::RevealNotDeclared => "sfr-e0118",
             ErrorId::MaskTooMuch => "sfr-e0119",
             ErrorId::JsonType => "sfr-e0114",
+            ErrorId::EntryMark => "sfr-e0120",
+            ErrorId::NotAnEntry => "sfr-e0121",
+            ErrorId::EntryArguments => "sfr-e0122",
         }
     }
 
@@ -609,6 +630,8 @@ impl ErrorId {
             ErrorId::SecretShown | ErrorId::MaskTooMuch => Category::Secret,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
+            ErrorId::EntryMark => Category::Structure,
+            ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
         }
     }
 
@@ -648,6 +671,10 @@ pub enum Category {
     /// Secret values (v0.76): one that would be shown or read, or a
     /// `mask` that would show too much of one.
     Secret,
+    /// A call of an entry refused for what the caller passed (this
+    /// version): a function that is not an entry, or arguments that are
+    /// not what its parameters and its `requires` clauses accept.
+    Call,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -879,7 +906,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 101);
+        assert_eq!(seen.len(), 104);
     }
 
     #[test]

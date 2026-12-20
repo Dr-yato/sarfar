@@ -55,6 +55,11 @@ pub struct RunOptions {
     /// too. Only where a path starts changes: the grant is still checked on
     /// the path after `..` and links are resolved.
     pub files_dir: Option<PathBuf>,
+    /// The JSON text of the arguments of a call of an `@entry` function
+    /// (v0.78). Only the code the compiler writes for the call
+    /// reads it, as a value while the call runs: it never becomes source
+    /// text. `None` outside a call.
+    pub entry_arguments: Option<String>,
 }
 
 /// Who runs a program (v0.47), for the advice in messages: a refused

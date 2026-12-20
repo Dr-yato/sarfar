@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for money, accounting, banking and ERP logic written by AI agents: a wrong program stops instead of returning wrong money.**
 
-> **Status: v0.77 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
+> **Status: v0.78 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2254 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2298 tests passing
 
 ## Why
 
@@ -21,6 +21,7 @@ A person writes the rules of the books: amounts are exact, a cent is never lost,
 | Hand-rolled date arithmetic: day counts, month ends, off-by-one | A `date` type. A month's end rule and a day-count convention (30E/360, Bond Basis, SIA 30/360 US, Actual) are named in the call. There is no clock | v0.73 |
 | Account numbers in logs: an agent prints a value to debug, or builds an error message out of whatever is at hand | A person declares `account: secret[string]`. Showing it in `echo`, interpolation, a file, or a message does not compile (`SFR-E0117`); `mask` and `redact` show it partly or as `<secret>`, and only a file that declares `@allow(reveal)` can take it out | v0.76 |
 | JSON at the boundary: an amount passes through a binary float, a misspelt or missing field becomes a default, an unknown field is ignored, a repeated key is settled by the parser | A document is decoded into a declared type, strictly and exactly: `Invoice.from_json(text)` reads amounts from their digits, and an unknown, missing, or repeated field, a value of another kind, an amount finer than a cent or in another currency is an `Err` that names the place. `to_json` writes amounts as strings | v0.77 |
+| Data pasted into source text: a host system that wants a rule computed writes its invoice into the program, where an agent makes mistakes and an injection lives | A person marks a function `@entry`; a host calls it with `sarfar call` or the `sarfar_call` tool, passing the arguments as JSON that is decoded into the declared parameter types and checked against `requires` before any of its code runs, never spliced into source. A refused call is the caller's fault (`SFR-E0122`, exit 5), a broken `ensures` the program's | v0.78 |
 | A rule the code quietly breaks: parts that do not add up, a balance below zero | A person writes `requires`, `ensures` and `invariant` next to the declaration. A rule that does not hold stops the program (`SFR-E0105`), and the names of built-ins are reserved so code cannot redefine what a rule means | v0.74 |
 
 Contracts are checks made on every run, not proofs. A rule is checked on the paths that run, and the reviewer still has to read what it does not say: [docs/contracts.md](docs/contracts.md) lists that.
@@ -70,7 +71,7 @@ A Python `Decimal` carries no currency, so a Python program cannot notice a mixe
 **What this does not show.**
 
 - The tasks and the language cards were written by the project. The language changed between rounds in response to round 1, so later rounds are not a blind test of one fixed language.
-- Rounds 1 to 3 measured SARFAR 0.67, 0.70 and 0.74. Nothing measures v0.75 (`money[EUR]`), v0.76 (secret values) or v0.77 (typed JSON).
+- Rounds 1 to 3 measured SARFAR 0.67, 0.70 and 0.74. Nothing measures v0.75 (`money[EUR]`), v0.76 (secret values), v0.77 (typed JSON) or v0.78 (calling a function).
 - The bad-data probe is not part of the task score: the tickets do not ask for those checks.
 - Contracts were not in the benchmark's declarations, so their effect is not measured. Round 3 says so.
 - Two models, 40 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
@@ -139,6 +140,7 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 | Ownership | Moves and borrows are checked before the program runs | [ownership](docs/tour.md#ownership-moves-and-clone), [docs/memory-safety.md](docs/memory-safety.md) |
 | Secret values | `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)`; diagnostics and reports show `<secret>`. Not information-flow control | [secret values](docs/tour.md#secret-values), [docs/secrets.md](docs/secrets.md) |
 | Typed JSON | Data from outside becomes values only through a declared type; nothing is converted, defaulted, rounded, or ignored, an invariant holds for what is decoded, and no code of the program can take the built-ins' names | [typed JSON](docs/tour.md#typed-json), [docs/json.md](docs/json.md) |
+| Calling a function | Only a function marked `@entry` can be called; its arguments are data, decoded strictly before it runs, and its result comes back as JSON | [calling a function](docs/tour.md#calling-a-function), [docs/calling.md](docs/calling.md) |
 | Capabilities | A program reads no file and no environment variable it was not granted, and may declare what it needs | [permissions](docs/tour.md#input-output-and-permissions), [declared capabilities](docs/tour.md#declared-capabilities-allow), [docs/security.md](docs/security.md) |
 
 ## For agents
@@ -146,6 +148,7 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 - **Stable diagnostic ids with fixes.** Every error has an `SFR-E` id, a span, the expected and actual types, a suggested fix meant to work when pasted, and a link to [docs/diagnostics.md](docs/diagnostics.md).
 - **JSON output.** `--output json` on `check`, `run` and `test` prints the same diagnostics as data.
 - **MCP server.** `sarfar mcp` serves check, run, test, format, explain, and read-only navigation tools over stdio, with a step limit and no file access unless the call grants it. See [docs/mcp.md](docs/mcp.md).
+- **Calling a rule.** `sarfar call FILE FUNCTION --args JSON`, and the MCP tools `sarfar_call` and `sarfar_entries`, call an `@entry` function with JSON arguments and list what may be called, with JSON Schemas and contracts. See [docs/calling.md](docs/calling.md).
 - **Language server.** `sarfar lsp` gives errors as you type, hover, go to definition, completion, references and rename. See [docs/editors.md](docs/editors.md).
 
 Transcripts and details: [docs/agents.md](docs/agents.md).
@@ -156,9 +159,10 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 - **Prototype speed.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
 - **No OS sandbox.** Capability checks live inside the interpreter, in the host's process.
 - **No audit log**, no human-approval gate, and no network, database, or process access.
+- **A call is one process, one call.** `sarfar call` has no time or memory limit (like `sarfar run`; `sarfar_call` has the step limit of the MCP tools), no network server, no state between calls, and no transaction across calls.
 - **Money has limits.** A fixed table of 33 currencies, no exchange-rate source (a conversion takes a rate the program supplies), no money literals. Dates have no clock, times of day, time zones, or business-day calendars.
 - **Contracts are run-time checks**, not proofs: no `old(expr)` and no loop invariants.
-- **JSON is typed only.** No dynamic JSON value, no renamed keys, no pretty-printed form. An `int` is written as a JSON number, which a consumer that parses floats damages above 2^53. A program reads a document from a file: no built-in reads all of standard input, and `sarfar mcp`'s `sarfar_run` has no input argument (both planned).
+- **JSON is typed only.** No dynamic JSON value, no renamed keys, no pretty-printed form. An `int` is written as a JSON number, which a consumer that parses floats damages above 2^53. A program reads a document from a file or, since v0.78, all of standard input with `read_input()`.
 - **Secret values are not information-flow control.** A `secret[T]` cannot be shown by accident, but a program can compare it with guesses, and its content is plain in the interpreter's memory.
 
 [docs/status.md](docs/status.md) lists every area, what it lacks, and what is planned. [docs/security.md](docs/security.md) lists what is not enforced.
@@ -196,13 +200,14 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json]` | Type-check, move-check, then interpret. Files and environment variables are off limits unless allowed |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--output human\|json]` | Run the `test "name" { ... }` blocks of a program and report each |
+| `sarfar call <file> <function> --args JSON`, `sarfar call <file> --list` | Call an `@entry` function with JSON arguments and print its result as JSON; list the entries ([docs/calling.md](docs/calling.md)) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps comments and is idempotent |
 | `sarfar new <name>`, `sarfar lock` | Create a package, and write its `sarfar.lock` ([docs/packages.md](docs/packages.md)) |
 | `sarfar lsp`, `sarfar mcp` | Language server and Model Context Protocol server, over stdio |
 | `sarfar --version`, `sarfar --help` | Print the version or usage |
 | `sarfar build` | **Not implemented.** Reserved for native compilation; exits with code 2 |
 
-**Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error. The full table of options is in [docs/cli.md](docs/cli.md).
+**Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error · `4` and `5` for `sarfar call`: an `Err` returned, a call refused. The full table of options is in [docs/cli.md](docs/cli.md).
 
 ## Documentation
 
@@ -216,6 +221,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/contracts.md](docs/contracts.md) | Contracts for the reviewer: what a rule can state, rules of accounting, what a reviewer must still read |
 | [docs/security.md](docs/security.md) | Security design and current limits |
 | [docs/secrets.md](docs/secrets.md) | Secret values: the rules, the table of every built-in, what is and is not claimed, how a reviewer uses it |
+| [docs/calling.md](docs/calling.md) | Calling a function: `@entry`, `sarfar call`, the arguments and the result, status and exit codes, what is guaranteed, the card for an AI model |
 | [docs/json.md](docs/json.md) | Typed JSON: how each type is read and written, the strict rules, what a reviewer and a consumer must know, the card for an AI model |
 | [docs/grammar.md](docs/grammar.md) | Formal EBNF grammar |
 | [docs/types.md](docs/types.md) | Type rules and inference |

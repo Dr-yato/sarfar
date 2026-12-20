@@ -49,6 +49,7 @@ pub(super) fn rewrite_program(
                         },
                         span: method.span,
                         public: false,
+                        entry: None,
                     }));
                 }
             }

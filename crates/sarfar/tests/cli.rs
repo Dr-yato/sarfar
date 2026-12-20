@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.77.0"
+        "sarfar 0.78.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -152,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.77"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.78"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -4097,5 +4097,378 @@ fn a_file_that_is_not_utf8_never_reaches_from_json() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(String::from_utf8_lossy(&output.stdout), "refused\n");
+    let _ = fs::remove_dir_all(dir);
+}
+
+// ------------------------------------------------ calling a function (v0.78)
+
+/// `sarfar call` with `args`, in the workspace: stdout, stderr, exit code.
+fn call_cli(args: &[&str]) -> (String, String, i32) {
+    let output = sarfar()
+        .arg("call")
+        .args(args)
+        .current_dir(workspace())
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        output.status.code().unwrap(),
+    )
+}
+
+const VAT_ARGS: &str = r#"{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}"#;
+
+#[test]
+fn call_prints_the_result_alone_on_stdout_with_documented_exit_codes() {
+    let (out, err, code) = call_cli(&["examples/calling.sfr", "vat", "--args", VAT_ARGS]);
+    assert_eq!(
+        out, "{\"amount\":\"19.00\",\"currency\":\"EUR\"}\n",
+        "{err}"
+    );
+    assert_eq!(err, "");
+    assert_eq!(code, 0);
+    // `--numbers`: decimals and amounts as JSON numbers.
+    let (out, _, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--numbers",
+    ]);
+    assert_eq!(out, "{\"amount\":19.00,\"currency\":\"EUR\"}\n");
+    assert_eq!(code, 0);
+    // A wrong currency: refused, exit 5, nothing on stdout.
+    let usd = VAT_ARGS.replace("EUR", "USD");
+    let (out, err, code) = call_cli(&["examples/calling.sfr", "vat", "--args", &usd]);
+    assert_eq!(out, "");
+    assert!(err.contains("error[SFR-E0122]"), "{err}");
+    assert!(
+        err.contains("$.net.currency: expected an amount in EUR, found one in USD"),
+        "{err}"
+    );
+    assert_eq!(code, 5);
+    // A `requires` broken by the arguments: the caller's, exit 5.
+    let high = VAT_ARGS.replace("0.19", "1.5");
+    let (_, err, code) = call_cli(&["examples/calling.sfr", "vat", "--args", &high]);
+    assert!(
+        err.contains("do not meet `requires rate >= 0d && rate <= 1d` (line 30): rate = 1.5"),
+        "{err}"
+    );
+    assert_eq!(code, 5);
+    // Not an entry: exit 5, the entries listed.
+    let (_, err, code) = call_cli(&["examples/calling.sfr", "paid_total", "--args", "{}"]);
+    assert!(err.contains("error[SFR-E0121]"), "{err}");
+    assert!(
+        err.contains("`vat(net: money[EUR], rate: decimal) -> money[EUR]`"),
+        "{err}"
+    );
+    assert_eq!(code, 5);
+}
+
+#[test]
+fn call_reads_its_arguments_from_a_file_or_standard_input_and_answers_in_json() {
+    let dir = temp_dir("call-args");
+    let file = dir.join("args.json");
+    fs::write(&file, VAT_ARGS).unwrap();
+    let (out, _, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args-file",
+        file.to_str().unwrap(),
+    ]);
+    assert_eq!(out, "{\"amount\":\"19.00\",\"currency\":\"EUR\"}\n");
+    assert_eq!(code, 0);
+    let mut child = sarfar()
+        .args(["call", "examples/calling.sfr", "vat", "--args-stdin"])
+        .current_dir(workspace())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), VAT_ARGS.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"amount\":\"19.00\",\"currency\":\"EUR\"}\n"
+    );
+    // A missing file: SFR-E0024, exit 3.
+    let (_, err, code) = call_cli(&["examples/calling.sfr", "vat", "--args-file", "no-such.json"]);
+    assert!(err.contains("SFR-E0024"), "{err}");
+    assert_eq!(code, 3);
+    // JSON: the report, with the result as the JSON value it is.
+    let (out, _, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--output",
+        "json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["status"], "returned");
+    assert_eq!(report["result"]["amount"], "19.00");
+    assert_eq!(code, 0);
+    // Every digit of a number in the result is kept in the JSON report.
+    let (out, _, _) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        &VAT_ARGS.replace("100.00", "12345678901234567.89"),
+        "--numbers",
+        "--output",
+        "json",
+    ]);
+    // v0.78: the exact text `to_json_numbers` wrote, as on stdout.
+    assert!(
+        out.contains("\"result\": {\"amount\":2345678991234567.90,\"currency\":\"EUR\"},"),
+        "{out}"
+    );
+    let (out, _, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        "{}",
+        "--output",
+        "json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["status"], "refused");
+    assert_eq!(report["result"], serde_json::Value::Null);
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0122");
+    assert_eq!(report["diagnostics"][0]["category"], "call");
+    assert_eq!(code, 5);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn call_usage_errors_exit_2() {
+    for args in [
+        vec!["examples/calling.sfr"],
+        vec![
+            "examples/calling.sfr",
+            "vat",
+            "--args",
+            "{}",
+            "--args-stdin",
+        ],
+        vec!["examples/calling.sfr", "vat", "--list"],
+        vec!["examples/calling.sfr", "vat", "extra"],
+        vec!["examples/calling.sfr", "vat", "--nope"],
+        vec!["examples/calling.sfr", "--list", "--numbers"],
+    ] {
+        let (_, err, code) = call_cli(&args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn call_list_names_the_entries_their_types_and_contracts() {
+    let (out, _, code) = call_cli(&["examples/calling.sfr", "--list"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("@entry vat(net: money[EUR], rate: decimal) -> money[EUR]\n    requires rate >= 0d && rate <= 1d\n"), "{out}");
+    assert!(!out.contains("@entry paid_total"), "{out}");
+    let (out, _, _) = call_cli(&["examples/calling.sfr", "--list", "--output", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["entries"][1]["name"], "apply_payment");
+    assert_eq!(
+        report["entries"][1]["parameters"][1]["schema"]["items"]["$ref"],
+        "#/$defs/Invoice"
+    );
+}
+
+#[test]
+fn a_call_with_echo_keeps_the_programs_output_off_stdout() {
+    let dir = temp_dir("call-echo");
+    let file = dir.join("noisy.sfr");
+    fs::write(
+        &file,
+        "@entry\nnoisy(n: int) -> int {\n    echo(\"working on {n}\")\n    return n + 1\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args([
+            "call",
+            file.to_str().unwrap(),
+            "noisy",
+            "--args",
+            "{\"n\": 1}",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "working on 1\n");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn read_input_reports_text_that_is_not_utf8_and_read_line_stops_there() {
+    let dir = temp_dir("read-input");
+    let all = dir.join("all.sfr");
+    fs::write(&all, "main {\n    match read_input() {\n        Ok(value) { echo(\"read {len(value)}\") }\n        Err(error) { echo(\"refused: {error}\") }\n    }\n}\n").unwrap();
+    let lines = dir.join("lines.sfr");
+    fs::write(&lines, "main {\n    while true {\n        match read_line() {\n            Some(value) { echo(value) }\n            None { break }\n        }\n    }\n}\n").unwrap();
+    let feed = |file: &Path, bytes: &[u8]| {
+        let mut child = sarfar()
+            .arg("run")
+            .arg(file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), bytes).unwrap();
+        let output = child.wait_with_output().unwrap();
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            output.status.code().unwrap(),
+        )
+    };
+    let (out, err, _) = feed(&all, b"caf\xc3\xa9\n");
+    assert_eq!(out, "read 5\n", "{err}");
+    let (out, _, code) = feed(&all, b"ok\nbad \xff here\n");
+    assert_eq!(out, "refused: standard input is not UTF-8: the byte at offset 7 does not start a UTF-8 character, or ends one too early\n");
+    assert_eq!(code, 0);
+    // `read_line` stops at the line instead of ending the input there.
+    let (out, err, code) = feed(&lines, b"one\nt\xffwo\nthree\n");
+    assert_eq!(out, "one\n");
+    assert!(err.contains("error[SFR-E0047]"), "{err}");
+    assert!(
+        err.contains("line 2 of standard input, which is not UTF-8"),
+        "{err}"
+    );
+    assert!(err.contains("read_input()"), "{err}");
+    assert_eq!(code, 1);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn no_call_of_the_cli_shows_the_canary() {
+    // Every route the arguments take: `--args`, `--args-file`, and
+    // `--args-stdin`, in human and JSON output; malformed documents too
+    // (v0.78 review).
+    let dir = temp_dir("call-canary");
+    let file = dir.join("args.json");
+    let mut calls = 0;
+    for program in canary::corpus() {
+        for (function, arguments) in canary::calls(&program) {
+            fs::write(&file, &arguments).unwrap();
+            for route in ["--args", "--args-file", "--args-stdin"] {
+                for output in [&[][..], &["--output", "json"][..]] {
+                    let mut command = sarfar();
+                    command
+                        .arg("call")
+                        .arg(&program.path)
+                        .arg(&function)
+                        .arg(route);
+                    match route {
+                        "--args" => {
+                            command.arg(&arguments);
+                        }
+                        "--args-file" => {
+                            command.arg(&file);
+                        }
+                        _ => {}
+                    }
+                    command
+                        .args(output)
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped());
+                    let mut child = command.spawn().unwrap();
+                    let mut stdin = child.stdin.take().unwrap();
+                    if route == "--args-stdin" {
+                        std::io::Write::write_all(&mut stdin, arguments.as_bytes()).unwrap();
+                    }
+                    drop(stdin);
+                    let result = child.wait_with_output().unwrap();
+                    let seen = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&result.stdout),
+                        String::from_utf8_lossy(&result.stderr)
+                    );
+                    canary::assert_absent(&seen, &format!("{} {function} {route}", program.name));
+                    calls += 1;
+                }
+            }
+        }
+    }
+    assert!(calls >= 100);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_call_that_cannot_read_its_input_reports_in_the_call_s_shape() {
+    // v0.78 review: these printed a report without `status`.
+    let json = |args: &[&str]| {
+        let (out, _, code) = call_cli(args);
+        (
+            serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+            code,
+        )
+    };
+    for args in [
+        vec!["no-such.sfr", "vat", "--output", "json"],
+        vec![
+            "examples/calling.sfr",
+            "vat",
+            "--args-file",
+            "no-such.json",
+            "--output",
+            "json",
+        ],
+    ] {
+        let (report, code) = json(&args);
+        assert_eq!(report["status"], "cannot_be_read", "{report}");
+        assert_eq!(report["function"], "vat");
+        assert_eq!(report["result"], serde_json::Value::Null);
+        assert_eq!(report["diagnostics"][0]["id"], "SFR-E0024");
+        assert_eq!(code, 3);
+    }
+    let (report, code) = json(&["no-such.sfr", "--list", "--output", "json"]);
+    assert_eq!(report["entries"], serde_json::json!([]));
+    assert_eq!(report["ok"], false);
+    assert_eq!(code, 3);
+    // Standard input that is not UTF-8.
+    let mut child = sarfar()
+        .args([
+            "call",
+            "examples/calling.sfr",
+            "vat",
+            "--args-stdin",
+            "--output",
+            "json",
+        ])
+        .current_dir(workspace())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"{\"net\": \"\xff\"}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "cannot_be_read");
+    assert_eq!(output.status.code(), Some(3));
+    // An arguments file past the limit is the refusal every route gives,
+    // and is not read: a sparse file.
+    let dir = temp_dir("call-large");
+    let file = dir.join("large.json");
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(sarfarc::MAX_ARGUMENT_BYTES as u64 + 1)
+        .unwrap();
+    let (report, code) = json(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args-file",
+        file.to_str().unwrap(),
+        "--output",
+        "json",
+    ]);
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0122");
+    assert_eq!(report["status"], "refused");
+    assert_eq!(code, 5);
     let _ = fs::remove_dir_all(dir);
 }

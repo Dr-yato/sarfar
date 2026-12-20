@@ -59,6 +59,17 @@ pub enum Builtin {
     /// `read_line() -> Option[string]`: the next line of standard input,
     /// without its line ending; `None` at the end (v0.18).
     ReadLine,
+    /// `read_input() -> Result[string, string]` (v0.78): all of
+    /// standard input that is left, as one string, or an `Err` that says
+    /// where it is not UTF-8. Nothing is cut short without a word.
+    ReadInput,
+    /// The arguments of a call of an `@entry` function (v0.78),
+    /// as the JSON text the host passed. Only the code the compiler
+    /// writes for a call can name it: its name is no SARFAR name.
+    EntryInput,
+    /// Hands the JSON text of a call's result to the host (v0.78).
+    /// Like [`Builtin::EntryInput`], only the compiler's code names it.
+    EntryOutput,
     /// `print(x)`: like `echo` without the newline; returns the scalars
     /// written (v0.18).
     Print,
@@ -289,6 +300,13 @@ pub enum Builtin {
     SetDifference,
 }
 
+/// The name of [`Builtin::EntryInput`]: `<` cannot start a name in
+/// source, so no program can call it or declare it.
+pub const ENTRY_INPUT: &str = "<entry input>";
+
+/// The name of [`Builtin::EntryOutput`].
+pub const ENTRY_OUTPUT: &str = "<entry output>";
+
 /// Name, number of arguments, and whether the built-in only reads its
 /// arguments. A built-in with a longer form (v0.70) has it in [`EXTRA`].
 const TABLE: &[(Builtin, &str, usize, bool)] = &[
@@ -317,6 +335,9 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Find, "find", 2, true),
     (Builtin::Args, "args", 0, true),
     (Builtin::ReadLine, "read_line", 0, true),
+    (Builtin::ReadInput, "read_input", 0, true),
+    (Builtin::EntryInput, ENTRY_INPUT, 0, true),
+    (Builtin::EntryOutput, ENTRY_OUTPUT, 1, true),
     (Builtin::Print, "print", 1, true),
     (Builtin::ReadFile, "read_file", 1, true),
     (Builtin::WriteFile, "write_file", 2, true),
@@ -430,9 +451,16 @@ const EXTRA: &[Builtin] = &[
 ];
 
 impl Builtin {
-    /// Every built-in, in table order (v0.39: editor completion).
+    /// Every built-in a program can call, in table order (v0.39: editor
+    /// completion). The two a call of an entry uses (v0.78) are
+    /// not among them: no program can name them.
     pub fn all() -> impl Iterator<Item = Builtin> {
-        TABLE.iter().map(|row| row.0)
+        TABLE.iter().map(|row| row.0).filter(|b| !b.is_hidden())
+    }
+
+    /// The built-ins only the compiler's code names (v0.78).
+    pub fn is_hidden(self) -> bool {
+        matches!(self, Builtin::EntryInput | Builtin::EntryOutput)
     }
 
     pub fn from_name(name: &str) -> Option<Builtin> {

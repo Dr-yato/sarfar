@@ -114,7 +114,7 @@ Other clients take the same command in their configuration, such as a project's 
 }
 ```
 
-The tools are `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain`. They take the program as text and return the JSON of `sarfar check`, `sarfar run`, `sarfar test`, or `sarfar fmt`, or the entry of a diagnostic id from [docs/diagnostics.md](diagnostics.md). Since v0.57 four read-only tools answer questions about the code: `sarfar_symbols` lists the declarations with their signatures, and `sarfar_type_at`, `sarfar_definition`, and `sarfar_references` take a 1-based `line` and `column` and give the type, the declaration, and the uses of what is there. With `root`, the `files` argument gives unsaved versions of files under it, and every path must stay inside `root`. A session by hand:
+The tools are `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_fmt`, and `sarfar_explain`. They take the program as text and return the JSON of `sarfar check`, `sarfar run`, `sarfar test`, or `sarfar fmt`, or the entry of a diagnostic id from [docs/diagnostics.md](diagnostics.md). Since v0.57 four read-only tools answer questions about the code: `sarfar_symbols` lists the declarations with their signatures, and `sarfar_type_at`, `sarfar_definition`, and `sarfar_references` take a 1-based `line` and `column` and give the type, the declaration, and the uses of what is there. With `root`, the `files` argument gives unsaved versions of files under it, and every path must stay inside `root`. Since v0.78 `sarfar_call` calls one `@entry` function of the source with its arguments as a JSON object, decoded into the parameters' declared types before the function runs, and returns the result as JSON; `sarfar_entries` lists the functions it may call with their parameter types, JSON Schemas, and contracts (see [docs/calling.md](calling.md)). A session by hand:
 
 ```console
 $ cat mcp-session.jsonl
@@ -122,17 +122,17 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.77.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, no input, and no file access unless the call grants it; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.77.0"}}}
+sarfar mcp 0.78.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, `input` as its standard input, and no file access unless the call grants it; sarfar_call calls one of its `@entry` functions with the arguments as a JSON object and returns the result as JSON, and sarfar_entries lists those functions with their parameter types, JSON Schemas, and contracts; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.78.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 
 The first line is the server's log on stderr. Programs run with these limits:
 
-- no standard input and no arguments;
+- no standard input and no arguments, unless `sarfar_run` passes `input` and `args` (v0.78), which are data, never source;
 - output collected and cut at 64 KiB;
 - no file access unless the call passes `allow_read` or `allow_write`, and no environment variable unless it passes `allow_env` (v0.67); since v0.47 a refused call names that argument, not the CLI's `--allow-read`; a program that declares `@allow(...)` (v0.52) gets only what it declares, and does not start when the call does not grant it;
 - imports, aliased (v0.53) or not, only under a `root` directory the call names, and none without one; with `root`, relative directories in `allow_read` and `allow_write` and relative paths in the program's `read_file` and `write_file` start from it (v0.54);
-- 10,000,000 interpreter steps unless the call sets `max_steps`, stopping with `SFR-E0064` as `sarfar test` does.
+- 10,000,000 interpreter steps unless the call sets `max_steps`, stopping with `SFR-E0064` as `sarfar test` does, for a run, each test, and a call of an entry alike.
 
 The client and protocol revisions it speaks, the schemas, and the limits are in [docs/mcp.md](mcp.md). A recorded session is in [docs/v0.44-verification.md](v0.44-verification.md).
