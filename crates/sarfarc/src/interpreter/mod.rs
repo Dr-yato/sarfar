@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.76.
+//! Interpreter for SARFAR v0.77.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -31,6 +31,7 @@ mod decimals;
 mod floats;
 mod format;
 mod io;
+mod json;
 mod maps;
 mod memory;
 mod money;
@@ -79,9 +80,10 @@ pub fn execute(
     program: &Program,
     types: &HashMap<Span, Type>,
     checks: &crate::currency::CurrencyChecks,
+    json: &crate::json::Codecs,
     options: &RunOptions,
 ) -> ExecOutput {
-    let prepared = Prepared::new(program, types, checks);
+    let prepared = Prepared::new(program, types, checks, json);
     let Some(main_index) = prepared.main else {
         return ExecOutput {
             stdout: String::new(),
@@ -107,16 +109,18 @@ pub struct TestRun {
 /// fresh interpreter: nothing a test does is visible to the next (v0.24).
 /// `select` is [`crate::TestOptions::selects`]. Also returns how many were
 /// filtered out and how many skipped (v0.40).
+#[allow(clippy::too_many_arguments)]
 pub fn execute_tests(
     file: &str,
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
     checks: &crate::currency::CurrencyChecks,
+    json: &crate::json::Codecs,
     options: &RunOptions,
     select: &dyn Fn(&str) -> Option<bool>,
 ) -> (Vec<TestRun>, usize, usize) {
-    let prepared = Prepared::new(program, types, checks);
+    let prepared = Prepared::new(program, types, checks, json);
     let mut runs = Vec::new();
     let mut filtered_out = 0;
     let mut skipped = 0;
@@ -184,6 +188,11 @@ enum FrameKind {
     /// The invariants of a struct after a field in it was assigned, with
     /// what to write instead when the struct is a variable.
     Assigned(Option<String>),
+    /// The invariants of one struct of a value `from_json` decoded
+    /// (v0.77), with the structs still to check. A clause that does not
+    /// hold makes the decode an `Err`; when all hold, the frame hands the
+    /// program `Result.Ok` of the value.
+    Decoded(Box<json::Decoding>),
 }
 
 impl Prepared {
@@ -191,9 +200,11 @@ impl Prepared {
         program: &Program,
         types: &HashMap<Span, Type>,
         checks: &crate::currency::CurrencyChecks,
+        json: &crate::json::Codecs,
     ) -> Prepared {
         let checks = &compile::Checks {
             all: checks,
+            json,
             emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
         };
         // Where the code that is compiled stands in the source.
@@ -381,6 +392,7 @@ impl Prepared {
             invariants: &self.invariants,
             checking: Vec::new(),
             returned: None,
+            parsed: Vec::new(),
         };
         // The constants are computed first, into an outermost scope that
         // stays for the whole run (v0.36).
@@ -484,6 +496,10 @@ struct Vm<'a> {
     checking: Vec<Rc<Clause>>,
     /// Where the last `return` that ran is written (v0.74).
     returned: Option<Span>,
+    /// The documents `from_json` has read and not yet built a value
+    /// from (v0.77), the innermost last: between the two, the default
+    /// values the document needs are computed.
+    parsed: Vec<json::Parsed>,
 }
 
 impl Vm<'_> {
@@ -597,6 +613,17 @@ impl Vm<'_> {
                     let extra = self.stack.last().map_or(0, weight);
                     self.charge_steps(extra);
                 }
+            }
+            Op::Json { which, codec, span } => self.json(which, &codec, span)?,
+            Op::JsonParse { codec, span } => self.json_parse(&codec, span)?,
+            Op::JsonNeeds { index, target } => {
+                if !self.json_needs(index) {
+                    self.set_ip(target);
+                }
+            }
+            Op::JsonDefault { index } => {
+                let value = self.pop(Span::point(1, 1))?;
+                self.json_default(index, value);
             }
             Op::CheckCurrency { check, span } => self.check_currency(&check, span)?,
             Op::AssertCurrency { code, each, span } => self.assert_currency(code, each, span)?,
@@ -1228,6 +1255,15 @@ impl Vm<'_> {
                 let holds = self.pop_bool(clause.span)?;
                 self.checking.pop();
                 if !holds {
+                    // An invariant that a decoded value breaks (v0.77) is
+                    // the `Err` of the decode: the data was wrong, not
+                    // the program.
+                    if matches!(
+                        self.frames.last().map(|frame| &frame.kind),
+                        Some(FrameKind::Decoded(_))
+                    ) {
+                        return self.decoded_broken(&clause);
+                    }
                     return Err(self.contract_broken(&clause));
                 }
             }
@@ -1544,6 +1580,8 @@ impl Vm<'_> {
             }),
             FrameKind::Ensures(None) | FrameKind::Built => self.stack.push(value),
             FrameKind::Assigned(_) => {}
+            // The next struct of the decoded value, or the value itself.
+            FrameKind::Decoded(decoding) => return self.check_next(*decoding),
             FrameKind::Code => return Err(self.internal(at, "a contract ended outside its frame")),
         }
         Ok(())

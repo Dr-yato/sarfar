@@ -21,6 +21,7 @@ mod dates;
 mod desugar;
 mod division;
 mod generics;
+mod json;
 mod loop_vars;
 mod lower;
 mod maps;
@@ -71,6 +72,10 @@ pub struct TypeCheck {
     /// enters a `money[X]` place (v0.75), by the span of the expression:
     /// the interpreter checks the value there (`SFR-E0108`).
     pub currency_checks: crate::currency::CurrencyChecks,
+    /// What each call of `from_json`, `to_json`, or `to_json_numbers`
+    /// reads or writes (v0.77), by the span of the call: the interpreter
+    /// decodes and encodes by this table alone.
+    pub json: crate::json::Codecs,
 }
 
 pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnostic> {
@@ -199,6 +204,8 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         contract: None,
         inherited: HashMap::new(),
         currency_checks: HashMap::new(),
+        json: HashMap::new(),
+        struct_rules: HashMap::new(),
         place_hint: None,
         currency_soft: false,
         widening: None,
@@ -248,6 +255,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         program: rewritten,
         lowered,
         currency_checks: cx.currency_checks,
+        json: cx.json,
     }
 }
 
@@ -413,6 +421,13 @@ struct Checker {
     /// The run-time currency checks found so far (v0.75), by the span of
     /// the expression whose value is checked. See [`currency`].
     currency_checks: crate::currency::CurrencyChecks,
+    /// The codec of each JSON call checked so far (v0.77), by the span of
+    /// the call. See [`json`].
+    json: crate::json::Codecs,
+    /// The invariants of each struct, as written (v0.77): a fix that
+    /// writes a struct out without a field keeps the rules that do not
+    /// name it.
+    struct_rules: HashMap<String, Vec<String>>,
     /// Set right before checking an expression whose value goes to a
     /// place a diagnostic can name (v0.75): a parameter, a field, a
     /// local. `check_expr` consumes it, so nested expressions never
@@ -1054,6 +1069,15 @@ impl Checker {
                 let whole_init = let_name.is_some();
                 self.synth_binary(expr, *op, left, right, whole_init)
             }
+            // `T.from_json(text)` (v0.77): the built-in, with the type
+            // named in the call.
+            Expr::Call { callee, args, span }
+                if matches!(callee.as_ref(), Expr::Field { field, .. } if field == "from_json")
+                    && self.is_from_json(expr) =>
+            {
+                self.named_from_json(callee, args, *span, expected)
+                    .unwrap_or(Type::Error)
+            }
             Expr::Call { callee, args, span } => {
                 let ret = match self.method_call(callee, args, *span) {
                     None => {
@@ -1138,6 +1162,11 @@ impl Checker {
                 self.trait_method_value(&trait_name, field, *span, expected);
                 Type::Error
             }
+            // `T.from_json` without a call (v0.77): the built-in is not a
+            // value, as under its own name.
+            Expr::Field {
+                recv, field, span, ..
+            } if field == "from_json" && self.json_type_value(recv, *span) => Type::Error,
             // `Type.name` without a call (v0.50): a method or associated
             // function as a value. The receiver is a type, as below.
             Expr::Field {
@@ -1292,7 +1321,7 @@ impl Checker {
                 soft_branches,
                 branch_place,
             ),
-            Expr::Try { expr, span } => self.synth_try(expr, *span),
+            Expr::Try { expr, span } => self.synth_try(expr, *span, expected),
             Expr::MapLit { entries, span } => {
                 self.hint_is_soft = soft_branches;
                 let ty = self.synth_map_literal(entries, *span, expected);
@@ -1699,6 +1728,14 @@ impl Checker {
         if name.is_empty() {
             return;
         }
+        // No binding takes the name of a JSON built-in (v0.77): the call
+        // `from_json(text)` is the built-in in every function. The name
+        // is bound all the same, so the one error stands alone.
+        let _ = self.reserved_json_name(
+            name,
+            span,
+            "a local, a parameter, or a name a pattern or a loop binds",
+        );
         if let Some(prev) = self.scopes.last().and_then(|s| s.get(name).map(|b| b.span)) {
             self.emit(
                 ErrorId::DuplicateDef,

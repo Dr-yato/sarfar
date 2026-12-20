@@ -57,11 +57,11 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.76.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.77.0.
 
 ## Language tour
 
-Every snippet below was run against v0.76. The full EBNF is in [docs/grammar.md](grammar.md).
+Every snippet below was run against v0.77. The full EBNF is in [docs/grammar.md](grammar.md).
 
 ### Variables and mutation
 
@@ -5066,3 +5066,213 @@ transfer.sfr:1:1: @allow(reveal) needs no grant: this file may show secret value
 ```
 
 This stops disclosure by accident, through display and writing. It is not information-flow control: `==` answers a plain `bool`, so a program written to find a secret out by comparing it with guesses can. The rules, the table of every built-in, and what is and is not claimed are in [docs/secrets.md](secrets.md).
+
+### Typed JSON
+
+Since v0.77 a program reads and writes JSON, the form in which an ERP or a banking system hands it invoices, payments, and statements. A document is decoded into a declared type, never into a "JSON value": `Invoice.from_json(text)` for a struct or an enum, and `from_json(text)` for a list, a map, or a tuple, whose type is written on the place the result goes (`lines: [Line] := from_json(text)?`). Both return a `Result`. Decoding is strict and exact: an unknown field, a missing field, a key written twice, a value of another kind (`"12"` for an `int`, `1.0` for an `int`), an amount finer than a cent or in another currency than the type names, and a day the calendar does not have are an `Err` that names the place; a `decimal` and an amount are read from the digits of the document and never pass through a float; and a struct's `invariant` holds for what is decoded, or the decode is an `Err`. `to_json(v)` writes a value as one fixed line, with decimals and amounts as strings, and what it writes decodes to an equal value. [`examples/json_invoice.sfr`](../examples/json_invoice.sfr) reads an invoice from a file and writes its totals and the VAT of each rate:
+
+```sfr
+// Typed JSON (v0.77): an invoice file in, its totals and the VAT of each
+// rate out, both JSON. See docs/json.md.
+//
+//     sarfar run --allow-read=examples/data examples/json_invoice.sfr -- examples/data/invoice.json
+//
+// The file is decoded straight into `Invoice`. Nothing is converted,
+// defaulted, rounded, or ignored on the way: a field the type does not
+// declare, an amount finer than a cent or in another currency, a day the
+// calendar does not have, or a line that breaks its `invariant` makes the
+// whole decode an `Err` that names the place, as examples/data/invoice-wrong.json
+// shows. What is written is decoded again by `Report.from_json` to the
+// same value.
+
+@allow(read: "data/")
+
+struct Line {
+    description: string,
+    quantity: decimal,
+    unit_price: money[EUR],
+    vat_rate: decimal
+    invariant quantity > 0d
+    invariant vat_rate >= 0d && vat_rate < 1d
+}
+
+struct Invoice {
+    number: string,
+    issued: date,
+    due: Option[date],
+    customer: string,
+    lines: [Line],
+    notes: [string] := []
+    invariant len(lines) > 0
+}
+
+struct RateTotal {
+    rate: decimal,
+    net: money[EUR],
+    vat: money[EUR]
+}
+
+struct Report {
+    invoice: string,
+    net: money[EUR],
+    vat: money[EUR],
+    gross: money[EUR],
+    by_rate: [RateTotal]
+    invariant net + vat == gross
+}
+
+// The net amount of each VAT rate, in the order the rates first appear.
+// A line's net is its price times its quantity, rounded once to the cent.
+net_by_rate(lines: &[Line]) -> [RateTotal]
+    ensures len(result) <= len(lines)
+{
+    mut totals: [RateTotal] := []
+    for line in lines {
+        rate := line.vat_rate
+        net := mul(line.unit_price, line.quantity, Rounding.HalfUp)
+        match position(&totals, fn(t) { t.rate == rate }) {
+            Some(value) {
+                totals[value].net = totals[value].net + net
+            }
+            None {
+                totals.push(RateTotal(rate: rate, net: net, vat: money(0d, "EUR")))
+            }
+        }
+    }
+    return totals
+}
+
+// The VAT of a rate is computed on the net total of that rate, rounded
+// once, not line by line.
+report(invoice: &Invoice) -> Report
+    ensures sum(map(&result.by_rate, fn(t) { t.net }), money(0d, "EUR")) == result.net
+    ensures sum(map(&result.by_rate, fn(t) { t.vat }), money(0d, "EUR")) == result.vat
+{
+    mut by_rate := net_by_rate(&invoice.lines)
+    mut net := money(0d, "EUR")
+    mut vat := money(0d, "EUR")
+    for total in &mut by_rate {
+        total.vat = mul(total.net, total.rate, Rounding.HalfUp)
+        net = net + total.net
+        vat = vat + total.vat
+    }
+    return Report(invoice: invoice.number, net: net, vat: vat, gross: net + vat, by_rate: by_rate)
+}
+
+// One file: the report of its invoice, or why it is no invoice.
+process(path: string) -> Result[Report, string] {
+    text := read_file(path)?
+    invoice := Invoice.from_json(text)?
+    return Result.Ok(value: report(&invoice))
+}
+
+main {
+    for path in args() {
+        result := process(path)
+        echo(to_json(result))
+        // What was written reads back as the same value.
+        back: Result[Result[Report, string], string] := Result.from_json(to_json(result))
+        assert_eq(back, Result.Ok(value: result))
+    }
+}
+```
+
+```console
+$ cat examples/data/invoice.json
+{
+  "number": "2026-0412",
+  "issued": "2026-12-15",
+  "due": "2027-01-14",
+  "customer": "Meyer & Söhne GmbH",
+  "lines": [
+    {"description": "Consulting, 12.5 hours", "quantity": "12.5", "unit_price": {"amount": "120.00", "currency": "EUR"}, "vat_rate": "0.19"},
+    {"description": "Travel", "quantity": 1, "unit_price": {"amount": "84.03", "currency": "EUR"}, "vat_rate": "0.19"},
+    {"description": "Handbook, printed", "quantity": 3, "unit_price": {"amount": "19.99", "currency": "EUR"}, "vat_rate": "0.07"}
+  ]
+}
+$ sarfar run --allow-read=examples/data examples/json_invoice.sfr -- examples/data/invoice.json examples/data/invoice-wrong.json
+{"Ok":{"value":{"invoice":"2026-0412","net":{"amount":"1644.00","currency":"EUR"},"vat":{"amount":"305.17","currency":"EUR"},"gross":{"amount":"1949.17","currency":"EUR"},"by_rate":[{"rate":"0.19","net":{"amount":"1584.03","currency":"EUR"},"vat":{"amount":"300.97","currency":"EUR"}},{"rate":"0.07","net":{"amount":"59.97","currency":"EUR"},"vat":{"amount":"4.20","currency":"EUR"}}]}}}
+{"Err":{"error":"$.lines[0].unit_price.amount: the amount 119.999 is finer than the minor unit of EUR, which has 2 decimal places: nothing is rounded (line 6, column 75)"}}
+```
+
+The second file has a unit price of `119.999` euros. No cent holds that, and nothing is rounded: the decode is an `Err` with the path of the amount and its line and column in the file, and the program goes on to the next file. The amounts in what is written are strings, `"1644.00"`, so a reader that turns every JSON number into a binary float cannot damage them; `to_json_numbers(v)` writes them as numbers for a system that requires that.
+
+A field declared `secret[T]` is read as a `T` and is a secret from the moment it is decoded. It can be compared and masked, a value that holds it is never written by `to_json` (`SFR-E0117`), and when the document is wrong where the secret stands, the error shows `<secret>` and nothing of the document:
+
+```sfr
+// A payment arrives as JSON. The account is declared a secret, so it is
+// one from the moment it is decoded: it can be compared and masked, never
+// shown or written back by accident.
+
+struct Payment {
+    customer: string,
+    account: secret[string],
+    amount: money[EUR]
+    invariant sign(amount) > 0
+}
+
+struct Receipt {
+    customer: string,
+    account: string,
+    amount: money[EUR]
+}
+
+main {
+    for path in args() {
+        match Payment.from_json(read_file(path)?) {
+            Ok(value) {
+                echo(redact(value))
+                echo(to_json(Receipt(customer: value.customer, account: mask(value.account, 4), amount: value.amount)))
+            }
+            Err(error) {
+                echo(error)
+            }
+        }
+    }
+}
+```
+
+```console
+$ cat payment.json
+{"customer": "ACME", "account": "DE89370400440532013000", "amount": {"amount": "80.50", "currency": "EUR"}}
+$ sarfar run --allow-read payment.sfr -- payment.json payment-wrong.json
+Payment(customer: "ACME", account: <secret>, amount: EUR 80.50)
+{"customer":"ACME","account":"****3000","amount":{"amount":"80.50","currency":"EUR"}}
+$.account: expected a string, found <secret>: this value is read as a secret, and nothing of it is shown (line 1, column 33)
+```
+
+A type that JSON cannot carry is refused before the program runs, and the fix writes out what to declare instead. [`examples/errors/json-not-data.sfr`](../examples/errors/json-not-data.sfr):
+
+```sfr
+// SFR-E0114 (v0.77): a type that JSON cannot carry. A `Job` holds a
+// function, and a document holds data, never code, so neither `from_json`
+// nor `to_json` takes the type. The fix writes out the struct to declare
+// without the field. See docs/json.md.
+
+struct Job {
+    name: string,
+    retries: int,
+    run: fn(int) -> int
+}
+
+main {
+    job := Job.from_json("\{\"name\": \"nightly\", \"retries\": 3\}")?
+    echo(job.run(1))
+}
+```
+
+```console
+$ sarfar check examples/errors/json-not-data.sfr
+error[SFR-E0114]: `Job` cannot be read from JSON: field `run` of `Job` is a function, `fn(int) -> int`
+  --> examples/errors/json-not-data.sfr:13:12
+   |
+13 |     job := Job.from_json("\{\"name\": \"nightly\", \"retries\": 3\}")?
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = expected type: a type made of data
+   = actual type: fn(int) -> int
+   = suggested fix: JSON carries data, never code. Keep the field out of the type that is read: declare `struct JobData { name: string, retries: int }`, decode that, `data := JobData.from_json(text)?`, and build the value from it, `Job(name: data.name, retries: data.retries, run: <function>)`.
+   = docs: docs/diagnostics.md#sfr-e0114
+```
+
+Nothing a program declares can be named `from_json`, `to_json`, or `to_json_numbers` (`SFR-E0007`), so these calls mean the built-in wherever they are written. Every rule, the error format, what a consumer must know (an `int` is a JSON number, which a float parser damages above 2^53), and the text an AI model is given are in [docs/json.md](json.md).

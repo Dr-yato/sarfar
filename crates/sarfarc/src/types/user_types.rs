@@ -46,6 +46,9 @@ impl Checker {
                 self.secret_name_taken(name, span);
                 continue;
             }
+            if self.reserved_json_name(name, span, "a type") {
+                continue;
+            }
             if let Some(first) = taken.get(name) {
                 let (message, fix) = if crate::prelude::in_prelude(first.start.line) {
                     (
@@ -64,6 +67,13 @@ impl Checker {
             taken.insert(name.clone(), span);
             match item {
                 Item::Struct(decl) => {
+                    // A function in a field named like a JSON built-in
+                    // would be called in its place (v0.77).
+                    for field in &decl.fields {
+                        self.reserved_json_field(&decl.name, field);
+                    }
+                    let rules = decl.invariants.iter().map(Contract::text).collect();
+                    self.struct_rules.insert(decl.name.clone(), rules);
                     let params = self.declare_type_params(&decl.type_params);
                     self.type_params.insert(decl.name.clone(), params);
                     let fields = self.unique_fields(&decl.fields, &decl.name);
@@ -133,6 +143,8 @@ impl Checker {
     fn unique_variants(&mut self, decl: &EnumDecl) -> Vec<(String, Fields)> {
         let mut variants: Vec<(String, Fields)> = Vec::new();
         for variant in &decl.variants {
+            // `T.from_json` names the built-in, never a variant (v0.77).
+            let _ = self.reserved_json_name(&variant.name, variant.name_span, "a variant");
             if variants.iter().any(|(name, _)| *name == variant.name) {
                 self.emit(
                     ErrorId::DuplicateDef,

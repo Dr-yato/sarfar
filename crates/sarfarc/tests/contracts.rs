@@ -2238,6 +2238,26 @@ fn every_built_in_and_prelude_function_name_is_reserved_in_any_file() {
         let src = format!(
             "struct S {{\n    {name}: int\n}}\n\nimpl S {{\n    {name}(self: &S) -> int {{\n        return self.{name}\n    }}\n}}\n\nf({name}: int) -> int {{\n    return {name} + 1\n}}\n\nmain {{\n    {name} := S({name}: 1)\n    echo({name}.{name}() + f(1))\n}}\n"
         );
+        // The JSON built-ins (v0.77) are the exception: `from_json(text)`,
+        // `value.to_json()`, and `Type.from_json(text)` are the built-in
+        // wherever they are written, so a method, a parameter, and a
+        // local of the name are refused like a function. A field that is
+        // data may still have it: it is a key of the document.
+        if sarfarc::builtins::Builtin::from_name(name).is_some_and(|b| b.is_json()) {
+            let diags = check_source("test.sfr", &src).diagnostics;
+            assert!(!diags.is_empty(), "{name}");
+            assert!(
+                diags.iter().all(|d| d.id == "SFR-E0007"),
+                "{name}\n{}",
+                render_human(&diags)
+            );
+            assert!(!run_source("test.sfr", &src).ok, "{name}");
+            let src = format!(
+                "struct S {{\n    {name}: int\n}}\n\nmain {{\n    s := S({name}: 1)\n    echo(s.{name} + 2)\n}}\n"
+            );
+            assert_run(&src, "3\n");
+            continue;
+        }
         assert_run(&src, "3\n");
     }
     // In a plain import, in a library behind an alias, and in a list.

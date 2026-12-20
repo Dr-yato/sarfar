@@ -42,6 +42,10 @@ impl Checker {
             if self.trait_name_taken(decl) {
                 continue;
             }
+            // `to_json` and `from_json` always mean the built-in (v0.77).
+            for method in &decl.methods {
+                let _ = self.reserved_json_method(&decl.name, &method.name, method.name_span);
+            }
             let methods = self.trait_methods(decl);
             for (name, sig) in &methods {
                 self.functions
@@ -78,6 +82,8 @@ impl Checker {
             format!("`{name}` is a built-in type and cannot be declared again")
         } else if super::generics::is_secret_builtin_name(name) {
             self.secret_name_taken(name, decl.name_span);
+            return true;
+        } else if self.reserved_json_name(name, decl.name_span, "a trait") {
             return true;
         } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
             format!("`{name}` is already defined as a type")

@@ -8,8 +8,14 @@ use crate::diagnostics::ErrorId;
 use crate::span::Span;
 
 impl Checker {
-    pub(super) fn synth_try(&mut self, inner: &Expr, span: Span) -> Type {
-        let ty = self.check_expr(inner, None);
+    pub(super) fn synth_try(&mut self, inner: &Expr, span: Span, expected: Option<&Type>) -> Type {
+        // `x: T := from_json(text)?` (v0.77): the place names the type
+        // `from_json` decodes into, through the `?`. No other call
+        // takes its type from what `?` gives.
+        let hint = expected
+            .filter(|ty| !ty.contains_error() && self.is_from_json(inner))
+            .map(|ty| Type::Enum("Result".into(), vec![ty.clone(), Type::String]));
+        let ty = self.check_expr(inner, hint.as_ref());
         let (payload, failure) = match ty.referent() {
             Type::Error => return Type::Error,
             Type::Enum(name, args) if name == "Option" && args.len() == 1 => {

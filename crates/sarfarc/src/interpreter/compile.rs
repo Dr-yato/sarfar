@@ -34,6 +34,9 @@ struct LoopCx {
 /// unchecked, so the interpreter refuses to start then.
 pub(super) struct Checks<'a> {
     pub(super) all: &'a crate::currency::CurrencyChecks,
+    /// What each JSON call reads or writes (v0.77), by the span of the
+    /// call. A call without one does not run.
+    pub(super) json: &'a crate::json::Codecs,
     pub(super) emitted: RefCell<HashSet<Span>>,
 }
 
@@ -1254,6 +1257,60 @@ impl Compiler<'_> {
                 };
                 if matches!(which, Builtin::Assert | Builtin::AssertEq) {
                     self.assert(which, args, *span);
+                    return;
+                }
+                // Typed JSON (v0.77) runs by the codec the type checker
+                // made for this call. A call without one does not run.
+                if which.is_json() {
+                    let Some(codec) = self.checks.json.get(span) else {
+                        self.code.push(Op::Fail {
+                            span: *span,
+                            message: "a JSON call has no type to read or write",
+                        });
+                        return;
+                    };
+                    let codec = Rc::new(codec.clone());
+                    if which != Builtin::FromJson {
+                        for arg in args {
+                            self.operand(arg, Use::Read, true);
+                        }
+                        self.code.push(Op::Json {
+                            which,
+                            codec,
+                            span: *span,
+                        });
+                        return;
+                    }
+                    // `from_json(text, default...)`: the text is read
+                    // first, and each default value, a constant
+                    // expression, is computed only when the document
+                    // leaves its field out, as for a struct literal.
+                    if args.len() != 1 + codec.defaults {
+                        self.code.push(Op::Fail {
+                            span: *span,
+                            message: "a JSON call lost its default values",
+                        });
+                        return;
+                    }
+                    self.operand(&args[0], Use::Read, true);
+                    self.code.push(Op::JsonParse {
+                        codec: Rc::clone(&codec),
+                        span: *span,
+                    });
+                    for (index, default) in args[1..].iter().enumerate() {
+                        let needs = self.emit(Op::JsonNeeds { index, target: 0 });
+                        self.operand(default, Use::Read, true);
+                        self.code.push(Op::JsonDefault { index });
+                        let end = self.code.len();
+                        if let Op::JsonNeeds { target, .. } = &mut self.code[needs] {
+                            *target = end;
+                        }
+                    }
+                    self.code.push(Op::Json {
+                        which,
+                        codec,
+                        span: *span,
+                    });
                     return;
                 }
                 // `push` moves its value in; `pop` and `push` get a `&mut` loan.

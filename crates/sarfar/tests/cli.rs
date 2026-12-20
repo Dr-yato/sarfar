@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.76.0"
+        "sarfar 0.77.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -152,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.76"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.77"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -3862,5 +3862,240 @@ fn a_file_past_the_line_limit_is_refused_and_its_reveal_never_runs() {
         assert!(all.contains("SFR-E0046"), "{command:?}: {all}");
         canary::assert_absent(&all, "a file past the line limit");
     }
+    let _ = fs::remove_dir_all(dir);
+}
+
+// ---------------------------------------------------------------- v0.77
+
+#[test]
+fn the_json_example_reads_an_invoice_file_and_writes_its_totals() {
+    // v0.77. 12.5 hours at 120.00 and 84.03 of travel are 1,584.03 at
+    // 19%, whose VAT is 300.9657, 300.97 half up; three handbooks at 19.99
+    // are 59.97 at 7%, whose VAT is 4.1979, 4.20. The second file has an
+    // amount of 119.999 euros, which no cent holds: it is refused, with
+    // its place, and nothing is rounded.
+    let example = workspace().join("examples").join("json_invoice.sfr");
+    let data = workspace().join("examples").join("data");
+    let output = sarfar()
+        .arg("run")
+        .arg(format!("--allow-read={}", data.display()))
+        .arg(&example)
+        .arg("--")
+        .arg(data.join("invoice.json"))
+        .arg(data.join("invoice-wrong.json"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"Ok\":{\"value\":{\"invoice\":\"2026-0412\",\"net\":{\"amount\":\"1644.00\",\"currency\":\"EUR\"},\"vat\":{\"amount\":\"305.17\",\"currency\":\"EUR\"},\"gross\":{\"amount\":\"1949.17\",\"currency\":\"EUR\"},\"by_rate\":[{\"rate\":\"0.19\",\"net\":{\"amount\":\"1584.03\",\"currency\":\"EUR\"},\"vat\":{\"amount\":\"300.97\",\"currency\":\"EUR\"}},{\"rate\":\"0.07\",\"net\":{\"amount\":\"59.97\",\"currency\":\"EUR\"},\"vat\":{\"amount\":\"4.20\",\"currency\":\"EUR\"}}]}}}\n{\"Err\":{\"error\":\"$.lines[0].unit_price.amount: the amount 119.999 is finer than the minor unit of EUR, which has 2 decimal places: nothing is rounded (line 6, column 75)\"}}\n"
+    );
+    // What the program writes is JSON for any reader: Rust's own parser
+    // reads both lines, and the amounts are strings.
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(value.is_object(), "{line}");
+    }
+    let first: serde_json::Value = serde_json::from_str(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(first["Ok"]["value"]["gross"]["amount"], "1949.17");
+    // Without the grant the program does not start (v0.52).
+    let refused = sarfar().arg("run").arg(&example).output().unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("SFR-E0076"));
+    for command in [&["check"][..], &["fmt", "--check"]] {
+        let output = sarfar().args(command).arg(&example).output().unwrap();
+        assert!(output.status.success(), "{command:?}");
+    }
+}
+
+#[test]
+fn a_type_that_json_cannot_carry_is_sfr_e0114_before_the_run() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("json-not-data.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics.len(), 1, "{command}");
+        let d = &report.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0114");
+        assert_eq!(d.category, sarfarc::Category::Type);
+        assert_eq!(
+            d.message,
+            "`Job` cannot be read from JSON: field `run` of `Job` is a function, `fn(int) -> int`"
+        );
+        assert_eq!((d.span.start.line, d.span.start.column), (13, 12));
+        assert_eq!(d.actual_type.as_deref(), Some("fn(int) -> int"));
+        assert_eq!(
+            d.suggested_fix.as_deref(),
+            Some("JSON carries data, never code. Keep the field out of the type that is read: declare `struct JobData { name: string, retries: int }`, decode that, `data := JobData.from_json(text)?`, and build the value from it, `Job(name: data.name, retries: data.retries, run: <function>)`.")
+        );
+        assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0114");
+    }
+    let human = sarfar().arg("check").arg(&example).output().unwrap();
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0114]: `Job` cannot be read from JSON"),
+        "{stderr}"
+    );
+}
+
+/// The ```` ```sfr ```` blocks of a page, with the `(* ... *)` notes the
+/// pages write beside a line taken out.
+fn sfr_blocks(page: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current: Option<String> = None;
+    for line in page.lines() {
+        match &mut current {
+            None if line.trim() == "```sfr" => current = Some(String::new()),
+            None => {}
+            Some(_) if line.trim() == "```" => blocks.extend(current.take()),
+            Some(block) => {
+                let code = match (line.find("(*"), line.find("*)")) {
+                    (Some(from), Some(to)) if from < to => line[..from].trim_end(),
+                    _ => line,
+                };
+                block.push_str(code);
+                block.push('\n');
+            }
+        }
+    }
+    blocks
+}
+
+#[test]
+fn the_programs_of_the_json_pages_run_as_they_are_written() {
+    let docs = workspace().join("docs");
+    let read = |name: &str| fs::read_to_string(docs.join(name)).unwrap();
+    let json = read("json.md");
+    let dir = temp_dir("json-docs");
+    fs::write(
+        dir.join("rates.json"),
+        "{\"USD\": \"1.0825\", \"GBP\": 0.83}",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("invoice.json"),
+        "{\n  \"number\": \"A-1\",\n  \"issued\": \"2026-12-15\",\n  \"lines\": [\n    {\"description\": \"work\", \"net\": {\"amount\": \"100.00\", \"currency\": \"EUR\"}, \"vat_rate\": 0.19}\n  ]\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lines.json"),
+        "[{\"account\": \"1000\", \"debit\": {\"amount\": 5, \"currency\": \"EUR\"}, \"credit\": {\"amount\": 0, \"currency\": \"EUR\"}},\n {\"account\": \"4000\", \"debit\": {\"amount\": 1, \"currency\": \"EUR\"}, \"credit\": {\"amount\": 5, \"currency\": \"EUR\"}}]",
+    )
+    .unwrap();
+    let run = |source: &str| {
+        let file = dir.join("page.sfr");
+        fs::write(&file, source).unwrap();
+        let output = sarfar()
+            .arg("run")
+            .arg("--allow-read")
+            .arg("page.sfr")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{source}\nstderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    // json.md: the three built-ins, then the card a model is given.
+    let blocks = sfr_blocks(&json);
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    assert_eq!(
+        run(&blocks[0]),
+        "{\"GBP\":\"0.83\",\"USD\":\"1.0825\"}\n{\"GBP\":0.83,\"USD\":1.0825}\n"
+    );
+    assert_eq!(
+        run(&blocks[1]),
+        "{\"number\":\"A-1\",\"issued\":\"2026-12-15\",\"due\":null,\"lines\":[{\"description\":\"work\",\"net\":{\"amount\":\"100.00\",\"currency\":\"EUR\"},\"vat_rate\":\"0.19\"}],\"notes\":[]}\n"
+    );
+    // The errors the page shows are the errors of the first program's
+    // types, word for word.
+    let types = blocks[0].split("load(text").next().unwrap().to_string();
+    let invoice = |lines: &str| {
+        format!("{{\n  \"number\": \"A-1\",\n  \"issued\": \"2026-12-15\",\n  \"lines\": [\n{lines}\n  ]\n}}")
+    };
+    let line = |net: &str, extra: &str| {
+        format!("    {{\"description\": \"d\", \"net\": {{\"amount\": {net}, \"currency\": \"EUR\"}}, \"vat_rate\": 0.19{extra}}}")
+    };
+    let ok = line("1", "");
+    let cases = [
+        invoice(&format!("{ok},\n{ok},\n{}", line("19.999", ""))),
+        invoice(&line("1", ", \"discount\": 5")),
+        invoice(&ok).replace("2026-12-15", "15.12.2026"),
+        invoice(&format!("{ok},\n{}", line("-1", ""))),
+    ];
+    for document in cases {
+        fs::write(dir.join("case.json"), &document).unwrap();
+        let source = format!(
+            "{types}\nmain {{\n    match Invoice.from_json(read_file(\"case.json\")?) {{\n        Ok(value) {{ echo(\"read\") }}\n        Err(error) {{ echo(error) }}\n    }}\n}}\n"
+        );
+        let message = run(&source);
+        assert!(
+            json.contains(message.trim_end()),
+            "docs/json.md does not show this error:\n{message}\nfor\n{document}"
+        );
+    }
+    // grammar.md and contracts.md: their JSON programs.
+    let grammar = read("grammar.md");
+    let block = sfr_blocks(&grammar)
+        .into_iter()
+        .find(|block| block.contains("Line.from_json("))
+        .expect("the program of Typed JSON (v0.77)");
+    assert_eq!(
+        run(&block),
+        "{\"account\":\"1000\",\"amount\":{\"amount\":\"19.99\",\"currency\":\"EUR\"},\"note\":null}\n{\"account\":\"1000\",\"amount\":{\"amount\":19.99,\"currency\":\"EUR\"},\"note\":null}\n"
+    );
+    let contracts = read("contracts.md");
+    let block = sfr_blocks(&contracts)
+        .into_iter()
+        .find(|block| block.contains("lines.json"))
+        .expect("the program of Rules and data from outside");
+    assert_eq!(
+        run(&block),
+        "$[1]: this `Line` does not meet `invariant sign(debit) == 0 || sign(credit) == 0`\n"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_never_reaches_from_json() {
+    // A SARFAR string is UTF-8, so text that is not cannot be decoded:
+    // `read_file` reports it.
+    let dir = temp_dir("json-bytes");
+    fs::write(dir.join("bytes.json"), b"{\"name\": \"\xff\xfe\"}").unwrap();
+    fs::write(
+        dir.join("main.sfr"),
+        "struct Named {\n    name: string\n}\n\nload() -> Result[Named, string] {\n    text := read_file(\"bytes.json\")?\n    return Named.from_json(text)\n}\n\nmain {\n    match load() {\n        Ok(value) { echo(\"read \" + value.name) }\n        Err(error) { echo(\"refused\") }\n    }\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["run", "--allow-read", "main.sfr"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "refused\n");
     let _ = fs::remove_dir_all(dir);
 }

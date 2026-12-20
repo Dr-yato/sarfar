@@ -1,0 +1,8 @@
+{
+  "number": "2026-0413",
+  "issued": "2026-12-15",
+  "customer": "Meyer & Söhne GmbH",
+  "lines": [
+    {"description": "Consulting", "quantity": 2, "unit_price": {"amount": 119.999, "currency": "EUR"}, "vat_rate": 0.19}
+  ]
+}

@@ -3726,7 +3726,11 @@ fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
             "to_string",
             "sort",
             "reverse",
-            "sum"
+            "sum",
+            // Since v0.77 a value of any type that is data is written
+            // with `value.to_json()`.
+            "to_json",
+            "to_json_numbers"
         ]
     );
     let (_, help) = complete("    nums.push(");
@@ -4135,4 +4139,84 @@ fn the_editor_shows_types_and_marks_never_a_secrets_content() {
         canary::assert_absent(&seen, &program.name);
     }
     client.finish();
+}
+
+#[test]
+fn typed_json_of_v0_77_hovers_completes_helps_and_reports_like_check() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/json.sfr";
+    let text = "struct Line {\n    account: string,\n    amount: money[EUR]\n}\n\nmain {\n    line := Line.from_json(\"x\")\n    lines: [Line] := from_json(\"[]\")?\n    text := to_json(lines)\n    echo(line)\n    echo(text)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // The locals a decode and an encode give.
+    assert!(hover("echo(line)", 5).contains("Result[Line, string]"));
+    assert!(hover("echo(text)", 5).contains("string"));
+    assert!(hover("lines)", 0).contains("[Line]"));
+    // Completion of the names, and of the methods after a dot.
+    let mut complete = |line: &str| -> (Vec<String>, Value) {
+        let partial = text.replace("    echo(text)\n", &format!("{line}\n"));
+        assert!(partial != text);
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+        );
+        let _ = client.diagnostics_for(uri);
+        let position = json!({"line": 10, "character": line.encode_utf16().count()});
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let labels: Vec<String> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect();
+        let help = client.request(
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        (labels, help["result"].clone())
+    };
+    let (labels, _) = complete("    x := to_j");
+    assert_eq!(labels, ["to_json", "to_json_numbers"]);
+    let (labels, _) = complete("    x := from_");
+    assert!(labels.contains(&"from_json".to_string()), "{labels:?}");
+    // After the dot of an array, a string, or a number, where the
+    // built-ins that can be written as methods are offered (v0.72).
+    let (labels, _) = complete("    x := lines.to_j");
+    assert_eq!(labels, ["to_json", "to_json_numbers"]);
+    let (_, help) = complete("    x := to_json(");
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "to_json(value: T) -> string"
+    );
+    let (_, help) = complete("    again: Result[Line, string] := from_json(");
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "from_json(text: string) -> Result[T, string]"
+    );
+    // The diagnostics an editor shows are the ones `sarfar check` gives.
+    let broken = "struct Job {\n    run: fn() -> int\n}\n\nmain {\n    job := Job.from_json(\"x\")\n    other := from_json(\"x\")\n    echo(1)\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": broken}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0114", "SFR-E0048"], "{diags:?}");
+    assert!(diags[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("field `run` of `Job` is a function"));
 }

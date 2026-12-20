@@ -1,0 +1,30 @@
+// A payment arrives as JSON. The account is declared a secret, so it is
+// one from the moment it is decoded: it can be compared and masked, never
+// shown or written back by accident.
+
+struct Payment {
+    customer: string,
+    account: secret[string],
+    amount: money[EUR]
+    invariant sign(amount) > 0
+}
+
+struct Receipt {
+    customer: string,
+    account: string,
+    amount: money[EUR]
+}
+
+main {
+    for path in args() {
+        match Payment.from_json(read_file(path)?) {
+            Ok(value) {
+                echo(redact(value))
+                echo(to_json(Receipt(customer: value.customer, account: mask(value.account, 4), amount: value.amount)))
+            }
+            Err(error) {
+                echo(error)
+            }
+        }
+    }
+}

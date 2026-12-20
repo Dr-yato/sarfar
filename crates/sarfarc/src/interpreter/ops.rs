@@ -251,6 +251,33 @@ pub(super) enum Op {
     ContractDone {
         slot: &'static str,
     },
+    /// A JSON built-in (v0.77), with what the call reads or writes.
+    /// `to_json` and `to_json_numbers` take their value from the stack.
+    /// `from_json` ends a decode that `JsonParse` began: it builds the
+    /// value from the document and the default values computed for it.
+    Json {
+        which: Builtin,
+        codec: Rc<crate::json::Codec>,
+        span: Span,
+    },
+    /// `from_json`, first part: read the text on top of the stack as a
+    /// document of the codec's type and keep it, with which default
+    /// values of struct fields it needs.
+    JsonParse {
+        codec: Rc<crate::json::Codec>,
+        span: Span,
+    },
+    /// Jump to `target` unless the document being decoded leaves out a
+    /// field with the default `index`: a default is computed only then.
+    JsonNeeds {
+        index: usize,
+        target: usize,
+    },
+    /// The value on top of the stack is the default `index` of the
+    /// document being decoded.
+    JsonDefault {
+        index: usize,
+    },
     /// The currency in the type (v0.75): the value on top of the stack,
     /// or what it lends, enters a `money[X]` place. Every part that the
     /// check names must be in its currency, or the program stops with
@@ -297,6 +324,8 @@ impl Op {
         match self {
             Op::Load { span, .. }
             | Op::Builtin { span, .. }
+            | Op::Json { span, .. }
+            | Op::JsonParse { span, .. }
             | Op::Deref { span }
             | Op::Borrow { span, .. }
             | Op::Assign { span, .. }
@@ -337,6 +366,8 @@ impl Op {
             | Op::Bool(_)
             | Op::Str(_)
             | Op::Bind { .. }
+            | Op::JsonNeeds { .. }
+            | Op::JsonDefault { .. }
             | Op::Jump(_)
             | Op::Dup
             | Op::Pop

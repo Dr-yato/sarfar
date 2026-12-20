@@ -184,6 +184,18 @@ pub enum Builtin {
     /// add up to zero; no money has no currency, so that stops the
     /// program. `sum(xs, zero)` starts from `zero` instead.
     Sum,
+    /// Typed JSON (v0.77, `docs/json.md`). `from_json(text) -> Result[T,
+    /// string]`: `text` read as one JSON document of the type `T`, which
+    /// the place the result goes names, or the call itself when it is
+    /// written `T.from_json(text)`. Strict: nothing is converted,
+    /// defaulted, rounded, or ignored.
+    FromJson,
+    /// `to_json(value) -> string`: `value` as one line of JSON, with
+    /// `decimal` values and the amounts of `money` written as strings.
+    ToJson,
+    /// `to_json_numbers(value) -> string`: as `to_json`, with `decimal`
+    /// values and amounts written as JSON numbers, every digit.
+    ToJsonNumbers,
     /// More string built-ins (v0.34). `lines(s)`: split on `\n`, without a
     /// trailing `\r` on each line or an empty line after a final `\n`.
     Lines,
@@ -350,6 +362,9 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::MonthsBetween, "months_between", 3, true),
     (Builtin::DayCount, "day_count", 3, true),
     (Builtin::Sum, "sum", 1, true),
+    (Builtin::FromJson, "from_json", 1, true),
+    (Builtin::ToJson, "to_json", 1, true),
+    (Builtin::ToJsonNumbers, "to_json_numbers", 1, true),
     (Builtin::Lines, "lines", 1, true),
     (Builtin::Words, "words", 1, true),
     (Builtin::PadStart, "pad_start", 3, true),
@@ -491,6 +506,17 @@ impl Builtin {
     /// so the borrow rules apply to them like to any call.
     pub fn reads_only(self) -> bool {
         self.row().3
+    }
+
+    /// The JSON built-ins (v0.77), whose names no method, associated
+    /// function, or function-typed field of a program may take
+    /// (`SFR-E0007`): `v.to_json()` and `T.from_json(text)` are always
+    /// the built-in.
+    pub fn is_json(self) -> bool {
+        matches!(
+            self,
+            Builtin::FromJson | Builtin::ToJson | Builtin::ToJsonNumbers
+        )
     }
 
     /// The map methods (v0.19).

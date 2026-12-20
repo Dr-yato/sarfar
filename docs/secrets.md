@@ -95,6 +95,9 @@ A value *holds* a secret when its type is `secret[T]` or contains one: an elemen
 | `==`, `!=`, `contains(xs, s)`, `assert_eq(a, b)` of two secrets of one type | accepted |
 | `len(xs)`, `push`, `pop`, `slice`, `reverse` of an array of secrets (`len(m)` of a map is `SFR-E0008` with or without secrets in it: a map's size is `m.len()`); a map's `insert`, `get`, `has`, `remove`, `len`, `keys`, `values` with secret values | accepted: they read the array or the map, not the secrets |
 | `args()`, `read_line()`, a set's `len`, `values`, `union`, `intersection`, `difference` | accepted: they take no secret (a set never holds one) |
+| `to_json(v)`, `to_json_numbers(v)` (v0.77), also as `v.to_json()` | shown: `SFR-E0117`. JSON text is plain, so a secret is never written into it. For a struct with secret fields the fix writes out the struct without them; for a secret itself it is `to_json(reveal(s))` |
+| `from_json(s)` with a secret as the text | read: `SFR-E0117` |
+| `from_json(text)` and `T.from_json(text)` into a type that holds a `secret[T]` | accepted: the value in the document is read as a `T` and is a secret on arrival (see "JSON" below) |
 | `mask`, `redact` | accepted |
 | `reveal` | accepted in a file that declares `@allow(reveal)`, else `SFR-E0118` |
 | `secret(s)` of a secret | `SFR-E0048` |
@@ -110,6 +113,32 @@ Everything else the interpreter renders writes a secret as `<secret>`: the value
 The tools add nothing of their own: the `sarfar mcp` tools return the program's output and these diagnostics, and the language server's hover, completion, and signature help show types (`secret[string]`), never values.
 
 **The canary.** `crates/sarfarc/tests/data/secrets/` holds programs that each read one secret with `env_secret("SARFAR_CANARY")` and do what the compiler allows with it: show it masked and redacted, pass it to generic code and a `dyn` that would show it, break a contract and an assertion about it, return it in an `Err`, `expect` it, mask too much of it. The value is never in a source file. The tests run that corpus through every route, the library's `check`, `run`, and `test`, the CLI's `check`, `run`, and `test` in human and JSON output, the `sarfar mcp` tools `sarfar_check`, `sarfar_run`, `sarfar_test`, `sarfar_symbols`, and `sarfar_type_at`, and the language server's diagnostics and hover, with a unique value in the variable, and assert that no byte of anything they return holds it (`tests/support/canary.rs`). One program of the corpus calls `reveal`, and the same scan must find the value in its output, which shows that the scan would see a leak.
+
+## JSON (v0.77)
+
+A document is where a secret usually comes from: the account number is in the payment a bank's system sends. `from_json` (`json.md`) reads a field declared `secret[T]` as a `T` and wraps it, so the value is a secret from the moment it exists, and nothing in between holds it plain but the text itself.
+
+```sfr
+struct Payment {
+    customer: string,
+    account: secret[string],
+    amount: money[EUR]
+}
+
+main {
+    text := read_file("payment.json")?
+    p := Payment.from_json(text)?
+    echo(redact(p))            // Payment(customer: "ACME", account: <secret>, amount: EUR 80.50)
+    echo(mask(p.account, 4))   // ****3000
+    echo(to_json(p))           // SFR-E0117: `to_json` would write `p` of type `Payment`, which holds a secret
+}
+```
+
+- **Reading.** Every rule of `json.md` holds for the value inside a secret: its kind, its exactness, a `money[EUR]`'s currency. When the document is wrong there, the `Err` names the place and what was expected and shows nothing of the document: `` $.account: expected a string, found <secret>: this value is read as a secret, and nothing of it is shown (line 1, column 33) ``. No piece of the value, no key or path inside it, and the position is where the secret's value starts. An error elsewhere in the document quotes what it quotes for any document, which is never the content of a field declared secret. An `invariant` of the struct still runs on the decoded value, and one that does not hold is the `Err` with the clause as written, `` this `Payment` does not meet `invariant account != secret("")` ``, never with a value.
+- **Writing.** `to_json` and `to_json_numbers` of a value whose type holds a secret are `SFR-E0117` before the run, in the function form and the method form, at any depth (a list of payments, a tuple, an `Option`). For a struct whose own fields are the secrets, the fix writes out the struct to declare without them, with its defaults and the invariants that read no secret, and the call that builds it: `` `to_json(PaymentData(customer: p.customer, amount: p.amount))` ``. To send a secret itself, the file declares `@allow(reveal)` and encodes a struct whose field holds `reveal(p.account)`. A type parameter and a `dyn` are not written at all (`SFR-E0114`), so no secret reaches the writer behind one; the interpreter looks at the value all the same and stops with `SFR-E0117` if one did.
+- **The text is not a secret.** The document a program reads is a plain `string` until it is decoded: a program that echoes the text it read shows what is in it, as it would for any file. Decode first and keep the value; and a decode `Err` that a program prints shows at most 24 characters of the document in one piece, none of them from a secret field.
+
+The canary corpus has three programs for this (`json_decode.sfr`, `json_invariant.sfr`, `json_tests.sfr`): each builds a document that holds the canary, decodes it into secret fields of the right and of the wrong type, breaks an invariant and a contract about it, and prints every result and every error, through every route.
 
 ## `@allow(reveal)`
 
