@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Check that every console transcript in README.md is what `sarfar` prints.
+"""Check that every console transcript in the README and the docs is what `sarfar` prints.
 
 Usage:
-    python3 scripts/check_readme.py target/release/sarfar [--readme README.md]
+    python3 scripts/check_readme.py target/release/sarfar [--readme FILE]...
 
 The script builds nothing: pass the binary to test, normally the release build
 (`cargo build --release` first).
+
+Which files: `--readme` may be given more than once. The default is DEFAULT_FILES
+below: README.md, docs/tour.md, docs/agents.md, and docs/cli.md. A new Markdown
+file that holds console transcripts is added to that list.
 
 What counts as a transcript: every ```console block, and every plain ``` block
 whose first line starts with `$ `. In one, a line starting with `$ ` is a
@@ -15,19 +19,21 @@ block may take its output from a ```json block that follows it, after blank
 lines only (the `--output json` example). Trailing blank lines do not count.
 
 How a command runs: with bash, in a fresh temporary directory holding a copy
-of examples/ and of every file in scripts/readme-files/ (the files the README
-names without a directory, such as server.sfr, math.sfr, and
-mcp-session.jsonl). `sarfar` on PATH is the binary given, stdin is empty, and
+of examples/ and of every file in scripts/readme-files/ (the files the checked
+Markdown names without a directory, such as server.sfr, math.sfr, and
+mcp-session.jsonl). A command always runs in that layout, whichever file it is
+in, so `examples/hello.sfr` means the same in README.md and in docs/tour.md. `sarfar` on PATH is the binary given, stdin is empty, and
 stderr goes into the same stream as stdout, in the order it is written. Each
 command gets a fresh copy, so one cannot change what the next one sees.
 
 No output is rewritten or ignored: the comparison is exact. The version that
 `sarfar mcp` prints is the binary's own, so a version bump must update that
 transcript too. Every file in scripts/readme-files/ must be named by some
-command, so none is left behind when the README changes.
+command of the checked files taken together, so none is left behind when a
+transcript changes.
 
 Exit status: 0 when every transcript matches, 1 when any differs (each
-difference is shown as a unified diff, README first), 2 for a usage or setup
+difference is shown as a unified diff, naming its file and line), 2 for a usage or setup
 problem.
 """
 
@@ -41,6 +47,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_FILES = ["README.md", "docs/tour.md", "docs/agents.md", "docs/cli.md"]
 FILES = ROOT / "scripts" / "readme-files"
 EXAMPLES = ROOT / "examples"
 TIMEOUT_SECONDS = 120
@@ -136,30 +143,40 @@ def run(command, workdir, env):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Re-run the console transcripts of README.md and diff them."
+        description="Re-run the console transcripts of the README and the docs, and diff them."
     )
     parser.add_argument("sarfar", help="the sarfar binary to test, e.g. target/release/sarfar")
-    parser.add_argument("--readme", default=str(ROOT / "README.md"), help="default: README.md")
+    parser.add_argument(
+        "--readme",
+        action="append",
+        metavar="FILE",
+        help="a Markdown file to check; may be repeated; default: " + ", ".join(DEFAULT_FILES),
+    )
     args = parser.parse_args()
 
     binary = Path(args.sarfar).resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         print(f"check_readme.py: {args.sarfar} is not an executable file", file=sys.stderr)
         return 2
-    readme = Path(args.readme)
-    try:
-        commands = transcripts(readme.read_text(encoding="utf-8"))
-    except (OSError, Malformed) as err:
-        print(f"check_readme.py: {readme}: {err}", file=sys.stderr)
-        return 2
-    if not commands:
-        print(f"check_readme.py: {readme} has no console transcripts", file=sys.stderr)
-        return 2
+    files = [Path(f) for f in args.readme] if args.readme else [ROOT / f for f in DEFAULT_FILES]
+    commands = []  # (file, line, command, expected)
+    counts = {}
+    for path in files:
+        try:
+            found = transcripts(path.read_text(encoding="utf-8"))
+        except (OSError, Malformed) as err:
+            print(f"check_readme.py: {path}: {err}", file=sys.stderr)
+            return 2
+        if not found:
+            print(f"check_readme.py: {path} has no console transcripts", file=sys.stderr)
+            return 2
+        counts[path] = len(found)
+        commands.extend((path, line, command, expected) for line, command, expected in found)
     fixtures = sorted(p for p in FILES.iterdir() if p.is_file())
-    unused = [p.name for p in fixtures if not any(p.name in c for _, c, _ in commands)]
+    unused = [p.name for p in fixtures if not any(p.name in c for _, _, c, _ in commands)]
     if unused:
         print(
-            "check_readme.py: no README command names "
+            "check_readme.py: no checked command names "
             + ", ".join(f"scripts/readme-files/{n}" for n in unused)
             + "; delete it or use it",
             file=sys.stderr,
@@ -170,14 +187,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sarfar-readme-") as scratch:
         env = dict(os.environ)
         env["PATH"] = str(shim_dir(binary, scratch)) + os.pathsep + env.get("PATH", "")
-        for number, (line, command, expected) in enumerate(commands):
+        for number, (path, line, command, expected) in enumerate(commands):
             workdir = Path(scratch) / f"cmd{number}"
             shutil.copytree(EXAMPLES, workdir / "examples", symlinks=True)
-            for path in fixtures:
-                shutil.copy2(path, workdir / path.name)
+            for fixture in fixtures:
+                shutil.copy2(fixture, workdir / fixture.name)
             actual = run(command, workdir, env)
             shutil.rmtree(workdir, ignore_errors=True)
-            where = f"{readme.name}:{line}"
+            where = f"{display(path)}:{line}"
             if actual == expected:
                 print(f"ok    {where}  $ {command}")
                 continue
@@ -186,17 +203,25 @@ def main():
             for row in difflib.unified_diff(
                 expected,
                 actual,
-                fromfile=f"{where} (README)",
+                fromfile=f"{where} (in the file)",
                 tofile="actual output",
                 lineterm="",
             ):
                 print("      " + row)
+    for path, count in counts.items():
+        print(f"{count:4d} commands in {display(path)}")
     print(f"{len(commands)} commands, {differ} differ")
     if differ:
-        print(
-            "If the new output is right, put it in README.md in place of the old.",
-        )
+        print("If the new output is right, put it in the file in place of the old.")
     return 1 if differ else 0
+
+
+def display(path):
+    """The path as the repository spells it when it is inside it."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
 
 
 if __name__ == "__main__":

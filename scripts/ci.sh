@@ -15,7 +15,9 @@
 #                Windows since v0.55), every test binary even after one fails
 #   msrv         cargo +<rust-version> check --workspace --all-targets --locked
 #                (the rust-version in Cargo.toml, installed with rustup if missing)
-#   readme       cargo build --release, then scripts/check_readme.py on that binary
+#   readme       cargo build --release, then scripts/check_readme.py on that binary,
+#                which re-runs the console transcripts of README.md and the docs/
+#                files it lists (docs/tour.md, docs/agents.md, docs/cli.md)
 #   examples     cargo build --release, then `sarfar fmt --check` on every .sfr
 #                file under examples/ except examples/errors/ (which holds
 #                programs that are broken on purpose, some unparseable)
