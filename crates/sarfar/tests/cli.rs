@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.72.0"
+        "sarfar 0.73.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.72"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.73"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -415,7 +415,13 @@ fn run_invoice_example_with_decimals() {
 #[test]
 fn run_dates_example_with_strings_as_plain_values() {
     // v0.68: the example passes and reads strings out of borrowed structs
-    // and arrays, which needed `clone` before.
+    // and arrays, which needed `clone` before. Since v0.73 it uses the
+    // `date` type, a copied value too, instead of a day number worked out
+    // from split strings, and prints the same lines.
+    let source = std::fs::read_to_string(workspace().join("examples").join("dates.sfr")).unwrap();
+    assert!(source.contains("days_between(due, paid_on)"), "{source}");
+    assert!(source.contains("MonthEnd.Clamp"), "{source}");
+    assert!(!source.contains("split("), "{source}");
     let output = sarfar()
         .arg("run")
         .arg(workspace().join("examples").join("dates.sfr"))
@@ -450,6 +456,66 @@ fn run_dates_example_with_strings_as_plain_values() {
         report.diagnostics[0].expected_type.as_deref(),
         Some("[string]")
     );
+}
+
+#[test]
+fn the_date_minus_date_example_names_days_between() {
+    // v0.73: `paid - due` on two dates is SFR-E0104, before the run, and
+    // the fix is the call with the operands as written.
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("date-minus-date.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics.len(), 1);
+        let d = &report.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0104");
+        assert_eq!(d.category, sarfarc::Category::Type);
+        assert_eq!((d.span.start.line, d.span.start.column), (6, 10));
+        assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0104");
+        assert!(d
+            .suggested_fix
+            .as_deref()
+            .is_some_and(|f| f.contains("`days_between(due, paid)`")));
+    }
+    let human = sarfar().arg("check").arg(&example).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("error[SFR-E0104]"), "{stderr}");
+    assert!(
+        stderr.contains("suggested fix: Write `days_between(due, paid)`"),
+        "{stderr}"
+    );
+    // A day the calendar does not have, computed at run time, stops the
+    // program with SFR-E0103 after the output before it.
+    let dir = std::env::temp_dir().join(format!("sarfar-dates-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("feb.sfr");
+    std::fs::write(
+        &file,
+        "main {\n    y := 2026\n    echo(\"before\")\n    echo(date(y, 2, 29))\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["run", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.stdout, "before\n");
+    assert_eq!(report.diagnostics[0].id, "SFR-E0103");
+    assert_eq!(report.diagnostics[0].category, sarfarc::Category::Runtime);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -1,0 +1,16 @@
+// A service period, a due date a month on, and interest for the period
+// under a named day count, rounded once with `prorate`.
+main {
+    start := date(2026, 1, 31)
+    end := date(2026, 4, 30)
+    due := start.add_months(1, MonthEnd.Clamp)
+    echo("due {due}, weekday {due.weekday()}")
+    echo(start.months_between(end, MonthEnd.Clamp))
+    echo(days_between(start, end))
+    days := day_count(start, end, DayCount.Thirty360European)
+    echo(days)
+    principal := money(25000d, "EUR")
+    interest := prorate(principal, 4 * days, 36000, Rounding.HalfUp)
+    echo(interest)
+    echo("{end_of_month(date(2024, 2, 10))} {is_leap_year(2100)}")
+}

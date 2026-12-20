@@ -3709,3 +3709,123 @@ fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
     );
     client.finish();
 }
+
+#[test]
+fn dates_hover_complete_help_and_report_like_check() {
+    // v0.73: the `date` type, its built-ins, and the prelude's `MonthEnd`
+    // and `DayCount` in the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/dates.sfr";
+    let text = "main {\n    due := date(2026, 1, 31)\n    next := add_months(due, 1, MonthEnd.Clamp)\n    days := day_count(due, next, DayCount.Thirty360US)\n    echo(next)\n    echo(days)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(hover("due, next", 1).contains("date"));
+    let shown = hover("date(2026", 1);
+    assert!(shown.contains("date"), "{shown}");
+    assert!(hover("next)", 1).contains("date"));
+    assert!(hover("days)", 1).contains("int"));
+    assert!(hover("Clamp", 1).contains("MonthEnd"));
+    assert!(hover("Thirty360US", 1).contains("DayCount"));
+    let mut complete = |line: &str| {
+        let partial = text.replace("    next := add_months(due, 1, MonthEnd.Clamp)", line);
+        assert!(partial != text);
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": partial}]}),
+        );
+        let _ = client.diagnostics_for(uri);
+        let position = json!({"line": 2, "character": line.encode_utf16().count()});
+        let reply = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let labels: Vec<String> = reply["result"]
+            .as_array()
+            .expect("a list of items")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string())
+            .collect();
+        let help = client.request(
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        (labels, help["result"].clone())
+    };
+    let (labels, help) = complete("    next := add_months(due, 1, MonthEnd.");
+    assert_eq!(labels, ["Clamp", "Reject"]);
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "add_months(d: date, months: int, rule: MonthEnd) -> date"
+    );
+    assert_eq!(help["activeParameter"], 2);
+    let (labels, help) = complete("    next := day_count(due, due, DayCount.");
+    assert_eq!(
+        labels,
+        [
+            "Actual",
+            "Thirty360European",
+            "Thirty360BondBasis",
+            "Thirty360US"
+        ]
+    );
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "day_count(start: date, end: date, convention: DayCount) -> int"
+    );
+    let (_, help) = complete("    next := date(2026, ");
+    assert_eq!(
+        help["signatures"][0]["label"],
+        "date(year: int, month: int, day: int) -> date"
+    );
+    assert_eq!(help["activeParameter"], 1);
+    let (labels, _) = complete("    next := ");
+    for name in [
+        "date",
+        "parse_date",
+        "days_between",
+        "add_days",
+        "add_months",
+        "add_years",
+        "months_between",
+        "day_count",
+        "weekday",
+        "end_of_month",
+        "MonthEnd",
+        "DayCount",
+    ] {
+        assert!(labels.iter().any(|l| l == name), "{name}: {labels:?}");
+    }
+    // Date arithmetic with an operator, and a rule left out, are published
+    // as `check` reports them.
+    let old = text
+        .replace("add_months(due, 1, MonthEnd.Clamp)", "due + 31")
+        .replace(
+            "day_count(due, next, DayCount.Thirty360US)",
+            "day_count(due, next)",
+        );
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": old}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0104", "SFR-E0098"], "{diags:?}");
+    assert!(
+        diags[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("add_days(due, 31)"),
+        "{diags:?}"
+    );
+    client.finish();
+}

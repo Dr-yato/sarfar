@@ -1,0 +1,7 @@
+// A date is a day of the calendar, not a number. Subtracting two does not
+// compile (SFR-E0104); the fix names the call to write.
+main {
+    due := date(2026, 1, 31)
+    paid := date(2026, 3, 2)
+    echo(paid - due)
+}

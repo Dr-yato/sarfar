@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.72)
+# SARFAR grammar (v0.73)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -929,7 +929,7 @@ echo(ages)                           (* {"ada": 36, "bob": 9, "lin": 3} *)
 counts: Map[string, int] := {}
 ```
 
-`Map[K, V]` maps keys of type `int` or `string` to values of any type `V` (`SFR-E0008` for other keys). A literal is `{key: value, ...}`, in expression position: at the start of a statement, `{` opens a block. All keys share one type, as do all values. A repeated key keeps its last value. `{}` needs an expected type, such as an annotation (`SFR-E0048`).
+`Map[K, V]` maps keys of type `int`, `string`, or `date` (v0.73) to values of any type `V` (`SFR-E0008` for other keys). A literal is `{key: value, ...}`, in expression position: at the start of a statement, `{` opens a block. All keys share one type, as do all values. A repeated key keeps its last value. `{}` needs an expected type, such as an annotation (`SFR-E0048`).
 
 | Method | Result | Notes |
 | --- | --- | --- |
@@ -1096,6 +1096,7 @@ The rules for what a borrow allows are in `docs/memory-safety.md`.
 | `float` | A 64-bit binary floating-point number (IEEE 754 double) that is always finite (v0.26) |
 | `decimal` | An exact base-10 number with up to 18 places after the point (v0.30) |
 | `money` | An exact amount in one currency of a fixed table (v0.46) |
+| `date` | A calendar day, 0001-01-01 to 9999-12-31 (v0.73) |
 | `string` | A sequence of Unicode scalars |
 | `bool` | `true` or `false` |
 | `[T]` | A homogeneous array of `T` |
@@ -1118,7 +1119,7 @@ Precedence, tightest first:
 
 `&&` and `||` evaluate the right operand only when the left does not decide the result. Comparisons do not chain: `1 < 2 < 3` is parsed as `(1 < 2) < 3` and rejected by the type checker.
 
-Ordered comparison accepts two `int`s, two `float`s, or two `string`s. String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
+Ordered comparison accepts two `int`s, two `float`s, or two `string`s, and two `decimal`s, two `money` values in one currency, or two `date`s (v0.73, calendar order). String order is the order of their Unicode scalars. `==` and `!=` accept two values of the same type, including arrays.
 
 Integer division truncates toward zero. The sign of `%` follows the dividend, so `-5 / 2` is `-2` and `-5 % 2` is `-1`. Division by zero, remainder by zero, and any operation that does not fit in `int` are runtime errors. They do not wrap.
 
@@ -1238,6 +1239,80 @@ The currency table is fixed and part of SARFAR. It was written from ISO 4217; it
 | `USD` | 2 | US dollar |
 | `ZAR` | 2 | South African rand |
 
+### Dates (v0.73)
+
+```sfr
+main {
+    due := add_months(date(2026, 1, 31), 1, MonthEnd.Clamp)
+    paid := date(2026, 3, 2)
+    echo(due)
+    echo(days_between(due, paid))
+    echo(day_count(date(2007, 2, 28), date(2007, 8, 31), DayCount.Thirty360BondBasis))
+}
+```
+
+prints `2026-02-28`, `2`, and `183`.
+
+A `date` is a day of the proleptic Gregorian calendar (the calendar of today, taken back before 1582), from 0001-01-01 to 9999-12-31, the range of Python's `datetime.date`. It is copied like an `int`. `date` is a built-in type name like `money`, not a reserved word: a struct, enum, trait, constant, or type parameter named `date` is `SFR-E0007`, while a local, a parameter, a field, or a function of your own named `date` keeps working as with every built-in (a field `date: string` and a function `date()` of your own are fine).
+
+**Making one.** `date(year, month, day)` takes three `int`s. A day the calendar does not have stops the program with `SFR-E0103`, like `money` with a bad amount: `date(2026, 2, 29)` stops, `date(2024, 2, 29)` is a date, and so are 29 February 2000 but not 1900 or 2100. Written with three literal numbers, an impossible date is reported before the program runs. `parse_date(s)` returns a `Result[date, string]`: `Ok` only for exactly `YYYY-MM-DD`, four digits, `-`, two digits, `-`, two digits, with no space or sign, that names a day of the calendar; the `Err` says why (`` `2026-02-29` is not a date: February 2026 has 28 days ``). There is no `today()` and no clock: a program gives the same output for the same input, and reading the time would be a capability (see `security.md`). Pass the date in, as an argument or input.
+
+**Printing.** `echo(d)`, `to_string(d)`, and `"{d}"` write ISO 8601, `2026-12-15`, with a four-digit year (`0033-02-03`), inside arrays, structs, and maps too.
+
+**Comparing.** `==`, `!=`, `<`, `<=`, `>`, and `>=` compare two dates in calendar order. `min(a, b)` and `max(a, b)` are the earlier and the later; `sort` sorts a `[date]`; a `date` is a map key (`Map[date, money]`) and a set value (`Set[date]`), kept in calendar order.
+
+**Reading.** `year(d)`, `month(d)` (1 to 12), `day(d)` (1 to 31), `weekday(d)` (1 for Monday to 7 for Sunday, as ISO 8601 and Python's `isoweekday()` number them), `day_of_year(d)` (1 for 1 January), and `days_in_month(d)` (28 to 31) are `int`s; `is_leap_year(y)` takes an `int` year from 1 to 9999 (`SFR-E0103` otherwise) and is a leap year of the Gregorian calendar, divisible by 4 and not by 100 unless by 400; `start_of_month(d)` and `end_of_month(d)` are the first and the last day of `d`'s month.
+
+**Arithmetic.** A date is not a number, so `+`, `-`, `*`, `/`, and `%` on one are `SFR-E0104`, whose fix is the call to write: `paid - due` is `days_between(due, paid)`, `due + 30` is `add_days(due, 30)`, and `due - 7` is `add_days(due, -7)`. Each convention that could go two ways is an argument of the call:
+
+| Call | Result | Rule |
+| --- | --- | --- |
+| `days_between(a, b)` | `int` | The calendar days from `a` to `b`: `b` minus `a`, negative when `b` is earlier. 2026-01-31 to 2026-03-02 is 30. |
+| `add_days(d, n)` | `date` | `n` calendar days later, earlier for a negative `n`. |
+| `add_months(d, n, rule)` | `date` | `n` months later (earlier for a negative `n`) on the same day of the month. When that month is too short, `rule` decides: `MonthEnd.Clamp` takes its last day (2026-01-31 plus one month is 2026-02-28, and 2024-01-31 plus one month 2024-02-29), and `MonthEnd.Reject` stops the program with `SFR-E0103`. |
+| `add_years(d, n, rule)` | `date` | `add_months(d, 12 * n, rule)`: 2024-02-29 plus one year is 2025-02-28 with `MonthEnd.Clamp` and stops with `MonthEnd.Reject`. |
+| `months_between(a, b, rule)` | `int` | The whole months from `a` to `b`. With `MonthEnd.Clamp`, the largest `n` for which `add_months(a, n, MonthEnd.Clamp)` is not after `b`, so `months_between(a, add_months(a, n, MonthEnd.Clamp), MonthEnd.Clamp)` is `n` for every `n >= 0`: 2026-01-31 to 2026-02-28 is 1, as Python's `dateutil.relativedelta` counts it. With `MonthEnd.Reject`, a month counts only when `b`'s day of the month reaches `a`'s, never moved to a month end: 2026-01-31 to 2026-02-28 is 0. 2026-01-15 to 2026-02-15 is 1 and to 2026-02-14 is 0 under both. When `b` is earlier the count is the same with a minus sign, so `months_between(a, b, rule) == -months_between(b, a, rule)`. Leaving `rule` out is `SFR-E0098`. |
+| `day_count(a, b, convention)` | `int` | The days of an interest period from `a` to `b` under a `DayCount`; `b` before `a` is `SFR-E0103`. It returns days, never a fraction of a year: the divisor of the fraction, 360 or 365 (Actual/360, Actual/365 Fixed, 30/360), is the caller's, and `prorate` takes it exactly, as in the interest example below. |
+
+Like every built-in that takes a value first (v0.72), the date built-ins can be written as methods of the date: `d.year()`, `due.add_days(30)`, `start.days_between(end)`, `d.add_months(1, MonthEnd.Clamp)`, with the same arguments and the same `SFR-E0098` when the rule is left out. A date has no fields, so `d.year` without parentheses is `SFR-E0040`, whose fix names both `d.year()` and `year(d)`.
+
+The conventions of `day_count`, from the ISDA 2006 Definitions, section 4.16, and for `Thirty360US` the SIA's *Standard Securities Calculation Methods* (1993), where the count is `360 * (Y2 - Y1) + 30 * (M2 - M1) + (D2 - D1)` for the dates `Y1-M1-D1` and `Y2-M2-D2` after the changes below:
+
+| `DayCount` | ISDA name | Changes to the days |
+| --- | --- | --- |
+| `Actual` | Actual | None: the calendar days, `days_between(a, b)`. |
+| `Thirty360European` | 30E/360, Eurobond Basis, 4.16(g) | A `D1` of 31 is 30; a `D2` of 31 is 30. |
+| `Thirty360BondBasis` | 30/360, 360/360, Bond Basis, 4.16(f) | A `D1` of 31 is 30; a `D2` of 31 is 30 when `D1` is (then) 30. No rule for the end of February. |
+| `Thirty360US` | 30/360 US of the SIA (also "30U/360") | In this order: when `D1` and `D2` are both the last day of February, `D2` is 30; when `D1` is the last day of February, `D1` is 30; a `D2` of 31 is 30 when `D1` is (then) 30 or 31; a `D1` of 31 is 30. The February rules are applied always, as by the "EOM" form of the convention. |
+
+So 2007-02-28 to 2007-08-31 is 184 days `Actual`, 182 `Thirty360European`, 183 `Thirty360BondBasis`, and 180 `Thirty360US`; 2023-02-28 to 2024-02-29 is 360 under `Thirty360US` and 361 under the other two, and 2007-02-28 to 2007-03-31 is 30, 32, and 33. Excel's `DAYS360(start, end, FALSE)` is not the reference for any of them: Microsoft documents its US method as moving an end date that is the last day of *any* month, which by that wording gives 46 for 2007-01-15 to 2007-02-28 where `Thirty360US` gives 43, and spreadsheets are known to differ from the SIA at the end of February, so check a figure taken from a spreadsheet against the rules above. Before v0.73 was released, `Thirty360US` named the Bond Basis rule; it is now `Thirty360BondBasis`.
+
+Interest for a period is the principal times the rate times the days over the divisor. `day_count` returns days; the divisor, 360 or 365, is the caller's, and `prorate` divides exactly and rounds once:
+
+```sfr
+interest(principal: money, start: date, end: date, convention: DayCount, divisor: int) -> money {
+    days := day_count(start, end, convention)
+    return prorate(principal, 5 * days, 100 * divisor, Rounding.HalfUp)
+}
+
+main {
+    p := money(1000000d, "USD")
+    start := date(2026, 1, 15)
+    end := date(2026, 7, 15)
+    echo(interest(p, start, end, DayCount.Actual, 360))
+    echo(interest(p, start, end, DayCount.Actual, 365))
+    echo(interest(p, start, end, DayCount.Thirty360European, 360))
+}
+```
+
+prints 5% of USD 1,000,000.00 for 181 actual days over 360 (Actual/360), `USD 25138.89`; over 365 (Actual/365 Fixed), `USD 24794.52`; and for 180 days over 360 (30E/360), `USD 25000.00`.
+
+**Schedules.** Compute each date of a schedule from the start date, `add_months(start, k, MonthEnd.Clamp)`, never by adding one month to the previous date. From 2026-01-31, chaining gives 2026-02-28, 2026-03-28, 2026-04-28, because the clamped 28th is carried on, while computing from the start date gives 2026-02-28, 2026-03-31, 2026-04-30.
+
+`MonthEnd` and `DayCount` are enums of the prelude, reserved like `Rounding` and copied like a `bool`; leaving the rule out of `add_months`, `add_years`, `months_between`, or `day_count` is `SFR-E0098`, whose fix is the call with `MonthEnd.Clamp` or `DayCount.Actual` added and the other choices named, and a bare `Clamp` is `SFR-E0006` with `MonthEnd.Clamp` as its fix.
+
+**Stopping.** A result before 0001-01-01 or after 9999-12-31, from any call, is `SFR-E0103`, never a wrapped date. There are no times of day, time zones, or durations as a type, and no holidays or business-day calendars: a business-day rule is code the program writes, with `weekday(d)` and a set of holiday dates it is given.
+
 ### Floats (v0.26)
 
 A `float` literal has a `.` with digits on both sides (`1.5`, `0.25`), an exponent (`2e10`, `1E-3`), or both (`2.5e-3`). `1.` and `.5` are not floats, and a literal too large to be finite is `SFR-E0004`. A literal is never negative: `-1.5` negates `1.5`.
@@ -1299,7 +1374,7 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `slice(x, start, end)` | same as `x` | Copy of elements (or scalars) `start..end` of an array or string. Reads `x`. Needs `0 <= start <= end <= len(x)`, else `SFR-E0021` at run time. |
 | `push(&mut xs, v)` | `int` | Appends `v` (moving it in) and returns the new length. |
 | `pop(&mut xs)` | element type | Removes and returns the last element. An empty array is `SFR-E0037` at run time. |
-| `sort(&mut xs)` | `int` | Sorts an `[int]`, `[float]` (v0.26), `[decimal]` (v0.30), `[money]` (v0.46, one currency, else `SFR-E0070`), or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
+| `sort(&mut xs)` | `int` | Sorts an `[int]`, `[float]` (v0.26), `[decimal]` (v0.30), `[money]` (v0.46, one currency, else `SFR-E0070`), `[date]` (v0.73, calendar order), or `[string]` in place, ascending (strings by Unicode scalar), and returns the length (v0.15). |
 | `reverse(&mut xs)` | `int` | Reverses an array in place and returns the length (v0.15). |
 | `to_string(x)` | `string` | Any value, written as `echo` writes it (v0.15). |
 | `split(s, sep)` | `[string]` | The pieces of `s` between occurrences of `sep`. Adjacent separators give `""`. An empty `sep` is `SFR-E0047` at run time; use `chars`. On `money`, see `split(m, n, leftover)`. |
@@ -1310,7 +1385,7 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `upper(s)`, `lower(s)` | `string` | Unicode case mapping. `upper("ß")` is `"SS"`. |
 | `starts_with(s, p)`, `ends_with(s, p)` | `bool` | Whether `s` begins or ends with `p`. |
 | `replace(s, from, to)` | `string` | Every occurrence of `from` replaced. An empty `from` is `SFR-E0047`. |
-| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`, or (v0.30) `decimal`, or (v0.46) `money` in one currency (`SFR-E0070` otherwise). `abs` of the smallest `int` is `SFR-E0020`. |
+| `abs(n)`, `min(a, b)`, `max(a, b)` | `int` or `float` | Arguments of one type, `int` or (v0.26) `float`, or (v0.30) `decimal`, or (v0.46) `money` in one currency (`SFR-E0070` otherwise). `min` and `max` also of two `date`s, the earlier and the later (v0.73). `abs` of the smallest `int` is `SFR-E0020`. |
 | `pow(base, exp)` | `int` or `float` | On `int`s, checked: overflow is `SFR-E0020`, a negative `exp` is `SFR-E0047`. On `float`s (v0.26), an infinite result is `SFR-E0020` and a negative base with a fractional exponent `SFR-E0047`. |
 | `parse_int(s)` | `Result[int, string]` | The integer `s` spells like an `int` literal: an optional `-`, then digits, no spaces or `+`. Otherwise `Err` with a message (v0.17). |
 | `parse_int_base(s, base)` | `Result[int, string]` | The integer `s` spells in `base` (2 to 36): an optional `-`, then digits and letters of that base in either case, no spaces, `+`, or prefix such as `0x`. Otherwise `Err` with a message, also when it does not fit in an `int`. A literal `base` outside 2 to 36 is `SFR-E0087`, a value found at run time `SFR-E0047` (v0.61). |
@@ -1361,6 +1436,18 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `prorate(m, part, whole, r)` | `money` | `m * part / whole`, exact and rounded once as `r` says, for two `int`s, two `decimal`s, or two `money` values in one currency (`SFR-E0070` for two). A `whole` of zero is `SFR-E0019` (v0.70). |
 | `ratio(a, b, places, r)` | `decimal` | `a / b` for two `money` values in one currency (`SFR-E0070` for two), the exact quotient rounded once to `places` (0 to 18) places as `r` says. A `b` of zero is `SFR-E0019` (v0.70; the places and the rounding since v0.71, `SFR-E0098` without them). |
 | `sign(x)` | `int` | `-1`, `0`, or `1` for an `int`, a `decimal`, or `money` (v0.70). |
+| `date(year, month, day)` | `date` | The day of three `int`s; one the calendar does not have, or a year outside 1 to 9999, is `SFR-E0103` (before the run when all three are literals). See "Dates" (v0.73). |
+| `parse_date(s)` | `Result[date, string]` | The date `s` spells as exactly `YYYY-MM-DD`; anything else, or a day the calendar does not have, is `Err` with the reason (v0.73). |
+| `year(d)`, `month(d)`, `day(d)` | `int` | The parts of a `date` (v0.73). |
+| `weekday(d)` | `int` | 1 for Monday to 7 for Sunday, as ISO 8601 numbers them (v0.73). |
+| `day_of_year(d)`, `days_in_month(d)` | `int` | 1 for 1 January to 365 or 366; the days of `d`'s month, 28 to 31 (v0.73). |
+| `is_leap_year(y)` | `bool` | Whether the `int` year `y`, 1 to 9999 (else `SFR-E0103`), has a 29 February (v0.73). |
+| `start_of_month(d)`, `end_of_month(d)` | `date` | The first and the last day of `d`'s month (v0.73). |
+| `days_between(a, b)` | `int` | The calendar days from `a` to `b`, negative when `b` is earlier (v0.73). |
+| `add_days(d, n)` | `date` | `n` days later, or earlier for a negative `n`; outside the range is `SFR-E0103` (v0.73). |
+| `add_months(d, n, rule)`, `add_years(d, n, rule)` | `date` | `n` months or years later on the same day of the month; `rule: MonthEnd` says what a day the month lacks does, `MonthEnd.Clamp` (the last day) or `MonthEnd.Reject` (`SFR-E0103`). Without `rule` it is `SFR-E0098` (v0.73). |
+| `months_between(a, b, rule)` | `int` | The whole months from `a` to `b` under `rule: MonthEnd`; see "Dates" (v0.73). |
+| `day_count(a, b, convention)` | `int` | The days from `a` to `b`, not before `a` (`SFR-E0103`), under `convention: DayCount`: `Actual`, `Thirty360European` (30E/360), `Thirty360BondBasis` (30/360 Bond Basis), or `Thirty360US` (30/360 US, SIA). Without it, `SFR-E0098` (v0.73). |
 | `panic(message)` | any | Stops the program with `SFR-E0061`; see "Option and Result combinators, and `panic`" (v0.35). |
 | `assert(cond)` | `bool` | `true` when `cond: bool` holds; otherwise stops with `SFR-E0059`, quoting `cond` (v0.24). |
 | `assert_eq(left, right)` | `bool` | `true` when the two values, of one type, are equal as by `==`; otherwise stops with `SFR-E0059`, showing both. Reads both arguments (v0.24). |
@@ -1458,7 +1545,7 @@ more := {"green", "red"}
 echo(tags.union(&more))                 (* {"blue", "green", "red"} *)
 ```
 
-`Set[T]` holds values of type `int` or `string` (`SFR-E0008` for others), each at most once, kept in order: numbers ascending, strings by Unicode scalar, so `echo` and loops give the same result every run. A literal is `{a, b, ...}`, with at least one value; a `{` whose first value is followed by `,` or `}` is a set, and one followed by `:` is a map (mixing the two is `SFR-E0005`). `{}` is an empty map, except where a `Set` is expected, as in `s: Set[int] := {}` or `s == {}`, where it is an empty set; with no expected type it is `SFR-E0048`.
+`Set[T]` holds values of type `int`, `string`, or `date` (v0.73) (`SFR-E0008` for others), each at most once, kept in order: numbers ascending, strings by Unicode scalar, dates in calendar order, so `echo` and loops give the same result every run. A literal is `{a, b, ...}`, with at least one value; a `{` whose first value is followed by `,` or `}` is a set, and one followed by `:` is a map (mixing the two is `SFR-E0005`). `{}` is an empty map, except where a `Set` is expected, as in `s: Set[int] := {}` or `s == {}`, where it is an empty set; with no expected type it is `SFR-E0048`.
 
 | Method | Result | Notes |
 | --- | --- | --- |
@@ -1586,6 +1673,6 @@ taxed(payments: &[Payment], certs: &[string]) -> int {
 
 **Decision record: functions without a result.** `function` is a core form (see `CONTRIBUTING.md`), so the change is written down. Until v0.71 every function declared `-> type`; a function that only changes what it is lent had to invent a result (`-> int` and `return 0`), and models wrote the declaration without one in 3 of 100 first attempts of the benchmark. The form is additive: `name(params) {` was a syntax error, so no program changes meaning. The alternatives were a written unit type (`-> ()` or `-> nothing`), which adds a type that can be stored, passed, and compared for no use, and making such a function return `int` 0, which lets a caller read a value nobody meant. "Returns nothing" is held inside the compiler as the tuple of no elements, which cannot be written as a type or a value; the type checker refuses every use of it, so no binding, element, or type argument has that type, and the interpreter drops it where the call statement ends.
 
-## What v0.72 leaves out
+## What v0.73 leaves out
 
-The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result and no function types without one (a declared function may have none since v0.72), no implicit `&mut` and no lending of a value without a name (v0.72 lends a place where `&T` is wanted), no method form of the prelude's functions (`xs.map(f)`; v0.72 gives the built-ins one), no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int` or `string` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.
+The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result and no function types without one (a declared function may have none since v0.72), no implicit `&mut` and no lending of a value without a name (v0.72 lends a place where `&T` is wanted), no method form of the prelude's functions (`xs.map(f)`; v0.72 gives the built-ins one), no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int`, `string`, or `date` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no date literals or date constants, no times of day, time zones, or durations, no holidays or business-day calendars, no clock (`today()`), no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax.

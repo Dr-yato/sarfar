@@ -33,6 +33,8 @@ pub(super) enum Value {
     Decimal(crate::decimal::Dec),
     /// An exact amount in one currency (v0.46).
     Money(crate::money::Money),
+    /// A calendar day (v0.73). Copied.
+    Date(crate::date::Date),
     /// `a..b`, `a..=b`, or a stepped range (v0.58). Copied.
     Range(super::ranges::RangeVal),
     Bool(bool),
@@ -82,11 +84,13 @@ pub(super) struct Closure {
     pub(super) name: Option<String>,
 }
 
-/// A map key. `int` and `string` only, so keys have an order.
+/// A map key. `int` and `string` only, and `date` since v0.73, so keys
+/// have an order. One map holds keys of one kind.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MapKey {
     Int(i64),
     Str(String),
+    Date(crate::date::Date),
 }
 
 impl MapKey {
@@ -94,6 +98,7 @@ impl MapKey {
         match value {
             Value::Int(n) => Some(MapKey::Int(n)),
             Value::Str(s) => Some(MapKey::Str(s)),
+            Value::Date(d) => Some(MapKey::Date(d)),
             _ => None,
         }
     }
@@ -102,6 +107,16 @@ impl MapKey {
         match self {
             MapKey::Int(n) => Value::Int(*n),
             MapKey::Str(s) => Value::Str(s.clone()),
+            MapKey::Date(d) => Value::Date(*d),
+        }
+    }
+
+    /// The key as a map or a set prints it: strings quoted.
+    pub(super) fn shown(&self) -> String {
+        match self {
+            MapKey::Int(n) => n.to_string(),
+            MapKey::Str(s) => format!("\"{}\"", escape_display(s)),
+            MapKey::Date(d) => d.to_text(),
         }
     }
 }
@@ -161,6 +176,7 @@ impl Clone for Value {
                     Value::Float(x) => done.push(Value::Float(*x)),
                     Value::Decimal(d) => done.push(Value::Decimal(*d)),
                     Value::Money(m) => done.push(Value::Money(*m)),
+                    Value::Date(d) => done.push(Value::Date(*d)),
                     Value::Range(r) => done.push(Value::Range(*r)),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
@@ -222,7 +238,7 @@ pub(super) fn set_weight(set: &BTreeSet<MapKey>) -> u64 {
 pub(super) fn keys_weight<'a>(keys: impl Iterator<Item = &'a MapKey>) -> u64 {
     keys.map(|key| match key {
         MapKey::Str(text) => 1 + (text.len() / TEXT_PER_STEP) as u64,
-        MapKey::Int(_) => 1,
+        MapKey::Int(_) | MapKey::Date(_) => 1,
     })
     .sum()
 }
@@ -296,6 +312,7 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal>
             }
             (Value::Bool(a), Value::Bool(b)) if a != b => return Ok(false),
             (Value::Str(a), Value::Str(b)) if a != b => return Ok(false),
+            (Value::Date(a), Value::Date(b)) if a != b => return Ok(false),
             // Equal when written alike: the same ends, `..` or `..=`, and
             // step (v0.58).
             (Value::Range(a), Value::Range(b)) if a != b => return Ok(false),
@@ -304,6 +321,7 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal>
             | (Value::Decimal(_), Value::Decimal(_))
             | (Value::Bool(_), Value::Bool(_))
             | (Value::Range(_), Value::Range(_))
+            | (Value::Date(_), Value::Date(_))
             | (Value::Str(_), Value::Str(_)) => {}
             // Only reached through a struct or array that holds functions:
             // two function values are equal when they are the same function
@@ -367,6 +385,7 @@ fn behind_dyn(value: &Value) -> bool {
             | Value::Str(_)
             | Value::Bool(_)
             | Value::Money(_)
+            | Value::Date(_)
     )
 }
 
@@ -409,6 +428,8 @@ fn render(root: &Value, nested: bool) -> String {
             Value::Decimal(d) => out.push_str(&d.to_text()),
             // `USD 19.99`: the code, then every place the currency has (v0.46).
             Value::Money(m) => out.push_str(&m.to_text()),
+            // ISO 8601, `2026-12-15`, inside an array too (v0.73).
+            Value::Date(d) => out.push_str(&d.to_text()),
             // As written: `0..10`, `1..=5`, `step(10..=0, -2)` (v0.58).
             Value::Range(r) => out.push_str(&r.to_text()),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -430,13 +451,7 @@ fn render(root: &Value, nested: bool) -> String {
             }
             // `{1, 2}`, with strings quoted (v0.38).
             Value::Set(set) => {
-                let shown: Vec<String> = set
-                    .iter()
-                    .map(|key| match key {
-                        MapKey::Int(n) => n.to_string(),
-                        MapKey::Str(s) => format!("\"{}\"", escape_display(s)),
-                    })
-                    .collect();
+                let shown: Vec<String> = set.iter().map(MapKey::shown).collect();
                 out.push('{');
                 out.push_str(&shown.join(", "));
                 out.push('}');
@@ -446,10 +461,7 @@ fn render(root: &Value, nested: bool) -> String {
                 pieces.push(Piece::Text("}".into()));
                 for (i, (key, value)) in map.iter().enumerate().rev() {
                     pieces.push(Piece::Value(value, true));
-                    let shown = match key {
-                        MapKey::Int(n) => n.to_string(),
-                        MapKey::Str(s) => format!("\"{}\"", escape_display(s)),
-                    };
+                    let shown = key.shown();
                     pieces.push(Piece::Text(format!("{shown}: ")));
                     if i > 0 {
                         pieces.push(Piece::Text(", ".into()));

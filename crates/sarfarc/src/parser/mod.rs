@@ -238,6 +238,9 @@ impl Parser<'_> {
     }
 
     fn parse_binary(&mut self, ops: &[Tk], mut next: impl FnMut(&mut Self) -> Expr) -> Expr {
+        // The span of `(a) - (b)` takes both parentheses (v0.73), so a fix
+        // that replaces the whole expression leaves none behind.
+        let start = self.peek().span.start;
         let mut left = next(self);
         // Each operator in a chain nests the tree one level, though the
         // parser itself only loops.
@@ -247,7 +250,7 @@ impl Parser<'_> {
                 break;
             }
             let right = next(self);
-            let span = left.span().merge(right.span());
+            let span = Span::new(start, self.prev_span.end);
             left = Expr::Binary {
                 op,
                 left: Box::new(left),

@@ -15,6 +15,7 @@ mod builtins;
 mod calls;
 mod closures;
 mod constants;
+mod dates;
 mod desugar;
 mod division;
 mod generics;
@@ -174,6 +175,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         fn_value_types: HashMap::new(),
         loop_vars: HashMap::new(),
         dyn_traits: trait_objects::DynTraits::default(),
+        rule_enums: Vec::new(),
         mixed_hint: None,
         let_name: None,
         annotation: None,
@@ -192,6 +194,17 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
     let program = &expanded;
     // Which traits may follow `dyn` (v0.56), before any type is resolved.
     cx.dyn_traits = trait_objects::DynTraits::new(program);
+    // A module's own enums named like the prelude's rule enums (v0.73).
+    for item in &program.items {
+        if let Item::Enum(decl) = item {
+            if decl.name.contains('.') && crate::ast::is_rounding_enum(declared_name(&decl.name)) {
+                cx.rule_enums.push((
+                    declared_name(&decl.name).to_string(),
+                    crate::sources::file_index(decl.span.start.line),
+                ));
+            }
+        }
+    }
     cx.register(program);
     cx.check_items(program);
     cx.finish_division_fixes();
@@ -337,6 +350,11 @@ struct Checker {
     loop_vars: HashMap<Span, loop_vars::LoopVar>,
     /// Every trait and whether it may follow `dyn` (v0.56).
     dyn_traits: trait_objects::DynTraits,
+    /// Enums of a module named like a rule enum of the prelude,
+    /// `Rounding`, `Leftover`, `MonthEnd`, or `DayCount`, by that name and
+    /// the file that declares them, which they hide the prelude's in
+    /// (v0.73).
+    rule_enums: Vec<(String, Option<usize>)>,
     /// Set right before checking an element of an array literal against the
     /// type of its first element: that type, and the name the array is
     /// bound to, if any. `check_expr` consumes it, and a mismatch suggests
@@ -966,6 +984,12 @@ impl Checker {
                 if self.bound_method_value(recv, &recv_ty, field, *field_span) {
                     return Type::Error;
                 }
+                // `d.year`: a date has no fields; its parts are read by
+                // calls (v0.73).
+                if *recv_ty.referent() == Type::Date && dates::takes_a_date_first(field) {
+                    self.date_builtin_as_member(recv, field, *field_span);
+                    return Type::Error;
+                }
                 self.field_type(recv_ty.referent(), field, *field_span)
             }
             Expr::Struct {
@@ -1101,6 +1125,8 @@ impl Checker {
         right: &Expr,
         whole_init: bool,
     ) -> Type {
+        // v0.73: the span of the whole expression, parentheses included.
+        let span = expr.span();
         match op {
             // `string + string` concatenates (v0.15); the left operand decides.
             BinOp::Add => {
@@ -1109,7 +1135,8 @@ impl Checker {
                     Type::String => Type::String,
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
-                    Type::Money => return self.money_operand(op, left, right),
+                    Type::Money => return self.money_operand(op, left, right, span),
+                    Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.emit(
@@ -1127,7 +1154,7 @@ impl Checker {
                         return Type::Error;
                     }
                 };
-                let r = self.right_operand(op, left, &want, right);
+                let r = self.right_operand(op, left, &want, right, span);
                 if l == Type::Error || r == Type::Error {
                     Type::Error
                 } else {
@@ -1140,7 +1167,8 @@ impl Checker {
                 let want = match l {
                     Type::Float => Type::Float,
                     Type::Decimal => Type::Decimal,
-                    Type::Money => return self.money_operand(op, left, right),
+                    Type::Money => return self.money_operand(op, left, right, span),
+                    Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
                     other => {
                         self.type_mismatch_text(
@@ -1158,11 +1186,11 @@ impl Checker {
                     let r = self.check_expr(right, None);
                     if r == Type::Money {
                         if l == Type::Decimal {
-                            return self.unrounded_product(left, right, right, left);
+                            return self.unrounded_product(left, right, left, span);
                         }
                         return Type::Money;
                     }
-                    let r = self.numeric_right(op, left, &want, right, r);
+                    let r = self.numeric_right(op, left, &want, right, r, span);
                     // v0.71: a product may hold a refused quotient.
                     if l == Type::Decimal && r == Type::Decimal {
                         self.decimal_product(expr, whole_init);
@@ -1173,7 +1201,7 @@ impl Checker {
                         want
                     };
                 }
-                let r = self.right_operand(op, left, &want, right);
+                let r = self.right_operand(op, left, &want, right, span);
                 // v0.71: a decimal quotient must be exact, or say how it
                 // rounds.
                 if op == BinOp::Div && l == Type::Decimal && r == Type::Decimal {
@@ -1209,11 +1237,27 @@ impl Checker {
                     return Type::Error;
                 }
                 if l != r {
+                    // v0.73: a date beside its text.
+                    let fix = match (&l, &r) {
+                        (Type::Date, Type::String) => format!(
+                            "Compare the date's text: `to_string({}) {} {}`, or make a date from the text with `parse_date(s)` and compare two dates.",
+                            crate::pretty::expr_text(left),
+                            op.symbol(),
+                            crate::pretty::operand_text(right)
+                        ),
+                        (Type::String, Type::Date) => format!(
+                            "Compare the date's text: `{} {} to_string({})`, or make a date from the text with `parse_date(s)` and compare two dates.",
+                            crate::pretty::operand_text(left),
+                            op.symbol(),
+                            crate::pretty::expr_text(right)
+                        ),
+                        _ => "Compare two values of the same type.".to_string(),
+                    };
                     self.emit(
                         ErrorId::TypeMismatch,
                         left.span().merge(right.span()),
                         format!("cannot compare `{l}` with `{r}` using `{}`", op.symbol()),
-                        Some("Compare two values of the same type.".into()),
+                        Some(fix),
                         Some(l.to_string()),
                         Some(r.to_string()),
                     );
@@ -1230,14 +1274,22 @@ impl Checker {
                 let ok = l == r
                     && matches!(
                         l,
-                        Type::Int | Type::Float | Type::Decimal | Type::Money | Type::String
+                        Type::Int
+                            | Type::Float
+                            | Type::Decimal
+                            | Type::Money
+                            | Type::Date
+                            | Type::String
                     );
                 if !ok {
+                    let fix = dates::date_comparison_fix(op, left, right, &l, &r).unwrap_or_else(|| {
+                        "Compare two values of one of those types. Convert with `to_float(n)` or `to_int(x)` first.".into()
+                    });
                     self.emit(
                         ErrorId::TypeMismatch,
                         left.span().merge(right.span()),
-                        format!("ordered comparison expects two `int`, `float`, `decimal`, `money`, or `string` values, found `{l}` and `{r}`"),
-                        Some("Compare two values of one of those types. Convert with `to_float(n)` or `to_int(x)` first.".into()),
+                        format!("ordered comparison expects two `int`, `float`, `decimal`, `money`, `date`, or `string` values, found `{l}` and `{r}`"),
+                        Some(fix),
                         Some("int, float, or string".into()),
                         Some(format!("{l} and {r}")),
                     );
@@ -1252,12 +1304,19 @@ impl Checker {
     /// left one's type `want`. One `int` and one `float` get their own
     /// message, which converts the `int` side, since that is almost always
     /// what was meant (v0.26).
-    fn right_operand(&mut self, op: BinOp, left: &Expr, want: &Type, right: &Expr) -> Type {
+    fn right_operand(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        want: &Type,
+        right: &Expr,
+        span: Span,
+    ) -> Type {
         if !matches!(want, Type::Int | Type::Float | Type::Decimal) {
             return self.check_expr(right, Some(want));
         }
         let r = self.check_expr(right, None);
-        self.numeric_right(op, left, want, right, r)
+        self.numeric_right(op, left, want, right, r, span)
     }
 
     /// [`Self::right_operand`] once the right operand's type `r` is known.
@@ -1268,7 +1327,16 @@ impl Checker {
         want: &Type,
         right: &Expr,
         r: Type,
+        span: Span,
     ) -> Type {
+        // v0.73: a number and a date name the date built-in to call.
+        if r == Type::Date {
+            let l = self.types_by_span.get(&left.span()).cloned();
+            if l.as_ref().is_some_and(|l| *l != Type::Error) {
+                self.date_on_right(op, left, right, want, span);
+            }
+            return Type::Error;
+        }
         let convert = |ty: &Type| match ty {
             Type::Decimal => "to_decimal",
             _ => "to_float",
@@ -1391,6 +1459,11 @@ impl Checker {
             ("decimal", "float") => "Write a decimal literal such as `1.5d`. A `float` does not convert to a `decimal`, since it is not exact.".to_string(),
             ("money", "decimal" | "int" | "float") => "Build money from a decimal amount and a currency code, for example `money(19.99d, \"USD\")`.".to_string(),
             ("decimal", "money") => "Take the amount of money with `amount(m)`.".to_string(),
+            // v0.73.
+            ("date", "string") => "Make a date from text with `parse_date(s)`, which returns a `Result[date, string]` for text that is not a date, or write the date as `date(2026, 12, 15)`.".to_string(),
+            ("string", "date") => "Write the date as text with `to_string(d)`, which gives `2026-12-15`.".to_string(),
+            ("date", "int") => "Make a date with `date(year, month, day)`, for example `date(2026, 12, 15)`.".to_string(),
+            ("int", "date") => "Read a part of the date with `year(d)`, `month(d)`, or `day(d)`; count days with `days_between(a, b)`.".to_string(),
             _ => format!("Change the value so it has type `{expected}`."),
         };
         self.emit(

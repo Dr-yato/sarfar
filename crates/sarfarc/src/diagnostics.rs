@@ -142,7 +142,8 @@ pub enum ErrorId {
     /// (v0.70).
     UnroundedMoney,
     /// A money built-in called without the `Rounding` or `Leftover` it
-    /// must name (v0.70).
+    /// must name (v0.70), and since v0.73 a date built-in without its
+    /// `MonthEnd` or `DayCount`.
     RoundingNotNamed,
     /// `decimal / decimal` whose quotient the checker cannot see is exact
     /// (v0.71).
@@ -157,6 +158,12 @@ pub enum ErrorId {
     /// `return value` in a function that returns nothing, or a bare
     /// `return` in one that returns a value (v0.72).
     ReturnValue,
+    /// A date the calendar does not have, or one outside 0001-01-01 to
+    /// 9999-12-31 (v0.73).
+    InvalidDate,
+    /// `+`, `-`, `*`, `/`, or `%` on a date (v0.73), which names the
+    /// function to call.
+    DateArithmetic,
 }
 
 impl ErrorId {
@@ -252,6 +259,8 @@ impl ErrorId {
         ErrorId::PlacesLost,
         ErrorId::NoValue,
         ErrorId::ReturnValue,
+        ErrorId::InvalidDate,
+        ErrorId::DateArithmetic,
     ];
 
     pub fn code(self) -> &'static str {
@@ -347,6 +356,8 @@ impl ErrorId {
             ErrorId::PlacesLost => "SFR-E0100",
             ErrorId::NoValue => "SFR-E0101",
             ErrorId::ReturnValue => "SFR-E0102",
+            ErrorId::InvalidDate => "SFR-E0103",
+            ErrorId::DateArithmetic => "SFR-E0104",
         }
     }
 
@@ -443,6 +454,8 @@ impl ErrorId {
             ErrorId::PlacesLost => "sfr-e0100",
             ErrorId::NoValue => "sfr-e0101",
             ErrorId::ReturnValue => "sfr-e0102",
+            ErrorId::InvalidDate => "sfr-e0103",
+            ErrorId::DateArithmetic => "sfr-e0104",
         }
     }
 
@@ -483,6 +496,7 @@ impl ErrorId {
             | ErrorId::InexactDivision
             | ErrorId::NoValue
             | ErrorId::ReturnValue
+            | ErrorId::DateArithmetic
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -530,6 +544,7 @@ impl ErrorId {
             | ErrorId::CurrencyMismatch
             | ErrorId::InvalidMoney
             | ErrorId::PlacesLost
+            | ErrorId::InvalidDate
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
             ErrorId::CapabilityDeclaration
@@ -800,7 +815,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 91);
+        assert_eq!(seen.len(), 93);
     }
 
     #[test]

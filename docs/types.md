@@ -14,13 +14,14 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `float` | 64-bit binary floating point, always finite (v0.26). Copied |
 | `decimal` | Exact base 10, up to 18 places (v0.30). Copied |
 | `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type. Arithmetic that rounds names its `Rounding` (v0.70) |
+| `date` | A calendar day, 0001-01-01 to 9999-12-31 (v0.73). Copied. Compared and ordered by the calendar; a map key and a set value. Not a number: `+` and `-` on it are `SFR-E0104` |
 | `string` | Unicode scalars. Copied (v0.68; moved before), like `int`: each copy is a separate value, so changing one never changes another |
 | `bool` | `true` or `false` |
 | `range` | The `int`s of `a..b` or `a..=b`, counted by a step (v0.58). Copied. Read-only fields `start`, `end`, and `step`, all `int` |
 | `[T]` | Homogeneous array of `T`, including `[[int]]`. Moved, whatever `T` is, so `[string]` moves |
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
-| `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
-| `Set[T]` | A set of `int` or `string` values, kept in order (v0.38). Moved, never copied |
+| `Map[K, V]` | A map with `int` or `string` keys (v0.19), or `date` keys (v0.73). Moved, never copied |
+| `Set[T]` | A set of `int` or `string` values, kept in order (v0.38), or `date` values (v0.73). Moved, never copied |
 | `T` | A type parameter, inside the generic item that declares it (v0.16). Opaque: moved, borrowed, compared with `==`, printed. Never a borrow |
 | `(A, B, ...)` | A tuple of two or more values (v0.32). Moved, like a struct; `t.0` reads an element. Taken apart by tuple patterns (v0.37) |
 | `fn(A, B) -> R` | A function value (v0.25): a declared function or a closure. Copied, never moved. A parameter may be a whole borrow; the result holds none. Two function types are equal when their parameter and result types are |
@@ -261,6 +262,34 @@ Typing rules of the eight changes described in `grammar.md` ("Less friction wher
 - **A final `return`.** A `return` or `panic` after every path has returned is checked like any other and is not `SFR-E0017`.
 
 Hover shows `nothing` on a call of a function without a result, and its signature without `->`. Signature help shows a built-in called as a method with its own parameters, the first of which is the value before the dot, and completion after a dot offers the built-ins that take an array, a string, a number, or `money` first, each with the call it stands for.
+
+### Dates (v0.73)
+
+`date` is a built-in type, written like `money`: `date(y, m, d) -> date`, `parse_date(s) -> Result[date, string]`, and the readers `year`, `month`, `day`, `weekday`, `day_of_year`, `days_in_month` (`int`), `start_of_month` and `end_of_month` (`date`), with `is_leap_year(y: int) -> bool`. `MonthEnd` (`Clamp`, `Reject`) and `DayCount` (`Actual`, `Thirty360European`, `Thirty360BondBasis`, `Thirty360US`) are enums of the prelude, reserved and copied like `Rounding`. Every convention that could go two ways is an argument:
+
+| What you want | What to write | Result |
+| --- | --- | --- |
+| Days late, days of a period, days from one date to another | `days_between(due, paid)` | `int`, negative when `paid` is earlier |
+| A date some days on or back | `add_days(d, 30)`, `add_days(d, -7)` | `date` |
+| A due date a month or a year on | `add_months(d, 1, MonthEnd.Clamp)`, `add_years(d, 1, MonthEnd.Clamp)` | `date`; 31 January plus a month is 28 or 29 February with `Clamp`, and stops the program with `Reject` |
+| Whole months of a service period | `months_between(start, end, MonthEnd.Clamp)` | `int`; the most `n` with `add_months(start, n, MonthEnd.Clamp)` not after `end` (`MonthEnd.Reject`: a month counts when `end`'s day of the month is at least `start`'s) |
+| Days of an interest period under a convention | `day_count(start, end, DayCount.Thirty360US)` | `int`; 30/360 Bond Basis, 30E/360 (ISDA 2006 4.16), 30/360 US (SIA), or actual days; the divisor (360 or 365) is the caller's |
+| The first or last day of the month | `start_of_month(d)`, `end_of_month(d)` | `date` |
+| The earlier or the later of two | `min(a, b)`, `max(a, b)` | `date` |
+| A date from input | `parse_date(s)` | `Result[date, string]`, strict `YYYY-MM-DD` |
+
+What does not compile, and what the diagnostic tells you to write:
+
+| Written | Diagnostic | Its fix |
+| --- | --- | --- |
+| `paid - due` | `SFR-E0104` | `days_between(due, paid)` |
+| `due + 30`, `due - 7` | `SFR-E0104` | `add_days(due, 30)`, `add_days(due, -7)` |
+| `add_months(d, 1)`, `add_years(d, 1)` | `SFR-E0098` | the call with `MonthEnd.Clamp` added, or `MonthEnd.Reject` |
+| `day_count(a, b)` | `SFR-E0098` | `day_count(a, b, DayCount.Actual)`, or a 30/360 convention |
+| `date(2026, 2, 30)` (literals) | `SFR-E0103` | `date(2026, 2, 28)` or `end_of_month(date(2026, 2, 1))` |
+| `d == "2026-01-01"` | `SFR-E0008` | `to_string(d) == "2026-01-01"` |
+
+Typing. The readers take a `date` or a borrow of one. `days_between`, `months_between`, and `day_count` take two `date`s; `add_days`, `add_months`, and `add_years` a `date` and an `int`. A function, struct field, local, or parameter of your own named `date`, `year`, `month`, or `day` takes the name as for every built-in. Which day a computed date is, and whether it exists, is known only when the program runs: `SFR-E0103` stops it there.
 
 ## What this pass does not do
 

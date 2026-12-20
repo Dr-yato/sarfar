@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.72.
+//! Interpreter for SARFAR v0.73.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -26,6 +26,7 @@ use crate::span::Span;
 
 mod builtins;
 mod compile;
+mod dates;
 mod decimals;
 mod floats;
 mod format;
@@ -1099,6 +1100,7 @@ impl Vm<'_> {
             Some(Value::Str(_)) => "string",
             Some(Value::Bool(_)) => "bool",
             Some(Value::Money(_)) => "money",
+            Some(Value::Date(_)) => "date",
             _ => return Err(self.internal(span, "a `dyn` method called on a value of no type")),
         };
         let name = method_key(owner, method);
@@ -1337,6 +1339,7 @@ impl Vm<'_> {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => Ok(a.total_cmp(b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(a.compare(*b)),
+            (Value::Date(a), Value::Date(b)) => Ok(a.cmp(b)),
             (Value::Money(a), Value::Money(b)) => {
                 a.compare(*b).map_err(|e| self.money_error(e, what, span))
             }

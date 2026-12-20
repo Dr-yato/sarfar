@@ -76,6 +76,14 @@ pub enum MemberKind {
 }
 
 impl MemberKind {
+    /// A struct, enum, or trait: what a type position can name.
+    fn is_type(self) -> bool {
+        matches!(
+            self,
+            MemberKind::Struct | MemberKind::Enum | MemberKind::Trait
+        )
+    }
+
     fn noun(self) -> &'static str {
         match self {
             MemberKind::Function => "a function",
@@ -1066,7 +1074,7 @@ fn builtin_names() -> HashMap<String, &'static str> {
             out.insert(builtin.name().to_string(), "a built-in function");
         }
     }
-    for name in ["Map", "Set", "money", "range"] {
+    for name in ["Map", "Set", "money", "range", "date"] {
         out.insert(name.to_string(), "a built-in type");
     }
     for name in ["self", "Self"] {
@@ -1255,7 +1263,13 @@ impl Walker<'_> {
                 *name = self.through(alias, member).unwrap_or_else(|| name.clone());
             }
         } else if !self.type_params.iter().any(|p| p == name) {
-            self.rename_use(name);
+            // Only a type of the file's own takes the name of a type: a
+            // function or constant named `date` or `money` leaves the
+            // built-in type, as it does in a file run on its own.
+            match self.own(name) {
+                Some(member) if !member.kind.is_type() => {}
+                _ => self.rename_use(name),
+            }
         }
     }
 
@@ -1312,6 +1326,7 @@ impl Walker<'_> {
             | Type::Float
             | Type::Decimal
             | Type::Money
+            | Type::Date
             | Type::Range
             | Type::String
             | Type::Bool
