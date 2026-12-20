@@ -1,0 +1,25 @@
+// An invoice paid in three instalments, in euros. The rule under
+// `instalments` was written by a person: the parts add up to the total.
+// The code under it cannot break that rule without the program stopping.
+
+gross(net: money[EUR], vat: decimal) -> money[EUR] {
+    return net + mul(net, vat, Rounding.HalfUp)
+}
+
+instalments(total: money[EUR], count: int) -> [money[EUR]]
+    requires count > 0
+    ensures len(result) == count
+    ensures sum(result) == total
+{
+    return split(total, count, Leftover.First)
+}
+
+main {
+    net := money(1234.50d, "EUR")
+    total := gross(net, 0.19d)
+    echo("net {net}, with VAT {total}")
+    parts := instalments(total, 3)
+    for i, part in &parts {
+        echo("instalment {i + 1}: {part}")
+    }
+}

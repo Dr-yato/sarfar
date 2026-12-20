@@ -1,0 +1,58 @@
+# Architecture
+
+## Project structure
+
+```
+.
+├── .gitattributes             every text file checked out with LF line ends, on Windows too (v0.55)
+├── .github/workflows/ci.yml   continuous integration: each job runs a step of scripts/ci.sh (v0.48)
+├── Cargo.toml                 workspace
+├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49)
+├── crates
+│   ├── sarfar                 CLI binary `sarfar`
+│   │   ├── src/main.rs
+│   │   ├── src/lsp.rs         `sarfar lsp`, the language server
+│   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
+│   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
+│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs
+│   ├── sarfar-bench           `cargo run --release -p sarfar-bench`, the benchmark runner (v0.49); tests/runner.rs, tests/smoke.rs
+│   └── sarfarc                compiler library `sarfarc`
+│       ├── src
+│       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret (or run the tests)
+│       │   ├── testing.rs     the `sarfar test` report, and test runs over a directory (v0.40)
+│       │   ├── sources.rs     imports: loading files and mapping errors back to them
+│       │   ├── paths.rs       resolved paths, without Windows' `\\?\` prefix where the plain path names the same file (v0.55)
+│       │   ├── namespaces.rs  import aliases and `pub`: a module's items renamed before any check (v0.53); import lists and re-exports (v0.60)
+│       │   ├── capabilities.rs `@allow` declarations: the check against the code, and the grant before a run (v0.52); environment variables (v0.67)
+│       │   ├── package.rs     packages: the manifest, dependencies, and the lock (v0.59); package/toml.rs (the TOML subset), package/sha256.rs
+│       │   ├── lexer/         tokens (token.rs) and the lexer
+│       │   ├── parser/        expressions (mod.rs), literals.rs, items.rs, stmts.rs, values.rs (`if` / `match` as values)
+│       │   ├── ast.rs
+│       │   ├── types/         static type checker: mod.rs, stmts.rs, calls.rs, user_types.rs (structs, enums, match), methods.rs and desugar.rs (impl blocks), traits.rs and lower.rs (traits, bounds, and their lowering to plain calls), trait_objects.rs (`dyn` types, conversions, and calls), patterns.rs (nested, tuple, and since v0.66 struct patterns), closures.rs (function values), method_values.rs (methods as values), bound_methods.rs (bound methods and variant constructors as values, v0.65), loop_vars.rs (fixes for loop variables), generics.rs (inference), values.rs (`if` / `match` as values), constants.rs (constants), sets.rs (sets), money.rs (money), division.rs (decimal division and its fixes, v0.71), dates.rs (dates, v0.73), contracts.rs (contract clauses, reserved function names, v0.74), currency.rs (the currency in the type, v0.75)
+│       │   ├── check.rs       re-exports the type pass
+│       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs, escapes.rs (call-only parameters, v0.62)
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops), ops.rs, mod.rs (VM), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61)
+│       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
+│       │   ├── decimal.rs     exact decimal arithmetic (v0.30); exact `div` and `mul` with places, and 256-bit intermediates (v0.71)
+│       │   ├── money.rs       the currency table and money arithmetic, split, and allocate (v0.46)
+│       │   ├── date.rs        the calendar: dates as ordinals, months, day counts (v0.73)
+│       │   ├── currency.rs    the run-time currency checks the type checker asks the interpreter for (v0.75)
+│       │   ├── contracts.rs   what a contract clause reaches: input and output, function values, and the order of constants an invariant reads (v0.74)
+│       │   ├── navigation.rs  go to definition, completion, and document symbols for the language server (v0.39)
+│       │   ├── navigation/    references.rs: find references and rename (v0.43); symbols.rs, signature.rs, brackets.rs: file and workspace symbols, signature help, and calls still open (v0.57)
+│       │   ├── diagnostics.rs
+│       │   ├── lines.rs       one line index, where `\n`, `\r\n`, and a lone `\r` each end a line (v0.47)
+│       │   └── span.rs
+│       └── tests              language.rs, types.rs, ownership.rs, borrows.rs, element_borrows.rs, returned_borrows.rs, local_borrows.rs, regressions.rs, builtins.rs, last_use.rs, stdlib.rs, loops.rs, structs.rs, enums.rs, methods.rs, strings.rs, generics.rs, results.rs, io.rs, maps.rs, imports.rs, expressions.rs, traits.rs, testing.rs, closures.rs, floats.rs, patterns.rs, ranges.rs, trait_defaults.rs, decimals.rs, nested_patterns.rs, tuples.rs, collections.rs, strings2.rs, combinators.rs, constants.rs, tuple_patterns.rs, sets.rs, navigation.rs, testing2.rs, struct_defaults.rs, or_range_at_patterns.rs, references_rename.rs, step_limit.rs, closure_inference.rs, money.rs, line_endings.rs, method_values.rs, mut_map_loops.rs, capabilities.rs, namespaces.rs, namespace_navigation.rs, gap_fixes.rs, trait_objects.rs, symbols.rs, signature_help.rs, range_values.rs, packages.rs, single_imports.rs, single_import_navigation.rs, formatting.rs, mut_captures.rs, gap_fixes2.rs, gap_fixes3.rs, bound_methods.rs, struct_patterns.rs, env.rs, string_values.rs, return_paths.rs, rounding.rs, division.rs (data/: rounding-vectors.txt and limit-vectors.txt, from Python's `decimal`), friction.rs, dates.rs (data/date-vectors.txt, from Python's `datetime`), contracts.rs, currency_types.rs
+├── docs                       the language tour (tour.md), status.md, this file, design docs, and verification transcripts
+├── examples                   runnable programs
+│   ├── payment_split.sfr          the README's example: a payment split with a contract
+│   ├── contracts              five benchmark programs with their contracts, and a copy of each with one mistake (v0.74)
+│   └── errors                 programs that intentionally fail
+├── scripts                    ci.sh (the CI checks, run locally), check_readme.py (re-runs the console transcripts of the README and of the Markdown files in docs/), readme-files/ (the files they use) (v0.48)
+├── CONTRIBUTING.md
+├── LICENSE, LICENSE-MIT, LICENSE-APACHE
+└── README.md
+```
+
+**Pipeline:** `lexer → parser → AST → static type check → move and borrow check → interpreter`. `check` stops before the interpreter, and `run` only interprets a program that has no diagnostics. The only runtime dependencies are `serde` and `serde_json`, which encode diagnostics. The CLI argument parser is hand-written.

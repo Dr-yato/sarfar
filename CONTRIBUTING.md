@@ -31,7 +31,7 @@ scripts/ci.sh fmt clippy   # several
 | rustdoc | `doc` | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`, so a broken intra-doc link, or one to a private item, fails (v0.54) |
 | test (ubuntu-latest), test (macos-latest), test (windows-latest) | `test` | `cargo test --workspace --no-fail-fast` |
 | minimum Rust version | `msrv` | `cargo check --workspace --all-targets --locked` with the toolchain named by `rust-version` in `Cargo.toml` |
-| README transcripts | `readme` | `cargo build --release`, then `python3 scripts/check_readme.py target/release/sarfar` |
+| README transcripts (the README and the Markdown files in `docs/`) | `readme` | `cargo build --release`, then `python3 scripts/check_readme.py target/release/sarfar` |
 | examples formatted | `examples` | `cargo build --release`, then `sarfar fmt --check` on every `.sfr` file under `examples/`, except `examples/errors/` |
 
 Every job uses the stable toolchain except `msrv`. The scripts need bash and Python 3, standard library only. `msrv` installs the older toolchain with `rustup` if it is missing.
@@ -42,13 +42,21 @@ Every job uses the stable toolchain except `msrv`. The scripts need bash and Pyt
 
 ### README transcripts
 
-Every `console` block in `README.md` (and every plain block whose first line starts with `$ `) is real output. `scripts/check_readme.py` runs each `$ ` command with bash in a fresh temporary directory, with a copy of `examples/` and of every file in `scripts/readme-files/`, the files the README names without a directory, such as `math.sfr`. It puts the given binary on `PATH` as `sarfar`, gives the command no input, merges stderr into stdout, and compares exactly. A command alone at the end of its block takes its output from the `json` block that follows it. On a mismatch it prints a diff per command and exits 1; it builds nothing.
+Every `console` block in `README.md`, `docs/tour.md`, `docs/agents.md`, and `docs/cli.md` (and every plain block whose first line starts with `$ `) is real output. `scripts/check_readme.py` runs each `$ ` command with bash in a fresh temporary directory, with a copy of `examples/` and of every file in `scripts/readme-files/`, the files the commands name without a directory, such as `math.sfr`. A command runs in that layout whichever file it is in, so `examples/hello.sfr` is the same path in the README and in `docs/tour.md`. The script puts the given binary on `PATH` as `sarfar`, gives the command no input, merges stderr into stdout, and compares exactly. A command alone at the end of its block takes its output from the `json` block that follows it. On a mismatch it prints a diff per command and exits 1; it builds nothing. It ends with the number of commands it checked in each file.
 
-- If your change alters output the README shows, paste the new output in. The diff shows what to change.
-- If you add a README command that needs a file outside `examples/`, put the file in `scripts/readme-files/`. A file there that no command names is an error, so none is left behind.
-- `sarfar mcp` prints its version, so a version bump must update that transcript too. Nothing is ignored or normalized.
+- If your change alters output a checked file shows, paste the new output in. The diff shows what to change.
+- If you add a command that needs a file outside `examples/`, put the file in `scripts/readme-files/`. A file there that no command of the checked files names is an error, so none is left behind.
+- `sarfar mcp` prints its version, so a version bump must update that transcript too (in `docs/agents.md`). Nothing is ignored or normalized.
 - `math.sfr` and `spin.sfr` cannot live under `examples/`: they hold failing tests, and `sarfar test examples` would run them.
+- The files checked are listed in `DEFAULT_FILES` in `scripts/check_readme.py`, and `--readme FILE` (repeatable) checks others. A new Markdown file that holds console transcripts is added to that list.
 - The `docs/v0.*-verification.md` files are records of past runs. They are not checked, and they are not edited.
+
+### Where a feature is documented
+
+- The **tour section** of a new version goes into `docs/tour.md`, with its transcripts, as a `###` section.
+- Its **row** goes into the table in `docs/status.md`, and its verification file `docs/v0.NN-verification.md` is linked from the end of that file.
+- The **README** changes only its status line (`v0.NN prototype`), its test count, and, when a headline feature lands, its "Why" table, its safety-model table, or the list of what is not there yet. The README names no feature the tour does not show.
+- A number on the README's front page comes from a committed file (`bench/results/` or `bench/accounting/RESULTS*.md`), and the README says which. Never from memory.
 
 ### Platforms
 
