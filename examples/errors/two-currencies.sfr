@@ -1,0 +1,9 @@
+// Two currencies that the types name do not compile (SFR-E0107): the fee is in dollars and the function works in euros.
+payout(gross: money[EUR], fee: money[EUR]) -> money[EUR] {
+    return gross - fee
+}
+
+main {
+    fee := money(2.50d, "USD")
+    echo(payout(money(100d, "EUR"), fee))
+}

@@ -245,6 +245,26 @@ pub(super) enum Op {
     ContractDone {
         slot: &'static str,
     },
+    /// The currency in the type (v0.75): the value on top of the stack,
+    /// or what it lends, enters a `money[X]` place. Every part that the
+    /// check names must be in its currency, or the program stops with
+    /// `SFR-E0108`. The value stays where it is.
+    CheckCurrency {
+        check: Rc<crate::currency::CurrencyCheck>,
+        span: Span,
+    },
+    /// The last safety net of the currency in the type (v0.75): the value
+    /// on top of the stack is an operand of an operator, or an argument
+    /// of a built-in, that the type checker typed `money[code]`, or with
+    /// `each` an array of such amounts. The amount itself is looked at
+    /// once more, and one in another currency stops the program with an
+    /// internal error: the checker was wrong, and no amount is computed
+    /// from it. The value stays where it is.
+    AssertCurrency {
+        code: &'static str,
+        each: bool,
+        span: Span,
+    },
 }
 
 /// One clause of a contract (v0.74), as the interpreter reports it.
@@ -301,6 +321,8 @@ impl Op {
             | Op::FuncRef { span, .. }
             | Op::CallValue { span, .. }
             | Op::Assert { span, .. }
+            | Op::CheckCurrency { span, .. }
+            | Op::AssertCurrency { span, .. }
             | Op::Fail { span, .. } => Some(*span),
             Op::ContractBegin(clause) | Op::ContractCheck(clause) => Some(clause.span),
             Op::Int(_)

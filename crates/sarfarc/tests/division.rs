@@ -536,8 +536,17 @@ fn ratio_names_its_places_and_rounding() {
         assert!(fix_of(&d).contains(&format!("`{fixed}`")), "{}", fix_of(&d));
     }
     // Two currencies and a zero amount stop it, as before.
-    let src = main_of("echo(ratio(money(1d, \"EUR\"), money(1d, \"USD\"), 2, Rounding.HalfUp))");
+    // v0.75: one side is plain `money`, so that this is still the run-time
+    // check; two literal codes are `SFR-E0107` before the run.
+    let src = main_of(
+        "usd: money := money(1d, \"USD\")\necho(ratio(money(1d, \"EUR\"), usd, 2, Rounding.HalfUp))",
+    );
     assert_runtime(&src, "SFR-E0070");
+    let src = main_of("echo(ratio(money(1d, \"EUR\"), money(1d, \"USD\"), 2, Rounding.HalfUp))");
+    assert_eq!(
+        check_source("test.sfr", &src).diagnostics[0].id,
+        "SFR-E0107"
+    );
     let src = main_of("echo(ratio(money(1d, \"EUR\"), money(0d, \"EUR\"), 2, Rounding.HalfUp))");
     assert_runtime(&src, "SFR-E0019");
 }
@@ -720,7 +729,8 @@ fn hover_shows_the_types_of_the_new_calls() {
         (8, "decimal"),
         (9, "int"),
         (10, "string"),
-        (11, "money"),
+        // v0.75: the quotient keeps the currency of the amount.
+        (11, "money[EUR]"),
     ] {
         let (_, got) = type_at("test.sfr", src, line, 10).expect("a type");
         assert_eq!(got, ty, "line {line}");

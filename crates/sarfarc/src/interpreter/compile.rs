@@ -28,12 +28,24 @@ struct LoopCx {
     continues: Vec<usize>,
 }
 
+/// The run-time currency checks of a program (v0.75), and which of them
+/// the compiler has written into the code. A check that belongs to code
+/// that was compiled and is in none of it would let a value through
+/// unchecked, so the interpreter refuses to start then.
+pub(super) struct Checks<'a> {
+    pub(super) all: &'a crate::currency::CurrencyChecks,
+    pub(super) emitted: RefCell<HashSet<Span>>,
+}
+
 struct Compiler<'a> {
     code: Vec<Op>,
     /// Number of `Enter`s not yet matched by an `Exit` on the straight-line path.
     depth: usize,
     loops: Vec<LoopCx>,
     types: &'a HashMap<Span, Type>,
+    /// The run-time currency checks (v0.75), each emitted right after the
+    /// expression whose value it checks.
+    checks: &'a Checks<'a>,
     /// Declared functions; a call to another built-in name is the built-in.
     user_fns: &'a HashSet<String>,
     /// Compiling `main`, where a failed `?` stops the program.
@@ -56,12 +68,14 @@ struct Compiler<'a> {
 pub(super) fn compile_function(
     func: &Function,
     types: &HashMap<Span, Type>,
+    checks: &Checks,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> (CompiledFn, Option<CompiledFn>) {
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
+        checks,
         user_fns,
         in_main: false,
         depth: 0,
@@ -128,6 +142,7 @@ pub(super) fn compile_function(
     let mut checker = Compiler {
         code: Vec::new(),
         types,
+        checks,
         user_fns,
         in_main: false,
         depth: 0,
@@ -155,12 +170,14 @@ pub(super) fn compile_function(
 pub(super) fn compile_invariants(
     decl: &StructDecl,
     types: &HashMap<Span, Type>,
+    checks: &Checks,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> (CompiledFn, Vec<String>) {
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
+        checks,
         user_fns,
         in_main: false,
         depth: 0,
@@ -192,6 +209,7 @@ pub(super) fn compile_constants(
     consts: &[&ConstDecl],
     needs: &HashMap<String, Vec<(String, String)>>,
     types: &HashMap<Span, Type>,
+    checks: &Checks,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> Vec<Op> {
@@ -229,6 +247,7 @@ pub(super) fn compile_constants(
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
+        checks,
         user_fns,
         in_main: true,
         depth: 0,
@@ -299,6 +318,7 @@ fn const_refs(expr: &Expr, out: &mut Vec<String>) {
 pub(super) fn compile_block(
     block: &Block,
     types: &HashMap<Span, Type>,
+    checks: &Checks,
     user_fns: &HashSet<String>,
     in_main: bool,
     lambdas: &RefCell<Vec<CompiledFn>>,
@@ -306,6 +326,7 @@ pub(super) fn compile_block(
     let mut compiler = Compiler {
         code: Vec::new(),
         types,
+        checks,
         user_fns,
         in_main,
         depth: 0,
@@ -943,7 +964,51 @@ impl Compiler<'_> {
         }
     }
 
+    /// The code of `expr`, and right after it the check of its value
+    /// when it enters a place with a currency (v0.75). Every expression
+    /// is compiled through here, so no value reaches such a place
+    /// unchecked.
     fn expr(&mut self, expr: &Expr, mode: Use) {
+        self.expr_code(expr, mode);
+        let span = expr.span();
+        if let Some(check) = self.checks.all.get(&span) {
+            self.checks.emitted.borrow_mut().insert(span);
+            self.code.push(Op::CheckCurrency {
+                check: Rc::new(check.clone()),
+                span,
+            });
+        }
+    }
+
+    /// An operand of an operator or an argument of a built-in: its code,
+    /// and when the type checker typed it `money[X]`, or `[money[X]]`,
+    /// one more look at the amount itself (v0.75). Soundness does not
+    /// rest on it: it turns a mistake of the type checker, should there
+    /// ever be one, into a stop, not into an amount in the wrong
+    /// currency.
+    ///
+    /// An array is looked through only with `whole`, for an operation
+    /// that reads every element anyway (`sum`, `sort`, `==`), so the look
+    /// costs no more than the operation; `len` and `push` stay as fast as
+    /// they were.
+    fn operand(&mut self, expr: &Expr, mode: Use, whole: bool) {
+        self.expr(expr, mode);
+        let (code, each) = match self.types.get(&expr.span()).map(Type::referent) {
+            Some(Type::Money(Some(code))) => (*code, false),
+            Some(Type::Array(elem)) if whole => match elem.as_ref() {
+                Type::Money(Some(code)) => (*code, true),
+                _ => return,
+            },
+            _ => return,
+        };
+        self.code.push(Op::AssertCurrency {
+            code,
+            each,
+            span: expr.span(),
+        });
+    }
+
+    fn expr_code(&mut self, expr: &Expr, mode: Use) {
         match expr {
             Expr::Error { span } => self.code.push(Op::Fail {
                 span: *span,
@@ -1117,7 +1182,7 @@ impl Compiler<'_> {
                 }),
             },
             Expr::Unary { op, expr, span } => {
-                self.expr(expr, Use::Read);
+                self.operand(expr, Use::Read, false);
                 match op {
                     UnaryOp::Neg => self.code.push(Op::Neg { span: *span }),
                     UnaryOp::Not => self.code.push(Op::Not { span: *span }),
@@ -1171,8 +1236,10 @@ impl Compiler<'_> {
                     });
                 }
                 other => {
-                    self.expr(left, Use::Read);
-                    self.expr(right, Use::Read);
+                    // `==` and `!=` read every element of an array.
+                    let whole = matches!(other, BinOp::Eq | BinOp::NotEq);
+                    self.operand(left, Use::Read, whole);
+                    self.operand(right, Use::Read, whole);
                     self.code.push(Op::Binary {
                         op: *other,
                         span: *span,
@@ -1195,8 +1262,12 @@ impl Compiler<'_> {
                 } else {
                     Use::Move
                 };
+                let whole = matches!(
+                    which,
+                    Builtin::Sum | Builtin::Sort | Builtin::Contains | Builtin::Allocate
+                );
                 for arg in args {
-                    self.expr(arg, mode);
+                    self.operand(arg, mode, whole);
                 }
                 // `sum(xs)` (v0.74) of no `int`s or `decimal`s is zero, which
                 // only the type can say once the array is empty, so the
@@ -1366,6 +1437,7 @@ impl Compiler<'_> {
         let mut inner = Compiler {
             code: Vec::new(),
             types: self.types,
+            checks: self.checks,
             user_fns: self.user_fns,
             in_main: false,
             depth: 0,
@@ -1393,7 +1465,7 @@ impl Compiler<'_> {
     /// and the op carries their source text for the failure message.
     fn assert(&mut self, which: Builtin, args: &[Expr], span: Span) {
         for arg in args {
-            self.expr(arg, Use::Read);
+            self.operand(arg, Use::Read, which == Builtin::AssertEq);
         }
         let (eq, text) = match args {
             [left, right] if which == Builtin::AssertEq => (

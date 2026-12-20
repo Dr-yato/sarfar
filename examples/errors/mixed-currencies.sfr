@@ -1,7 +1,7 @@
-// Adding euros to dollars stops the program with SFR-E0070: convert first.
+// Adding euros to dollars stops the program with SFR-E0070: convert first. Both are plain `money` here; with `money[USD]` and `money[EUR]` it would not compile (two-currencies.sfr).
 main {
-    dollars := money(10d, "USD")
-    euros := money(5d, "EUR")
+    dollars: money := money(10d, "USD")
+    euros: money := money(5d, "EUR")
     echo(dollars)
     echo(dollars + euros)
 }

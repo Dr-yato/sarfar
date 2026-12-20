@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::currency::{Declared, Place};
 use super::loop_vars::LoopHead;
 use super::{Checker, Seed};
 use crate::ast::*;
@@ -33,6 +34,8 @@ impl Checker {
         let lambda_top = std::mem::take(&mut self.lambda_top);
         let guard = self.arm_guard.take();
         let branch_hint = self.branch_hint.take();
+        let branch_soft = std::mem::take(&mut self.branch_soft);
+        let branch_place = self.branch_place.take();
         self.scopes.push(HashMap::new());
         for seed in seeds {
             self.define(&seed.name, seed.ty, seed.mutable, seed.span);
@@ -83,6 +86,13 @@ impl Checker {
                     None => {
                         if expected.is_none() {
                             self.result_hint = branch_hint.clone();
+                        }
+                        // v0.75: a branch that is joined with the others.
+                        self.currency_soft = branch_soft;
+                        if lambda_top {
+                            self.place_hint = Some(self.result_place());
+                        } else {
+                            self.place_hint = branch_place.clone();
                         }
                         self.check_tail(expr, expected)
                     }
@@ -175,6 +185,10 @@ impl Checker {
                     let ann = self.resolve_type(ann, *name_span);
                     self.annotation = None;
                     self.allow_borrow = borrow_init;
+                    self.place_hint = Some(Place::new(
+                        format!("local `{name}`"),
+                        Declared::Named(name.clone()),
+                    ));
                     let _ = self.check_expr(init, Some(&ann));
                     self.allow_borrow = false;
                     ann
@@ -185,7 +199,13 @@ impl Checker {
                     let ty = self.check_expr(init, None);
                     self.let_name = None;
                     self.allow_borrow = false;
-                    ty
+                    // v0.75: a `mut` local without a written type is a
+                    // place for any currency.
+                    if *mutable {
+                        self.any_currency(ty)
+                    } else {
+                        ty
+                    }
                 };
                 if *mutable && bound.is_ref() {
                     self.emit(
@@ -212,7 +232,12 @@ impl Checker {
                 let mut seeds = Vec::new();
                 self.check_destructure(pattern, &ty, *mutable, &mut seeds);
                 for seed in seeds {
-                    self.define(&seed.name, seed.ty, seed.mutable, seed.span);
+                    let ty = if seed.mutable {
+                        self.any_currency(seed.ty)
+                    } else {
+                        seed.ty
+                    };
+                    self.define(&seed.name, ty, seed.mutable, seed.span);
                 }
                 false
             }
@@ -273,6 +298,7 @@ impl Checker {
                     }
                     Some(expected) if expected.is_ref() => {
                         self.allow_borrow = true;
+                        self.place_hint = Some(self.result_place());
                         let actual = self.check_expr(value, Some(expected));
                         self.allow_borrow = false;
                         let want_mut = matches!(expected, Type::RefMut(_));
@@ -288,6 +314,7 @@ impl Checker {
                         }
                     }
                     Some(expected) => {
+                        self.place_hint = Some(self.result_place());
                         let _ = self.check_expr(value, Some(expected));
                     }
                 }
@@ -653,6 +680,7 @@ impl Checker {
                     return;
                 }
                 Type::RefMut(_) => {
+                    self.place_hint = Some(self.binding_place(name));
                     let _ = self.check_expr(value, Some(&target));
                     return;
                 }
@@ -663,6 +691,7 @@ impl Checker {
                 let _ = self.check_expr(value, Some(&binding.ty));
                 return;
             }
+            self.place_hint = Some(self.binding_place(name));
             let _ = self.check_expr(value, Some(&binding.ty));
             return;
         }
@@ -752,7 +781,72 @@ impl Checker {
             };
         }
         let expected = (target != Type::Error).then_some(target);
+        // v0.75: the place as it is written, for a wrong currency.
+        let mut place = name.to_string();
+        for step in path {
+            match step {
+                Step::Index(index) => {
+                    place.push_str(&format!("[{}]", crate::pretty::expr_text(index)))
+                }
+                Step::Field { name, .. } => place.push_str(&format!(".{name}")),
+            }
+        }
+        self.place_hint = Some(Place::other(format!("`{place}`")));
         let _ = self.check_expr(value, expected.as_ref());
+    }
+
+    /// The type of a `mut` local declared without one, whose first value
+    /// has the type `ty` (v0.75): `ty` with plain `money` for every
+    /// currency it names. The local is assigned again later, and what it
+    /// is first given, often a zero in some currency, says nothing about
+    /// what it will hold; a program that means euros writes
+    /// `mut total: money[EUR] := ...`. A type whose values do not all go
+    /// freely into the plain one (it holds a function type) is kept as it
+    /// is.
+    fn any_currency(&self, ty: Type) -> Type {
+        if !ty.has_currency() {
+            return ty;
+        }
+        let plain = ty.without_currency();
+        if self.flow(&ty, &plain) == super::currency::Flow::Free {
+            plain
+        } else {
+            ty
+        }
+    }
+
+    /// The local or the parameter `name`, as the place an assignment
+    /// writes (v0.75).
+    fn binding_place(&self, name: &str) -> Place {
+        let is_param = self.param_scope.is_some_and(|scope| {
+            (0..self.scopes.len())
+                .rev()
+                .find(|&i| self.scopes[i].contains_key(name))
+                == Some(scope)
+        });
+        if is_param {
+            Place::new(
+                format!("parameter `{name}`"),
+                Declared::Named(name.to_string()),
+            )
+        } else {
+            Place::new(format!("local `{name}`"), Declared::Named(name.to_string()))
+        }
+    }
+
+    /// What the function or the closure being checked returns, as a place
+    /// (v0.75).
+    pub(super) fn result_place(&self) -> Place {
+        if !self.lambdas.borrow().is_empty() {
+            return Place::other("the result of this closure");
+        }
+        match &self.current_fn {
+            Some(name) => Place::new(
+                format!("the result of `{}`", declared_name(name)),
+                Declared::Result,
+            ),
+            None => Place::other("the result"),
+        }
     }
 
     /// `SFR-E0012` for `r.start = v` (v0.58): a range does not change in

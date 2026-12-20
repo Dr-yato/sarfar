@@ -16,7 +16,7 @@
 //! `navigation/signature.rs`, and the brackets completion closes in code
 //! that does not parse yet (v0.57) in `navigation/brackets.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::ast::*;
@@ -332,6 +332,31 @@ fn ident_starts_at(tokens: &[Token], pos: Pos) -> bool {
     })
 }
 
+/// The starts of the currency codes written in types, `money[EUR]`
+/// (v0.75): a name between `money[` and `]`.
+fn currency_codes(tokens: &[Token], out: &mut HashSet<(u32, u32)>) {
+    for window in tokens.windows(4) {
+        if let [Token {
+            kind: TokenKind::Ident(money),
+            ..
+        }, Token {
+            kind: TokenKind::LBracket,
+            ..
+        }, code @ Token {
+            kind: TokenKind::Ident(_),
+            ..
+        }, Token {
+            kind: TokenKind::RBracket,
+            ..
+        }] = window
+        {
+            if money == "money" {
+                out.insert(key(code.span.start));
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- analysis
 
 /// A loaded program with the prelude, its source map, and the type of
@@ -340,6 +365,10 @@ struct Analysis {
     program: Program,
     map: SourceMap,
     types: HashMap<Span, Type>,
+    /// Where a currency code is written in a type, `EUR` in `money[EUR]`
+    /// (v0.75), by its start in the program: a code is not a name, so it
+    /// has no declaration, even when a struct is called `EUR`.
+    codes: HashSet<(u32, u32)>,
 }
 
 /// A name bound in a function body, with its type when that is known.
@@ -403,10 +432,18 @@ impl Analysis {
         // that would make one is refused.
         let mut diagnostics = map.name_diagnostics().to_vec();
         diagnostics.extend(typed.diagnostics);
+        let mut codes = HashSet::new();
+        for (name, text, first_line) in map.files() {
+            currency_codes(
+                &crate::lexer::lex_at(name, text, first_line).tokens,
+                &mut codes,
+            );
+        }
         let cx = Analysis {
             program,
             map,
             types: typed.types_by_span,
+            codes,
         };
         Some((cx, diagnostics))
     }
@@ -414,6 +451,10 @@ impl Analysis {
     /// The span of the declaration the word names.
     fn resolve(&self, word: &Word) -> Option<Span> {
         let pos = word.start;
+        // The code in `money[EUR]` (v0.75) names a currency, nothing else.
+        if self.codes.contains(&key(pos)) {
+            return None;
+        }
         // `allow`, `read`, and `write` in `@allow(...)` (v0.52) are not
         // names, even when an item shares one of them.
         if self
@@ -1525,7 +1566,7 @@ fn builtin_name(ty: &Type) -> Option<&'static str> {
         Type::Float => Some("float"),
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
-        Type::Money => Some("money"),
+        Type::Money(_) => Some("money"),
         Type::Date => Some("date"),
         _ => None,
     }
@@ -1563,6 +1604,27 @@ fn completions_here(
             .into_iter()
             .filter(|c| c.label.starts_with(&prefix))
             .collect();
+    }
+    // Inside `money[` (v0.75): the codes of the currency table, read from
+    // the line itself, since the type is not closed yet. Nothing else may
+    // stand there, so nothing else is offered.
+    if before.trim_end().ends_with("money[") && !before.trim_end().ends_with("].money[") {
+        let word_before = before.trim_end().trim_end_matches("money[");
+        let own_word = !word_before.chars().next_back().is_some_and(is_ident);
+        if own_word {
+            return crate::money::CURRENCIES
+                .iter()
+                .filter(|currency| currency.code.starts_with(&prefix))
+                .map(|currency| Completion {
+                    label: currency.code.to_string(),
+                    kind: CompletionKind::Constant,
+                    detail: match currency.places {
+                        0 => "currency, no minor unit".to_string(),
+                        places => format!("currency, {places} places"),
+                    },
+                })
+                .collect();
+        }
     }
     // Where a contract clause may start (v0.74), its words, read from the
     // lines above: the clause is not written yet, so nothing parses.
@@ -1991,7 +2053,12 @@ impl Analysis {
         let mut out = self.declared_members_of(ty, pos);
         if !matches!(
             ty.referent(),
-            Type::Array(_) | Type::String | Type::Int | Type::Float | Type::Decimal | Type::Money
+            Type::Array(_)
+                | Type::String
+                | Type::Int
+                | Type::Float
+                | Type::Decimal
+                | Type::Money(_)
         ) {
             return out;
         }

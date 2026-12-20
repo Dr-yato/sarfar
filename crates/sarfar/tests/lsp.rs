@@ -3415,6 +3415,75 @@ fn env_declarations_and_calls_hover_complete_and_report_like_check() {
 }
 
 #[test]
+fn currency_types_hover_complete_help_and_report_like_check() {
+    // v0.75: `money[EUR]` in the editor.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/currency.sfr";
+    let text = "fee(net: money[EUR], rate: decimal) -> money[EUR] {\n    return mul(net, rate, Rounding.HalfUp)\n}\n\nmain {\n    net := money(100d, \"EUR\")\n    part := fee(net, 0.02d)\n    echo(part)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let mut hover = |needle: &str, offset: usize| {
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, needle, 0, offset)}),
+        );
+        reply["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(hover("part)", 1).contains("money[EUR]"));
+    assert!(hover("net, 0.02d", 1).contains("money[EUR]"));
+    assert!(hover("fee(net, 0.02d", 1).contains("money[EUR]"));
+    // Signature help shows the declaration, and completion inside
+    // `money[` offers the codes of the currency table and nothing else.
+    let help = client.request(
+        "textDocument/signatureHelp",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "fee(net, 0.02d", 0, 4)}),
+    );
+    assert_eq!(
+        help["result"]["signatures"][0]["label"],
+        "fee(net: money[EUR], rate: decimal) -> money[EUR]"
+    );
+    let typing = text.replace("fee(net: money[EUR], rate", "fee(net: money[E");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": typing}]}),
+    );
+    let _ = client.diagnostics_for(uri);
+    let reply = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 16}}),
+    );
+    let labels: Vec<&str> = reply["result"]
+        .as_array()
+        .expect("a list of items")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["EGP", "EUR"]);
+    // A dollar amount passed to it is published as `check` reports it.
+    let mixed = text.replace("money(100d, \"EUR\")", "money(100d, \"USD\")");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": mixed}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0107"], "{diags:?}");
+    assert_eq!(
+        diags[0]["message"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+        "wrong currency: parameter `net` of `fee` is `money[EUR]`, found `money[USD]`"
+    );
+    client.finish();
+}
+
+#[test]
 fn money_rounding_hovers_completes_helps_and_reports_like_check() {
     // v0.70: `mul`, `split` with a `Leftover`, and the prelude's enums in
     // the editor.
@@ -3435,7 +3504,9 @@ fn money_rounding_hovers_completes_helps_and_reports_like_check() {
     };
     assert!(hover("mul(", 1).contains("money"));
     assert!(hover("vat)", 1).contains("money"));
-    assert!(hover("parts)", 1).contains("[money]"));
+    // v0.75: the parts keep the currency of the amount that was split.
+    assert!(hover("parts)", 1).contains("[money[EUR]]"));
+    assert!(hover("vat)", 1).contains("money[EUR]"));
     assert!(hover("HalfUp", 1).contains("Rounding"));
     assert!(hover("First)", 1).contains("Leftover"));
     // After `Rounding.` and `Leftover.`, the variants; by name, the new

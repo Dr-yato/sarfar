@@ -784,7 +784,11 @@ fn dividing_by_zero_stops_the_program_with_sfr_e0019() {
 
 #[test]
 fn two_currencies_stop_the_program_with_sfr_e0070() {
-    let m = "eur := money(10d, \"EUR\")\nusd := money(10d, \"USD\")\n";
+    // v0.75: the two locals are declared plain `money`, whose currency is
+    // known only while the program runs, so that this is still the
+    // run-time check; with the currencies in the types these are
+    // `SFR-E0107` before the run (tests/currency_types.rs).
+    let m = "eur: money := money(10d, \"EUR\")\nusd: money := money(10d, \"USD\")\n";
     for body in [
         "echo(ratio(eur, usd, 2, Rounding.HalfUp))",
         "echo(prorate(eur, eur, usd, Rounding.HalfUp))",
@@ -1152,16 +1156,17 @@ main {
 }
 ";
     assert!(check_source("test.sfr", src).ok);
+    // v0.75: each keeps the currency of the amount it was given.
     for (line, expected) in [
-        (12, "money"),
-        (13, "money"),
-        (14, "money"),
+        (12, "money[EUR]"),
+        (13, "money[EUR]"),
+        (14, "money[EUR]"),
         (15, "decimal"),
         (16, "int"),
-        (17, "[money]"),
+        (17, "[money[EUR]]"),
         (18, "Rounding"),
-        (19, "money"),
-        (20, "[money]"),
+        (19, "money[EUR]"),
+        (20, "[money[EUR]]"),
     ] {
         let (_, ty) = type_at("test.sfr", src, line, 10).expect("a type");
         assert_eq!(ty, expected, "line {line}");
@@ -1656,15 +1661,25 @@ fn a_new_built_in_used_as_a_value_suggests_a_closure_that_checks() {
         &main_of("amounts := [money(1d, \"EUR\"), money(-2d, \"EUR\")]\necho(map(&amounts, sign))"),
         "SFR-E0010",
     );
+    // v0.75: the amounts are a `[money[EUR]]`, and the closure is written
+    // with the type the place has. The one written for any money, which
+    // the fix named until v0.74, still runs.
     assert!(
-        fix_of(&d).contains("`fn(m: money) -> int { sign(m) }`"),
+        fix_of(&d).contains("`fn(m: money[EUR]) -> int { sign(m) }`"),
         "{}",
         fix_of(&d)
     );
-    assert_run(
-        &main_of("amounts := [money(1d, \"EUR\"), money(-2d, \"EUR\")]\necho(map(&amounts, fn(m: money) -> int { sign(m) }))"),
-        "[1, -1]\n",
-    );
+    for closure in [
+        "fn(m: money[EUR]) -> int { sign(m) }",
+        "fn(m: money) -> int { sign(m) }",
+    ] {
+        assert_run(
+            &main_of(&format!(
+                "amounts := [money(1d, \"EUR\"), money(-2d, \"EUR\")]\necho(map(&amounts, {closure}))"
+            )),
+            "[1, -1]\n",
+        );
+    }
     // `split` of money as a value: a closure with the `Leftover` it needs.
     let d = only_static(
         &main_of("f: fn(money, int) -> [money] := split\necho(1)"),

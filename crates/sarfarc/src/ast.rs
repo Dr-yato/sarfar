@@ -470,7 +470,15 @@ pub enum Type {
     Decimal,
     /// An exact amount in one currency of a fixed table (v0.46). Written
     /// `money`, a built-in type name that is not a reserved word.
-    Money,
+    ///
+    /// `money[EUR]` (v0.75) carries the currency's code, one of
+    /// [`crate::money::CURRENCIES`]: every value of that type is in that
+    /// currency. Plain `money`, `None` here, is an amount whose currency is
+    /// known only while the program runs. Two types with different codes,
+    /// or one with a code and one without, are different types: `==` on
+    /// types never lets one stand for the other. Where one may flow into
+    /// the other is decided in one place, `types::currency`.
+    Money(Option<&'static str>),
     /// A calendar day, 0001-01-01 to 9999-12-31 (v0.73). Written `date`, a
     /// built-in type name that is not a reserved word. Copied, like an
     /// `int`.
@@ -534,7 +542,7 @@ impl Type {
             | Type::String
             | Type::Float
             | Type::Decimal
-            | Type::Money
+            | Type::Money(_)
             | Type::Date
             | Type::Bool
             | Type::Range
@@ -546,8 +554,10 @@ impl Type {
             // `DayCount`: a program cannot declare them, and a file reached
             // through an import alias that does has its own named
             // `alias.Rounding`.
+            // `money[EUR]` (v0.75) is `money` with one argument, and copied
+            // like it.
             Type::Named(name, args) => {
-                args.is_empty() && (name == "money" || name == "date" || is_rounding_enum(name))
+                name == "money" || (args.is_empty() && (name == "date" || is_rounding_enum(name)))
             }
             _ => false,
         }
@@ -584,6 +594,71 @@ impl Type {
 }
 
 impl Type {
+    /// `money` without a currency in its type (v0.75): an amount whose
+    /// currency is known only while the program runs.
+    pub const MONEY: Type = Type::Money(None);
+
+    /// `money`, with a currency in the type or without one (v0.75).
+    pub fn is_money(&self) -> bool {
+        matches!(self, Type::Money(_))
+    }
+
+    /// True when a `money[X]` appears anywhere inside this type (v0.75).
+    pub fn has_currency(&self) -> bool {
+        match self {
+            Type::Money(code) => code.is_some(),
+            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
+                inner.has_currency()
+            }
+            Type::Named(_, args) | Type::Struct(_, args) | Type::Enum(_, args) => {
+                args.iter().any(Type::has_currency)
+            }
+            Type::Map(key, value) => key.has_currency() || value.has_currency(),
+            Type::Fn(params, ret) => params.iter().any(Type::has_currency) || ret.has_currency(),
+            Type::Tuple(elems) => elems.iter().any(Type::has_currency),
+            Type::Int
+            | Type::Float
+            | Type::Decimal
+            | Type::Date
+            | Type::String
+            | Type::Bool
+            | Type::Range
+            | Type::Param(_)
+            | Type::Dyn(_)
+            | Type::Error => false,
+        }
+    }
+
+    /// This type with every `money[X]` inside it written as plain `money`
+    /// (v0.75).
+    pub fn without_currency(&self) -> Type {
+        let each = |types: &[Type]| types.iter().map(Type::without_currency).collect();
+        let boxed = |ty: &Type| Box::new(ty.without_currency());
+        match self {
+            Type::Money(_) => Type::MONEY,
+            Type::Array(inner) => Type::Array(boxed(inner)),
+            Type::Ref(inner) => Type::Ref(boxed(inner)),
+            Type::RefMut(inner) => Type::RefMut(boxed(inner)),
+            Type::Set(inner) => Type::Set(boxed(inner)),
+            Type::Named(name, args) => Type::Named(name.clone(), each(args)),
+            Type::Struct(name, args) => Type::Struct(name.clone(), each(args)),
+            Type::Enum(name, args) => Type::Enum(name.clone(), each(args)),
+            Type::Map(key, value) => Type::Map(boxed(key), boxed(value)),
+            Type::Fn(params, ret) => Type::Fn(each(params), boxed(ret)),
+            Type::Tuple(elems) => Type::Tuple(each(elems)),
+            Type::Int
+            | Type::Float
+            | Type::Decimal
+            | Type::Date
+            | Type::String
+            | Type::Bool
+            | Type::Range
+            | Type::Param(_)
+            | Type::Dyn(_)
+            | Type::Error => self.clone(),
+        }
+    }
+
     /// What a function declared without `-> type` returns (v0.72):
     /// nothing. It is held as the tuple of no elements, which no program
     /// can write as a type or as a value, so a tuple a program names
@@ -627,7 +702,7 @@ impl Type {
             Type::Int
             | Type::Float
             | Type::Decimal
-            | Type::Money
+            | Type::Money(_)
             | Type::Date
             | Type::String
             | Type::Bool
@@ -644,7 +719,8 @@ impl std::fmt::Display for Type {
             Type::Int => write!(f, "int"),
             Type::Float => write!(f, "float"),
             Type::Decimal => write!(f, "decimal"),
-            Type::Money => write!(f, "money"),
+            Type::Money(None) => write!(f, "money"),
+            Type::Money(Some(code)) => write!(f, "money[{code}]"),
             Type::Date => write!(f, "date"),
             Type::Range => write!(f, "range"),
             Type::String => write!(f, "string"),

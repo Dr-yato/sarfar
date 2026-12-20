@@ -127,24 +127,9 @@ impl Checker {
             return Type::Range;
         }
         // v0.46: `money` is a built-in type, written like a declared one.
+        // v0.75: `money[EUR]` names its currency.
         if name == "money" {
-            if !args.is_empty() {
-                if report {
-                    self.emit(
-                        ErrorId::GenericArgs,
-                        span,
-                        format!("`money` takes 0 type arguments, found {}", args.len()),
-                        Some(
-                            "Write `money` without `[...]`: the currency is part of each value."
-                                .into(),
-                        ),
-                        None,
-                        None,
-                    );
-                }
-                return Type::Error;
-            }
-            return Type::Money;
+            return self.resolve_money(args, span, report);
         }
         // v0.73: `date` is a built-in type, written like `money`.
         if name == "date" {
@@ -227,6 +212,68 @@ impl Checker {
             Type::Struct(name.to_string(), resolved)
         } else {
             Type::Enum(name.to_string(), resolved)
+        }
+    }
+
+    /// `money`, or `money[EUR]` (v0.75): after `money` the brackets hold
+    /// one currency code of the table, which is not the name of a type. A
+    /// struct, an enum, or a type parameter of that name changes nothing.
+    fn resolve_money(&mut self, args: &[Type], span: Span, report: bool) -> Type {
+        match args {
+            [] => Type::MONEY,
+            [Type::Named(code, inner)] if inner.is_empty() => {
+                if let Some(currency) = crate::money::find_currency(code) {
+                    return Type::Money(Some(currency.code));
+                }
+                if report {
+                    let near = near_codes(code);
+                    let fix = if near.is_empty() {
+                        "Write a code of the currency table in docs/grammar.md, such as `money[EUR]`, `money[USD]`, or `money[JPY]`, or plain `money` for an amount whose currency is known only while the program runs.".to_string()
+                    } else {
+                        let shown: Vec<String> =
+                            near.iter().map(|c| format!("`money[{c}]`")).collect();
+                        format!(
+                            "Did you mean {}? A code is three upper-case letters of the currency table in docs/grammar.md. Plain `money` is an amount whose currency is known only while the program runs.",
+                            shown.join(" or ")
+                        )
+                    };
+                    self.emit(
+                        ErrorId::InvalidMoney,
+                        span,
+                        format!("unknown currency `{code}` in `money[{code}]`"),
+                        Some(fix),
+                        Some("a currency code".into()),
+                        Some(code.clone()),
+                    );
+                }
+                Type::Error
+            }
+            [other] => {
+                if report {
+                    self.emit(
+                        ErrorId::InvalidMoney,
+                        span,
+                        format!("`money[{other}]` does not name a currency"),
+                        Some("After `money`, the brackets hold one currency code of the table in docs/grammar.md: `money[EUR]`. Write plain `money` for an amount whose currency is known only while the program runs.".into()),
+                        Some("a currency code".into()),
+                        Some(other.to_string()),
+                    );
+                }
+                Type::Error
+            }
+            _ => {
+                if report {
+                    self.emit(
+                        ErrorId::GenericArgs,
+                        span,
+                        format!("`money` takes one currency code, found {}", args.len()),
+                        Some("Name one currency, `money[EUR]`: every amount of that type is in it. For amounts that may be in several currencies, write plain `money`, whose currency is checked while the program runs.".into()),
+                        None,
+                        None,
+                    );
+                }
+                Type::Error
+            }
         }
     }
 
@@ -370,14 +417,65 @@ impl Checker {
         // Set for a call argument (v0.72): a place is lent where the
         // parameter is a shared borrow.
         let lend_arg = std::mem::take(&mut self.lend_arg);
+        // v0.75: the parameters of the arguments before this one, when a
+        // type parameter may still become plain `money` for it.
+        let mut earlier = self.widening.take();
+        // A function value cannot be checked where it is passed, so for
+        // one even a type parameter the expected result fixed gives way:
+        // the result of the call is then plain, and is checked where it
+        // goes to the place that declared the currency.
+        if matches!(wanted, Type::Fn(..)) {
+            if let Some(widening) = &mut earlier {
+                widening.fixed.clear();
+            }
+        }
+        // The place the value goes to, for a diagnostic about currencies:
+        // kept from whatever is checked inside the value.
+        let place = self.place_hint.take();
         // Every parameter known: an ordinary check, with its usual hints.
         if vars_of(pattern).iter().all(|v| subst.contains_key(v)) {
             self.lend_arg = lend_arg;
+            // v0.75: a currency that a type parameter took from an
+            // earlier argument is not a place this argument must fit. The
+            // value is first asked for its own type: where the two differ
+            // in currencies only, the type parameter gives way to plain
+            // `money` when the earlier arguments still fit (`pick(eur,
+            // amount_from_data)`, `fold(&xs, money(0d, "EUR"), fn(a:
+            // money, x: money) -> money { a + x })`), and only where it
+            // cannot is the value checked. A closure with a type left
+            // out takes it from what is known, as always.
+            // A type parameter may move unless a declaration fixed it to
+            // a type that names a currency.
+            let give_way = earlier.as_ref().is_some_and(|widening| {
+                vars_of(pattern)
+                    .iter()
+                    .any(|v| !(widening.fixed.contains(v) && subst[v].has_currency()))
+            }) && !super::closures::infers(value);
+            if give_way {
+                self.currency_soft = true;
+                let actual = self.check_expr(value, Some(&wanted));
+                self.currency_soft = false;
+                if actual == Type::Error || actual == wanted {
+                    return actual != Type::Error;
+                }
+                let before: HashSet<String> = subst.keys().cloned().collect();
+                self.pending = (earlier, place);
+                return match self.check_against_currencies(value, pattern, &actual, subst, &before)
+                {
+                    Some(done) => done,
+                    None => {
+                        self.type_mismatch(value.span(), &wanted, &actual);
+                        false
+                    }
+                };
+            }
+            self.place_hint = place;
             let actual = self.check_expr(value, Some(&wanted));
             return actual != Type::Error || wanted == Type::Error;
         }
         // A closure with a type left out takes what is known (v0.45).
         if super::closures::infers(value) {
+            self.pending = (earlier, place);
             return self.check_lambda_against(value, pattern, subst);
         }
         // So does a bound method (v0.65).
@@ -386,6 +484,7 @@ impl Checker {
         }
         // So does a function or method named as a value (v0.50).
         if self.names_fn_value(value) {
+            self.pending = (earlier, place);
             return self.check_fn_value_against(value, pattern, subst);
         }
         // A built-in named as a value is `SFR-E0010`, whose fix is a
@@ -397,6 +496,12 @@ impl Checker {
         let before: HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {
             return self.no_borrow_arguments(value, subst, &before);
+        }
+        // v0.75: the value differs from what is known of the pattern in
+        // currencies only.
+        self.pending = (earlier, place);
+        if let Some(done) = self.check_against_currencies(value, pattern, &actual, subst, &before) {
+            return done;
         }
         // `first(xs)` for `first[T](xs: &[T])` (v0.72): the place is lent,
         // and `T` is learned from what it holds.
@@ -422,6 +527,129 @@ impl Checker {
 }
 
 impl Checker {
+    /// `value`, of type `actual`, against `pattern` when the two agree
+    /// but for currencies (v0.75): a type parameter an earlier argument
+    /// fixed as `money[EUR]` meets `money`, or the other way round.
+    ///
+    /// First the value is taken to the type the pattern has with what is
+    /// known, as any value is taken to a place: freely, or with a check
+    /// while the program runs. Where that cannot be (a closure that
+    /// returns plain `money` for a `fn(T) -> T` with `T` known as
+    /// `money[EUR]`), the type parameters that disagree become plain
+    /// `money`, when the caller has said that the values it checked
+    /// before still fit (`Checker::widening`). `None` when the types
+    /// differ in more than currencies.
+    pub(super) fn check_against_currencies(
+        &mut self,
+        value: &Expr,
+        pattern: &Type,
+        actual: &Type,
+        subst: &mut Subst,
+        before: &HashSet<String>,
+    ) -> Option<bool> {
+        let (earlier, place) = std::mem::take(&mut self.pending);
+        if !actual.has_currency() && !substitute(pattern, subst).has_currency() {
+            return None;
+        }
+        // What was known before this value was looked at: a failed
+        // `unify` may have learned a part.
+        let mut trial: Subst = subst
+            .iter()
+            .filter(|(name, _)| before.contains(*name))
+            .map(|(name, ty)| (name.clone(), ty.clone()))
+            .collect();
+        let was_known = trial.clone();
+        if !unify_but_currencies(pattern, actual, &mut trial) {
+            return None;
+        }
+        let wanted = substitute(pattern, &trial);
+        let fits = |flow: &super::currency::Flow| {
+            matches!(
+                flow,
+                super::currency::Flow::Same | super::currency::Flow::Free
+            )
+        };
+        if !fits(&self.flow(actual, &wanted)) {
+            // The type parameters that may still move: every one that was
+            // known, but one a declaration fixed to a type that names a
+            // currency. Each alone, the first that does, else all of them.
+            let fixed = |name: &String| earlier.as_ref().is_some_and(|w| w.fixed.contains(name));
+            let mut known: Vec<&String> = before
+                .iter()
+                .filter(|name| {
+                    trial
+                        .get(*name)
+                        .is_some_and(|ty| !(fixed(name) && ty.has_currency()))
+                })
+                .collect();
+            known.sort();
+            let mut choices: Vec<Vec<&String>> = known.iter().map(|name| vec![*name]).collect();
+            choices.push(known.clone());
+            // Whether the call still holds with the parameters as `moved`
+            // has them: every earlier argument goes to its parameter
+            // freely, and so does this value.
+            let holds = |cx: &Self, moved: &Subst| {
+                let earlier_fit = earlier.as_ref().is_some_and(|widening| {
+                    widening.earlier.iter().all(|earlier| {
+                        let (was, is) =
+                            (substitute(earlier, &was_known), substitute(earlier, moved));
+                        was == is || cx.flow(&was, &is) == super::currency::Flow::Free
+                    })
+                });
+                earlier_fit && fits(&cx.flow(actual, &substitute(pattern, moved)))
+            };
+            let mut moved = None;
+            // First each takes the type this value has for it: a
+            // parameter that plain `money` was asked of becomes the
+            // `money[EUR]` a function value needs.
+            for choice in &choices {
+                let mut learned = trial.clone();
+                for name in choice {
+                    learned.remove(*name);
+                }
+                if unify_but_currencies(pattern, actual, &mut learned)
+                    && before.iter().all(|name| learned.contains_key(name))
+                    && holds(self, &learned)
+                {
+                    moved = Some(learned);
+                    break;
+                }
+            }
+            // Then each becomes plain `money`, which values in two
+            // currencies both go to.
+            if moved.is_none() {
+                for choice in &choices {
+                    let mut plain = trial.clone();
+                    for name in choice {
+                        if let Some(ty) = plain.get_mut(*name) {
+                            *ty = ty.without_currency();
+                        }
+                    }
+                    if holds(self, &plain) {
+                        moved = Some(plain);
+                        break;
+                    }
+                }
+            }
+            if let Some(moved) = moved {
+                trial = moved;
+            }
+        }
+        let wanted = substitute(pattern, &trial);
+        if *actual != wanted {
+            let mut failed = false;
+            if !self.currency_flow(value, actual, &wanted, place, &mut failed) {
+                return None;
+            }
+            if failed {
+                self.types_by_span.insert(value.span(), Type::Error);
+                return Some(false);
+            }
+        }
+        *subst = trial;
+        Some(self.no_borrow_arguments(value, subst, before))
+    }
+
     /// A type argument must not be or contain a borrow (`SFR-E0031`):
     /// generic code may store a `T` in an array or a struct, and a stored
     /// borrow is exactly what second-class references rule out. Taking `&T`
@@ -524,6 +752,47 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
     }
 }
 
+/// [`unify`] for two types that may differ in currencies (v0.75): a
+/// parameter that is known agrees with a type that is the same but for
+/// currencies, and so do the parts no parameter stands for. What is
+/// learned is the type as it is, currencies and all.
+fn unify_but_currencies(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
+    let all = |ps: &[Type], xs: &[Type], subst: &mut Subst| {
+        ps.len() == xs.len()
+            && ps
+                .iter()
+                .zip(xs)
+                .all(|(p, a)| unify_but_currencies(p, a, subst))
+    };
+    match (pattern, actual) {
+        (_, Type::Error) | (Type::Error, _) => true,
+        (Type::Param(name), _) => match subst.get(name) {
+            Some(known) => {
+                known.without_currency() == actual.without_currency() || *known == Type::Error
+            }
+            None => {
+                subst.insert(name.clone(), actual.clone());
+                true
+            }
+        },
+        (Type::Array(p), Type::Array(a))
+        | (Type::Ref(p), Type::Ref(a))
+        | (Type::RefMut(p), Type::RefMut(a))
+        | (Type::Set(p), Type::Set(a)) => unify_but_currencies(p, a, subst),
+        (Type::Map(pk, pv), Type::Map(ak, av)) => {
+            unify_but_currencies(pk, ak, subst) && unify_but_currencies(pv, av, subst)
+        }
+        (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
+            pn == an && all(pa, aa, subst)
+        }
+        (Type::Tuple(pe), Type::Tuple(ae)) => all(pe, ae, subst),
+        (Type::Fn(pp, pr), Type::Fn(ap, ar)) => {
+            all(pp, ap, subst) && unify_but_currencies(pr, ar, subst)
+        }
+        _ => pattern.without_currency() == actual.without_currency(),
+    }
+}
+
 /// Names of the parameters a type mentions.
 pub(super) fn vars_of(ty: &Type) -> HashSet<String> {
     let mut out = HashSet::new();
@@ -571,4 +840,23 @@ pub(super) fn is_builtin_type_name(name: &str) -> bool {
         declared_name(name),
         "Map" | "Set" | "money" | "range" | "date"
     )
+}
+
+/// The codes of the currency table that `written` is probably meant to
+/// be (v0.75): the same letters in another case, or one letter away.
+fn near_codes(written: &str) -> Vec<&'static str> {
+    let upper = written.to_ascii_uppercase();
+    if let Some(currency) = crate::money::find_currency(&upper) {
+        return vec![currency.code];
+    }
+    let letters: Vec<char> = upper.chars().collect();
+    crate::money::CURRENCIES
+        .iter()
+        .map(|c| c.code)
+        .filter(|code| {
+            let other: Vec<char> = code.chars().collect();
+            letters.len() == other.len()
+                && letters.iter().zip(&other).filter(|(a, b)| a != b).count() == 1
+        })
+        .collect()
 }

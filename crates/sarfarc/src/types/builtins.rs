@@ -91,7 +91,8 @@ impl Checker {
                 match ty.referent().clone() {
                     Type::Array(inner) => {
                         self.reject_fn_compare(args[0].span(), &inner, "`contains`");
-                        let _ = self.check_expr(&args[1], Some(&inner));
+                        // v0.75: compared like `==`.
+                        self.compared_with(which, args, 1, &inner);
                     }
                     // `contains(s, part)`: a substring test (v0.15).
                     Type::String => {
@@ -154,7 +155,10 @@ impl Checker {
             }
             Builtin::GroupDigits => {
                 let first = self.check_expr(&args[0], None);
-                if !matches!(first, Type::Int | Type::Decimal | Type::Money | Type::Error) {
+                if !matches!(
+                    first,
+                    Type::Int | Type::Decimal | Type::Money(_) | Type::Error
+                ) {
                     self.builtin_mismatch(&args[0], name, "`int`, `decimal`, or `money`", &first);
                 }
                 let _ = self.check_expr(&args[1], Some(&Type::String));
@@ -193,7 +197,26 @@ impl Checker {
                     Type::Int | Type::Float | Type::Error => first,
                     // v0.30: `abs`, `min`, and `max`, but no `pow`; the same
                     // for `money` (v0.46).
-                    Type::Decimal | Type::Money if which != Builtin::Pow => first,
+                    Type::Decimal if which != Builtin::Pow => first,
+                    // v0.75: `min` and `max` compare, so the result is in
+                    // the currency either type names.
+                    Type::Money(code) if which != Builtin::Pow => {
+                        let mut code = code;
+                        for (index, arg) in args.iter().enumerate().skip(1) {
+                            let other = self.check_expr(arg, Some(&Type::MONEY));
+                            if other == Type::Error {
+                                continue;
+                            }
+                            match Self::one_currency(code, self.currency_of(arg)) {
+                                Ok(known) => code = known,
+                                Err(codes) => {
+                                    self.call_mixes(which, args, index, codes, span);
+                                    return Type::Error;
+                                }
+                            }
+                        }
+                        return Type::Money(code);
+                    }
                     // v0.73: the earlier or the later of two dates.
                     Type::Date if matches!(which, Builtin::Min | Builtin::Max) => first,
                     other => {
@@ -240,10 +263,11 @@ impl Checker {
             Builtin::Split => {
                 let first = self.check_expr(&args[0], None);
                 match first.referent() {
-                    Type::Money => {
+                    Type::Money(code) => {
+                        let code = *code;
                         let _ = self.check_expr(&args[1], Some(&Type::Int));
                         self.named_arg(which, args, 2, span, "Leftover");
-                        Type::Array(Box::new(Type::Money))
+                        Type::Array(Box::new(Type::Money(code)))
                     }
                     Type::String => {
                         let _ = self.check_expr(&args[1], Some(&Type::String));
@@ -285,7 +309,7 @@ impl Checker {
                 let first = self.check_expr(&args[0], None);
                 match first {
                     Type::Decimal => return self.decimal_mul_div(which, args, span),
-                    Type::Money | Type::Error => {}
+                    Type::Money(_) | Type::Error => {}
                     // v0.71 review: `div(3, d, 2, r)` means decimals.
                     Type::Int | Type::Float if args.len() == 4 => {
                         return self.numbers_for_decimals(which, args, &first, span);
@@ -312,12 +336,12 @@ impl Checker {
                     };
                     let fix = match (&by, which) {
                         (Type::Float, _) => "A `float` is not exact. Write the number as a decimal literal, such as `1.5d`.".to_string(),
-                        (Type::Money, Builtin::Div) => format!(
+                        (Type::Money(_), Builtin::Div) => format!(
                             "For the quotient of two amounts as a `decimal`, write `ratio({}, {}, 18, Rounding.HalfUp)`; for a share of an amount, `prorate(m, part, whole, Rounding.HalfUp)`.",
                             expr_text(&args[0]),
                             expr_text(&args[1])
                         ),
-                        (Type::Money, _) => "Money times money has no meaning. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`.".to_string(),
+                        (Type::Money(_), _) => "Money times money has no meaning. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`.".to_string(),
                         _ => format!("Pass a `decimal`, such as a rate, or an `int`, such as a quantity, to `{name}`."),
                     };
                     self.emit(
@@ -330,19 +354,26 @@ impl Checker {
                     );
                 }
                 self.named_arg(which, args, 2, span, "Rounding");
-                Type::Money
+                // v0.75: in the currency of the amount.
+                Type::Money(self.currency_of(&args[0]))
             }
             // `prorate(m, part, whole, r)`: `part` and `whole` are two
             // `int`s, two `decimal`s, or two `money` values.
             Builtin::Prorate => {
-                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let code = self.money_arg(&args[0]);
                 let part = self.check_expr(&args[1], None);
                 let whole = self.check_expr(&args[2], None);
-                let share = |ty: &Type| matches!(ty, Type::Int | Type::Decimal | Type::Money);
+                let share = |ty: &Type| matches!(ty, Type::Int | Type::Decimal | Type::Money(_));
                 if part != Type::Error && !share(&part) {
                     self.builtin_mismatch(&args[1], name, "`int`, `decimal`, or `money`", &part);
                 } else if whole != Type::Error && !share(&whole) {
                     self.builtin_mismatch(&args[2], name, "`int`, `decimal`, or `money`", &whole);
+                } else if let (Type::Money(a), Type::Money(b)) = (&part, &whole) {
+                    // v0.75: the part and the whole are in one currency,
+                    // which need not be the amount's.
+                    if let Err(codes) = Self::one_currency(*a, *b) {
+                        self.call_mixes(which, args, 2, codes, span);
+                    }
                 } else if part != Type::Error && whole != Type::Error && part != whole {
                     // An `int` beside a `decimal`: say how to write the
                     // `int` one as a `decimal`.
@@ -367,19 +398,25 @@ impl Checker {
                     );
                 }
                 self.named_arg(which, args, 3, span, "Rounding");
-                Type::Money
+                Type::Money(code)
             }
             // `ratio(a, b, places, r)` (v0.71): two amounts in one
             // currency, the quotient rounded as the call says.
             Builtin::Ratio => {
-                let _ = self.check_expr(&args[0], Some(&Type::Money));
-                let _ = self.check_expr(&args[1], Some(&Type::Money));
+                let a = self.money_arg(&args[0]);
+                let b = self.money_arg(&args[1]);
+                if let Err(codes) = Self::one_currency(a, b) {
+                    self.call_mixes(which, args, 1, codes, span);
+                }
                 self.places_and_rounding(which, args, span);
                 Type::Decimal
             }
             Builtin::Sign => {
                 let first = self.check_expr(&args[0], None);
-                if !matches!(first, Type::Int | Type::Decimal | Type::Money | Type::Error) {
+                if !matches!(
+                    first,
+                    Type::Int | Type::Decimal | Type::Money(_) | Type::Error
+                ) {
                     self.builtin_mismatch(&args[0], name, "`int`, `decimal`, or `money`", &first);
                 }
                 Type::Int
@@ -393,7 +430,7 @@ impl Checker {
                 self.allow_borrow = false;
                 let elem = match first.referent() {
                     Type::Array(inner)
-                        if matches!(**inner, Type::Int | Type::Decimal | Type::Money)
+                        if matches!(**inner, Type::Int | Type::Decimal | Type::Money(_))
                             && !matches!(first, Type::RefMut(_)) =>
                     {
                         Some((**inner).clone())
@@ -410,19 +447,61 @@ impl Checker {
                     }
                 };
                 if let Some(zero) = args.get(1) {
-                    let _ = match &elem {
-                        Some(elem) => self.check_expr(zero, Some(elem)),
-                        None => self.check_loose(zero),
+                    match &elem {
+                        // v0.75: the sum starts from `zero` and adds
+                        // every element to it, so it is in the currency
+                        // either type names; `sum` of no elements is
+                        // `zero` itself, so a `zero` whose type names no
+                        // currency is checked against the elements'.
+                        Some(Type::Money(code)) => {
+                            let code = *code;
+                            self.currency_soft = true;
+                            let start = self.check_expr(zero, Some(&Type::Money(code)));
+                            self.currency_soft = false;
+                            let Type::Money(from) = start else {
+                                return Type::Error;
+                            };
+                            match (code, from) {
+                                (Some(a), Some(b)) if a != b => {
+                                    self.call_mixes(which, args, 1, (a, b), span);
+                                    return Type::Error;
+                                }
+                                (Some(_), None) => {
+                                    let place = super::currency::Place::other(format!(
+                                        "the amount `sum` starts from, beside the elements of `{}`,",
+                                        expr_text(&args[0])
+                                    ));
+                                    let mut failed = false;
+                                    self.currency_flow(
+                                        zero,
+                                        &start,
+                                        &Type::Money(code),
+                                        Some(place),
+                                        &mut failed,
+                                    );
+                                }
+                                _ => {}
+                            }
+                            return Type::Money(code.or(from));
+                        }
+                        Some(elem) => {
+                            let _ = self.check_expr(zero, Some(elem));
+                        }
+                        None => {
+                            let _ = self.check_loose(zero);
+                        }
                     };
                 }
                 elem.unwrap_or(Type::Error)
             }
             Builtin::Convert | Builtin::ConvertDiv => {
-                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let _ = self.check_expr(&args[0], Some(&Type::MONEY));
                 let _ = self.check_expr(&args[1], Some(&Type::String));
                 let _ = self.check_expr(&args[2], Some(&Type::Decimal));
                 self.named_arg(which, args, 3, span, "Rounding");
-                Type::Money
+                // v0.75: a target written as a literal is the currency of
+                // the result.
+                Type::Money(Self::literal_code(&args[1]))
             }
             // `money(d, code)` is strict; `money(d, code, r)` rounds.
             Builtin::Money => {
@@ -435,7 +514,9 @@ impl Checker {
                 if args.len() == 3 {
                     self.named_arg(which, args, 2, span, "Rounding");
                 }
-                Type::Money
+                // v0.75: a code written as a literal is the currency of
+                // the amount.
+                Type::Money(Self::literal_code(&args[1]))
             }
             // `round_to(d, places)` rounds a `decimal` half away from zero
             // (v0.30), `round_to(d, places, r)` as `r` says, and
@@ -445,9 +526,9 @@ impl Checker {
                 let first = self.check_expr(&args[0], None);
                 let _ = self.check_expr(&args[1], Some(&Type::Int));
                 match first {
-                    Type::Money => {
+                    Type::Money(code) => {
                         self.named_arg(which, args, 2, span, "Rounding");
-                        Type::Money
+                        Type::Money(code)
                     }
                     Type::Decimal | Type::Error => {
                         // v0.71 review: as `to_fixed` does.
@@ -471,7 +552,7 @@ impl Checker {
             // `allocate(m, weights)`: `[int]` ratios (v0.46), or `[decimal]`
             // or `[money]` weights (v0.70). An empty literal is `[int]`.
             Builtin::Allocate => {
-                let _ = self.check_expr(&args[0], Some(&Type::Money));
+                let code = self.money_arg(&args[0]);
                 let ints = Type::Array(Box::new(Type::Int));
                 if matches!(&args[1], Expr::Array { elems, .. } if elems.is_empty()) {
                     let _ = self.check_expr(&args[1], Some(&ints));
@@ -479,7 +560,7 @@ impl Checker {
                     let weights = self.check_expr(&args[1], None);
                     let fits = match &weights {
                         Type::Array(elem) => {
-                            matches!(**elem, Type::Int | Type::Decimal | Type::Money)
+                            matches!(**elem, Type::Int | Type::Decimal | Type::Money(_))
                         }
                         Type::Error => true,
                         _ => false,
@@ -495,7 +576,7 @@ impl Checker {
                         );
                     }
                 }
-                Type::Array(Box::new(Type::Money))
+                Type::Array(Box::new(Type::Money(code)))
             }
             // `panic(message)` never returns (v0.35), so it takes the type
             // its place expects, or `int` where nothing is expected.
@@ -514,8 +595,12 @@ impl Checker {
                     let _ = self.check_expr(&args[1], None);
                     return Type::Error;
                 }
-                let hint = (left != Type::Error).then_some(left);
-                let _ = self.check_expr(&args[1], hint.as_ref());
+                if left == Type::Error {
+                    let _ = self.check_expr(&args[1], None);
+                } else {
+                    // v0.75: compared like `==`.
+                    self.compared_with(which, args, 1, &left);
+                }
                 Type::Bool
             }
             Builtin::Push | Builtin::Pop | Builtin::Sort | Builtin::Reverse => {
@@ -560,7 +645,12 @@ impl Checker {
                 };
                 match which {
                     Builtin::Push => {
+                        self.place_hint = Some(super::currency::Place::other(format!(
+                            "an element of `{}`",
+                            super::currency::lent_text(&args[0])
+                        )));
                         let _ = self.check_expr(&args[1], elem.as_ref());
+                        self.place_hint = None;
                         Type::Int
                     }
                     Builtin::Pop => elem.unwrap_or(Type::Error),
@@ -571,7 +661,7 @@ impl Checker {
                                 Type::Int
                                     | Type::Float
                                     | Type::Decimal
-                                    | Type::Money
+                                    | Type::Money(_)
                                     | Type::Date
                                     | Type::String
                             )
@@ -850,7 +940,7 @@ impl Checker {
             Type::Decimal | Type::Error => {}
             // v0.71 review: `mul(rate, m, r)` has its arguments the wrong
             // way round.
-            Type::Money if which == Builtin::Mul && args.len() == 3 => {
+            Type::Money(code) if which == Builtin::Mul && args.len() == 3 => {
                 let call = format!(
                     "mul({}, {}, {})",
                     expr_text(&args[1]),
@@ -866,7 +956,7 @@ impl Checker {
                     Some("money".into()),
                     Some("decimal".into()),
                 );
-                return Type::Money;
+                return Type::Money(code);
             }
             Type::Int => {
                 let fix = format!(
@@ -959,7 +1049,7 @@ impl Checker {
             None,
             None,
         );
-        Type::Money
+        Type::Money(self.currency_of(&args[0]))
     }
 
     /// The places and the rounding of `div(a, b, places, r)` and
@@ -1051,6 +1141,73 @@ impl Checker {
         self.named_arg(which, args, index, span, "Rounding");
     }
 
+    /// An argument that is an amount of money in any currency (v0.75):
+    /// the currency its type names, if it names one.
+    fn money_arg(&mut self, arg: &Expr) -> Option<&'static str> {
+        match self.check_expr(arg, Some(&Type::MONEY)) {
+            Type::Error => None,
+            _ => self.currency_of(arg),
+        }
+    }
+
+    /// `args[index]` of the built-in `which`, compared with a value of
+    /// type `other` as `==` compares (v0.75): of the same type but for
+    /// currencies, which the comparison checks while the program runs
+    /// (`SFR-E0070`), and never of two currencies that the types name
+    /// (`SFR-E0107`).
+    fn compared_with(&mut self, which: Builtin, args: &[Expr], index: usize, other: &Type) {
+        self.currency_soft = true;
+        let ty = self.check_expr(&args[index], Some(other));
+        self.currency_soft = false;
+        if ty == Type::Error {
+            return;
+        }
+        if let Err(codes) = self.comparable(other, &ty) {
+            self.call_mixes(which, args, index, codes, args[index].span());
+        }
+    }
+
+    /// `SFR-E0107` for a call of `which` whose `args[index]` is in another
+    /// currency than an argument before it. The fix is the call with that
+    /// argument converted.
+    fn call_mixes(
+        &mut self,
+        which: Builtin,
+        args: &[Expr],
+        index: usize,
+        codes: (&'static str, &'static str),
+        span: Span,
+    ) {
+        let name = which.name();
+        let written: Vec<String> = args.iter().map(expr_text).collect();
+        let single = self
+            .types_by_span
+            .get(&args[index].span())
+            .is_some_and(|ty| ty.referent().is_money());
+        if !single {
+            // An array or another value that holds amounts: there is no
+            // one call to write in its place.
+            self.emit(
+                ErrorId::CurrencyTypes,
+                span,
+                format!("`{name}` mixes two currencies: `{}` and `{}`", codes.0, codes.1),
+                Some(format!(
+                    "SARFAR never converts on its own. Convert each amount `m` of `{}` with a rate you supply: {}.",
+                    written[index],
+                    crate::currency::conversions("m", codes.1, codes.0, |call| call)
+                )),
+                Some(format!("money[{}]", codes.0)),
+                Some(format!("money[{}]", codes.1)),
+            );
+            return;
+        }
+        self.currencies_mixed(name, span, &args[index], codes, |conv| {
+            let mut fixed = written.clone();
+            fixed[index] = conv;
+            format!("{name}({})", fixed.join(", "))
+        });
+    }
+
     pub(super) fn builtin_mismatch(
         &mut self,
         arg: &Expr,
@@ -1089,14 +1246,14 @@ fn as_decimal(arg: &Expr) -> String {
 /// calls `@allow` finds by name.
 pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
     use Builtin::*;
-    let number = matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money);
-    let exact = matches!(ty, Type::Int | Type::Decimal | Type::Money);
+    let number = matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money(_));
+    let exact = matches!(ty, Type::Int | Type::Decimal | Type::Money(_));
     match which {
         Len | Contains => matches!(ty, Type::Array(_) | Type::String | Type::Range),
         Slice => matches!(ty, Type::Array(_) | Type::String),
         Push | Pop | Sort | Reverse => matches!(ty, Type::Array(_)),
         ToString => !matches!(ty, Type::Error),
-        Split => matches!(ty, Type::String | Type::Money),
+        Split => matches!(ty, Type::String | Type::Money(_)),
         Join => matches!(ty, Type::Array(elem) if **elem == Type::String),
         Trim | TrimStart | TrimEnd | Chars | Upper | Lower | StartsWith | EndsWith | Replace
         | ParseInt | ParseFloat | ParseDecimal | ParseMoney | ParseIntBase | Find | LastFind
@@ -1111,15 +1268,15 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         ToInt | ToFixed => matches!(ty, Type::Float | Type::Decimal),
         Floor | Ceil | Round | Sqrt => *ty == Type::Float,
         ToDecimal | ToBase | FromCharCode => *ty == Type::Int,
-        RoundTo => matches!(ty, Type::Decimal | Type::Money),
+        RoundTo => matches!(ty, Type::Decimal | Type::Money(_)),
         Money => *ty == Type::Decimal,
-        Amount | Currency | Allocate | Convert | ConvertDiv | Prorate | Ratio => *ty == Type::Money,
+        Amount | Currency | Allocate | Convert | ConvertDiv | Prorate | Ratio => ty.is_money(),
         // v0.71: `mul` and `div` of two decimals, with places.
-        Mul | Div => matches!(ty, Type::Money | Type::Decimal),
+        Mul | Div => matches!(ty, Type::Money(_) | Type::Decimal),
         Step | ToArray => *ty == Type::Range,
         // v0.74: `xs.sum()` and `xs.sum(zero)` of the numbers `sum` adds up.
         Sum => {
-            matches!(ty, Type::Array(elem) if matches!(**elem, Type::Int | Type::Decimal | Type::Money))
+            matches!(ty, Type::Array(elem) if matches!(**elem, Type::Int | Type::Decimal | Type::Money(_)))
         }
         // v0.73: the date built-ins that take a date first, `d.year()`,
         // `d.add_days(3)`, `a.days_between(b)`. `date(y, m, d)` builds a
@@ -1210,16 +1367,16 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         // its own parameters.
         Builtin::ParseMoney => (
             vec![string()],
-            Type::Enum("Result".into(), vec![Type::Money, Type::String]),
+            Type::Enum("Result".into(), vec![Type::Money(None), Type::String]),
         ),
-        Builtin::Amount => (vec![Type::Money], Type::Decimal),
-        Builtin::Currency => (vec![Type::Money], string()),
+        Builtin::Amount => (vec![Type::Money(None)], Type::Decimal),
+        Builtin::Currency => (vec![Type::Money(None)], string()),
         Builtin::Convert | Builtin::ConvertDiv => (
-            vec![Type::Money, string(), Type::Decimal, rounding()],
-            Type::Money,
+            vec![Type::Money(None), string(), Type::Decimal, rounding()],
+            Type::Money(None),
         ),
         Builtin::Ratio => (
-            vec![Type::Money, Type::Money, Type::Int, rounding()],
+            vec![Type::Money(None), Type::Money(None), Type::Int, rounding()],
             Type::Decimal,
         ),
         Builtin::Floor | Builtin::Ceil | Builtin::Round | Builtin::Sqrt => {
@@ -1345,7 +1502,22 @@ pub(super) fn closure_for(which: Builtin, expected: Option<&Type>) -> String {
         ),
         _ => (vec![None; arity], None, false),
     };
-    let (params, ret) = value_signature(which, &hints, ret_hint, longer);
+    let (mut params, mut ret) = value_signature(which, &hints, ret_hint, longer);
+    // v0.75: where the place names currencies, the closure is written
+    // with them: a function type keeps its currencies exactly, and the
+    // built-in takes any, so the closure checks as it is pasted.
+    if let Some(Type::Fn(wanted, wanted_ret)) = expected {
+        if wanted.len() == params.len() {
+            for (param, want) in params.iter_mut().zip(wanted) {
+                if !want.contains_error() && want.without_currency() == param.1 {
+                    param.1 = want.clone();
+                }
+            }
+            if !wanted_ret.contains_error() && wanted_ret.without_currency() == ret {
+                ret = (**wanted_ret).clone();
+            }
+        }
+    }
     let written: Vec<String> = params
         .iter()
         .map(|(name, ty)| format!("{name}: {ty}"))
@@ -1390,12 +1562,17 @@ pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
     match which {
         Builtin::Len | Builtin::Contains => short(vec![Type::String, array(), Type::Range]),
         Builtin::Slice => short(vec![Type::String, array()]),
-        Builtin::Abs => short(vec![Type::Int, Type::Float, Type::Decimal, Type::Money]),
+        Builtin::Abs => short(vec![
+            Type::Int,
+            Type::Float,
+            Type::Decimal,
+            Type::Money(None),
+        ]),
         Builtin::Min | Builtin::Max => short(vec![
             Type::Int,
             Type::Float,
             Type::Decimal,
-            Type::Money,
+            Type::Money(None),
             Type::Date,
         ]),
         Builtin::Pow => short(vec![Type::Int, Type::Float]),
@@ -1407,17 +1584,17 @@ pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
             (Type::Decimal, false),
             (Type::Decimal, true),
         ],
-        Builtin::Mul | Builtin::Div => short(vec![Type::Money, Type::Decimal]),
-        Builtin::Split => short(vec![Type::String, Type::Money]),
+        Builtin::Mul | Builtin::Div => short(vec![Type::Money(None), Type::Decimal]),
+        Builtin::Split => short(vec![Type::String, Type::Money(None)]),
         // The forms of v0.61's formatting built-ins (added at integration).
         Builtin::ToFixed => vec![
             (Type::Float, false),
             (Type::Decimal, false),
             (Type::Decimal, true),
         ],
-        Builtin::GroupDigits => short(vec![Type::Int, Type::Decimal, Type::Money]),
+        Builtin::GroupDigits => short(vec![Type::Int, Type::Decimal, Type::Money(None)]),
         // v0.70.
-        Builtin::Sign => short(vec![Type::Int, Type::Decimal, Type::Money]),
+        Builtin::Sign => short(vec![Type::Int, Type::Decimal, Type::Money(None)]),
         // v0.74: `sum(xs)`, and the longer form that starts from a zero.
         // Both are shown for the array the call is given.
         Builtin::Sum => vec![
@@ -1427,7 +1604,7 @@ pub(crate) fn builtin_forms(which: Builtin) -> Vec<(Type, bool)> {
         Builtin::RoundTo => vec![
             (Type::Decimal, false),
             (Type::Decimal, true),
-            (Type::Money, true),
+            (Type::Money(None), true),
         ],
         Builtin::Money => vec![(Type::Decimal, false), (Type::Decimal, true)],
         _ => Vec::new(),
@@ -1440,7 +1617,7 @@ fn name_for(ty: &Type) -> &'static str {
         Type::Int => "n",
         Type::Float => "x",
         Type::Decimal => "d",
-        Type::Money => "m",
+        Type::Money(None) => "m",
         Type::Date => "d",
         Type::Range => "r",
         Type::String => "s",
@@ -1458,6 +1635,13 @@ fn value_signature(
     ret_hint: Option<Type>,
     longer: bool,
 ) -> (Vec<(&'static str, Type)>, Type) {
+    // v0.75: a built-in takes money in any currency, so its forms are
+    // shown with plain `money`, whatever currency the hints name.
+    let hints: Vec<Option<Type>> = hints
+        .iter()
+        .map(|hint| hint.as_ref().map(Type::without_currency))
+        .collect();
+    let ret_hint = ret_hint.map(|ty| ty.without_currency());
     let hint = |i: usize| hints.get(i).cloned().flatten();
     let first = hint(0);
     // The hint as written when it is `ty` or a borrow of it, else `ty`.
@@ -1521,7 +1705,7 @@ fn value_signature(
         Builtin::Abs | Builtin::Min | Builtin::Max | Builtin::Pow => {
             let numeric = match first_ref {
                 Some(ty @ (Type::Int | Type::Float)) => ty,
-                Some(ty @ (Type::Decimal | Type::Money)) if which != Builtin::Pow => ty,
+                Some(ty @ (Type::Decimal | Type::Money(None))) if which != Builtin::Pow => ty,
                 Some(Type::Date) if matches!(which, Builtin::Min | Builtin::Max) => Type::Date,
                 _ => int,
             };
@@ -1567,7 +1751,7 @@ fn value_signature(
         }
         Builtin::GroupDigits => {
             let x = match first_ref {
-                Some(ty @ (Type::Decimal | Type::Money)) => ty,
+                Some(ty @ (Type::Decimal | Type::Money(None))) => ty,
                 _ => Type::Int,
             };
             (
@@ -1577,13 +1761,13 @@ fn value_signature(
         }
         // v0.70: `split` of money names where the left-over units go.
         Builtin::Split => match first_ref {
-            Some(Type::Money) => (
+            Some(Type::Money(None)) => (
                 vec![
-                    ("m", fit(0, &Type::Money)),
+                    ("m", fit(0, &Type::Money(None))),
                     ("parts", fit(1, &int)),
                     ("leftover", leftover()),
                 ],
-                Type::Array(Box::new(Type::Money)),
+                Type::Array(Box::new(Type::Money(None))),
             ),
             _ => (
                 vec![("s", fit(0, &string)), ("sep", fit(1, &string))],
@@ -1612,31 +1796,31 @@ fn value_signature(
             };
             (
                 vec![
-                    ("m", fit(0, &Type::Money)),
+                    ("m", fit(0, &Type::Money(None))),
                     ("by", fit(1, &by)),
                     ("r", rounding()),
                 ],
-                Type::Money,
+                Type::Money(None),
             )
         }
         Builtin::Prorate => {
             let share = match hint(1).as_ref().map(Type::referent) {
-                Some(ty @ (Type::Decimal | Type::Money)) => ty.clone(),
+                Some(ty @ (Type::Decimal | Type::Money(None))) => ty.clone(),
                 _ => Type::Int,
             };
             (
                 vec![
-                    ("m", fit(0, &Type::Money)),
+                    ("m", fit(0, &Type::Money(None))),
                     ("part", fit(1, &share)),
                     ("whole", fit(2, &share)),
                     ("r", rounding()),
                 ],
-                Type::Money,
+                Type::Money(None),
             )
         }
         Builtin::Sign => {
             let x = match first_ref {
-                Some(ty @ (Type::Decimal | Type::Money)) => ty,
+                Some(ty @ (Type::Decimal | Type::Money(None))) => ty,
                 _ => Type::Int,
             };
             (vec![(name_for(&x), fit(0, &x))], int)
@@ -1644,7 +1828,9 @@ fn value_signature(
         // v0.74: `sum(xs)`, and `sum(xs, zero)`, which starts from `zero`.
         Builtin::Sum => {
             let elem = match first_ref {
-                Some(Type::Array(elem)) if matches!(*elem, Type::Decimal | Type::Money) => *elem,
+                Some(Type::Array(elem)) if matches!(*elem, Type::Decimal | Type::Money(None)) => {
+                    *elem
+                }
                 _ => Type::Int,
             };
             let mut params = vec![("xs", fit(0, &Type::Array(Box::new(elem.clone()))))];
@@ -1655,11 +1841,11 @@ fn value_signature(
         }
         Builtin::RoundTo => {
             let x = match first_ref {
-                Some(Type::Money) => Type::Money,
+                Some(Type::Money(None)) => Type::Money(None),
                 _ => Type::Decimal,
             };
             let mut params = vec![(name_for(&x), fit(0, &x)), ("places", fit(1, &int))];
-            if longer || x == Type::Money {
+            if longer || x == Type::Money(None) {
                 params.push(("r", rounding()));
             }
             (params, x)
@@ -1669,18 +1855,21 @@ fn value_signature(
             if longer {
                 params.push(("r", rounding()));
             }
-            (params, Type::Money)
+            (params, Type::Money(None))
         }
         Builtin::Allocate => {
             let weights = match hint(1).as_ref().map(Type::referent) {
-                Some(Type::Array(elem)) if matches!(**elem, Type::Decimal | Type::Money) => {
+                Some(Type::Array(elem)) if matches!(**elem, Type::Decimal | Type::Money(None)) => {
                     Type::Array(elem.clone())
                 }
                 _ => Type::Array(Box::new(int.clone())),
             };
             (
-                vec![("m", fit(0, &Type::Money)), ("weights", fit(1, &weights))],
-                Type::Array(Box::new(Type::Money)),
+                vec![
+                    ("m", fit(0, &Type::Money(None))),
+                    ("weights", fit(1, &weights)),
+                ],
+                Type::Array(Box::new(Type::Money(None))),
             )
         }
         // `panic` never returns, so the result is whatever is wanted.
@@ -1710,7 +1899,7 @@ fn value_signature(
                     Type::Int
                         | Type::Float
                         | Type::Decimal
-                        | Type::Money
+                        | Type::Money(None)
                         | Type::Date
                         | Type::String
                 )

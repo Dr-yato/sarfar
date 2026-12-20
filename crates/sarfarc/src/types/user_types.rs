@@ -645,6 +645,15 @@ impl Checker {
         // As for call arguments, a closure that needs a type parameter no
         // field before it has fixed waits for the others (v0.45).
         let mut waiting: Vec<(&Expr, Type)> = Vec::new();
+        // v0.75: the types of the fields checked so far, for a type
+        // parameter that gives way to a function value (see
+        // `Checker::widening`).
+        let mut checked: Vec<Type> = Vec::new();
+        let fixed: std::collections::HashSet<String> = if std::mem::take(&mut self.hint_is_soft) {
+            Default::default()
+        } else {
+            subst.keys().cloned().collect()
+        };
         for init in inits {
             let declared = fields.iter().find(|(field, _)| *field == init.name);
             if seen.contains(&init.name.as_str()) {
@@ -679,7 +688,19 @@ impl Checker {
                 }
                 Some((_, ty)) => {
                     let ty = ty.clone();
+                    // v0.75: the place a diagnostic about currencies names.
+                    self.place_hint = Some(super::currency::Place::new(
+                        format!("field `{}` of `{label}`", init.name),
+                        super::currency::Declared::Named(init.name.clone()),
+                    ));
+                    self.widening = Some(super::Widening {
+                        earlier: checked.clone(),
+                        fixed: fixed.clone(),
+                    });
                     let _ = self.check_against(&init.value, &ty, subst);
+                    self.widening = None;
+                    self.place_hint = None;
+                    checked.push(ty);
                 }
                 None => {
                     let _ = self.check_loose(&init.value);

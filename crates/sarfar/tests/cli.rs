@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.74.0"
+        "sarfar 0.75.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.74"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.75"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -3565,4 +3565,108 @@ fn the_five_benchmark_programs_run_and_their_broken_copies_stop() {
         let report: Report = serde_json::from_slice(&bad.stdout).unwrap();
         assert_eq!(report.diagnostics[0].id, "SFR-E0105", "{task}");
     }
+}
+
+#[test]
+fn run_currency_types_example() {
+    // v0.75. 250.00 at 12% is 30.00; USD 108.50 at 1.0850 is EUR 100.00,
+    // whose fee is 12.00; 99.99 at 12% is 11.9988, 12.00 half up, which
+    // leaves 87.99; 220.00 + 88.00 + 87.99 = 395.99.
+    let example = workspace().join("examples").join("currency_types.sfr");
+    let output = sarfar().arg("run").arg(&example).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ada: fee EUR 30.00, net EUR 220.00\ngrace: fee EUR 12.00, net EUR 88.00\nalan: fee EUR 12.00, net EUR 87.99\nrefused: no rate for GBP\nto pay out: EUR 395.99\nEUR: 10.00\nJPY: 1200\nUSD: 7.50\n"
+    );
+    for command in [&["check"][..], &["fmt", "--check"]] {
+        let output = sarfar().args(command).arg(&example).output().unwrap();
+        assert!(output.status.success(), "{command:?}");
+    }
+}
+
+#[test]
+fn two_currencies_in_the_types_are_sfr_e0107_before_the_run() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("two-currencies.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics.len(), 1);
+        let d = &report.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0107");
+        assert_eq!(d.category, sarfarc::Category::Type);
+        assert_eq!(
+            d.message,
+            "wrong currency: parameter `fee` of `payout` is `money[EUR]`, found `money[USD]`"
+        );
+        assert_eq!((d.span.start.line, d.span.start.column), (8, 37));
+        assert_eq!(d.expected_type.as_deref(), Some("money[EUR]"));
+        assert_eq!(d.actual_type.as_deref(), Some("money[USD]"));
+        assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0107");
+        let fix = d.suggested_fix.as_deref().unwrap_or_default();
+        assert!(
+            fix.contains("`convert(fee, \"EUR\", <EUR for 1 USD>, Rounding.HalfUp)`"),
+            "{fix}"
+        );
+        assert!(fix.contains("declare it `fee: money`"), "{fix}");
+    }
+    let human = sarfar().arg("check").arg(&example).output().unwrap();
+    assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0107]: wrong currency"));
+}
+
+#[test]
+fn a_wrong_currency_at_run_time_is_sfr_e0108_and_keeps_the_output() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("wrong-currency.sfr");
+    // It checks: the currency of the text is known only while it runs.
+    let checked = sarfar().arg("check").arg(&example).output().unwrap();
+    assert!(checked.status.success());
+    let output = sarfar()
+        .args(["run", "--output", "json"])
+        .arg(&example)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.stdout, "EUR 97.50\n");
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0108");
+    assert_eq!(d.category, sarfarc::Category::Runtime);
+    assert_eq!(
+        d.message,
+        "wrong currency: parameter `fee` of `payout` is `money[EUR]`, and this amount is in `USD`"
+    );
+    assert_eq!((d.span.start.line, d.span.start.column), (9, 37));
+    assert_eq!(d.snippet, "    echo(payout(money(100d, \"EUR\"), fee))");
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0108");
+    let human = sarfar().arg("run").arg(&example).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&human.stdout), "EUR 97.50\n");
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0108]: wrong currency"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("`convert_div(fee, \"EUR\", <USD for 1 EUR>, Rounding.HalfUp)`"),
+        "{stderr}"
+    );
 }

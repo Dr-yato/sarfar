@@ -342,6 +342,7 @@ impl Checker {
         self.allow_borrow = false;
         self.tail_ok = false;
         self.result_hint = None;
+        let pending = std::mem::take(&mut self.pending);
         let mut holes = subst.clone();
         for var in vars_of(pattern) {
             holes.entry(var).or_insert(Type::Error);
@@ -405,6 +406,12 @@ impl Checker {
         let before: std::collections::HashSet<String> = subst.keys().cloned().collect();
         if unify(pattern, &actual, subst) {
             return self.no_borrow_arguments(value, subst, &before);
+        }
+        // v0.75: a function that takes `money` where the pattern has
+        // `money[EUR]` by now.
+        self.pending = pending;
+        if let Some(done) = self.check_against_currencies(value, pattern, &actual, subst, &before) {
+            return done;
         }
         let shown = substitute(pattern, subst);
         self.type_mismatch(value.span(), &shown, &actual);

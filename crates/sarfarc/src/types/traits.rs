@@ -275,6 +275,21 @@ impl Checker {
                 ok = false;
                 continue;
             };
+            // v0.75: a bounded parameter is never a type that names a
+            // currency; the call made it plain before it got here. Should
+            // one get through, the call is refused, not run.
+            if ty.has_currency() {
+                ok = false;
+                self.emit(
+                    ErrorId::TypeMismatch,
+                    span,
+                    format!("type parameter `{param}` of `{callee}` has the bound `{trait_name}`, so it cannot stand for `{ty}`"),
+                    Some(format!("An `impl {trait_name}` is written for money in every currency. Pass the value as `{}`: bind it first with that type, `x: {} := ...`.", ty.without_currency(), ty.without_currency())),
+                    Some(ty.without_currency().to_string()),
+                    Some(ty.to_string()),
+                );
+                continue;
+            }
             if !params.iter().any(|(name, _)| name == param) {
                 params.push((param.clone(), ty.clone()));
             }
@@ -628,7 +643,7 @@ pub(super) fn builtin_impl_type(name: &str) -> Option<Type> {
         "string" => Some(Type::String),
         "bool" => Some(Type::Bool),
         // v0.46: written as a name, like a struct.
-        "money" => Some(Type::Money),
+        "money" => Some(Type::Money(None)),
         // v0.73.
         "date" => Some(Type::Date),
         _ => None,
@@ -642,7 +657,7 @@ pub(super) fn builtin_impl_name(ty: &Type) -> Option<&'static str> {
         Type::Float => Some("float"),
         Type::String => Some("string"),
         Type::Bool => Some("bool"),
-        Type::Money => Some("money"),
+        Type::Money(_) => Some("money"),
         Type::Date => Some("date"),
         _ => None,
     }

@@ -131,6 +131,19 @@ A contract is not a sandbox: it limits what a program computes, not what it can 
 
 What a contract does not give: it is a run-time check on the values that arrive, not a proof for all of them; it does not stop code from deleting or weakening a clause, or from changing a declared function, a method, or an `impl` that a clause calls, so those declarations are what a review reads and what should be protected (code owners, a diff of `sarfar_symbols`' `contracts`). See "What a reviewer must read besides the clause" in `contracts.md`.
 
+## The currency in the type (v0.75)
+
+Like a contract, this is not a sandbox: it is a control over what code somebody else wrote can compute. A declaration that says `money[EUR]` is a boundary an AI agent's code cannot move an amount in another currency across:
+
+- **Checked at the boundary, before any arithmetic.** An amount whose currency is known only while the program runs is checked where it enters a `money[EUR]` parameter, field, result, or local (`SFR-E0108`), not later where two amounts happen to meet. Code that takes the number out with `amount(m)` and never adds two amounts no longer gets past a wrong currency.
+- **Refused before the run when both sides are known.** `money[EUR]` and `money[USD]` in one operation, or one passed for the other, do not compile (`SFR-E0107`).
+- **Always on, and not catchable.** No flag turns the check off, and a wrong currency is a stop, not a value.
+- **No way to rename it away.** The code after `money` is a currency of the fixed table, never a type: declaring a struct, an enum, or a type parameter called `EUR` does not change what `money[EUR]` means, and `money` itself cannot be declared (`SFR-E0007`).
+- **No way around it through a loan, a function value, or a trait.** A `&mut` loan and a function type keep the currency exactly, and a type parameter with a trait bound is never a type with a currency, so an `impl` written for all money cannot hand dollars back as euros (`types.md`).
+- **Fail closed.** The interpreter does not start a program in which a check the type checker asked for is not in the compiled code. And every operator and built-in looks once more at the currency of an operand that the checker typed `money[X]`: should the checker ever be wrong, the program stops with an internal error (`SFR-E0025`) where the amount is first used, and computes nothing from it.
+
+What it does not give: the declarations are what a review reads. Code that declares plain `money` everywhere gets the checks of v0.46 and no more, and nothing stops an agent from writing `money` where `money[EUR]` was meant, or from converting with a rate it made up: the declarations and the source of each rate are what to protect.
+
 ## What v0.1 actually enforces
 
 SARFAR v0.1 programs have no filesystem, network, or process operations. They can compute and `echo`. The CLI reads the source path the user passed; that is the host tool opening a file, not a capability granted to the program.
