@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.68.0"
+        "sarfar 0.69.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.68"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.69"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1367,6 +1367,29 @@ fn run_struct_patterns_example() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "the origin\non the y axis at 4\non the x axis at 3\nat (1, 2)\nfarthest squared: 16\n1. rush: tea\n2. rush, bulk: cups\n3. 3 x pots\n3 pots\n21 C\nhurry: tea\nhurry: cups\n"
+    );
+}
+
+#[test]
+fn run_return_paths_example() {
+    // v0.69: before, `sarfar check` refused this file with SFR-E0030 and
+    // SFR-E0028 for values returned inside an `if` or a loop.
+    let file = workspace().join("examples").join("return_paths.sfr");
+    let check = sarfar().arg("check").arg(&file).output().unwrap();
+    assert!(
+        check.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "posted [1250, 300], total 1550\nposted [5, 7], total 12\n200\n-1\n[1, 2]\n[1, 2]\n"
     );
 }
 

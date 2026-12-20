@@ -262,7 +262,7 @@ Category `type`. A `repeat` count was not `int`. `expected_type` is `int` and `a
 <a id="sfr-e0028"></a>
 ### SFR-E0028 — use of a moved value
 
-Category `ownership`. A value that moves (an array, map, set, tuple, struct, enum value, or `dyn` value) was moved, then used again. `expected_type` is the type of the binding and `actual_type` is `moved`. Values of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, and function values) are copied, so they do not produce this error; `string` is copied since v0.68, and was moved before. The program does not start.
+Category `ownership`. A value that moves (an array, map, set, tuple, struct, enum value, or `dyn` value) was moved, then used again. `expected_type` is the type of the binding and `actual_type` is `moved`. Values of a copied type (`int`, `float`, `decimal`, `money`, `bool`, `string`, `range`, and function values) are copied, so they do not produce this error; `string` is copied since v0.68, and was moved before. The program does not start. Since v0.69 only a move on a path that reaches the use counts: a move in a branch that ends in `return` or `panic` does not, so `if flag { return out }` followed by `return out` is fine, while a branch that moves and goes on still makes the value moved after it. A move before `break` leaves the value moved after the loop, and so does one before a loop that may run zero times, even if the loop body assigns the value again.
 
 <a id="sfr-e0029"></a>
 ### SFR-E0029 — non-copy element moved out of an array
@@ -272,7 +272,7 @@ Category `ownership`. Indexing a stored array, or reading a field of a stored st
 <a id="sfr-e0030"></a>
 ### SFR-E0030 — move of an outer value inside a loop
 
-Category `ownership`. An array, struct, or other value that moves, declared outside `repeat` or `for`, was moved inside that loop (a `string` is copied since v0.68). The next iteration would see a moved value, so this is rejected even when the loop runs once. `expected_type` is the type of the binding and `actual_type` is `moved inside a loop`. Copy it with `clone`, or move it once before the loop.
+Category `ownership`. An array, struct, or other value that moves, declared outside `repeat`, `for`, or `while` was moved inside that loop (a `string` is copied since v0.68), on a path that reaches the loop's next iteration: the end of the body, `continue`, or the `while` condition, which runs again every time. The next iteration would see a moved value, so this is rejected even when the loop runs once. Since v0.69 a move followed, on every path, by `return` or `panic` before the loop can go round again is not this error (`if bad { return out }`, `n := total(seen)` then `return n`), and neither is a move followed by `break` out of that loop, which leaves the value moved after the loop (`SFR-E0028` on a later use); a value declared outside an outer loop is still this error when the `break` only leaves an inner one. `expected_type` is the type of the binding and `actual_type` is `moved inside a loop`. Copy it with `clone`, move it once before the loop, or `return` right after the move. The diagnostic is listed in source order among the others.
 
 <a id="sfr-e0031"></a>
 ### SFR-E0031 — reference type outside a parameter
