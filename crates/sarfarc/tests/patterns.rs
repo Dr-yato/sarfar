@@ -383,12 +383,12 @@ fn a_guard_must_be_a_bool() {
 fn a_guard_only_reads() {
     assert_static(
         "\
-take(s: string) -> bool {
+take(s: [string]) -> bool {
     return len(s) > 0
 }
 
 main {
-    o := Option.Some(value: \"x\")
+    o := Option.Some(value: [\"x\"])
     match o {
         Some(value) if take(value) {
             echo(value)

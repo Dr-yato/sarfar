@@ -213,9 +213,9 @@ main {
 #[test]
 fn a_returned_borrow_cannot_be_moved_or_stored() {
     assert_static(
-        &with_lib(
-            "main {\n    words := [\"a\"]\n    copies := [first(&words)]\n    echo(copies)\n}\n",
-        ),
+        // `first` returns a `&string`, which is copied out since v0.68, so
+        // the stored value here is a borrowed array.
+        "row(xs: &[[string]]) -> &[string] {\n    return &xs[0]\n}\n\nmain {\n    words := [[\"a\"]]\n    copies := [row(&words)]\n    echo(copies)\n}\n",
         "SFR-E0034",
     );
 }

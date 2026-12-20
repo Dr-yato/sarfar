@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.67.
+//! Interpreter for SARFAR v0.68.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -6,9 +6,12 @@
 //! `SARFAR_RECURSION_LIMIT` environment variable (a positive integer). Values
 //! that do not parse are ignored and the default is used.
 //!
-//! This is still not the compiler backend. `int` and `bool` are copied. `string`,
-//! arrays, and structs are moved: a moved slot is empty, and a later read is an internal
-//! error because the move checker should have rejected it. `clone` deep-copies.
+//! This is still not the compiler backend. Values of a copied type are copied:
+//! `int`, `bool`, and, since v0.68, `string`, whose slot is never emptied (each
+//! use copies the bytes). Arrays, maps, structs, and the other containers are
+//! moved, strings inside them included: a moved slot is empty, and a later read
+//! is an internal error because the move checker should have rejected it.
+//! `clone` deep-copies.
 //! Integer arithmetic uses checked `i64` operations. Overflow, division by zero,
 //! and remainder by zero are runtime diagnostics, not wrapping and not Rust panics.
 

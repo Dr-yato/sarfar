@@ -689,7 +689,7 @@ test \"returns\" {
 fn the_move_checker_covers_test_bodies() {
     assert_static(
         "\
-take(s: string) -> int {
+take(s: [string]) -> int {
     return len(s)
 }
 
@@ -698,7 +698,7 @@ main {
 }
 
 test \"moves\" {
-    s := \"x\"
+    s := [\"x\"]
     take(s)
     echo(s)
 }

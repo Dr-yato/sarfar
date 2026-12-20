@@ -453,11 +453,13 @@ pub const RANGE_FIELDS: [&str; 3] = ["start", "end", "step"];
 
 impl Type {
     /// `int`, `float` (v0.26), `decimal` (v0.30), `money` (v0.46), `bool`,
-    /// `range` (v0.58), and function values (v0.25) are copied. `string`,
-    /// `[T]`, maps, structs, and enums are moved.
+    /// `string` (v0.68), `range` (v0.58), and function values (v0.25) are
+    /// copied. `[T]`, maps, sets, tuples, structs, enums, and `dyn` values
+    /// are moved, whatever they hold.
     pub fn is_copy(&self) -> bool {
         match self {
             Type::Int
+            | Type::String
             | Type::Float
             | Type::Decimal
             | Type::Money

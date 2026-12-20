@@ -373,10 +373,19 @@ impl Checker {
                         "this closure uses `{}`, a borrow (`{}`), which it cannot keep",
                         capture.name, capture.ty
                     ),
-                    Some(format!(
-                        "A closure may outlive the loan. Copy what it needs into a local first, for example `copy := clone({})`, and use that.",
-                        capture.name
-                    )),
+                    Some(if capture.ty.referent().is_copy() {
+                        // A `string` (v0.68) or `int` is copied out of
+                        // its borrow without `clone`.
+                        format!(
+                            "A closure may outlive the loan. Copy what it needs into a local first, for example `copy := {}`, and use that.",
+                            capture.name
+                        )
+                    } else {
+                        format!(
+                            "A closure may outlive the loan. Copy what it needs into a local first, for example `copy := clone({})`, and use that.",
+                            capture.name
+                        )
+                    }),
                     Some("owned value".into()),
                     Some(capture.ty.to_string()),
                 );

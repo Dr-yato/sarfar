@@ -1,5 +1,5 @@
 main {
-    title := "SARFAR"
-    other := title
-    echo(title)
+    titles := ["SARFAR"]
+    other := titles
+    echo(titles)
 }

@@ -14,10 +14,10 @@ Human text and `--output json` are two views of the same diagnostic. Type failur
 | `float` | 64-bit binary floating point, always finite (v0.26). Copied |
 | `decimal` | Exact base 10, up to 18 places (v0.30). Copied |
 | `money` | An exact amount in one currency of a fixed table (v0.46). Copied. The currency is part of the value, not of the type |
-| `string` | Unicode scalars |
+| `string` | Unicode scalars. Copied (v0.68; moved before), like `int`: each copy is a separate value, so changing one never changes another |
 | `bool` | `true` or `false` |
 | `range` | The `int`s of `a..b` or `a..=b`, counted by a step (v0.58). Copied. Read-only fields `start`, `end`, and `step`, all `int` |
-| `[T]` | Homogeneous array of `T`, including `[[int]]` |
+| `[T]` | Homogeneous array of `T`, including `[[int]]`. Moved, whatever `T` is, so `[string]` moves |
 | `Name`, `Name[T, ...]` | A declared struct (v0.12) or enum (v0.13), with its type arguments (v0.16). Two such types are equal when their names and type arguments are equal |
 | `Map[K, V]` | A map with `int` or `string` keys (v0.19). Moved, never copied |
 | `Set[T]` | A set of `int` or `string` values, kept in order (v0.38). Moved, never copied |
