@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.69.0"
+        "sarfar 0.70.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.69"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.70"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1749,6 +1749,70 @@ fn mixing_currencies_reports_sfr_e0070_as_json_and_keeps_output() {
     assert_eq!(human.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&human.stdout), "USD 10.00\n");
     assert!(String::from_utf8_lossy(&human.stderr).contains("error[SFR-E0070]"));
+}
+
+#[test]
+fn run_rounding_example() {
+    // v0.70. Every figure was worked out apart from SARFAR: 249.95 * 0.19 =
+    // 47.4905 and 33.50 * 0.07 = 2.345 (a tie: 2.35 half up, 2.34 half to
+    // even); 333.29 * 2 / 100 = 6.6658; 1200 * 17 / 31 = 658.0645...;
+    // 59.99 / 1.19 = 50.4117...; 33329 cents / 6 = 5554, 5 left over;
+    // 100 * 249.95 / 283.45 = 88.1813... and 11.8186..., the cent left over
+    // to the larger remainder; 49.84 / 283.45 = 17.5833... %; 333.29 *
+    // 1.0842 = 361.353018, and back 361.35 / 1.0842 = 333.2872...; 250 /
+    // 1.0842 = 230.5847...; 333.29 * 163.25 = 54409.5925; 37.5 * 12.345 =
+    // 462.9375.
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples").join("rounding.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "desk: EUR 249.95 + EUR 47.49\nbooks: EUR 33.50 + EUR 2.35\nnet EUR 283.45, vat EUR 49.84, gross EUR 333.29\nEUR 2.34\nEUR 6.67\nEUR 658.06\nEUR 50.41\n[EUR 55.59, EUR 55.54, EUR 55.54, EUR 55.54, EUR 55.54, EUR 55.54]\n[EUR 55.54, EUR 55.54, EUR 55.54, EUR 55.54, EUR 55.54, EUR 55.59]\n[EUR 55.55, EUR 55.55, EUR 55.55, EUR 55.55, EUR 55.55, EUR 55.54]\n[EUR 88.18, EUR 11.82]\n17.58\nstill due: EUR 33.29\nUSD 361.35\nEUR 333.29\nEUR 230.58\nJPY 54409\nEUR 333.00\nEUR 462.94\n"
+    );
+}
+
+#[test]
+fn money_times_a_decimal_reports_sfr_e0097_and_does_not_run() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("money-times-decimal.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics.len(), 1);
+        let d = &report.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0097");
+        assert_eq!(d.category, sarfarc::Category::Type);
+        assert_eq!((d.span.start.line, d.span.start.column), (5, 10));
+        assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0097");
+        assert!(d
+            .suggested_fix
+            .as_deref()
+            .is_some_and(|f| f.contains("`mul(net, 0.07d, Rounding.HalfUp)`")));
+    }
+    let human = sarfar().arg("check").arg(&example).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("error[SFR-E0097]"), "{stderr}");
+    assert!(
+        stderr.contains("suggested fix: Write `mul(net, 0.07d, Rounding.HalfUp)`"),
+        "{stderr}"
+    );
 }
 
 #[test]

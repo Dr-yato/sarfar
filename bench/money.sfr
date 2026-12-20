@@ -1,7 +1,9 @@
 // Benchmark: decimal and money arithmetic. Prices n invoice lines in USD:
 // a `decimal` price from whole cents, `money * int` for the line, a discount
-// rounded with `round_to` (half away from zero), tax with `money * decimal`
-// (half to even), and sums; then `allocate` and `split` of the total.
+// rounded with `round_to` (half away from zero), tax with `mul` of money and
+// a `decimal` (half to even), and sums; then `allocate` and `split` of the
+// total. Since v0.70 the tax and the split name their rounding; the work and
+// the checksums are those of `net * rate` and `split(total, 7)` before it.
 //
 //     sarfar run bench/money.sfr -- 200000
 
@@ -24,10 +26,10 @@ main {
         net := line - discount
         subtotal = subtotal + net
         discounts = discounts + discount
-        tax = tax + net * rate
+        tax = tax + mul(net, rate, Rounding.HalfEven)
     }
     total := subtotal + tax
     shares := allocate(total, [5, 3, 2])
-    guests := split(total, 7)
+    guests := split(total, 7, Leftover.Spread)
     echo("{subtotal} {discounts} {tax} {total} {shares[0]} {shares[1]} {shares[2]} {guests[0]} {guests[6]}")
 }

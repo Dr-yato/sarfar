@@ -138,6 +138,12 @@ pub enum ErrorId {
     RefutablePattern,
     /// `env` read a variable the run does not grant (v0.67).
     EnvNotGranted,
+    /// `money * decimal`, which would have to round without saying how
+    /// (v0.70).
+    UnroundedMoney,
+    /// A money built-in called without the `Rounding` or `Leftover` it
+    /// must name (v0.70).
+    RoundingNotNamed,
 }
 
 impl ErrorId {
@@ -227,6 +233,8 @@ impl ErrorId {
         ErrorId::BoundReceiver,
         ErrorId::RefutablePattern,
         ErrorId::EnvNotGranted,
+        ErrorId::UnroundedMoney,
+        ErrorId::RoundingNotNamed,
     ];
 
     pub fn code(self) -> &'static str {
@@ -316,6 +324,8 @@ impl ErrorId {
             ErrorId::BoundReceiver => "SFR-E0091",
             ErrorId::RefutablePattern => "SFR-E0092",
             ErrorId::EnvNotGranted => "SFR-E0094",
+            ErrorId::UnroundedMoney => "SFR-E0097",
+            ErrorId::RoundingNotNamed => "SFR-E0098",
         }
     }
 
@@ -406,6 +416,8 @@ impl ErrorId {
             ErrorId::BoundReceiver => "sfr-e0091",
             ErrorId::RefutablePattern => "sfr-e0092",
             ErrorId::EnvNotGranted => "sfr-e0094",
+            ErrorId::UnroundedMoney => "sfr-e0097",
+            ErrorId::RoundingNotNamed => "sfr-e0098",
         }
     }
 
@@ -441,6 +453,8 @@ impl ErrorId {
             | ErrorId::ClosureInference
             | ErrorId::BoundMethodValue
             | ErrorId::BoundReceiver
+            | ErrorId::UnroundedMoney
+            | ErrorId::RoundingNotNamed
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -757,7 +771,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 85);
+        assert_eq!(seen.len(), 87);
     }
 
     #[test]

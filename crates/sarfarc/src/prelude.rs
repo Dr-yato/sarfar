@@ -1,7 +1,8 @@
 //! The prelude (v0.17): `Option` and `Result` with their methods, since
 //! v0.25 `map`, `filter`, `fold`, `any`, and `all`, since v0.33 `count`,
 //! `position`, and `sort_by`, since v0.35 combinator methods on
-//! `Option` and `Result`, and since v0.61 `hex`, `oct`, and `bin`, written
+//! `Option` and `Result`, since v0.61 `hex`, `oct`, and `bin`, and since
+//! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, written
 //! in SARFAR (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
@@ -22,7 +23,8 @@ const SOURCE: &str = include_str!("prelude.sfr");
 /// `program` with the prelude's items in front. A prelude function whose
 /// name the program declares itself, as a function, type, or trait, is left
 /// out, so adding one to the prelude never breaks a program (v0.25). The
-/// prelude's types, `Option` and `Result`, are always there.
+/// prelude's types, `Option`, `Result`, `Rounding`, and `Leftover`, are
+/// always there.
 pub fn with_prelude(program: Program) -> Program {
     let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
     let parsed = parse("<prelude>", SOURCE, lexed.tokens);
@@ -92,6 +94,49 @@ pub fn in_prelude(line: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The variants of the prelude enum `name`, in order.
+    fn variants(name: &str) -> Vec<String> {
+        items()
+            .into_iter()
+            .find_map(|item| match item {
+                Item::Enum(e) if e.name == name => Some(e),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the prelude has no enum `{name}`"))
+            .variants
+            .iter()
+            .map(|v| {
+                assert!(v.fields.is_empty(), "`{name}.{}` holds a value", v.name);
+                v.name.clone()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rounding_and_leftover_are_the_enums_the_built_ins_read() {
+        // The interpreter reads a `Rounding` by its variant's name, and the
+        // ownership checker copies these two enums because they hold
+        // nothing: both must stay true of the prelude's text.
+        let rounding: Vec<&str> = crate::decimal::Rounding::ALL
+            .iter()
+            .map(|r| r.name())
+            .collect();
+        assert_eq!(variants("Rounding"), rounding);
+        let leftover: Vec<&str> = crate::money::Leftover::ALL
+            .iter()
+            .map(|l| l.name())
+            .collect();
+        assert_eq!(variants("Leftover"), leftover);
+        for name in ["Rounding", "Leftover"] {
+            assert!(crate::ast::is_rounding_enum(name));
+            let generic = items().into_iter().any(
+                |item| matches!(item, Item::Enum(e) if e.name == name && !e.type_params.is_empty()),
+            );
+            assert!(!generic, "`{name}` takes a type parameter");
+        }
+        assert!(!crate::ast::is_rounding_enum("Option"));
+    }
 
     #[test]
     fn the_prelude_parses_cleanly() {

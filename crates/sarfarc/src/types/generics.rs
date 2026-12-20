@@ -267,9 +267,29 @@ impl Checker {
     }
 
     /// Report a repeated type parameter (`SFR-E0007`) and return the names.
+    /// A type parameter cannot be named `money`, `Rounding`, or `Leftover`
+    /// (v0.70): values of those types are copied, and the passes after
+    /// this one know them by name, so a parameter with such a name, which
+    /// may stand for a `string`, would be copied where it must be moved.
     pub(super) fn declare_type_params(&mut self, params: &[(String, Span)]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for (name, span) in params {
+            if name == "money" || crate::ast::is_rounding_enum(name) {
+                let what = if name == "money" {
+                    "a built-in type"
+                } else {
+                    "an enum of the prelude"
+                };
+                self.emit(
+                    ErrorId::DuplicateDef,
+                    *span,
+                    format!("`{name}` is {what} and cannot be the name of a type parameter"),
+                    Some("Give the type parameter another name, such as `T`.".into()),
+                    None,
+                    None,
+                );
+                continue;
+            }
             if names.contains(name) {
                 self.emit(
                     ErrorId::DuplicateDef,

@@ -1,14 +1,15 @@
 //! `money` at run time (v0.46), on top of [`crate::money::Money`]. Two
 //! currencies meeting is `SFR-E0070`; an unknown currency or an amount finer
-//! than its minor unit is `SFR-E0071`; bad ratios, part counts, and rates are
-//! `SFR-E0047`; a result that does not fit is `SFR-E0020`, as for `decimal`.
+//! than its minor unit is `SFR-E0071`; bad ratios, part counts, rates, and
+//! places are `SFR-E0047`; a result that does not fit is `SFR-E0020`, as for
+//! `decimal`; and a zero divisor is `SFR-E0019` (v0.70).
 
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
-use crate::decimal::Dec;
+use crate::decimal::{Dec, Rounding};
 use crate::diagnostics::{Diagnostic, ErrorId};
-use crate::money::{find_currency, Money, MoneyError};
+use crate::money::{find_currency, Leftover, Money, MoneyError};
 use crate::span::Span;
 
 impl Vm<'_> {
@@ -20,7 +21,7 @@ impl Vm<'_> {
                 ErrorId::CurrencyMismatch,
                 span,
                 format!("`{what}` needs money in one currency, found `{a}` and `{b}`"),
-                Some(format!("SARFAR never converts on its own. Convert one side first with a rate you supply, for example `convert(m, \"{a}\", rate)`, or keep the currencies apart.")),
+                Some(format!("SARFAR never converts on its own. Convert one side first with a rate you supply, for example `convert(m, \"{a}\", rate, Rounding.HalfUp)`, or keep the currencies apart.")),
             ),
             MoneyError::UnknownCurrency(ref code) => {
                 let upper = code.to_ascii_uppercase();
@@ -31,18 +32,19 @@ impl Vm<'_> {
                 };
                 self.diag(ErrorId::InvalidMoney, span, error.message(), Some(fix))
             }
-            MoneyError::TooManyPlaces { code, places, .. } => self.diag(
+            MoneyError::TooManyPlaces { code, .. } => self.diag(
                 ErrorId::InvalidMoney,
                 span,
                 error.message(),
-                Some(format!("Money never rounds on its own. Round the amount first, for example `money(round_to(x, {places}), \"{code}\")`, or multiply money by a `decimal`, which rounds half to even.")),
+                Some(format!("Money never rounds on its own. Say how to round the amount with a third argument, for example `money(x, \"{code}\", Rounding.HalfUp)`, which rounds `x` to the minor unit of `{code}`, a tie away from zero.")),
             ),
             MoneyError::Overflow => self.diag(
                 ErrorId::Overflow,
                 span,
                 format!("money overflow evaluating `{what}`: the result does not fit"),
-                Some("An amount holds about 38 digits in minor units. Use smaller amounts.".into()),
+                Some("An amount holds about 38 digits in minor units, and so does the exact product that `mul`, `div`, `prorate`, and `convert` round. Use smaller amounts.".into()),
             ),
+            MoneyError::DivByZero => self.div0(span, false),
             MoneyError::Invalid(why) => self.diag(
                 ErrorId::InvalidArgument,
                 span,
@@ -50,14 +52,16 @@ impl Vm<'_> {
                 Some(match what {
                     "split" => "Pass a number of parts from 1 to 1000000.".to_string(),
                     "convert" => "Pass the rate as a `decimal` above zero: how many units of the target currency one unit buys.".to_string(),
+                    "convert_div" => "Pass the rate as a `decimal` above zero: how many units of this amount's currency one unit of the target currency costs.".to_string(),
+                    "round_to" => "Pass a number of places from 0 to the currency's own: 0 rounds to whole units. Money has no finer part than its minor unit.".to_string(),
                     _ => "Pass at least one ratio, none negative and not all zero, for example `[1, 1, 1]` or `[70, 30]`.".to_string(),
                 }),
             ),
         }
     }
 
-    /// `+` and `-` on two money values, and `*` of money and an `int` or a
-    /// `decimal`, either way round.
+    /// `+` and `-` on two money values, and `*` of money and an `int`,
+    /// either way round. Money times a `decimal` is `mul` since v0.70.
     pub(super) fn money_arith(
         &self,
         op: BinOp,
@@ -70,8 +74,6 @@ impl Vm<'_> {
             (BinOp::Sub, Value::Money(a), Value::Money(b)) => a.checked_sub(b),
             (BinOp::Mul, Value::Money(m), Value::Int(n))
             | (BinOp::Mul, Value::Int(n), Value::Money(m)) => m.times_int(n),
-            (BinOp::Mul, Value::Money(m), Value::Decimal(d))
-            | (BinOp::Mul, Value::Decimal(d), Value::Money(m)) => m.times(d),
             _ => return Err(self.internal(span, "money with a value it does not combine with")),
         };
         result
@@ -80,15 +82,25 @@ impl Vm<'_> {
     }
 
     /// `money`, `parse_money`, `amount`, `currency`, `allocate`, `convert`,
-    /// and `split` of money.
-    pub(super) fn money_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+    /// `split` of money, and since v0.70 `mul`, `div`, `prorate`, `ratio`,
+    /// `convert_div`, and `round_to` of money. `argc` tells `money(d, code)` from
+    /// `money(d, code, r)`.
+    pub(super) fn money_builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<Value> {
         let what = which.name();
         let value = match which {
             Builtin::Money => {
+                let rounding = if argc == 3 {
+                    Some(self.pop_rounding(span)?)
+                } else {
+                    None
+                };
                 let code = self.pop_str(span)?;
                 let amount = self.pop_decimal(span)?;
-                let m = Money::new(amount, &code).map_err(|e| self.money_error(e, what, span))?;
-                Value::Money(m)
+                let m = match rounding {
+                    Some(rounding) => Money::rounded(amount, &code, rounding),
+                    None => Money::new(amount, &code),
+                };
+                Value::Money(m.map_err(|e| self.money_error(e, what, span))?)
             }
             Builtin::ParseMoney => {
                 let text = self.pop_str(span)?;
@@ -101,39 +113,159 @@ impl Vm<'_> {
             Builtin::Currency => Value::Str(self.pop_money(span)?.code().to_string()),
             Builtin::Allocate => {
                 let Value::Array(items) = self.pop(span)? else {
-                    return Err(self.internal(span, "allocate without an array of ratios"));
+                    return Err(self.internal(span, "allocate without an array of weights"));
                 };
-                let mut ratios = Vec::with_capacity(items.len());
-                for item in &items {
-                    match item {
-                        Value::Int(n) => ratios.push(*n),
-                        _ => return Err(self.internal(span, "a ratio that is not an int")),
-                    }
-                }
                 let m = self.pop_money(span)?;
-                let parts = m
-                    .allocate(&ratios)
-                    .map_err(|e| self.money_error(e, what, span))?;
+                // The checker made the weights one type: `[int]`,
+                // `[decimal]`, or `[money]` (v0.70).
+                let parts = match items.first() {
+                    Some(Value::Decimal(_)) => {
+                        let mut weights = Vec::with_capacity(items.len());
+                        for item in &items {
+                            match item {
+                                Value::Decimal(d) => weights.push(*d),
+                                _ => {
+                                    return Err(
+                                        self.internal(span, "a weight that is not a decimal")
+                                    )
+                                }
+                            }
+                        }
+                        m.allocate_decimals(&weights)
+                    }
+                    Some(Value::Money(_)) => {
+                        let mut weights = Vec::with_capacity(items.len());
+                        for item in &items {
+                            match item {
+                                Value::Money(w) => weights.push(*w),
+                                _ => return Err(self.internal(span, "a weight that is not money")),
+                            }
+                        }
+                        m.allocate_money(&weights)
+                    }
+                    _ => {
+                        let mut ratios = Vec::with_capacity(items.len());
+                        for item in &items {
+                            match item {
+                                Value::Int(n) => ratios.push(*n),
+                                _ => return Err(self.internal(span, "a ratio that is not an int")),
+                            }
+                        }
+                        m.allocate(&ratios)
+                    }
+                };
+                let parts = parts.map_err(|e| self.money_error(e, what, span))?;
                 Value::Array(parts.into_iter().map(Value::Money).collect())
             }
             Builtin::Split => {
+                let leftover = self.pop_leftover(span)?;
                 let n = self.pop_int(span)?;
                 let m = self.pop_money(span)?;
-                let parts = m.split(n).map_err(|e| self.money_error(e, what, span))?;
+                let parts = m
+                    .split(n, leftover)
+                    .map_err(|e| self.money_error(e, what, span))?;
                 Value::Array(parts.into_iter().map(Value::Money).collect())
             }
-            Builtin::Convert => {
+            // `convert` multiplies by its rate; `convert_div` divides.
+            Builtin::Convert | Builtin::ConvertDiv => {
+                let rounding = self.pop_rounding(span)?;
                 let rate: Dec = self.pop_decimal(span)?;
                 let to = self.pop_str(span)?;
                 let m = self.pop_money(span)?;
-                let converted = m
-                    .convert(&to, rate)
+                let converted = if which == Builtin::Convert {
+                    m.convert(&to, rate, rounding)
+                } else {
+                    m.convert_div(&to, rate, rounding)
+                };
+                Value::Money(converted.map_err(|e| self.money_error(e, what, span))?)
+            }
+            // `mul(m, by, r)` and `div(m, by, r)`: `by` is a `decimal` or
+            // an `int`.
+            Builtin::Mul | Builtin::Div => {
+                let rounding = self.pop_rounding(span)?;
+                let by = match self.pop(span)? {
+                    Value::Decimal(d) => d,
+                    Value::Int(n) => Dec::from_int(n),
+                    _ => return Err(self.internal(span, "money by a value that is not a number")),
+                };
+                let m = self.pop_money(span)?;
+                let result = if which == Builtin::Mul {
+                    m.times(by, rounding)
+                } else {
+                    m.divided_by(by, rounding)
+                };
+                Value::Money(result.map_err(|e| self.money_error(e, what, span))?)
+            }
+            Builtin::Prorate => {
+                let rounding = self.pop_rounding(span)?;
+                let whole = self.pop(span)?;
+                let part = self.pop(span)?;
+                let m = self.pop_money(span)?;
+                let result = match (part, whole) {
+                    (Value::Int(part), Value::Int(whole)) => m.prorate(part, whole, rounding),
+                    (Value::Decimal(part), Value::Decimal(whole)) => {
+                        m.prorate_decimal(part, whole, rounding)
+                    }
+                    (Value::Money(part), Value::Money(whole)) => {
+                        m.prorate_money(part, whole, rounding)
+                    }
+                    _ => {
+                        return Err(
+                            self.internal(span, "a share that is not two numbers of one type")
+                        )
+                    }
+                };
+                Value::Money(result.map_err(|e| self.money_error(e, what, span))?)
+            }
+            Builtin::Ratio => {
+                let b = self.pop_money(span)?;
+                let a = self.pop_money(span)?;
+                Value::Decimal(a.ratio(b).map_err(|e| self.money_error(e, what, span))?)
+            }
+            Builtin::RoundTo => {
+                let rounding = self.pop_rounding(span)?;
+                let places = self.pop_int(span)?;
+                let m = self.pop_money(span)?;
+                let rounded = m
+                    .round_to(places, rounding)
                     .map_err(|e| self.money_error(e, what, span))?;
-                Value::Money(converted)
+                Value::Money(rounded)
             }
             _ => return Err(self.internal(span, "not a money built-in")),
         };
         Ok(value)
+    }
+
+    /// True when the first of the `argc` arguments on the stack is money.
+    pub(super) fn first_arg_is_money(&self, argc: usize) -> bool {
+        let len = self.stack.len();
+        argc >= 1 && len >= argc && matches!(self.stack[len - argc], Value::Money(_))
+    }
+
+    /// The variant name of the value on top of the stack, when it is a
+    /// value of the prelude's enum `owner` (v0.70).
+    fn pop_variant(&mut self, owner: &str, span: Span) -> Rt<String> {
+        match self.pop(span)? {
+            Value::Struct { shape, .. } => match shape.name.split_once('.') {
+                Some((found, variant)) if found == owner => Ok(variant.to_string()),
+                _ => Err(self.internal(span, &format!("expected a `{owner}` value"))),
+            },
+            _ => Err(self.internal(span, &format!("expected a `{owner}` value"))),
+        }
+    }
+
+    /// A value of the prelude's `Rounding` (v0.70).
+    pub(super) fn pop_rounding(&mut self, span: Span) -> Rt<Rounding> {
+        let variant = self.pop_variant("Rounding", span)?;
+        Rounding::from_name(&variant)
+            .ok_or_else(|| self.internal(span, "a `Rounding` variant the prelude does not have"))
+    }
+
+    /// A value of the prelude's `Leftover` (v0.70).
+    fn pop_leftover(&mut self, span: Span) -> Rt<Leftover> {
+        let variant = self.pop_variant("Leftover", span)?;
+        Leftover::from_name(&variant)
+            .ok_or_else(|| self.internal(span, "a `Leftover` variant the prelude does not have"))
     }
 
     /// `abs`, `min`, and `max` on money; `min` and `max` need one currency.

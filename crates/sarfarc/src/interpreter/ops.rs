@@ -21,9 +21,12 @@ pub(super) enum Op {
         name: String,
         mutable: bool,
     },
-    /// Run a built-in on its arguments, which are on the stack.
+    /// Run a built-in on its `argc` arguments, which are on the stack. The
+    /// count tells the forms of a built-in apart (v0.70):
+    /// `round_to(d, places)` and `round_to(d, places, r)`.
     Builtin {
         which: Builtin,
+        argc: usize,
         span: Span,
     },
     /// Replace a loan on top of the stack with a copy of what it points at.
