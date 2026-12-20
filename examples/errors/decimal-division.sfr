@@ -1,0 +1,11 @@
+// A monthly rate worked out first would have to round before it multiplies
+// the balance, and lose the half cent of 81.005. It does not compile
+// (SFR-E0099); the fix is the `prorate` call that replaces both lines.
+interest(balance: money, rate: decimal) -> money {
+    monthly := rate / 1200d
+    return mul(balance, monthly, Rounding.HalfUp)
+}
+
+main {
+    echo(interest(money(24301.50d, "USD"), 4d))
+}

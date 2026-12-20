@@ -49,8 +49,9 @@ main {
     // Shipping shared in proportion to the lines' amounts.
     echo(allocate(money(100d, "EUR"), [lines[0].net, lines[1].net]))
 
-    // Two amounts as a number, and the sign of a balance.
-    echo(round_to(ratio(vat, net) * 100d, 2, Rounding.HalfUp))
+    // Two amounts as a number, here a percentage rounded once to two
+    // places, and the sign of a balance.
+    echo(ratio(vat * 100, net, 2, Rounding.HalfUp))
     balance := money(300d, "EUR") - gross
     if sign(balance) < 0 {
         echo("still due: {-balance}")

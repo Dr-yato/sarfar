@@ -54,6 +54,7 @@ impl Vm<'_> {
                     "convert" => "Pass the rate as a `decimal` above zero: how many units of the target currency one unit buys.".to_string(),
                     "convert_div" => "Pass the rate as a `decimal` above zero: how many units of this amount's currency one unit of the target currency costs.".to_string(),
                     "round_to" => "Pass a number of places from 0 to the currency's own: 0 rounds to whole units. Money has no finer part than its minor unit.".to_string(),
+                    "ratio" => "Pass a number of places from 0 to 18.".to_string(),
                     _ => "Pass at least one ratio, none negative and not all zero, for example `[1, 1, 1]` or `[70, 30]`.".to_string(),
                 }),
             ),
@@ -217,10 +218,16 @@ impl Vm<'_> {
                 };
                 Value::Money(result.map_err(|e| self.money_error(e, what, span))?)
             }
+            // `ratio(a, b, places, r)` (v0.71).
             Builtin::Ratio => {
+                let rounding = self.pop_rounding(span)?;
+                let places = self.pop_int(span)?;
                 let b = self.pop_money(span)?;
                 let a = self.pop_money(span)?;
-                Value::Decimal(a.ratio(b).map_err(|e| self.money_error(e, what, span))?)
+                let q = a
+                    .ratio(b, places, rounding)
+                    .map_err(|e| self.money_error(e, what, span))?;
+                Value::Decimal(q)
             }
             Builtin::RoundTo => {
                 let rounding = self.pop_rounding(span)?;

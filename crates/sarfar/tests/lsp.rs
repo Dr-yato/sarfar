@@ -3521,3 +3521,48 @@ fn money_rounding_hovers_completes_helps_and_reports_like_check() {
     );
     client.finish();
 }
+
+#[test]
+fn decimal_division_hovers_helps_and_reports_like_check() {
+    // v0.71: `div` of two decimals in the editor, and a decimal `/` that
+    // would have to round published as `sarfar check` reports it.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/division.sfr";
+    let text = "main {\n    rate := 4d\n    monthly := div(rate, 1200d, 6, Rounding.HalfUp)\n    pct := rate / 100d\n    echo(monthly)\n    echo(pct)\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    let reply = client.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "monthly)", 0, 1)}),
+    );
+    assert!(reply["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("decimal"));
+    let help = client.request(
+        "textDocument/signatureHelp",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(text, "6, Rounding", 0, 3)}),
+    );
+    let result = &help["result"];
+    assert_eq!(
+        result["signatures"][result["activeSignature"].as_u64().unwrap() as usize]["label"],
+        "div(a: decimal, b: decimal, places: int, r: Rounding) -> decimal"
+    );
+    assert_eq!(result["activeParameter"], 3);
+    // The old form is published with the `prorate` and `div` calls in its fix.
+    let old = text.replace("div(rate, 1200d, 6, Rounding.HalfUp)", "rate / 1200d");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": old}]}),
+    );
+    let diags = client.diagnostics_for(uri);
+    let codes: Vec<&str> = diags.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["SFR-E0099"], "{diags:?}");
+    let message = diags[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("div(rate, 1200d, 18, Rounding.HalfUp)")
+            && message.contains("prorate(<amount of money>, rate, 1200d, Rounding.HalfUp)"),
+        "{message}"
+    );
+    client.finish();
+}

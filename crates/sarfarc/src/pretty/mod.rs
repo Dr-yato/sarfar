@@ -767,6 +767,13 @@ pub fn operand_text(expr: &Expr) -> String {
     fmt_expr(expr, BinOp::Eq.precedence() + 1)
 }
 
+/// [`expr_text`] for a factor of `*` (v0.71), parenthesised when it binds
+/// looser; `right` for the right-hand factor, which `/` must not follow
+/// unparenthesised either.
+pub fn factor_text(expr: &Expr, right: bool) -> String {
+    fmt_expr(expr, BinOp::Mul.precedence() + u8::from(right))
+}
+
 fn fmt_expr(expr: &Expr, min: u8) -> String {
     let prec = expr_prec(expr);
     let body = match expr {

@@ -56,7 +56,7 @@ impl Checker {
             BinOp::Mul => (
                 format!("`*` multiplies `money` by an `int`, found `{r}`"),
                 match r {
-                    Type::Money => format!("Money times money has no meaning. For a share of an amount, write `prorate({m}, part, whole, Rounding.HalfUp)`; for the quotient of two amounts, `ratio(a, b)`; for a rate, `mul({m}, rate, Rounding.HalfUp)`."),
+                    Type::Money => format!("Money times money has no meaning. For a share of an amount, write `prorate({m}, part, whole, Rounding.HalfUp)`; for the quotient of two amounts, `ratio(a, b, 18, Rounding.HalfUp)`; for a rate, `mul({m}, rate, Rounding.HalfUp)`."),
                     Type::Float => format!("A `float` is not exact. Write the factor as a decimal literal and say how the product rounds: `mul({m}, 1.5d, Rounding.HalfUp)`."),
                     _ => format!("Multiply by an `int`, such as a quantity, which is exact, or by a `decimal` with `mul({m}, rate, Rounding.HalfUp)`."),
                 },
@@ -65,7 +65,7 @@ impl Checker {
             BinOp::Div => (
                 format!("`{symbol}` does not take `money`, since a quotient could lose part of a minor unit"),
                 match r {
-                    Type::Money => format!("For the quotient of two amounts as a `decimal`, write `ratio({m}, {x})`. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`."),
+                    Type::Money => format!("For the quotient of two amounts as a `decimal`, write `ratio({m}, {x}, 18, Rounding.HalfUp)`, rounded once to the places it names. For a share of an amount, write `prorate(m, part, whole, Rounding.HalfUp)`."),
                     Type::Int | Type::Decimal => format!("Say how the quotient rounds: `div({m}, {x}, Rounding.HalfUp)`. For parts that add up to the whole, use `split(m, n, Leftover.Spread)` or `allocate(m, weights)`; for a share, `prorate(m, part, whole, Rounding.HalfUp)`."),
                     _ => format!("Divide by a `decimal` or an `int` with `div({m}, by, Rounding.HalfUp)`, which says how the quotient rounds, or use `split(m, n, Leftover.Spread)` or `allocate(m, weights)` for parts that add up to the whole."),
                 },
@@ -97,20 +97,50 @@ impl Checker {
         money: &Expr,
         factor: &Expr,
     ) -> Type {
-        let (m, d) = (operand_arg(money), operand_arg(factor));
+        let (mut m, mut d) = (operand_arg(money), operand_arg(factor));
         let actual = if std::ptr::eq(left, money) {
             "money and decimal"
         } else {
             "decimal and money"
         };
-        self.emit(
+        let span = left.span().merge(right.span());
+        // A chain, `m * 0.5d * 2d` (v0.71): the money side is itself an
+        // unrounded product, reported already. That diagnostic becomes the
+        // one for the whole chain, with the factors multiplied first.
+        let earlier = self.division.products.remove(&money.span());
+        // The factor as the left side of a further `*`.
+        let mut chained = crate::pretty::factor_text(factor, false);
+        if let Some((_, inner_m, inner_d)) = &earlier {
+            m = inner_m.clone();
+            d = format!("{inner_d} * {}", crate::pretty::factor_text(factor, true));
+            chained = d.clone();
+        }
+        let diagnostic = crate::diagnostics::Diagnostic::new(
+            &self.file,
+            &self.source,
             ErrorId::UnroundedMoney,
-            left.span().merge(right.span()),
+            span,
             "money times a `decimal` must say how it rounds",
             Some(format!("Write `mul({m}, {d}, Rounding.HalfUp)`: the exact product, rounded once to the currency's minor unit. `Rounding.HalfUp` rounds a tie away from zero (the commercial rule); `Rounding.HalfEven` is what `*` did before v0.70; the others are `HalfDown`, `Up`, `Down`, `Floor`, and `Ceiling`. Money times an `int` is exact and keeps `*`.")),
+        )
+        .with_types(
             Some("mul(money, decimal, Rounding)".into()),
             Some(actual.into()),
         );
+        let index = match earlier {
+            Some((index, _, _)) if index < self.diagnostics.len() => {
+                self.diagnostics[index] = diagnostic;
+                index
+            }
+            _ => {
+                if self.diagnostics.len() >= crate::diagnostics::MAX_DIAGNOSTICS {
+                    return Type::Money;
+                }
+                self.diagnostics.push(diagnostic);
+                self.diagnostics.len() - 1
+            }
+        };
+        self.division.products.insert(span, (index, m, chained));
         // The product is money whatever the rounding, so what uses it is
         // still checked.
         Type::Money
@@ -141,7 +171,9 @@ pub(super) fn money_fix(op: BinOp, left: &Expr, want: &Type, right: &Expr) -> St
             )
         }
         (BinOp::Mul, Type::Float) => format!("A `float` is not exact. Write the factor as a decimal literal and say how the product rounds: `mul({}, 1.5d, Rounding.HalfUp)`.", operand_arg(right)),
-        (BinOp::Div, _) => format!("A number cannot be divided by money. For the quotient of two amounts, write `ratio(a, b)`; to divide money by a number, `div({}, {}, Rounding.HalfUp)`.", operand_arg(right), operand_arg(left)),
+        // v0.71: no `div(m, x, r)` here, which is `m / x`, not what was
+        // written.
+        (BinOp::Div, _) => format!("A number cannot be divided by money: `{}` has no meaning as an amount. For the quotient of two amounts, both sides must be money: `ratio(a, b, 18, Rounding.HalfUp)`.", expr_text(left)),
         _ => "Money adds to and subtracts from money, and is multiplied by an `int`. `mul`, `div`, and `prorate` take a `Rounding`; `split` and `allocate` hand out every minor unit.".to_string(),
     }
 }

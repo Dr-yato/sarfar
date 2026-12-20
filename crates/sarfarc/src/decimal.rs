@@ -1,8 +1,13 @@
 //! Exact decimal numbers (v0.30): `coeff / 10^scale` with an `i128`
 //! coefficient and at most [`MAX_SCALE`] places. Addition, subtraction,
-//! multiplication, and remainder are exact; division is rounded to
-//! [`MAX_SCALE`] places, half away from zero. Every operation is checked:
-//! a result that does not fit is an error, never a wrapped or rounded value.
+//! and remainder are exact. Since v0.71 so are multiplication and
+//! division: a product or quotient that would need more than
+//! [`MAX_SCALE`] places is [`DecError::Inexact`] (before v0.71 a product
+//! rounded half away from zero to 18 places without a word), and
+//! [`Dec::mul_rounded`] and [`Dec::div_rounded`] are the product and the
+//! quotient rounded once, the way their caller names. Every operation
+//! is checked: a result that does not fit is an error, never a wrapped or
+//! rounded value.
 
 use std::cmp::Ordering;
 
@@ -24,6 +29,8 @@ pub struct Dec {
 pub enum DecError {
     Overflow,
     DivByZero,
+    /// The exact result needs more than [`MAX_SCALE`] places (v0.71).
+    Inexact,
 }
 
 type DecResult = Result<Dec, DecError>;
@@ -103,9 +110,32 @@ impl Rounding {
         // The exact quotient is not whole, so it has a sign, and `q` is
         // the neighbor nearer zero.
         let negative = (n < 0) != (d < 0);
-        // `r` is below `d` in size, so twice it fits in a `u128`.
-        let half = (r.unsigned_abs() * 2).cmp(&d.unsigned_abs());
-        let away = match self {
+        let away = self.away(negative, r.unsigned_abs(), d.unsigned_abs(), q % 2 != 0);
+        if !away {
+            Some(q)
+        } else if negative {
+            q.checked_sub(1)
+        } else {
+            q.checked_add(1)
+        }
+    }
+}
+
+impl Rounding {
+    /// Whether a quotient that is not whole goes to the neighbor away
+    /// from zero: `negative` is its sign, `r` the remainder and `d` the
+    /// divisor in size (`0 < r < d`), and `odd` whether the neighbor
+    /// nearer zero is odd.
+    fn away(self, negative: bool, r: u128, d: u128, odd: bool) -> bool {
+        // `r` is below `d`, which fits in an `i128`, so twice it fits in
+        // a `u128`.
+        self.away_by(negative, (r * 2).cmp(&d), odd)
+    }
+
+    /// [`Rounding::away`] with the remainder already compared with half
+    /// the divisor.
+    fn away_by(self, negative: bool, half: Ordering, odd: bool) -> bool {
+        match self {
             Rounding::Up => true,
             Rounding::Down => false,
             Rounding::Floor => negative,
@@ -114,16 +144,9 @@ impl Rounding {
             Rounding::HalfDown => half == Ordering::Greater,
             Rounding::HalfEven => match half {
                 Ordering::Greater => true,
-                Ordering::Equal => q % 2 != 0,
+                Ordering::Equal => odd,
                 Ordering::Less => false,
             },
-        };
-        if !away {
-            Some(q)
-        } else if negative {
-            q.checked_sub(1)
-        } else {
-            q.checked_add(1)
         }
     }
 }
@@ -190,67 +213,158 @@ impl Dec {
         ))
     }
 
+    /// The two magnitudes at the larger scale, in 256 bits (v0.71): the
+    /// operand with fewer places may not fit in an `i128` written with
+    /// more, while the result does.
+    fn wide_aligned(self, other: Dec) -> (U256, U256, u32) {
+        let scale = self.scale.max(other.scale);
+        let at = |d: Dec| U256::product(d.coeff.unsigned_abs(), pow10_u(scale - d.scale));
+        (at(self), at(other), scale)
+    }
+
     pub fn checked_add(self, other: Dec) -> DecResult {
-        let (a, b, scale) = self.aligned(other)?;
-        let coeff = a.checked_add(b).ok_or(DecError::Overflow)?;
-        Ok(Dec { coeff, scale })
+        self.sum(other, other.coeff < 0)
     }
 
+    /// `-other` may not fit (the smallest coefficient), so the sign is
+    /// turned on the magnitude.
     pub fn checked_sub(self, other: Dec) -> DecResult {
-        let (a, b, scale) = self.aligned(other)?;
-        let coeff = a.checked_sub(b).ok_or(DecError::Overflow)?;
-        Ok(Dec { coeff, scale })
+        self.sum(other, other.coeff > 0)
     }
 
-    /// The places add up; beyond [`MAX_SCALE`] the product is rounded.
+    /// `self` plus the magnitude of `other` with the sign `other_negative`,
+    /// in 256 bits (v0.71).
+    fn sum(self, other: Dec, other_negative: bool) -> DecResult {
+        let (a, b, scale) = self.wide_aligned(other);
+        let negative = self.coeff < 0;
+        let (negative, n) = if negative == other_negative {
+            (negative, a.wrapping_add(b))
+        } else if a >= b {
+            (negative, a.wrapping_sub(b))
+        } else {
+            (other_negative, b.wrapping_sub(a))
+        };
+        Ok(Dec {
+            coeff: signed(negative, n)?,
+            scale,
+        })
+    }
+
+    /// The places add up. Beyond [`MAX_SCALE`] the product is kept only
+    /// when the places past it are zeros; otherwise it is
+    /// [`DecError::Inexact`] (v0.71: before, it was rounded half away from
+    /// zero without a word). The product of the coefficients is formed in
+    /// 256 bits, so only a result that does not fit is an overflow.
     pub fn checked_mul(self, other: Dec) -> DecResult {
-        let mut coeff = self
-            .coeff
-            .checked_mul(other.coeff)
-            .ok_or(DecError::Overflow)?;
+        let negative = (self.coeff < 0) != (other.coeff < 0);
+        let mut n = U256::product(self.coeff.unsigned_abs(), other.coeff.unsigned_abs());
         let mut scale = self.scale + other.scale;
         if scale > MAX_SCALE {
-            let p = pow10(scale - MAX_SCALE).ok_or(DecError::Overflow)?;
-            coeff = div_round(coeff, p);
+            let (q, r) = n.div_rem(U256::from(pow10_u(scale - MAX_SCALE)));
+            if !r.is_zero() {
+                return Err(DecError::Inexact);
+            }
+            n = q;
             scale = MAX_SCALE;
         }
-        Ok(Dec { coeff, scale })
+        Ok(Dec {
+            coeff: signed(negative, n)?,
+            scale,
+        })
     }
 
-    /// Rounded to [`MAX_SCALE`] places, half away from zero, then written
-    /// without trailing zeros: `1 / 4` is `0.25`, `10 / 3` is
-    /// `3.333333333333333333`.
+    /// The exact quotient, written without trailing zeros: `1 / 4` is
+    /// `0.25`. A quotient that needs more than [`MAX_SCALE`] places, such
+    /// as `10 / 3`, is [`DecError::Inexact`] (v0.71: before, it was
+    /// rounded to 18 places). `/` only reaches here with a divisor the
+    /// checker knows is exact in general; [`Dec::div_rounded`] is the
+    /// quotient that rounds.
     pub fn checked_div(self, other: Dec) -> DecResult {
+        let (negative, n, d) = self.quotient_parts(other, MAX_SCALE)?;
+        let (mut q, r) = n.div_rem(d);
+        if !r.is_zero() {
+            return Err(DecError::Inexact);
+        }
+        let mut scale = MAX_SCALE;
+        let ten = U256::from(10);
+        while scale > 0 {
+            let (next, digit) = q.div_rem(ten);
+            if !digit.is_zero() {
+                break;
+            }
+            q = next;
+            scale -= 1;
+        }
+        Ok(Dec {
+            coeff: signed(negative, q)?,
+            scale,
+        })
+    }
+
+    /// The exact product rounded once to `places` places, at most
+    /// [`MAX_SCALE`], as `rounding` says (v0.71): `mul(a, b, places, r)`.
+    /// The product of the coefficients is formed whole, in 256 bits,
+    /// before its one rounding.
+    pub fn mul_rounded(self, other: Dec, places: u32, rounding: Rounding) -> DecResult {
+        let negative = (self.coeff < 0) != (other.coeff < 0);
+        let n = U256::product(self.coeff.unsigned_abs(), other.coeff.unsigned_abs());
+        let scale = self.scale + other.scale;
+        let coeff = if places >= scale {
+            let n = n
+                .checked_mul(pow10_u(places - scale))
+                .ok_or(DecError::Overflow)?;
+            signed(negative, n)?
+        } else {
+            rounded_quotient(negative, n, U256::from(pow10_u(scale - places)), rounding)?
+        };
+        Ok(Dec {
+            coeff,
+            scale: places,
+        })
+    }
+
+    /// The exact quotient rounded once to `places` places, at most
+    /// [`MAX_SCALE`], as `rounding` says (v0.71): `div(a, b, places, r)`.
+    /// The result has exactly `places` places, as [`Dec::round_to`] pads.
+    pub fn div_rounded(self, other: Dec, places: u32, rounding: Rounding) -> DecResult {
+        let (negative, n, d) = self.quotient_parts(other, places)?;
+        Ok(Dec {
+            coeff: rounded_quotient(negative, n, d, rounding)?,
+            scale: places,
+        })
+    }
+
+    /// `self / other` as whole numbers `n / d` in units of `10^-places`:
+    /// `a * 10^(other.scale + places) / (b * 10^self.scale)`, in 256 bits,
+    /// so no scale is aligned in an `i128` first.
+    fn quotient_parts(self, other: Dec, places: u32) -> Result<(bool, U256, U256), DecError> {
         if other.coeff == 0 {
             return Err(DecError::DivByZero);
         }
-        let (a, b, _) = self.aligned(other)?;
-        let negative = (a < 0) != (b < 0);
-        let (a, b) = (a.unsigned_abs(), b.unsigned_abs());
-        let mut q = a / b;
-        let mut r = a % b;
-        let step = |q: u128, r: u128| -> Result<(u128, u128), DecError> {
-            let r10 = r.checked_mul(10).ok_or(DecError::Overflow)?;
-            let q10 = q
-                .checked_mul(10)
-                .and_then(|q| q.checked_add(r10 / b))
-                .ok_or(DecError::Overflow)?;
-            Ok((q10, r10 % b))
-        };
-        for _ in 0..MAX_SCALE {
-            (q, r) = step(q, r)?;
+        let negative = (self.coeff < 0) != (other.coeff < 0);
+        let n = U256::product(self.coeff.unsigned_abs(), pow10_u(other.scale + places));
+        let d = U256::product(other.coeff.unsigned_abs(), pow10_u(self.scale));
+        Ok((negative, n, d))
+    }
+
+    /// Whether every digit of `coeff` (as a whole number, sign left out)
+    /// is made of the primes 2 and 5 only, and it is not zero: a divisor
+    /// whose quotients always end (v0.71), such as `100`, `4`, `0.5`,
+    /// `2.5`, `0.25`, or `1.6`. Dividing by it multiplies by a power of
+    /// ten and then by such a number, so the exact quotient has finitely
+    /// many places.
+    pub fn is_exact_divisor(self) -> bool {
+        let mut n = self.coeff.unsigned_abs();
+        if n == 0 {
+            return false;
         }
-        let next = r.checked_mul(10).ok_or(DecError::Overflow)? / b;
-        if next >= 5 {
-            q = q.checked_add(1).ok_or(DecError::Overflow)?;
+        while n % 2 == 0 {
+            n /= 2;
         }
-        let magnitude = i128::try_from(q).map_err(|_| DecError::Overflow)?;
-        let coeff = if negative { -magnitude } else { magnitude };
-        Ok(Dec {
-            coeff,
-            scale: MAX_SCALE,
+        while n % 5 == 0 {
+            n /= 5;
         }
-        .normalized())
+        n == 1
     }
 
     /// Takes the sign of the dividend, like `%` on `int`s.
@@ -258,9 +372,14 @@ impl Dec {
         if other.coeff == 0 {
             return Err(DecError::DivByZero);
         }
-        let (a, b, scale) = self.aligned(other)?;
-        let coeff = a.checked_rem(b).ok_or(DecError::Overflow)?;
-        Ok(Dec { coeff, scale })
+        // In 256 bits (v0.71): the remainder is below the divisor, but the
+        // operands written at one scale may not fit in an `i128`.
+        let (a, b, scale) = self.wide_aligned(other);
+        let (_, r) = a.div_rem(b);
+        Ok(Dec {
+            coeff: signed(self.coeff < 0, r)?,
+            scale,
+        })
     }
 
     pub fn checked_neg(self) -> DecResult {
@@ -277,15 +396,6 @@ impl Dec {
         } else {
             Ok(self)
         }
-    }
-
-    /// Without trailing zeros after the point.
-    fn normalized(mut self) -> Dec {
-        while self.scale > 0 && self.coeff % 10 == 0 {
-            self.coeff /= 10;
-            self.scale -= 1;
-        }
-        self
     }
 
     /// Exactly `places` places: rounded half away from zero, or padded.
@@ -369,6 +479,154 @@ impl Dec {
     }
 }
 
+/// `10^n` for `n` up to 38, as a `u128`.
+fn pow10_u(n: u32) -> u128 {
+    10u128.pow(n)
+}
+
+/// A magnitude with a sign as an `i128`: `2^127` only when negative.
+fn signed(negative: bool, n: U256) -> Result<i128, DecError> {
+    let n = n.to_u128().ok_or(DecError::Overflow)?;
+    let value = if negative {
+        0i128.checked_sub_unsigned(n)
+    } else {
+        i128::try_from(n).ok()
+    };
+    value.ok_or(DecError::Overflow)
+}
+
+/// `n / d` with the sign `negative`, rounded once to a whole number as
+/// `rounding` says (v0.71). Every rounding of a `decimal` or of `money`
+/// that divides goes through here, with `n` and `d` in 256 bits, so an
+/// intermediate never overflows when the result fits.
+pub(crate) fn rounded_quotient(
+    negative: bool,
+    n: U256,
+    d: U256,
+    rounding: Rounding,
+) -> Result<i128, DecError> {
+    if d.is_zero() {
+        return Err(DecError::DivByZero);
+    }
+    let (q, r) = n.div_rem(d);
+    let mut q = q.to_u128().ok_or(DecError::Overflow)?;
+    if !r.is_zero() {
+        // `r < d`, so `d - r` does not wrap; `r` against `d - r` is twice
+        // `r` against `d`.
+        let half = r.cmp(&d.wrapping_sub(r));
+        if rounding.away_by(negative, half, q % 2 != 0) {
+            q = q.checked_add(1).ok_or(DecError::Overflow)?;
+        }
+    }
+    signed(negative, U256::from(q))
+}
+
+/// A whole number of 256 bits, for the products and the scaled operands
+/// of the roundings (v0.71): two `i128` coefficients and a power of ten up
+/// to `10^36` always fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct U256 {
+    hi: u128,
+    lo: u128,
+}
+
+impl U256 {
+    pub(crate) const fn from(n: u128) -> U256 {
+        U256 { hi: 0, lo: n }
+    }
+
+    /// `a * b`, whole.
+    pub(crate) fn product(a: u128, b: u128) -> U256 {
+        const LOW: u128 = u64::MAX as u128;
+        let (a1, a0) = (a >> 64, a & LOW);
+        let (b1, b0) = (b >> 64, b & LOW);
+        let (p00, p01, p10, p11) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
+        // Each part is below 2^64, so the sum is below 2^66.
+        let mid = (p00 >> 64) + (p01 & LOW) + (p10 & LOW);
+        U256 {
+            hi: p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64),
+            lo: (p00 & LOW) | (mid << 64),
+        }
+    }
+
+    /// `self * b`, or `None` past 256 bits.
+    pub(crate) fn checked_mul(self, b: u128) -> Option<U256> {
+        let low = U256::product(self.lo, b);
+        let high = U256::product(self.hi, b);
+        if high.hi != 0 {
+            return None;
+        }
+        Some(U256 {
+            hi: low.hi.checked_add(high.lo)?,
+            lo: low.lo,
+        })
+    }
+
+    pub(crate) fn is_zero(self) -> bool {
+        self.hi == 0 && self.lo == 0
+    }
+
+    pub(crate) fn to_u128(self) -> Option<u128> {
+        (self.hi == 0).then_some(self.lo)
+    }
+
+    /// `self + other`; the callers' sums are far below 2^256.
+    fn wrapping_add(self, other: U256) -> U256 {
+        let (lo, carry) = self.lo.overflowing_add(other.lo);
+        U256 {
+            hi: self
+                .hi
+                .wrapping_add(other.hi)
+                .wrapping_add(u128::from(carry)),
+            lo,
+        }
+    }
+
+    fn wrapping_sub(self, other: U256) -> U256 {
+        let (lo, borrow) = self.lo.overflowing_sub(other.lo);
+        U256 {
+            hi: self
+                .hi
+                .wrapping_sub(other.hi)
+                .wrapping_sub(u128::from(borrow)),
+            lo,
+        }
+    }
+
+    /// The quotient and the remainder, for `d` not zero: bit by bit,
+    /// unless both fit in a `u128`.
+    pub(crate) fn div_rem(self, d: U256) -> (U256, U256) {
+        if self.hi == 0 && d.hi == 0 {
+            return (U256::from(self.lo / d.lo), U256::from(self.lo % d.lo));
+        }
+        let mut q = U256::from(0);
+        let mut r = U256::from(0);
+        for i in (0..256).rev() {
+            let bit = if i >= 128 {
+                (self.hi >> (i - 128)) & 1
+            } else {
+                (self.lo >> i) & 1
+            };
+            // `r < d`, so the shift loses at most the top bit, and then
+            // `r` is above `d`.
+            let carry = r.hi >> 127 != 0;
+            r = U256 {
+                hi: (r.hi << 1) | (r.lo >> 127),
+                lo: (r.lo << 1) | bit,
+            };
+            if carry || r >= d {
+                r = r.wrapping_sub(d);
+                if i >= 128 {
+                    q.hi |= 1 << (i - 128);
+                } else {
+                    q.lo |= 1 << i;
+                }
+            }
+        }
+        (q, r)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,8 +639,13 @@ mod tests {
     fn exact_arithmetic_and_text() {
         assert_eq!(d("0.1").checked_add(d("0.2")).unwrap().to_text(), "0.3");
         assert_eq!(d("19.99").checked_mul(d("3")).unwrap().to_text(), "59.97");
+        assert_eq!(d("2").checked_div(d("3")), Err(DecError::Inexact));
+        assert_eq!(d("1").checked_div(d("4")).unwrap().to_text(), "0.25");
         assert_eq!(
-            d("2").checked_div(d("3")).unwrap().to_text(),
+            d("2")
+                .div_rounded(d("3"), 18, Rounding::HalfUp)
+                .unwrap()
+                .to_text(),
             "0.666666666666666667"
         );
         assert_eq!(d("-7.5").checked_rem(d("2")).unwrap().to_text(), "-1.5");
@@ -448,6 +711,36 @@ mod tests {
     }
 
     #[test]
+    fn exact_divisors_have_no_prime_factor_but_2_and_5() {
+        for yes in [
+            "100", "1000", "4", "0.5", "2.5", "0.25", "1.6", "1", "1024", "-8",
+        ] {
+            assert!(d(yes).is_exact_divisor(), "{yes}");
+        }
+        for no in ["0", "0.00", "3", "1200", "0.3", "7", "36500", "1.1", "-6"] {
+            assert!(!d(no).is_exact_divisor(), "{no}");
+        }
+    }
+
+    #[test]
+    fn div_rounded_rounds_the_exact_quotient_once() {
+        let q = |a: &str, b: &str, places, r| d(a).div_rounded(d(b), places, r).unwrap().to_text();
+        assert_eq!(q("1", "8", 2, Rounding::HalfUp), "0.13");
+        assert_eq!(q("1", "8", 2, Rounding::HalfEven), "0.12");
+        assert_eq!(q("-1", "8", 2, Rounding::Floor), "-0.13");
+        assert_eq!(q("-1", "8", 2, Rounding::Ceiling), "-0.12");
+        assert_eq!(q("1", "4", 4, Rounding::Up), "0.2500");
+        // No second rounding: 0.4999...95 is below the half.
+        assert_eq!(q("0.999999999999999999", "2", 0, Rounding::HalfUp), "0");
+        assert_eq!(q("24301.50", "1200", 3, Rounding::HalfUp), "20.251");
+        // A divisor near 2^127 does not overflow the long division.
+        let big = "170141183460469231731687303715884105.727";
+        let less = "170141183460469231731687303715884105.726";
+        assert_eq!(q(less, big, 2, Rounding::HalfUp), "1.00");
+        assert_eq!(q(less, big, 18, Rounding::Down), "0.999999999999999999");
+    }
+
+    #[test]
     fn comparison_ignores_scale() {
         assert_eq!(d("1.50").compare(d("1.5")), Ordering::Equal);
         assert_eq!(d("-0.5").compare(d("0")), Ordering::Less);
@@ -466,6 +759,26 @@ mod tests {
             Err(DecError::Overflow)
         );
         assert_eq!(d("1").checked_div(d("0.00")), Err(DecError::DivByZero));
+        assert_eq!(
+            d("1").div_rounded(d("0"), 2, Rounding::Up),
+            Err(DecError::DivByZero)
+        );
+        // v0.71: past 18 places, a product or quotient stops.
+        assert_eq!(
+            d("0.0000000001").checked_mul(d("0.0000000003")),
+            Err(DecError::Inexact)
+        );
+        assert_eq!(
+            d("0.5000000000").checked_mul(d("0.5000000000")),
+            Ok(Dec {
+                coeff: 250_000_000_000_000_000,
+                scale: 18
+            })
+        );
+        assert_eq!(
+            d("0.000000000000000001").checked_div(d("4")),
+            Err(DecError::Inexact)
+        );
         assert!(Dec::parse("0.1234567890123456789").is_err());
     }
 }

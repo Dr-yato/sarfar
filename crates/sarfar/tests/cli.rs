@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.70.0"
+        "sarfar 0.71.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.70"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.71"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1813,6 +1813,57 @@ fn money_times_a_decimal_reports_sfr_e0097_and_does_not_run() {
         stderr.contains("suggested fix: Write `mul(net, 0.07d, Rounding.HalfUp)`"),
         "{stderr}"
     );
+}
+
+#[test]
+fn run_division_example() {
+    // v0.71: 24301.50 * 4 / 1200 = 81.005 exactly, rounded once to USD
+    // 81.01; 249.95 * 0.19 = 47.4905; 1/3 to 6 places; 4/1200 =
+    // 0.003333...; 4984 / 283.45 = 17.5833...; 2.5 to the even 2; 2.345 to
+    // the even 2.34.
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples").join("division.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "interest: USD 81.01\nvat rate: 0.19\nvat: EUR 47.49\na third: 0.333333\nmonthly rate: 0.00333333\npaid: 17.58%\n2\n2.34\n"
+    );
+}
+
+#[test]
+fn a_decimal_division_that_would_round_reports_sfr_e0099_and_does_not_run() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("decimal-division.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.stdout, "");
+        assert_eq!(report.diagnostics.len(), 1);
+        let d = &report.diagnostics[0];
+        assert_eq!(d.id, "SFR-E0099");
+        assert_eq!(d.category, sarfarc::Category::Type);
+        assert_eq!((d.span.start.line, d.span.start.column), (5, 16));
+        assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0099");
+        assert!(d
+            .suggested_fix
+            .as_deref()
+            .is_some_and(|f| f.contains("`prorate(balance, rate, 1200d, Rounding.HalfUp)`")));
+    }
 }
 
 #[test]

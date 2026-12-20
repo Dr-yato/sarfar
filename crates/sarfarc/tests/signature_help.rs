@@ -448,6 +448,8 @@ fn the_formatting_built_ins_of_v0_61_show_their_forms_too() {
         [
             "to_fixed(x: float, places: int) -> string",
             "to_fixed(d: decimal, places: int) -> string",
+            // v0.71: a decimal's rounding may be named.
+            "to_fixed(d: decimal, places: int, r: Rounding) -> string",
         ]
     );
     assert_eq!(active_signature, 0);
@@ -469,15 +471,29 @@ fn the_formatting_built_ins_of_v0_61_show_their_forms_too() {
 
 #[test]
 fn the_money_built_ins_of_v0_70_show_their_rounding() {
-    // One form each: the `Rounding` is the last parameter.
-    let (labels, _, active) = overloads("x := mul(money(1d, \"EUR\"), 0.19d, ");
-    assert_eq!(labels, ["mul(m: money, by: decimal, r: Rounding) -> money"]);
+    // The `Rounding` is the last parameter. v0.71: `mul` also has a form
+    // for two decimals, with places.
+    let (labels, active_signature, active) = overloads("x := mul(money(1d, \"EUR\"), 0.19d, ");
+    assert_eq!(
+        labels,
+        [
+            "mul(m: money, by: decimal, r: Rounding) -> money",
+            "mul(a: decimal, b: decimal, places: int, r: Rounding) -> decimal"
+        ]
+    );
+    assert_eq!(active_signature, 0);
     assert_eq!(active, 2);
     // `by` and the two parts of a share show the types they are given.
+    // v0.71: `div` has a form for money and one for two decimals.
+    let (labels, active_signature, _) = overloads("x := div(money(1d, \"EUR\"), 3, ");
     assert_eq!(
-        overloads("x := div(money(1d, \"EUR\"), 3, ").0,
-        ["div(m: money, by: int, r: Rounding) -> money"]
+        labels,
+        [
+            "div(m: money, by: int, r: Rounding) -> money",
+            "div(a: decimal, b: decimal, places: int, r: Rounding) -> decimal",
+        ]
     );
+    assert_eq!(active_signature, 0);
     assert_eq!(
         overloads("x := prorate(").0,
         ["prorate(m: money, part: int, whole: int, r: Rounding) -> money"]
@@ -490,9 +506,10 @@ fn the_money_built_ins_of_v0_70_show_their_rounding() {
         overloads("x := prorate(money(1d, \"EUR\"), money(1d, \"USD\"), ").0,
         ["prorate(m: money, part: money, whole: money, r: Rounding) -> money"]
     );
+    // v0.71: `ratio` names its places and its rounding.
     assert_eq!(
         overloads("x := ratio(").0,
-        ["ratio(a: money, b: money) -> decimal"]
+        ["ratio(a: money, b: money, places: int, r: Rounding) -> decimal"]
     );
     assert_eq!(
         overloads("x := convert(").0,
@@ -560,4 +577,30 @@ fn the_money_built_ins_of_v0_70_show_their_rounding() {
     assert_eq!(active_signature, 0);
     let (_, active_signature, active) = overloads("x := money(1.005d, \"EUR\", ");
     assert_eq!((active_signature, active), (1, 2));
+}
+
+#[test]
+fn the_division_built_ins_of_v0_71_show_their_places_and_rounding() {
+    // `div` of two decimals: its form is active once the first argument
+    // is a decimal, and the places and the rounding are its last two.
+    let (labels, active_signature, active) = overloads("x := div(10d, 3d, 2, ");
+    assert_eq!(
+        labels[active_signature],
+        "div(a: decimal, b: decimal, places: int, r: Rounding) -> decimal"
+    );
+    assert_eq!((active_signature, active), (1, 3));
+    assert_eq!(overloads("x := div(").1, 0);
+    // `to_int` of a decimal may name its rounding.
+    let (labels, _, _) = overloads("n := to_int(");
+    assert_eq!(
+        labels,
+        [
+            "to_int(x: float) -> int",
+            "to_int(d: decimal) -> int",
+            "to_int(d: decimal, r: Rounding) -> int",
+        ]
+    );
+    assert_eq!(overloads("n := to_int(2.5d").1, 1);
+    let (_, _, active) = overloads("x := ratio(money(1d, \"EUR\"), money(3d, \"EUR\"), 4, ");
+    assert_eq!(active, 3);
 }

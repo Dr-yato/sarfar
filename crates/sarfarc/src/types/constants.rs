@@ -76,6 +76,10 @@ impl Checker {
                 None => self.check_expr(&decl.init, None),
             };
             self.const_init = None;
+            if ty == Type::Decimal {
+                // What a divisor may name (v0.71).
+                self.note_const_decimal(decl);
+            }
             self.consts.insert(decl.name.clone(), ty);
         }
     }

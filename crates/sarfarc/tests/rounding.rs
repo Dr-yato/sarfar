@@ -111,12 +111,14 @@ fn check_vectors(prefix: &str) -> usize {
 
 #[test]
 fn mul_agrees_with_pythons_decimal_for_every_rounding() {
-    assert_eq!(check_vectors("mul("), 2093);
+    // v0.71: `mul` of two decimals has its own vectors (tests/division.rs).
+    assert_eq!(check_vectors("mul(money("), 2093);
 }
 
 #[test]
 fn div_agrees_with_pythons_decimal_for_every_rounding() {
-    assert_eq!(check_vectors("div("), 2093);
+    // v0.71: `div` of two decimals has its own vectors (tests/division.rs).
+    assert_eq!(check_vectors("div(money("), 2093);
 }
 
 #[test]
@@ -279,21 +281,23 @@ echo(div(ten, 4, Rounding.HalfUp))",
         "EUR 3.33\nEUR 3.34\nEUR 3.34\nEUR 3.33\nEUR -3.34\nEUR -3.34\nEUR -3.33\nEUR -3.33\nEUR -3.34\nEUR 100.00\nEUR 84.03\nJPY 12\nKWD 0.333\nEUR 2.50\n",
     );
     // 1 / 8.000000000000000001 is just under 0.125, and
-    // 1 / 7.999999999999999999 just over it. A `decimal` quotient is
-    // rounded to 18 places first and lands on 0.125 both times, so rounding
-    // it again goes the wrong way; `div` rounds the exact quotient.
+    // 1 / 7.999999999999999999 just over it. A `decimal` quotient rounded
+    // to 18 places first (what `/` did before v0.71, now written as
+    // `div(a, b, 18, r)`) lands on 0.125 both times, so rounding it again
+    // goes the wrong way; `div` rounds the exact quotient once.
     assert_run(
         &main_of(
             "\
 one := money(1d, \"EUR\")
 echo(div(one, 8.000000000000000001d, Rounding.HalfUp))
 echo(div(one, 7.999999999999999999d, Rounding.HalfDown))
-echo(amount(one) / 8.000000000000000001d)
-echo(round_to(amount(one) / 8.000000000000000001d, 2))
+echo(div(amount(one), 8.000000000000000001d, 18, Rounding.HalfUp))
+echo(round_to(div(amount(one), 8.000000000000000001d, 18, Rounding.HalfUp), 2))
+echo(div(amount(one), 8.000000000000000001d, 2, Rounding.HalfUp))
 echo(prorate(one, 1d, 8.000000000000000001d, Rounding.HalfUp))
 echo(prorate(one, 1d, 7.999999999999999999d, Rounding.HalfDown))",
         ),
-        "EUR 0.12\nEUR 0.13\n0.125\n0.13\nEUR 0.12\nEUR 0.13\n",
+        "EUR 0.12\nEUR 0.13\n0.125000000000000000\n0.13\n0.12\nEUR 0.12\nEUR 0.13\n",
     );
 }
 
@@ -326,15 +330,16 @@ fn ratio_is_the_quotient_of_two_amounts_as_a_decimal() {
     assert_run(
         &main_of(
             "\
-echo(ratio(money(50.00d, \"EUR\"), money(200.00d, \"EUR\")))
-echo(ratio(money(1d, \"EUR\"), money(3d, \"EUR\")))
-echo(ratio(money(2d, \"EUR\"), money(3d, \"EUR\")))
-echo(ratio(money(-1d, \"JPY\"), money(8d, \"JPY\")))
-echo(ratio(money(0d, \"KWD\"), money(1.5d, \"KWD\")))
-echo(ratio(money(3d, \"USD\"), money(3d, \"USD\")))
-echo(ratio(money(1d, \"EUR\"), money(3d, \"EUR\")) == amount(money(1d, \"EUR\")) / amount(money(3d, \"EUR\")))",
+echo(ratio(money(50.00d, \"EUR\"), money(200.00d, \"EUR\"), 2, Rounding.HalfUp))
+echo(ratio(money(1d, \"EUR\"), money(3d, \"EUR\"), 18, Rounding.HalfUp))
+echo(ratio(money(2d, \"EUR\"), money(3d, \"EUR\"), 18, Rounding.HalfUp))
+echo(ratio(money(-1d, \"JPY\"), money(8d, \"JPY\"), 3, Rounding.HalfUp))
+echo(ratio(money(0d, \"KWD\"), money(1.5d, \"KWD\"), 0, Rounding.HalfUp))
+echo(ratio(money(3d, \"USD\"), money(3d, \"USD\"), 0, Rounding.HalfUp))
+echo(ratio(money(1d, \"EUR\"), money(3d, \"EUR\"), 18, Rounding.HalfUp) == div(amount(money(1d, \"EUR\")), amount(money(3d, \"EUR\")), 18, Rounding.HalfUp))",
         ),
-        // Rounded like decimal `/`: 18 places, half away from zero.
+        // v0.71: rounded once, to the places and the way the call names;
+        // 18 places, half away from zero, is what `ratio(a, b)` did.
         "0.25\n0.333333333333333333\n0.666666666666666667\n-0.125\n0\n1\ntrue\n",
     );
 }
@@ -420,8 +425,10 @@ echo(round_to(money(5d, \"JPY\"), 0, Rounding.Up))",
         "echo(round_to(money(1d, \"JPY\"), 1, Rounding.HalfUp))",
         "echo(round_to(money(1d, \"KWD\"), 4, Rounding.HalfUp))",
         "echo(round_to(money(1d, \"EUR\"), -1, Rounding.HalfUp))",
-        "echo(round_to(1.5d, 19, Rounding.HalfUp))",
-        "echo(round_to(1.5d, -1, Rounding.HalfUp))",
+        // v0.71: a literal out of range is SFR-E0087 before the run, so
+        // the places of a decimal come from a variable here.
+        "p := 19\necho(round_to(1.5d, p, Rounding.HalfUp))",
+        "p := -1\necho(round_to(1.5d, p, Rounding.HalfUp))",
     ] {
         let d = assert_runtime(&main_of(body), "SFR-E0047");
         assert!(d.message.contains("`round_to`"), "{}", d.message);
@@ -487,15 +494,15 @@ echo(usd)",
     );
     // The quotient is exact before its one rounding: 1 / 8.000000000000000001
     // is just under the tie, and 1 / 7.999999999999999999 just over it. A
-    // `decimal` quotient is 0.125 both times.
+    // `decimal` quotient of 18 places is 0.125 both times.
     assert_run(
         &main_of(
             "\
 one := money(1d, \"USD\")
 echo(convert_div(one, \"EUR\", 8.000000000000000001d, Rounding.HalfUp))
 echo(convert_div(one, \"EUR\", 7.999999999999999999d, Rounding.HalfDown))
-echo(money(amount(one) / 8.000000000000000001d, \"EUR\", Rounding.HalfUp))
-echo(convert(one, \"EUR\", 1d / 8.000000000000000001d, Rounding.HalfUp))",
+echo(money(div(amount(one), 8.000000000000000001d, 18, Rounding.HalfUp), \"EUR\", Rounding.HalfUp))
+echo(convert(one, \"EUR\", div(1d, 8.000000000000000001d, 18, Rounding.HalfUp), Rounding.HalfUp))",
         ),
         "EUR 0.12\nEUR 0.13\nEUR 0.13\nEUR 0.13\n",
     );
@@ -764,8 +771,8 @@ fn dividing_by_zero_stops_the_program_with_sfr_e0019() {
         "echo(prorate(m, 0, 0, Rounding.HalfUp))",
         "echo(prorate(m, 1d, 0.0d, Rounding.HalfUp))",
         "echo(prorate(m, m, money(0d, \"EUR\"), Rounding.HalfUp))",
-        "echo(ratio(m, money(0d, \"EUR\")))",
-        "echo(ratio(money(0d, \"EUR\"), money(0d, \"EUR\")))",
+        "echo(ratio(m, money(0d, \"EUR\"), 2, Rounding.HalfUp))",
+        "echo(ratio(money(0d, \"EUR\"), money(0d, \"EUR\"), 2, Rounding.HalfUp))",
     ] {
         let src = main_of(&format!("{m}{body}"));
         let d = assert_runtime(&src, "SFR-E0019");
@@ -779,7 +786,7 @@ fn dividing_by_zero_stops_the_program_with_sfr_e0019() {
 fn two_currencies_stop_the_program_with_sfr_e0070() {
     let m = "eur := money(10d, \"EUR\")\nusd := money(10d, \"USD\")\n";
     for body in [
-        "echo(ratio(eur, usd))",
+        "echo(ratio(eur, usd, 2, Rounding.HalfUp))",
         "echo(prorate(eur, eur, usd, Rounding.HalfUp))",
         "echo(prorate(eur, usd, eur, Rounding.HalfUp))",
         "echo(allocate(eur, [eur, usd]))",
@@ -828,13 +835,14 @@ fn a_result_that_does_not_fit_stops_the_program_and_never_wraps() {
         "echo(round_to(max, 0, Rounding.Ceiling))",
         "echo(round_to(-max, 1, Rounding.Floor))",
         "echo(max + money(0.01d, \"USD\"))",
-        "echo(ratio(max, money(0.01d, \"USD\")))",
-        "echo(allocate(max, [9223372036854775807, 9223372036854775806]))",
+        "echo(ratio(max, money(0.01d, \"USD\"), 18, Rounding.HalfUp))",
     ] {
         let d = assert_runtime(&main_of(&format!("{max}{big}{body}")), "SFR-E0020");
         assert_eq!(d.category, Category::Runtime);
     }
-    // Just inside the range, the same calls give exact results.
+    // Just inside the range, the same calls give exact results. (v0.71:
+    // `allocate` with weights near the largest `int` forms its shares in
+    // 256 bits and no longer stops.)
     assert_run(
         &main_of(&format!(
             "{max}{big}\
@@ -846,13 +854,15 @@ parts := split(max, 3, Leftover.Last)
 echo(parts[0] + parts[1] + parts[2] == max)
 shares := allocate(max, [1, 1])
 echo(shares[0] + shares[1] == max)
+huge := allocate(max, [9223372036854775807, 9223372036854775806])
+echo(huge[0] + huge[1] == max)
 echo(sign(max))
 echo(sign(-max))
-echo(ratio(max, max))
+echo(ratio(max, max, 0, Rounding.HalfUp))
 echo(mul(big, 1000000000000000d, Rounding.HalfUp))
 echo(div(big, 0.0000000000000001d, Rounding.HalfUp))"
         )),
-        "true\ntrue\nUSD 1701411834604692317316873037158841057.00\ntrue\ntrue\ntrue\n1\n-1\n1\nUSD 100000000000000000000000000000000000.00\nUSD 1000000000000000000000000000000000000.00\n",
+        "true\ntrue\nUSD 1701411834604692317316873037158841057.00\ntrue\ntrue\ntrue\ntrue\n1\n-1\n1\nUSD 100000000000000000000000000000000000.00\nUSD 1000000000000000000000000000000000000.00\n",
     );
 }
 
@@ -979,7 +989,7 @@ fn dividing_money_with_an_operator_names_the_function_to_call() {
     let f = fix("echo(m / 1.19d)");
     assert!(f.contains("`div(m, 1.19d, Rounding.HalfUp)`"), "{f}");
     let f = fix("echo(m / n)");
-    assert!(f.contains("`ratio(m, n)`"), "{f}");
+    assert!(f.contains("`ratio(m, n, 18, Rounding.HalfUp)`"), "{f}");
     let f = fix("echo(m % 3)");
     assert!(f.contains("split") && f.contains("div"), "{f}");
     let f = fix("echo(m * n)");
@@ -1001,7 +1011,9 @@ fn dividing_money_with_an_operator_names_the_function_to_call() {
 fn the_new_functions_check_their_argument_types() {
     let m = "m := money(10d, \"EUR\")\n";
     for body in [
-        "echo(mul(1d, 2d, Rounding.HalfUp))",
+        // v0.71: `mul(1d, 2d, ...)` is the decimal form, so a first
+        // argument that is neither money nor a decimal.
+        "echo(mul(\"1\", 2d, Rounding.HalfUp))",
         "echo(mul(m, 1.5, Rounding.HalfUp))",
         "echo(mul(m, m, Rounding.HalfUp))",
         "echo(mul(m, \"2\", Rounding.HalfUp))",
@@ -1017,9 +1029,11 @@ fn the_new_functions_check_their_argument_types() {
         "echo(prorate(m, 1.5, 2.5, Rounding.HalfUp))",
         "echo(prorate(1d, 1, 2, Rounding.HalfUp))",
         "echo(prorate(m, 1, 2, Leftover.Last))",
-        "echo(ratio(m, 2d))",
-        "echo(ratio(2d, m))",
-        "echo(ratio(m, 2))",
+        "echo(ratio(m, 2d, 2, Rounding.HalfUp))",
+        "echo(ratio(2d, m, 2, Rounding.HalfUp))",
+        "echo(ratio(m, 2, 2, Rounding.HalfUp))",
+        "echo(ratio(m, m, 2d, Rounding.HalfUp))",
+        "echo(ratio(m, m, 2, Leftover.First))",
         "echo(sign(\"x\"))",
         "echo(sign(1.5))",
         "echo(sign(true))",
@@ -1045,7 +1059,7 @@ fn the_new_functions_check_their_argument_types() {
         "echo(allocate(m, [1, 2d]))",
         "echo(allocate(m, 3))",
         "x: decimal := mul(m, 2d, Rounding.Up)\necho(x)",
-        "x: money := ratio(m, m)\necho(x)",
+        "x: money := ratio(m, m, 2, Rounding.HalfUp)\necho(x)",
         "x: decimal := sign(m)\necho(x)",
         "x: Rounding := Leftover.First\necho(x)",
     ] {
@@ -1058,7 +1072,7 @@ fn the_new_functions_check_their_argument_types() {
         "echo(prorate(m, 1))",
         "echo(prorate(m, 1, 2, Rounding.Up, 3))",
         "echo(ratio(m))",
-        "echo(ratio(m, m, m))",
+        "echo(ratio(m, m, 2, Rounding.Up, 1))",
         "echo(sign())",
         "echo(sign(m, m))",
         "echo(money(1d))",
@@ -1120,7 +1134,7 @@ main {
     a := mul(m, 0.19d, Rounding.HalfUp)
     b := div(m, 3, Rounding.HalfUp)
     c := prorate(m, 1, 3, Rounding.HalfUp)
-    d := ratio(m, m)
+    d := ratio(m, m, 2, Rounding.HalfUp)
     e := sign(m)
     f := split(m, 3, Leftover.First)
     g := Rounding.HalfUp
@@ -1347,7 +1361,7 @@ main {
     echo(div( m, 3 ,Rounding.HalfEven))
     echo(prorate(m,1,3,Rounding.Down))
     xs: [money] := split(m,2,Leftover.First)
-    echo(ratio(xs[0],m))
+    echo(ratio(xs[0],m,4,Rounding.HalfUp))
     echo(sign(m))
     echo(round_to(m,0,Rounding.Up))
     echo(convert(m,\"EUR\",0.92d,Rounding.HalfUp))
@@ -1367,7 +1381,7 @@ main {
     echo(div(m, 3, Rounding.HalfEven))
     echo(prorate(m, 1, 3, Rounding.Down))
     xs: [money] := split(m, 2, Leftover.First)
-    echo(ratio(xs[0], m))
+    echo(ratio(xs[0], m, 4, Rounding.HalfUp))
     echo(sign(m))
     echo(round_to(m, 0, Rounding.Up))
     echo(convert(m, \"EUR\", 0.92d, Rounding.HalfUp))
@@ -1381,7 +1395,7 @@ main {
     assert_eq!(format_source("test.sfr", &formatted).unwrap(), formatted);
     assert_run(
         &formatted,
-        "USD 1.70\nUSD 6.66\nUSD 6.66\n0.500250125062531266\n1\nUSD 20.00\nEUR 18.39\nEUR 18.42\nUSD 1.01\nRounding.Floor\n",
+        "USD 1.70\nUSD 6.66\nUSD 6.66\n0.5003\n1\nUSD 20.00\nEUR 18.39\nEUR 18.42\nUSD 1.01\nRounding.Floor\n",
     );
 }
 
@@ -1483,7 +1497,7 @@ share(m: &money, of: &money) -> decimal {
     echo(prorate(m, m, of, Rounding.Down))
     echo(round_to(m, 0, Rounding.Up))
     echo(div(m, 3, Rounding.Up))
-    return ratio(m, of)
+    return ratio(m, of, 2, Rounding.HalfUp)
 }
 
 main {
@@ -1658,7 +1672,10 @@ fn a_new_built_in_used_as_a_value_suggests_a_closure_that_checks() {
             "prorate",
             "fn(m: money, part: int, whole: int, r: Rounding) -> money { prorate(m, part, whole, r) }",
         ),
-        ("ratio", "fn(a: money, b: money) -> decimal { ratio(a, b) }"),
+        (
+            "ratio",
+            "fn(a: money, b: money, places: int, r: Rounding) -> decimal { ratio(a, b, places, r) }",
+        ),
         ("sign", "fn(n: int) -> int { sign(n) }"),
         (
             "convert",
@@ -1727,7 +1744,7 @@ main {
     echo(split(total, 3, Leftover.Last))
     echo(allocate(total, [1, 2]))
     echo(prorate(total, 15, 31, Rounding.HalfUp))
-    echo(ratio(price, total))
+    echo(ratio(price, total, 4, Rounding.HalfUp))
     echo(convert(price, \"EUR\", 0.92d, Rounding.HalfUp))
     echo(convert_div(price, \"EUR\", 1.0850d, Rounding.HalfUp))
 }
@@ -1745,7 +1762,7 @@ main {
             "[USD 21.65, USD 21.65, USD 21.67]",
             "[USD 21.66, USD 43.31]",
             "USD 31.44",
-            "0.307680467908265353",
+            "0.3077",
             "EUR 18.39",
             "EUR 18.42",
         ]
@@ -1939,8 +1956,9 @@ fn a_variant_without_its_enum_and_a_wrong_count_say_what_to_write() {
     );
     let d = only_static(&main_of("echo(money(1d))"), "SFR-E0009");
     assert_eq!(d.message, "`money` expects 2 or 3 argument(s), found 1");
+    // v0.71: `mul` has a form of two decimals with four arguments.
     let d = only_static(&main_of(&format!("{m}echo(mul(m))")), "SFR-E0009");
-    assert_eq!(d.message, "`mul` expects 3 argument(s), found 1");
+    assert_eq!(d.message, "`mul` expects 3 or 4 argument(s), found 1");
     let d = only_static(
         &main_of("echo(split(\"a b\", \" \", Leftover.First))"),
         "SFR-E0009",

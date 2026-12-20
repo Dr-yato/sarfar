@@ -1609,6 +1609,66 @@ fn check_and_explain_know_the_rounding_ids_of_v0_70() {
 }
 
 #[test]
+fn check_run_and_explain_know_the_division_ids_of_v0_71() {
+    let mut server = Server::ready();
+    for (id, title) in [
+        ("SFR-E0099", "decimal division that would have to round"),
+        ("SFR-E0100", "a decimal result needs more than 18 places"),
+    ] {
+        let result = server.call("sarfar_explain", json!({"id": id}));
+        assert_eq!(result["isError"], false, "{id}");
+        let out = structured(&result);
+        assert_eq!(out["title"], title);
+        assert!(out["markdown"].as_str().unwrap().contains("div("), "{id}");
+        assert_eq!(DIAGNOSTICS_MD.matches(&format!("### {id} ")).count(), 1);
+    }
+    // The loan of the benchmark: `sarfar_check` reports what `sarfar check
+    // --output json` reports, with the `prorate` call as the fix.
+    let src = "interest(balance: money, rate: decimal) -> money {\n    monthly := rate / 1200d\n    return mul(balance, monthly, Rounding.HalfUp)\n}\n\nmain {\n    echo(interest(money(24301.50d, \"USD\"), 4d))\n    echo(ratio(money(1d, \"USD\"), money(3d, \"USD\")))\n}\n";
+    let dir = temp_dir("division");
+    let file = dir.join("loan.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0099", "SFR-E0098"]);
+    for (d, call) in diags.iter().zip([
+        "`prorate(balance, rate, 1200d, Rounding.HalfUp)`",
+        "`ratio(money(1d, \"USD\"), money(3d, \"USD\"), 18, Rounding.HalfUp)`",
+    ]) {
+        assert!(d["suggested_fix"].as_str().unwrap().contains(call), "{d}");
+        assert_eq!(d["category"], "type");
+    }
+    // With the fixes pasted in, it runs and gives the half cent back.
+    let fixed = src
+        .replace(
+            "    monthly := rate / 1200d\n    return mul(balance, monthly, Rounding.HalfUp)",
+            "    return prorate(balance, rate, 1200d, Rounding.HalfUp)",
+        )
+        .replace(
+            "money(3d, \"USD\"))",
+            "money(3d, \"USD\"), 4, Rounding.HalfUp)",
+        );
+    let result = server.call("sarfar_run", json!({"source": fixed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["stdout"], "USD 81.01\n0.3333\n");
+    // A quotient that would need more than 18 places stops the run.
+    let src = "main {\n    tiny := 0.000000000000000001d\n    echo(tiny / 4d)\n}\n";
+    let result = server.call("sarfar_run", json!({"source": src}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0100");
+    assert_eq!(d["category"], "runtime");
+    assert!(d["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .contains("`div(tiny, 4d, 18, Rounding.HalfUp)`"));
+    server.finish();
+}
+
+#[test]
 fn check_and_explain_know_the_trait_object_ids_of_v0_56() {
     let shapes = "trait Same {\n    same(self: &Self, other: &Self) -> bool\n}\n\ntrait Shape {\n    area(self: &Self) -> int\n}\n\nstruct Square {\n    side: int\n}\n\nimpl Shape for Square {\n    area(self: &Square) -> int {\n        return self.side * self.side\n    }\n}\n\n";
     let mut server = Server::ready();

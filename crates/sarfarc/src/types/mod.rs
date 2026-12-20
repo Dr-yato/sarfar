@@ -16,6 +16,7 @@ mod calls;
 mod closures;
 mod constants;
 mod desugar;
+mod division;
 mod generics;
 mod loop_vars;
 mod lower;
@@ -178,6 +179,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         annotation: None,
         bound_capture: None,
         const_init: None,
+        division: division::Division::default(),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -186,6 +188,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
     cx.dyn_traits = trait_objects::DynTraits::new(program);
     cx.register(program);
     cx.check_items(program);
+    cx.finish_division_fixes();
     // Hover shows a named function value's own type, even where it lends
     // its argument and so is used at another type (v0.50).
     for (span, ty) in std::mem::take(&mut cx.fn_value_types) {
@@ -341,6 +344,9 @@ struct Checker {
     /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
     /// `SFR-E0079` can point at the `dyn` type rather than at the name.
     annotation: Option<Span>,
+    /// What the fixes of `SFR-E0099` need (v0.71): constants that are
+    /// decimal literals, and locals that are only a refused quotient.
+    division: division::Division,
 }
 
 impl Checker {
@@ -668,6 +674,7 @@ impl Checker {
             }
             Expr::Name { name, span } => {
                 if let Some(binding) = self.lookup(name) {
+                    self.read_local(binding.span);
                     // A borrow reads as the value it points at.
                     return binding.ty.referent().clone();
                 }
@@ -775,7 +782,10 @@ impl Checker {
             },
             Expr::Binary {
                 op, left, right, ..
-            } => self.synth_binary(*op, left, right),
+            } => {
+                let whole_init = let_name.is_some();
+                self.synth_binary(expr, *op, left, right, whole_init)
+            }
             Expr::Call { callee, args, span } => {
                 let ret = match self.method_call(callee, args, *span) {
                     None => self.synth_call(callee, args, *span, expected),
@@ -1023,7 +1033,16 @@ impl Checker {
         }
     }
 
-    fn synth_binary(&mut self, op: BinOp, left: &Expr, right: &Expr) -> Type {
+    /// `whole_init` is true when `expr` is the whole initializer of a
+    /// `:=` (v0.71: for the fix of a refused decimal division).
+    fn synth_binary(
+        &mut self,
+        expr: &Expr,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        whole_init: bool,
+    ) -> Type {
         match op {
             // `string + string` concatenates (v0.15); the left operand decides.
             BinOp::Add => {
@@ -1086,6 +1105,10 @@ impl Checker {
                         return Type::Money;
                     }
                     let r = self.numeric_right(op, left, &want, right, r);
+                    // v0.71: a product may hold a refused quotient.
+                    if l == Type::Decimal && r == Type::Decimal {
+                        self.decimal_product(expr, whole_init);
+                    }
                     return if l == Type::Error || r == Type::Error {
                         Type::Error
                     } else {
@@ -1093,6 +1116,11 @@ impl Checker {
                     };
                 }
                 let r = self.right_operand(op, left, &want, right);
+                // v0.71: a decimal quotient must be exact, or say how it
+                // rounds.
+                if op == BinOp::Div && l == Type::Decimal && r == Type::Decimal {
+                    self.decimal_quotient(expr, left, right, whole_init);
+                }
                 if l == Type::Error || r == Type::Error {
                     Type::Error
                 } else {
@@ -1251,6 +1279,12 @@ impl Checker {
 
     /// The binding `name` refers to. Inside a closure, a binding from
     /// outside it is recorded as a capture and reads as immutable (v0.25).
+    /// The binding `name` reads, without noting a capture: for the fixes
+    /// of `SFR-E0099` (v0.71), which only look.
+    fn lookup_quiet(&self, name: &str) -> Option<&Binding> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
     fn lookup(&self, name: &str) -> Option<Binding> {
         for (depth, scope) in self.scopes.iter().enumerate().rev() {
             if let Some(binding) = scope.get(name) {

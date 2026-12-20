@@ -144,6 +144,12 @@ pub enum ErrorId {
     /// A money built-in called without the `Rounding` or `Leftover` it
     /// must name (v0.70).
     RoundingNotNamed,
+    /// `decimal / decimal` whose quotient the checker cannot see is exact
+    /// (v0.71).
+    InexactDivision,
+    /// A `decimal` result whose exact value needs more than 18 places
+    /// (v0.71).
+    PlacesLost,
 }
 
 impl ErrorId {
@@ -235,6 +241,8 @@ impl ErrorId {
         ErrorId::EnvNotGranted,
         ErrorId::UnroundedMoney,
         ErrorId::RoundingNotNamed,
+        ErrorId::InexactDivision,
+        ErrorId::PlacesLost,
     ];
 
     pub fn code(self) -> &'static str {
@@ -326,6 +334,8 @@ impl ErrorId {
             ErrorId::EnvNotGranted => "SFR-E0094",
             ErrorId::UnroundedMoney => "SFR-E0097",
             ErrorId::RoundingNotNamed => "SFR-E0098",
+            ErrorId::InexactDivision => "SFR-E0099",
+            ErrorId::PlacesLost => "SFR-E0100",
         }
     }
 
@@ -418,6 +428,8 @@ impl ErrorId {
             ErrorId::EnvNotGranted => "sfr-e0094",
             ErrorId::UnroundedMoney => "sfr-e0097",
             ErrorId::RoundingNotNamed => "sfr-e0098",
+            ErrorId::InexactDivision => "sfr-e0099",
+            ErrorId::PlacesLost => "sfr-e0100",
         }
     }
 
@@ -455,6 +467,7 @@ impl ErrorId {
             | ErrorId::BoundReceiver
             | ErrorId::UnroundedMoney
             | ErrorId::RoundingNotNamed
+            | ErrorId::InexactDivision
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -501,6 +514,7 @@ impl ErrorId {
             | ErrorId::StepLimit
             | ErrorId::CurrencyMismatch
             | ErrorId::InvalidMoney
+            | ErrorId::PlacesLost
             | ErrorId::Internal => Category::Runtime,
             ErrorId::Io => Category::Io,
             ErrorId::CapabilityDeclaration
@@ -771,7 +785,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 87);
+        assert_eq!(seen.len(), 89);
     }
 
     #[test]

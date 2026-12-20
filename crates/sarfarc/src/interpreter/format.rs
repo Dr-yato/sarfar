@@ -22,12 +22,26 @@ impl Vm<'_> {
         len >= 2 && matches!(self.stack[len - 2], Value::Decimal(_))
     }
 
-    pub(super) fn format_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
+    pub(super) fn format_builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<Value> {
         let value = match which {
+            // `to_fixed(d, places, r)` names its rounding (v0.71).
             Builtin::ToFixed => {
+                let rounding = if argc == 3 {
+                    Some(self.pop_rounding(span)?)
+                } else {
+                    None
+                };
                 let places = self.pop_int(span)?;
                 let d = self.pop_decimal(span)?;
                 self.in_range(places, "to_fixed", "places", 0, MAX_DECIMAL_PLACES, span)?;
+                let d = match rounding {
+                    // Fewer places than `d` has: dividing the coefficient
+                    // down cannot overflow; more are padded as text.
+                    Some(rounding) if (places as u32) < d.scale => d
+                        .round_to_with(places as u32, rounding)
+                        .map_err(|e| self.decimal_error(e, "to_fixed", false, span))?,
+                    _ => d,
+                };
                 Value::Str(decimal_fixed(d, places as u32))
             }
             Builtin::GroupDigits => {

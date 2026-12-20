@@ -1,0 +1,44 @@
+// Division says how it rounds (v0.71). A decimal `/` is exact or it does
+// not compile: only a divisor such as `100d` or `4d`, whose quotients always
+// end, keeps the operator. Every other quotient names its places and its
+// rounding with `div`, or is folded into the money it scales with `prorate`.
+
+struct Loan {
+    balance: money,
+    yearly_pct: decimal
+}
+
+impl Loan {
+    // A month's interest: balance * pct / 1200, exact, rounded once.
+    // `mul(self.balance, self.yearly_pct / 1200d, ...)` does not compile
+    // (SFR-E0099): the monthly rate would have to round first.
+    interest(self: &Loan) -> money {
+        return prorate(self.balance, self.yearly_pct, 1200d, Rounding.HalfUp)
+    }
+}
+
+const PERCENT := 100d
+
+main {
+    loan := Loan(balance: money(24301.50d, "USD"), yearly_pct: 4d)
+    echo("interest: {loan.interest()}")
+
+    // A percentage as a fraction: dividing by 100 is exact.
+    vat := 19d / PERCENT
+    echo("vat rate: {vat}")
+    echo("vat: {mul(money(249.95d, "EUR"), vat, Rounding.HalfUp)}")
+
+    // A quotient that does not end names its places and its rounding.
+    third := div(1d, 3d, 6, Rounding.HalfEven)
+    echo("a third: {third}")
+    echo("monthly rate: {div(loan.yearly_pct, 1200d, 8, Rounding.HalfUp)}")
+
+    // Two amounts as a percentage, rounded once.
+    paid := money(49.84d, "EUR")
+    due := money(283.45d, "EUR")
+    echo("paid: {ratio(paid * 100, due, 2, Rounding.HalfUp)}%")
+
+    // A decimal to a whole number, and as text, rounded as named.
+    echo(to_int(2.5d, Rounding.HalfEven))
+    echo(to_fixed(2.345d, 2, Rounding.HalfEven))
+}

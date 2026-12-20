@@ -152,6 +152,12 @@ impl Vm<'_> {
                 let value = self.decimal_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
+            // v0.71: `div(a, b, places, r)` of two decimals, and
+            // `to_int(d, r)`.
+            Builtin::Mul | Builtin::Div | Builtin::ToInt if argc == which.max_arity() => {
+                let value = self.decimal_builtin(which, argc, span)?;
+                self.stack.push(value);
+            }
             Builtin::ToFloat | Builtin::ToInt
                 if matches!(self.stack.last(), Some(Value::Decimal(_))) =>
             {
@@ -205,11 +211,12 @@ impl Vm<'_> {
             // Formatting (v0.61); `to_fixed` of a float stays with the
             // floats.
             Builtin::GroupDigits | Builtin::ToBase | Builtin::ParseIntBase => {
-                let value = self.format_builtin(which, span)?;
+                let value = self.format_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
-            Builtin::ToFixed if self.second_from_top_is_decimal() => {
-                let value = self.format_builtin(which, span)?;
+            // Only a decimal takes a `Rounding` (v0.71).
+            Builtin::ToFixed if argc == 3 || self.second_from_top_is_decimal() => {
+                let value = self.format_builtin(which, argc, span)?;
                 self.stack.push(value);
             }
             Builtin::ToFloat

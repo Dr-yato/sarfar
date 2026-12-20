@@ -111,6 +111,11 @@ impl SourceMap {
         }
         diag.snippet = snippet_line(source, diag.span);
         // A fix inside a module writes its items as that file does (v0.53).
+        // So does the message of `SFR-E0099`, which quotes the division
+        // the fix rewrites (v0.71): one spelling for both.
+        if diag.id == crate::diagnostics::ErrorId::InexactDivision.code() {
+            diag.message = self.namespaces.local_fix(index, &diag.message);
+        }
         if let Some(fix) = &diag.suggested_fix {
             diag.suggested_fix = Some(self.namespaces.local_fix(index, fix));
         }

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.70.
+//! Interpreter for SARFAR v0.71.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -562,9 +562,11 @@ impl Vm<'_> {
                     None => return Err(self.overflow(span, "-")),
                 },
                 Value::Float(x) => self.stack.push(Value::Float(-x)),
+                // v0.71: the smallest decimal has no negation; say so as a
+                // decimal, not as an integer.
                 Value::Decimal(d) => match d.checked_neg() {
                     Ok(d) => self.stack.push(Value::Decimal(d)),
-                    Err(_) => return Err(self.overflow(span, "-")),
+                    Err(e) => return Err(self.decimal_error(e, "-", false, span)),
                 },
                 Value::Money(m) => match m.checked_neg() {
                     Ok(m) => self.stack.push(Value::Money(m)),
@@ -580,6 +582,12 @@ impl Vm<'_> {
                 let right = self.pop(span)?;
                 let left = self.pop(span)?;
                 self.stack.push(self.binary(op, left, right, span)?);
+            }
+            Op::DecimalArith { op, span, operands } => {
+                let right = self.pop_decimal(span)?;
+                let left = self.pop_decimal(span)?;
+                let result = self.exact_decimal_arith(op, left, right, &operands, span)?;
+                self.stack.push(Value::Decimal(result));
             }
             Op::Jump(target) => self.set_ip(target),
             Op::JumpIfFalse { target, span } => {
