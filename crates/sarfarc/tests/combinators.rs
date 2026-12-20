@@ -196,18 +196,18 @@ main {
 fn a_function_may_end_in_panic_instead_of_return() {
     assert_run(
         "\
-sign(n: int) -> int {
+sgnf(n: int) -> int {
     if n > 0 {
         return 1
     }
     if n < 0 {
         return -1
     }
-    panic(\"zero has no sign\")
+    panic(\"zero has no sgnf\")
 }
 
 main {
-    echo(sign(-5))
+    echo(sgnf(-5))
 }
 ",
         "-1\n",
@@ -257,9 +257,12 @@ test \"fine\" {
 // ---------------------------------------------------------------- the prelude stays out of the way
 
 #[test]
-fn a_program_may_declare_its_own_methods_with_these_names() {
-    assert_run(
-        "\
+fn a_program_may_add_methods_but_not_replace_these() {
+    // Until v0.73 a program's `impl Option { map(...) }` replaced the
+    // prelude's method, and its own `panic` took the built-in's name.
+    // Since v0.74 both are SFR-E0007: `ensures result.is_some()` and a
+    // `panic` must mean what the prelude and the language say.
+    let source = "\
 impl Option {
     map(self: &Option[T], label: string) -> string {
         return label
@@ -272,12 +275,47 @@ panic(code: int) -> int {
 
 main {
     o := Option.Some(value: 1)
-    echo(o.map(\"own map\"))
-    echo(panic(21))
+    echo(o.filter(fn(n: int) -> bool { n > 0 }))
+}
+";
+    let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+    let found: Vec<(&str, &str)> = diags
+        .iter()
+        .map(|d| (d.id.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "SFR-E0007",
+                "`panic` is a built-in function, and a program cannot declare a function of that name"
+            ),
+            (
+                "SFR-E0007",
+                "`Option` already has the method `map`, from the prelude, and a program cannot replace it"
+            ),
+        ]
+    );
+    assert!(diags[1]
+        .suggested_fix
+        .as_deref()
+        .is_some_and(|f| f.contains("`map_of`")));
+    // A method the prelude does not have is still the program's to add.
+    assert_run(
+        "\
+impl Option {
+    label(self: &Option[T], text: string) -> string {
+        return if self.is_some() { text } else { \"none\" }
+    }
+}
+
+main {
+    o := Option.Some(value: 1)
+    echo(o.label(\"own method\"))
     echo(o.filter(fn(n: int) -> bool { n > 0 }))
 }
 ",
-        "own map\n42\nOption.Some(value: 1)\n",
+        "own method\nOption.Some(value: 1)\n",
     );
 }
 

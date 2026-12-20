@@ -199,7 +199,7 @@ The rewritten program the later passes read carries every inferred type, so the 
 
 ### The environment (v0.67)
 
-`env(name: string) -> Option[string]` is a built-in of the prelude's kind, like `read_file`: always in scope, typed like any function, and shadowed by a function of your own named `env`. Its result is an ordinary `Option[string]`, so `?`, `match`, `unwrap_or`, and the combinators work on it: `port := env("PORT").unwrap_or("8080")`. A name that is not a `string` is `SFR-E0008`, and a call with another number of arguments `SFR-E0009`. The name is read, not moved, as for every built-in that only reads its arguments. Whether the call may read the variable is decided when it runs, by the grant (`SFR-E0094`), and, once a program declares capabilities, by `@allow(env...)` (`SFR-E0075`, `SFR-E0076`); this pass only types it. See `security.md`.
+`env(name: string) -> Option[string]` is a built-in of the prelude's kind, like `read_file`: always in scope and typed like any function. Until v0.73 a function of your own named `env` took the name; since v0.74 that is `SFR-E0007`, as for every built-in. Its result is an ordinary `Option[string]`, so `?`, `match`, `unwrap_or`, and the combinators work on it: `port := env("PORT").unwrap_or("8080")`. A name that is not a `string` is `SFR-E0008`, and a call with another number of arguments `SFR-E0009`. The name is read, not moved, as for every built-in that only reads its arguments. Whether the call may read the variable is decided when it runs, by the grant (`SFR-E0094`), and, once a program declares capabilities, by `@allow(env...)` (`SFR-E0075`, `SFR-E0076`); this pass only types it. See `security.md`.
 
 ### Money arithmetic that says how it rounds (v0.70)
 
@@ -290,6 +290,24 @@ What does not compile, and what the diagnostic tells you to write:
 | `d == "2026-01-01"` | `SFR-E0008` | `to_string(d) == "2026-01-01"` |
 
 Typing. The readers take a `date` or a borrow of one. `days_between`, `months_between`, and `day_count` take two `date`s; `add_days`, `add_months`, and `add_years` a `date` and an `int`. A function, struct field, local, or parameter of your own named `date`, `year`, `month`, or `day` takes the name as for every built-in. Which day a computed date is, and whether it exists, is known only when the program runs: `SFR-E0103` stops it there.
+
+### Contracts (v0.74)
+
+A `requires` or `ensures` clause of a function, and an `invariant` clause of a struct, is an expression of type `bool`, checked by this pass in a scope of its own. Any other type is `SFR-E0026`, with a condition on the value as its fix (`requires n + 1 > 0`, `sign(m) > 0`, `len(xs) > 0`).
+
+| Clause | Names in scope | Their types |
+| --- | --- | --- |
+| `requires` | the function's parameters | as declared; a borrow reads as the value it lends |
+| `ensures` | the parameters, and `result` | `result` has the return type; for `Result[T, E]` it is `T`, the value inside `Ok`; a returned borrow reads as its value |
+| `invariant` | the struct's fields | as declared, type parameters of a generic struct included |
+
+A clause never sees the body's locals (`SFR-E0006`), and `result` is a name only in `ensures`: in a `requires` it is `SFR-E0006` with the clause as an `ensures` in its fix, and a parameter named `result` in a function that has an `ensures` is `SFR-E0007`. The type parameters and bounds of a generic function are in scope, so a clause may call a method of a bound. A trait method's clauses are typed once, in the trait, with `Self` opaque: they can call the trait's methods on `self` and read the other parameters, and cannot read a field. An `impl` method's own clauses are typed with the implementing type.
+
+A clause is not part of the body: `return` in a block inside one is `SFR-E0016`, a `?` is typed as in `main` (a failure stops the program), and an assignment through a `&mut` parameter is `SFR-E0106`. What else a clause may not do is the move checker's to say (`memory-safety.md`): it only reads.
+
+`sum(xs)` has the element type of `xs`, which is an `[int]`, a `[decimal]`, or a `[money]`, as written or as `&xs`; any other argument is `SFR-E0008`. `sum(xs, zero)` takes a `zero` of the element type. `sum` of an `[int]` or a `[decimal]` with no elements is zero; whether a `[money]` is empty is only known when the program runs, where the one-argument form stops with `SFR-E0047`.
+
+Whether a clause holds is not this pass's to say. It is checked on the values of each call when the program runs (`SFR-E0105`); nothing is proved before.
 
 ## What this pass does not do
 

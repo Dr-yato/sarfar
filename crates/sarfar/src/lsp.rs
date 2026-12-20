@@ -27,9 +27,9 @@ use crate::uri::{self, Style};
 use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
-    allow_at, check_source_open, completions_at_open, definition_at_open, file_symbols_open,
-    format_source, import_hover_at, prepare_rename_at_open, references_at, rename_at,
-    signature_help_at_open, type_at_open, workspace_symbols, CompletionKind, Diagnostic,
+    allow_at, check_source_open, completions_at_open, contracts_at, definition_at_open,
+    file_symbols_open, format_source, import_hover_at, prepare_rename_at_open, references_at,
+    rename_at, signature_help_at_open, type_at_open, workspace_symbols, CompletionKind, Diagnostic,
     FileSymbol, Pos, Span, SymbolKind,
 };
 use serde_json::{json, Value};
@@ -288,7 +288,20 @@ impl Server {
             });
         }
         let open = self.others(uri);
-        match type_at_open(&path, text, pos.line, pos.column, &open) {
+        // A function, method, or struct with a contract (v0.74) shows its
+        // clauses, after the type when the name is a value there.
+        let typed = type_at_open(&path, text, pos.line, pos.column, &open);
+        if let Some((span, clauses)) = contracts_at(&path, text, pos.line, pos.column, &open) {
+            let head = match &typed {
+                Some((_, ty)) => format!("```sarfar\n{ty}\n```\n"),
+                None => String::new(),
+            };
+            return json!({
+                "contents": {"kind": "markdown", "value": format!("{head}```sarfar\n{clauses}\n```")},
+                "range": Lines::new(text).range(span)
+            });
+        }
+        match typed {
             Some((_, ty)) => json!({
                 "contents": {"kind": "markdown", "value": format!("```sarfar\n{ty}\n```")}
             }),

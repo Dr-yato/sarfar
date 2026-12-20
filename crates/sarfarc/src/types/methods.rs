@@ -89,6 +89,27 @@ impl Checker {
             .enums
             .get(type_name)
             .is_some_and(|variants| variants.iter().any(|(v, _)| *v == method.name));
+        // A method the prelude gives the type cannot be replaced (v0.74).
+        if self.prelude_methods.contains(&key) {
+            self.emit(
+                ErrorId::DuplicateDef,
+                method.name_span,
+                format!(
+                    "`{type_name}` already has the method `{}`, from the prelude, and a program cannot replace it",
+                    method.name
+                ),
+                Some(format!(
+                    "Remove this method and call the prelude's, or give yours another name, for example `{}_of`. A program may add methods to `{type_name}`, not change the ones it has.",
+                    method.name
+                )),
+                None,
+                None,
+            );
+            return;
+        }
+        if crate::prelude::in_prelude(method.name_span.start.line) {
+            self.prelude_methods.insert(key.clone());
+        }
         if self.functions.contains_key(&key) || is_variant {
             let what = if is_variant {
                 "a variant"
@@ -206,6 +227,7 @@ impl Checker {
             .cloned()
             .unwrap_or_default();
         let impl_ty = self.impl_self_type(&block.type_name);
+        self.check_impl_contracts(block, &impl_ty);
         let outer_self = self.self_ty.replace(impl_ty);
         for method in &block.methods {
             let mut func = method.clone();

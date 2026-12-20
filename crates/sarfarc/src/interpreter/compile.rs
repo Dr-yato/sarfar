@@ -4,8 +4,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use super::ops::{Op, PathOp};
+use super::ops::{Clause, Op, PathOp};
 use super::CompiledFn;
 use crate::ast::*;
 use crate::span::Span;
@@ -43,33 +44,153 @@ struct Compiler<'a> {
     lambdas: &'a RefCell<Vec<CompiledFn>>,
 }
 
+/// A function, and the hidden function that checks its `ensures` clauses
+/// when it has any (v0.74).
+///
+/// The `requires` clauses run first, in the function's own frame, where
+/// the parameters are; then each parameter an `ensures` names is copied
+/// into a hidden slot, since the body may move or shadow it; then the body.
+/// A `return` hands the value and those copies to the hidden function,
+/// whose parameters are `result` and the parameters by their own names, so
+/// a clause is compiled once, as it is written.
 pub(super) fn compile_function(
     func: &Function,
     types: &HashMap<Span, Type>,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
-) -> CompiledFn {
-    let mut code = compile_block(&func.body, types, user_fns, false, lambdas);
+) -> (CompiledFn, Option<CompiledFn>) {
+    let mut compiler = Compiler {
+        code: Vec::new(),
+        types,
+        user_fns,
+        in_main: false,
+        depth: 0,
+        loops: Vec::new(),
+        lambdas,
+    };
+    let params: Vec<String> = func.params.iter().map(|param| param.name.clone()).collect();
+    // A copy lowering made for one type, `describe<Tag>`, is the function
+    // the program declares.
+    let owner = func
+        .name
+        .split('<')
+        .next()
+        .unwrap_or(&func.name)
+        .to_string();
+    let of_kind = |kind: ContractKind| func.contracts.iter().filter(move |c| c.kind == kind);
+    for clause in of_kind(ContractKind::Requires) {
+        compiler.clause(clause, &owner, &params);
+    }
+    // The parameters the `ensures` clauses name, in parameter order.
+    let mut named: Vec<String> = Vec::new();
+    for clause in of_kind(ContractKind::Ensures) {
+        named.extend(crate::contracts::names_in(&clause.cond));
+    }
+    let kept: Vec<String> = params
+        .iter()
+        .filter(|param| named.contains(param))
+        .cloned()
+        .collect();
+    let has_ensures = of_kind(ContractKind::Ensures).next().is_some();
+    if has_ensures {
+        for name in &kept {
+            compiler.code.push(Op::Snapshot {
+                name: name.clone(),
+                into: crate::contracts::old_slot(name),
+            });
+        }
+    }
+    compiler.block(&func.body);
     // A function declared without `-> type` (v0.72) returns nothing when
     // its body ends: the empty tuple a bare `return` gives, which the
-    // call statement drops.
+    // call statement drops. The `return` checks the `ensures` clauses
+    // (v0.74), as every other `return` does, and a broken one points at
+    // the body's closing `}`.
     if func.ret.is_nothing() {
-        code.push(Op::MakeTuple(0));
-        code.push(Op::Return {
-            span: func.name_span,
+        let end = func.body.span.end;
+        compiler.code.push(Op::MakeTuple(0));
+        compiler.code.push(Op::Return {
+            span: Span::new(
+                crate::span::Pos::new(end.line, end.column.saturating_sub(1).max(1)),
+                end,
+            ),
         });
     }
-    CompiledFn {
+    let body = CompiledFn {
         name: func.name.clone(),
-        params: func.params.iter().map(|param| param.name.clone()).collect(),
-        code,
+        params,
+        code: compiler.code,
+        ensures: None,
+    };
+    if !has_ensures {
+        return (body, None);
     }
+    let mut checker = Compiler {
+        code: Vec::new(),
+        types,
+        user_fns,
+        in_main: false,
+        depth: 0,
+        loops: Vec::new(),
+        lambdas,
+    };
+    let mut names = vec![RESULT.to_string()];
+    names.extend(kept.iter().cloned());
+    for clause in of_kind(ContractKind::Ensures) {
+        checker.clause(clause, &owner, &names);
+    }
+    checker.code.push(Op::ContractDone { slot: RESULT });
+    let checker = CompiledFn {
+        name: format!("<ensures {}>", func.name),
+        params: names,
+        code: checker.code,
+        ensures: None,
+    };
+    (body, Some(checker))
+}
+
+/// The hidden function that checks the invariants of a struct (v0.74),
+/// and the fields its clauses name: the interpreter binds each to a loan
+/// of that field of the value being checked.
+pub(super) fn compile_invariants(
+    decl: &StructDecl,
+    types: &HashMap<Span, Type>,
+    user_fns: &HashSet<String>,
+    lambdas: &RefCell<Vec<CompiledFn>>,
+) -> (CompiledFn, Vec<String>) {
+    let mut compiler = Compiler {
+        code: Vec::new(),
+        types,
+        user_fns,
+        in_main: false,
+        depth: 0,
+        loops: Vec::new(),
+        lambdas,
+    };
+    let fields: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
+    let mut named: Vec<String> = Vec::new();
+    for clause in &decl.invariants {
+        named.extend(crate::contracts::names_in(&clause.cond));
+        compiler.clause(clause, declared_name(&decl.name), &fields);
+    }
+    compiler.code.push(Op::ContractDone {
+        slot: crate::contracts::SELF_SLOT,
+    });
+    let read: Vec<String> = fields.into_iter().filter(|f| named.contains(f)).collect();
+    let compiled = CompiledFn {
+        name: format!("<invariant {}>", decl.name),
+        params: Vec::new(),
+        code: compiler.code,
+        ensures: None,
+    };
+    (compiled, read)
 }
 
 /// The code that computes every constant (v0.36), each after the constants
 /// it uses, binding each to its slot in the outermost scope.
 pub(super) fn compile_constants(
     consts: &[&ConstDecl],
+    needs: &HashMap<String, Vec<(String, String)>>,
     types: &HashMap<Span, Type>,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
@@ -77,6 +198,7 @@ pub(super) fn compile_constants(
     fn visit<'a>(
         decl: &'a ConstDecl,
         by_slot: &HashMap<String, &'a ConstDecl>,
+        needs: &HashMap<String, Vec<(String, String)>>,
         seen: &mut HashSet<String>,
         order: &mut Vec<&'a ConstDecl>,
     ) {
@@ -85,9 +207,14 @@ pub(super) fn compile_constants(
         }
         let mut deps = Vec::new();
         const_refs(&decl.init, &mut deps);
+        // And the constants that the invariants of the structs it builds
+        // read (v0.74), which run while it is computed.
+        if let Some(read) = needs.get(&decl.name) {
+            deps.extend(read.iter().map(|(slot, _)| slot.clone()));
+        }
         for dep in deps {
             if let Some(next) = by_slot.get(&dep) {
-                visit(next, by_slot, seen, order);
+                visit(next, by_slot, needs, seen, order);
             }
         }
         order.push(decl);
@@ -97,7 +224,7 @@ pub(super) fn compile_constants(
     let mut order: Vec<&ConstDecl> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for decl in consts {
-        visit(decl, &by_slot, &mut seen, &mut order);
+        visit(decl, &by_slot, needs, &mut seen, &mut order);
     }
     let mut compiler = Compiler {
         code: Vec::new(),
@@ -197,6 +324,31 @@ fn is_place(expr: &Expr) -> bool {
 }
 
 impl Compiler<'_> {
+    /// One clause of a contract (v0.74): its condition, read, between the
+    /// two ops that say which clause is being checked. `known` holds the
+    /// names whose values a broken clause shows. A `?` in a clause stops
+    /// the program, as in `main`: a clause never returns for its function.
+    fn clause(&mut self, clause: &Contract, owner: &str, known: &[String]) {
+        let names = crate::contracts::names_in(&clause.cond)
+            .into_iter()
+            .filter(|name| known.contains(name))
+            .collect();
+        let info = Rc::new(Clause {
+            kind: clause.kind,
+            owner: owner.to_string(),
+            text: clause.text(),
+            cond: clause.source.clone(),
+            span: clause.span,
+            names,
+            inherited: clause.inherited.clone(),
+        });
+        self.code.push(Op::ContractBegin(info.clone()));
+        let in_main = std::mem::replace(&mut self.in_main, true);
+        self.expr(&clause.cond, Use::Read);
+        self.in_main = in_main;
+        self.code.push(Op::ContractCheck(info));
+    }
+
     fn block(&mut self, block: &Block) {
         self.enter();
         for stmt in &block.stmts {
@@ -1046,9 +1198,33 @@ impl Compiler<'_> {
                 for arg in args {
                     self.expr(arg, mode);
                 }
+                // `sum(xs)` (v0.74) of no `int`s or `decimal`s is zero, which
+                // only the type can say once the array is empty, so the
+                // zero is passed here. Money has no zero without a
+                // currency: in its place goes the argument as written,
+                // for the message when the array is empty.
+                let mut argc = args.len();
+                if which == Builtin::Sum && argc == 1 {
+                    let elem = match self.types.get(&args[0].span()).map(Type::referent) {
+                        Some(Type::Array(elem)) => Some(elem.as_ref().clone()),
+                        _ => None,
+                    };
+                    self.code.push(match elem {
+                        Some(Type::Int) => Op::Int(0),
+                        Some(Type::Decimal) => Op::Decimal(crate::decimal::Dec::from_int(0)),
+                        _ => {
+                            let written = match &args[0] {
+                                Expr::Borrow { expr, .. } => expr,
+                                other => other,
+                            };
+                            Op::Str(crate::pretty::expr_text(written))
+                        }
+                    });
+                    argc = 2;
+                }
                 self.code.push(Op::Builtin {
                     which,
-                    argc: args.len(),
+                    argc,
                     span: *span,
                 });
             }
@@ -1206,6 +1382,7 @@ impl Compiler<'_> {
                 .chain(params.iter().map(|p| p.name.clone()))
                 .collect(),
             code: inner.code,
+            ensures: None,
         };
         let mut lambdas = self.lambdas.borrow_mut();
         lambdas.push(compiled);

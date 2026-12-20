@@ -124,6 +124,23 @@ const KEYWORDS: &[&str] = &[
 /// keyword only in a type, before a trait.
 const CONTEXTUAL: &[&str] = &["test", "pub", "dyn"];
 
+/// The words of a contract (v0.74), each a keyword only where a clause may
+/// stand, and offered only there.
+const CONTRACT_WORDS: [(&str, &str); 3] = [
+    (
+        "requires",
+        "requires <condition>: must hold when the function is called",
+    ),
+    (
+        "ensures",
+        "ensures <condition>: must hold for `result`, the value the function returns",
+    ),
+    (
+        "invariant",
+        "invariant <condition>: must hold for every value of the struct",
+    ),
+];
+
 /// A name used as a placeholder at the cursor, so that `p.` parses.
 const PLACEHOLDER: &str = "__sarfar_complete__";
 
@@ -167,6 +184,32 @@ pub fn definition_at_with(
         let span = cx.resolve(&word)?;
         let (file, span) = cx.map.locate(span)?;
         Some(Location { file, span })
+    })
+}
+
+/// For hover (v0.74): when the name at `line`, `column` is a function, a
+/// method, or a struct that has a contract, where that name is written
+/// and the declaration's head with its clauses, one per line, as the
+/// formatter writes them. A method of an `impl` shows the clauses it
+/// inherits from its trait first, each marked with the trait's name.
+/// `None` for any other name, and for a declaration without clauses.
+pub fn contracts_at(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Option<(Span, String)> {
+    crate::on_compiler_stack(|| {
+        let word = word_at(source, line, column)?;
+        if !ident_starts_at(&lex(path, source).tokens, word.start) {
+            return None;
+        }
+        let cx = Analysis::open(path, source, open)?;
+        let decl = cx.resolve(&word)?;
+        let text = cx.contract_text(decl)?;
+        let end = word.start.column + word.text.chars().count() as u32;
+        Some((Span::new(word.start, Pos::new(word.start.line, end)), text))
     })
 }
 
@@ -399,6 +442,72 @@ impl Analysis {
         }
         // In a file imported only with an alias, its own item of the name.
         self.item(self.map.namespaces().scoped(&word.text, pos))
+    }
+
+    /// The head and the clauses of the function, method, or struct whose
+    /// name is declared at `decl` (v0.74), when it has a contract.
+    fn contract_text(&self, decl: Span) -> Option<String> {
+        let lines = |head: String, inherited: &[Contract], from: &str, own: &[Contract]| {
+            if inherited.is_empty() && own.is_empty() {
+                return None;
+            }
+            let mut out = head;
+            for clause in inherited {
+                out.push_str(&format!("\n    {} // from {from}", clause.text()));
+            }
+            for clause in own {
+                out.push_str(&format!("\n    {}", clause.text()));
+            }
+            Some(out)
+        };
+        for item in &self.program.items {
+            match item {
+                Item::Function(f) if f.name_span == decl => {
+                    return lines(function_signature(f), &[], "", &f.contracts);
+                }
+                Item::Struct(s) if s.name_span == decl => {
+                    let head = format!("struct {}", declared_name(&s.name));
+                    return lines(head, &[], "", &s.invariants);
+                }
+                Item::Trait(t) => {
+                    if let Some(m) = t.methods.iter().find(|m| m.name_span == decl) {
+                        let head = signature(&m.name, &[], &[], &m.params, &m.ret);
+                        return lines(head, &[], "", &m.contracts);
+                    }
+                }
+                Item::Impl(block) => {
+                    if let Some(m) = block.methods.iter().find(|m| m.name_span == decl) {
+                        let head = signature(&m.name, &m.type_params, &m.bounds, &m.params, &m.ret);
+                        let inherited = block
+                            .trait_name
+                            .as_ref()
+                            .and_then(|(name, _)| self.trait_decl(name))
+                            .and_then(|t| t.methods.iter().find(|tm| tm.name == m.name))
+                            .map(|tm| (tm.contracts.as_slice(), block.trait_name.as_ref()));
+                        return match inherited {
+                            Some((clauses, Some((from, _)))) => {
+                                lines(head, clauses, declared_name(from), &m.contracts)
+                            }
+                            _ => lines(head, &[], "", &m.contracts),
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether `decl` is the word `ensures` of a clause (v0.74), which is
+    /// what `result` resolves to inside that clause.
+    pub(crate) fn declares_result(&self, decl: Span) -> bool {
+        let of = |contracts: &[Contract]| contracts.iter().any(|c| c.word_span == decl);
+        self.program.items.iter().any(|item| match item {
+            Item::Function(f) => of(&f.contracts),
+            Item::Impl(block) => block.methods.iter().any(|m| of(&m.contracts)),
+            Item::Trait(t) => t.methods.iter().any(|m| of(&m.contracts)),
+            _ => false,
+        })
     }
 
     /// The name of a declaration at `pos`: an item, a method, a field, or a
@@ -880,22 +989,43 @@ impl Analysis {
         };
         for item in &self.program.items {
             match item {
-                Item::Function(f) if contains(f.span, pos) => scope.function(&f.params, &f.body),
+                Item::Function(f) if contains(f.span, pos) => {
+                    scope.function(&f.params, &f.body);
+                    scope.contracts(&f.contracts, Some(&f.ret));
+                }
                 Item::Impl(block) => {
                     for f in &block.methods {
                         if contains(f.span, pos) {
                             scope.function(&f.params, &f.body);
+                            scope.contracts(&f.contracts, Some(&f.ret));
                         }
                     }
                 }
                 Item::Trait(t) => {
                     for m in &t.methods {
-                        if let Some(body) = &m.body {
-                            if contains(m.span, pos) {
-                                scope.function(&m.params, body);
-                            }
+                        if !contains(m.span, pos) {
+                            continue;
                         }
+                        match &m.body {
+                            Some(body) => scope.function(&m.params, body),
+                            // A signature with clauses (v0.74), which see
+                            // its parameters.
+                            None if !m.contracts.is_empty() => {
+                                for p in &m.params {
+                                    scope.push(&p.name, p.name_span, Some(p.ty.clone()));
+                                }
+                            }
+                            None => {}
+                        }
+                        scope.contracts(&m.contracts, Some(&m.ret));
                     }
+                }
+                // An invariant (v0.74) sees the struct's fields.
+                Item::Struct(decl) if decl.invariants.iter().any(|c| contains(c.span, pos)) => {
+                    for field in &decl.fields {
+                        scope.push(&field.name, field.name_span, Some(field.ty.clone()));
+                    }
+                    scope.contracts(&decl.invariants, None);
                 }
                 Item::Main(m) if contains(m.body.span, pos) => scope.block(&m.body),
                 Item::Test(t) if contains(t.body.span, pos) => scope.block(&t.body),
@@ -929,6 +1059,23 @@ impl Scope<'_> {
         if contains(body.span, self.pos) {
             self.block(body);
         }
+    }
+
+    /// The clause the position is in, if any (v0.74): `result`, declared
+    /// by the word `ensures`, and the names bound inside the condition.
+    /// `ret` is the return type of the function the clauses belong to.
+    fn contracts(&mut self, contracts: &[Contract], ret: Option<&Type>) {
+        let Some(clause) = contracts.iter().find(|c| contains(c.span, self.pos)) else {
+            return;
+        };
+        if let (ContractKind::Ensures, Some(ret)) = (clause.kind, ret) {
+            let ty = match ret {
+                Type::Named(name, args) if name == "Result" && args.len() == 2 => args[0].clone(),
+                other => other.clone(),
+            };
+            self.push(RESULT, clause.word_span, Some(ty));
+        }
+        self.expr(&clause.cond);
     }
 
     /// The type the type pass gave the expression or binding at `span`.
@@ -1146,16 +1293,27 @@ enum Node<'a> {
 
 /// Every node of the program, parents before children.
 fn visit_program<'a>(program: &'a Program, f: &mut dyn FnMut(Node<'a>)) {
+    // The conditions of contract clauses (v0.74) are expressions too.
+    fn visit_contracts<'a>(contracts: &'a [Contract], f: &mut dyn FnMut(Node<'a>)) {
+        for clause in contracts {
+            visit_expr(&clause.cond, f);
+        }
+    }
     for item in &program.items {
         match item {
-            Item::Function(func) => visit_block(&func.body, f),
+            Item::Function(func) => {
+                visit_contracts(&func.contracts, f);
+                visit_block(&func.body, f);
+            }
             Item::Impl(block) => {
                 for method in &block.methods {
+                    visit_contracts(&method.contracts, f);
                     visit_block(&method.body, f);
                 }
             }
             Item::Trait(t) => {
                 for method in &t.methods {
+                    visit_contracts(&method.contracts, f);
                     if let Some(body) = &method.body {
                         visit_block(body, f);
                     }
@@ -1165,7 +1323,8 @@ fn visit_program<'a>(program: &'a Program, f: &mut dyn FnMut(Node<'a>)) {
             Item::Test(t) => visit_block(&t.body, f),
             // A constant's value (v0.36): struct and variant literals.
             Item::Const(c) => visit_expr(&c.init, f),
-            Item::Struct(_) | Item::Enum(_) | Item::Import(_) | Item::Allow(_) => {}
+            Item::Struct(s) => visit_contracts(&s.invariants, f),
+            Item::Enum(_) | Item::Import(_) | Item::Allow(_) => {}
         }
     }
 }
@@ -1405,6 +1564,17 @@ fn completions_here(
             .filter(|c| c.label.starts_with(&prefix))
             .collect();
     }
+    // Where a contract clause may start (v0.74), its words, read from the
+    // lines above: the clause is not written yet, so nothing parses.
+    if before.trim().is_empty() {
+        let found: Vec<Completion> = contract_completions(source, line)
+            .into_iter()
+            .filter(|c| c.label.starts_with(&prefix))
+            .collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
     // Inside the list of an import (v0.60): the `pub` items of its file,
     // from a copy of the source whose line ends before the list.
     if let Some((path_text, head)) = import_list_before(&chars[..start]) {
@@ -1463,6 +1633,76 @@ fn completions_here(
         .filter(|c| c.label.starts_with(&prefix) && c.label != PLACEHOLDER)
         .filter(|c| seen.insert(c.label.clone()))
         .collect()
+}
+
+/// The contract words that may start line `line` (v0.74), judged from the
+/// code lines above it: `requires` and `ensures` after a function's header
+/// whose body has not opened, or after another clause of one; `invariant`
+/// after a field or an invariant of a struct. Nothing anywhere else.
+fn contract_completions(source: &str, line: u32) -> Vec<Completion> {
+    let lines: Vec<&str> = crate::lines::lines(source).collect();
+    let code = |text: &str| -> String {
+        let text = text.split("//").next().unwrap_or("");
+        text.trim().to_string()
+    };
+    let word = |index: usize| {
+        let (label, detail) = CONTRACT_WORDS[index];
+        completion(label, CompletionKind::Keyword, detail.to_string())
+    };
+    // The code lines above, nearest first.
+    let above: Vec<String> = lines
+        .iter()
+        .take(line.saturating_sub(1) as usize)
+        .rev()
+        .map(|text| code(text))
+        .filter(|text| !text.is_empty())
+        .collect();
+    let Some(last) = above.first() else {
+        return Vec::new();
+    };
+    // `requires := 1` and `ensures = ensures + x` are a local of that name.
+    let clause = |text: &str, word: &str| {
+        text.strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with(' ') && !rest.trim_start().starts_with([':', '=']))
+    };
+    // After a header that ends with its return type, or a clause of one.
+    // A header is a name, perhaps with type parameters, and its
+    // parameters: `f: fn(int) -> int := g` in a body is not one.
+    let header = |text: &str| {
+        let text = text.strip_prefix("pub ").unwrap_or(text);
+        let name = text.split(['(', '[']).next().unwrap_or("");
+        !name.is_empty()
+            && name.chars().all(is_ident)
+            && text.contains(") -> ")
+            && !text.contains(":=")
+            && !text.ends_with('{')
+            && !text.ends_with('}')
+    };
+    if clause(last, "requires") || clause(last, "ensures") || header(last) {
+        return vec![word(0), word(1)];
+    }
+    // Inside a struct: after its last field, or one of its invariants.
+    let field = |text: &str| {
+        text.split_once(':')
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(is_ident))
+            && !text.ends_with(',')
+    };
+    if clause(last, "invariant") || field(last) {
+        for text in &above {
+            if text.ends_with('}') {
+                break;
+            }
+            let opens = text.ends_with('{');
+            let head = text.strip_prefix("pub ").unwrap_or(text);
+            if opens && head.starts_with("struct ") {
+                return vec![word(2)];
+            }
+            if opens {
+                break;
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Inside the list of an import on this line, where a name goes (v0.60):

@@ -655,25 +655,39 @@ upper_first(s: string) -> string {
 }
 
 #[test]
-fn a_program_may_declare_its_own_map_and_filter() {
-    assert_run(
-        "\
-map(n: int) -> int {
-    return n + 1
-}
-
-struct filter {
-    x: int
-}
-
-main {
-    echo(map(1))
-    nums := [1, 2]
-    echo(fold(&nums, 10, fn(a: int, b: int) -> int { a - b }))
-}
-",
-        "2\n7\n",
-    );
+fn a_program_cannot_declare_its_own_map_and_filter() {
+    // Until v0.73 a program's `map` replaced the prelude's. Since v0.74 the
+    // names of the prelude's functions are reserved (SFR-E0007): a contract
+    // clause that calls `map` or `all` means the prelude's.
+    for (source, names) in [
+        (
+            "map(n: int) -> int {\n    return n + 1\n}\n\nfilter(n: int) -> int {\n    return n - 1\n}\n\nmain {\n    echo(map(1))\n    echo(filter(1))\n}\n",
+            &[("map", "a function of the prelude"), ("filter", "a function of the prelude")][..],
+        ),
+    ] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!("`{name}` is {what}, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
+    }
 }
 
 // ---------------------------------------------------------------- static errors
@@ -854,22 +868,39 @@ main {
 }
 
 #[test]
-fn the_prelude_calls_the_built_ins_even_when_a_program_redefines_one() {
-    // `map` uses `push`; a program's own `push` must not change that.
-    assert_run(
-        "\
-push(a: int, b: int) -> int {
-    return a + b
-}
-
-main {
-    echo(push(1, 2))
-    nums := [1, 2]
-    echo(map(&nums, fn(n: int) -> int { n + 1 }))
-}
-",
-        "3\n[2, 3]\n",
-    );
+fn a_program_cannot_redefine_a_built_in_the_prelude_calls() {
+    // `map` uses `push`. Until v0.73 a program's own `push` took the name in
+    // the program and the prelude kept the built-in; since v0.74 the program
+    // cannot declare one at all (SFR-E0007).
+    for (source, names) in [
+        (
+            "push(a: int, b: int) -> int {\n    return a + b\n}\n\nmain {\n    xs := [1, 2]\n    echo(map(&xs, fn(x: int) -> int { x * 2 }))\n    echo(push(1, 2))\n}\n",
+            &[("push", "a built-in function")][..],
+        ),
+    ] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!("`{name}` is {what}, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
+    }
 }
 
 #[test]

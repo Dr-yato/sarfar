@@ -729,7 +729,7 @@ fn moves_out_of_places_and_borrows_are_caught() {
     // A loop over a borrowed parameter without `&` borrows it since
     // v0.72, and binds copies of each element's fields, as with `&`.
     let src = format!(
-        "{TEAM}count(ms: &[Member]) -> int {{\n    mut n := 0\n    for Member(name) in ms {{\n        n = n + len(name)\n    }}\n    return n\n}}\n\nmain {{\n    xs := [Member(name: \"a\", tags: [])]\n    echo(count(&xs))\n}}\n"
+        "{TEAM}tally(ms: &[Member]) -> int {{\n    mut n := 0\n    for Member(name) in ms {{\n        n = n + len(name)\n    }}\n    return n\n}}\n\nmain {{\n    xs := [Member(name: \"a\", tags: [])]\n    echo(tally(&xs))\n}}\n"
     );
     assert_run(&src, "1\n");
     assert_run(&src.replace("in ms {", "in &ms {"), "1\n");

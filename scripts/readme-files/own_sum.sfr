@@ -1,0 +1,9 @@
+// Since v0.74 no file declares a function named like a built-in or a
+// prelude function, so `sum` in a clause always means the built-in.
+sum(xs: [money]) -> money {
+    return xs[0]
+}
+
+main {
+    echo(sum([money(1d, "EUR"), money(2d, "EUR")]))
+}

@@ -40,6 +40,9 @@ pub(super) fn rewrite_program(
                         bounds: Vec::new(),
                         params: method.params.clone(),
                         ret: method.ret.clone(),
+                        // The move checker reads the trait's clauses here,
+                        // once; lowering copies them into each `impl`.
+                        contracts: rw.contracts(&method.contracts),
                         body: Block {
                             stmts: Vec::new(),
                             span: method.span,
@@ -57,6 +60,8 @@ pub(super) fn rewrite_program(
                 }
             }
             Item::Function(func) => items.push(Item::Function(rw.function(func))),
+            // A struct's invariants (v0.74) are expressions like any other.
+            Item::Struct(decl) => items.push(Item::Struct(rw.struct_decl(decl))),
             Item::Main(main) => items.push(Item::Main(Main {
                 span: main.span,
                 body: rw.block(&main.body),
@@ -191,8 +196,27 @@ impl<'a> Rewriter<'a> {
 
     pub(super) fn function(&self, func: &Function) -> Function {
         Function {
+            contracts: self.contracts(&func.contracts),
             body: self.block(&func.body),
             ..func.clone()
+        }
+    }
+
+    /// The clauses of a contract (v0.74), each condition rewritten.
+    pub(super) fn contracts(&self, contracts: &[Contract]) -> Vec<Contract> {
+        contracts
+            .iter()
+            .map(|clause| Contract {
+                cond: self.expr(&clause.cond),
+                ..clause.clone()
+            })
+            .collect()
+    }
+
+    pub(super) fn struct_decl(&self, decl: &StructDecl) -> StructDecl {
+        StructDecl {
+            invariants: self.contracts(&decl.invariants),
+            ..decl.clone()
         }
     }
 

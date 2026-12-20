@@ -171,6 +171,15 @@ impl Checker {
                 // A trait is not a type; `dyn Trait` is (v0.56).
                 let (message, fix) = match self.trait_as_type(name) {
                     Some(fix) => (format!("`{name}` is a trait, not a type"), fix),
+                    // A type of the program that imports this module
+                    // (v0.74), which the module does not see.
+                    None if super::contracts::hidden_name(name).is_some() => {
+                        let bare = super::contracts::hidden_name(name).unwrap_or(name);
+                        (
+                            format!("unknown type `{bare}` in this file"),
+                            super::contracts::hidden_fix(bare),
+                        )
+                    }
                     None => (
                         format!("unknown type `{name}`"),
                         format!(

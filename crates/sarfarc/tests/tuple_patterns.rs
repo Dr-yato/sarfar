@@ -994,7 +994,7 @@ fn taking_apart_a_borrow_moves_out_of_it() {
         "SFR-E0034",
     );
     assert_run(
-        "sum(ps: &[(int, int)]) -> int {\n    mut total := 0\n    for (a, b) in ps {\n        total = total + a + b\n    }\n    return total\n}\n\nmain {\n    ps := [(1, 2)]\n    echo(sum(&ps))\n    echo(ps)\n}\n",
+        "add(ps: &[(int, int)]) -> int {\n    mut total := 0\n    for (a, b) in ps {\n        total = total + a + b\n    }\n    return total\n}\n\nmain {\n    ps := [(1, 2)]\n    echo(add(&ps))\n    echo(ps)\n}\n",
         "3\n[(1, 2)]\n",
     );
     // An owned array of tuples is still moved by its loop.
@@ -1009,7 +1009,7 @@ pair(p: &(int, string)) -> int {
     return n
 }
 
-sum(ps: &[(int, int)]) -> int {
+add(ps: &[(int, int)]) -> int {
     mut total := 0
     for (a, b) in &ps {
         total = total + a + b
@@ -1020,7 +1020,7 @@ sum(ps: &[(int, int)]) -> int {
 main {
     t := (1, \"a\")
     ps := [(1, 2), (3, 4)]
-    echo(pair(&t) + sum(&ps))
+    echo(pair(&t) + add(&ps))
 }
 ",
         "11\n",

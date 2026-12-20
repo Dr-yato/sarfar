@@ -15,7 +15,7 @@ pub enum Shape {
 
 pub area(s: &Shape) -> float {
     return match s {
-        Round(c) { round(PI * c.r * c.r) }
+        Round(c) { round2(PI * c.r * c.r) }
         Square(side) { side * side }
         Empty { 0.0 }
     }
@@ -27,10 +27,10 @@ pub total(all: &[Shape]) -> float {
         // This file's own `area`, not the program's.
         sum = sum + area(&s)
     }
-    return round(sum)
+    return round2(sum)
 }
 
-// Not `pub`: `shapes.round` in the program is SFR-E0077.
-round(x: float) -> float {
+// Not `pub`: `shapes.round2` in the program is SFR-E0077.
+round2(x: float) -> float {
     return to_float(to_int(x * 100.0)) / 100.0
 }

@@ -20,7 +20,7 @@ post(amounts: [int]) -> Batch {
     return batch
 }
 
-count(xs: [int]) -> int {
+how_many(xs: [int]) -> int {
     return len(xs)
 }
 
@@ -30,7 +30,7 @@ first_over(amounts: [int], limit: int) -> int {
     mut seen: [int] := []
     for amount in &amounts {
         if amount > limit {
-            n := count(seen)
+            n := how_many(seen)
             return n * 100
         }
         push(&mut seen, amount)
@@ -39,7 +39,7 @@ first_over(amounts: [int], limit: int) -> int {
 }
 
 // Drop a trailing zero amount, if there is one.
-trim(amounts: [int]) -> [int] {
+trim_zeros(amounts: [int]) -> [int] {
     n := len(amounts)
     if n == 0 || amounts[n - 1] != 0 {
         return amounts
@@ -54,6 +54,6 @@ main {
     echo("posted {b.posted}, total {b.total}")
     echo(first_over([10, 20, 300, 5], 100))
     echo(first_over([10, 20], 100))
-    echo(trim([1, 2, 0]))
-    echo(trim([1, 2]))
+    echo(trim_zeros([1, 2, 0]))
+    echo(trim_zeros([1, 2]))
 }

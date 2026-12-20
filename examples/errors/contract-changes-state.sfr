@@ -1,0 +1,26 @@
+// `sarfar check` reports SFR-E0106 three times: a contract clause only
+// reads. It cannot change `ledger`, move `entries` away, or print.
+log(n: int) -> bool {
+    echo("checked {n}")
+    return true
+}
+
+size(entries: [int]) -> int {
+    return len(entries)
+}
+
+post(ledger: &mut [int], entries: [int]) -> int
+    requires push(&mut ledger, 0) > 0
+    requires size(entries) > 0
+    ensures log(result)
+{
+    for entry in entries {
+        push(&mut ledger, entry)
+    }
+    return len(ledger)
+}
+
+main {
+    mut ledger: [int] := []
+    echo(post(&mut ledger, [1, 2]))
+}

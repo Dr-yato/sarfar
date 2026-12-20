@@ -100,6 +100,8 @@ impl Checker {
             "&"
         };
         let fix = match expr {
+            // `&mut` in a contract clause would be `SFR-E0106` (v0.74).
+            _ if self.contract.is_some() && amp == "&mut " => "A contract clause only reads, so it cannot call a function that takes `&mut`: lending the value would be SFR-E0106. Call a function that takes `&T` and only reads, or state the rule about values the clause can read.".to_string(),
             Expr::Name { name, .. } => format!("Borrow it: pass `{amp}{name}`."),
             _ => format!("Bind the value to a name, then pass `{amp}name`."),
         };

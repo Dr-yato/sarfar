@@ -133,7 +133,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.73.0"
+        "sarfar 0.74.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +149,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.73"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.74"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1349,8 +1349,8 @@ fn run_namespaces_example_with_two_libraries_that_both_declare_area() {
         fs::copy(dir.join(file), copy.join(file)).unwrap();
     }
     let main = fs::read_to_string(dir.join("main.sfr")).unwrap().replace(
-        "    // echo(shapes.round(1.0)) would be SFR-E0077: `round` is not `pub`.",
-        "    echo(shapes.round(1.0))",
+        "    // echo(shapes.round2(1.0)) would be SFR-E0077: `round2` is not `pub`.",
+        "    echo(shapes.round2(1.0))",
     );
     fs::write(copy.join("main.sfr"), &main).unwrap();
     let output = sarfar()
@@ -3407,5 +3407,162 @@ fn sarfar_test_takes_the_same_env_flags() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{flags:?}: {stdout}");
         assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+}
+
+#[test]
+fn run_contracts_example() {
+    // v0.74. 100.00 in three parts; 119.00 gross at 19% is 100.00 net and
+    // 19.00 VAT; 1,000.00 paid down by 300.00 a month ends with 100.00.
+    let output = sarfar()
+        .arg("run")
+        .arg(workspace().join("examples").join("contracts.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[EUR 33.34, EUR 33.33, EUR 33.33]\nreceivables: EUR 119.00 / EUR 0.00\nrevenue: EUR 0.00 / EUR 100.00\nvat payable: EUR 0.00 / EUR 19.00\nmonth 1: paid EUR 300.00, still owed EUR 700.00\nmonth 2: paid EUR 300.00, still owed EUR 400.00\nmonth 3: paid EUR 300.00, still owed EUR 100.00\nmonth 4: paid EUR 100.00, still owed EUR 0.00\nEUR 30.00\nAccount(owner: \"ada\", balance: EUR 30.00)\n"
+    );
+    // The same file checks, and is formatted as the formatter writes it.
+    for command in [&["check"][..], &["fmt", "--check"]] {
+        let output = sarfar()
+            .args(command)
+            .arg(workspace().join("examples").join("contracts.sfr"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command:?}");
+    }
+}
+
+#[test]
+fn a_broken_contract_stops_the_run_with_sfr_e0105_and_keeps_the_output() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("broken-contract.sfr");
+    // It checks: the rule is broken by the values, when the program runs.
+    let checked = sarfar().arg("check").arg(&example).output().unwrap();
+    assert!(checked.status.success());
+    let output = sarfar()
+        .args(["run", "--output", "json"])
+        .arg(&example)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!report.ok);
+    assert_eq!(report.stdout, "splitting\n");
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.id, "SFR-E0105");
+    assert_eq!(d.category, sarfarc::Category::Contract);
+    assert_eq!(
+        d.message,
+        "contract broken: `split_bill` returned a value that does not meet `ensures sum(result) == total` (line 6): result = [EUR 33.33, EUR 33.33, EUR 33.33], total = EUR 100.00"
+    );
+    assert_eq!((d.span.start.line, d.span.start.column), (13, 5));
+    assert_eq!(d.snippet, "    return parts");
+    assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0105");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["diagnostics"][0]["category"], "contract");
+    let human = sarfar().arg("run").arg(&example).output().unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&human.stdout), "splitting\n");
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0105]: contract broken"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "suggested fix: Change the body of `split_bill` so that `sum(result) == total` holds"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_contract_that_changes_state_reports_sfr_e0106_and_does_not_run() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("contract-changes-state.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report.stdout, "");
+        let found: Vec<(&str, u32, &str)> = report
+            .diagnostics
+            .iter()
+            .map(|d| (d.id.as_str(), d.span.start.line, d.message.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "SFR-E0106",
+                    13,
+                    "a contract only reads: `requires` cannot lend `ledger` as `&mut`"
+                ),
+                (
+                    "SFR-E0106",
+                    14,
+                    "a contract only reads: `requires` cannot move `entries`"
+                ),
+                (
+                    "SFR-E0106",
+                    15,
+                    "a contract cannot do input or output: `ensures` calls `log`, which reaches `echo`"
+                ),
+            ],
+            "{command}"
+        );
+        for d in &report.diagnostics {
+            assert_eq!(d.category, sarfarc::Category::Contract);
+            assert_eq!(d.docs, "docs/diagnostics.md#sfr-e0106");
+        }
+        assert!(report.diagnostics[1]
+            .suggested_fix
+            .as_deref()
+            .is_some_and(|f| f.contains("`&entries`")));
+    }
+}
+
+#[test]
+fn the_five_benchmark_programs_run_and_their_broken_copies_stop() {
+    // v0.74: examples/contracts/. The library's tests compare the figures;
+    // here the command line's exit status and id.
+    let dir = workspace().join("examples").join("contracts");
+    for task in [
+        "t02_allocate",
+        "t09_instalments",
+        "t15_cost_split",
+        "t22_deferred_revenue",
+        "t26_loan_schedule",
+    ] {
+        let good = sarfar()
+            .arg("run")
+            .arg(dir.join(format!("{task}.sfr")))
+            .output()
+            .unwrap();
+        assert!(good.status.success(), "{task}");
+        let bad = sarfar()
+            .args(["run", "--output", "json"])
+            .arg(dir.join(format!("{task}_broken.sfr")))
+            .output()
+            .unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{task}");
+        let report: Report = serde_json::from_slice(&bad.stdout).unwrap();
+        assert_eq!(report.diagnostics[0].id, "SFR-E0105", "{task}");
     }
 }

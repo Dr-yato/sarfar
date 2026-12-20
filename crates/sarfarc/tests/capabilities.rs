@@ -239,7 +239,10 @@ test \"reads too\" {
 }
 
 #[test]
-fn a_function_that_shadows_a_built_in_needs_no_declaration() {
+fn a_function_cannot_shadow_a_built_in_and_a_local_needs_no_declaration() {
+    // Until v0.73 a program's own `read_file` took the name and needed no
+    // declaration. Since v0.74 the name is reserved (SFR-E0007), so a call
+    // of `read_file` is always the built-in, and always needs `@allow`.
     let source = "\
 @allow(write)
 
@@ -253,8 +256,12 @@ main {
 }
 ";
     let report = check_source("shadow.sfr", source);
-    assert!(report.ok, "{}", render_human(&report.diagnostics));
-    // A local closure named like the built-in is not the built-in either.
+    assert_eq!(ids(&report), ["SFR-E0007"]);
+    assert_eq!(
+        report.diagnostics[0].message,
+        "`read_file` is a built-in function, and a program cannot declare a function of that name"
+    );
+    // A local closure named like the built-in is not the built-in.
     let source = "@allow(write)\n\nmain {\n    read_file := fn(p: string) -> int { len(p) }\n    echo(read_file(\"ab\"))\n    echo(write_file(\"x\", \"y\"))\n}\n";
     let report = check_source("local.sfr", source);
     assert!(report.ok, "{}", render_human(&report.diagnostics));

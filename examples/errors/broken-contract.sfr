@@ -1,0 +1,19 @@
+// `sarfar run` stops at the `return` with SFR-E0105: three parts of 33.33
+// are a cent short of 100.00, and the `ensures` clause says they add up.
+split_bill(total: money, people: int) -> [money]
+    requires people > 0
+    ensures len(result) == people
+    ensures sum(result) == total
+{
+    each := div(total, people, Rounding.Down)
+    mut parts: [money] := []
+    for i in 0..people {
+        push(&mut parts, each)
+    }
+    return parts
+}
+
+main {
+    echo("splitting")
+    echo(split_bill(money(100d, "EUR"), 3))
+}

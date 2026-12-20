@@ -284,7 +284,7 @@ main {
 fn an_inclusive_open_start_and_an_exclusive_end() {
     assert_run(
         "\
-sign(n: int) -> string {
+sgnf(n: int) -> string {
     return match n {
         ..=-1 { \"minus\" }
         0..1 { \"zero\" }
@@ -293,9 +293,9 @@ sign(n: int) -> string {
 }
 
 main {
-    echo(sign(-1))
-    echo(sign(0))
-    echo(sign(1))
+    echo(sgnf(-1))
+    echo(sgnf(0))
+    echo(sgnf(1))
 }
 ",
         "minus\nzero\nplus\n",

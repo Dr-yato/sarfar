@@ -1260,94 +1260,44 @@ main {
 // ------------------------------------------------------------- shadowing
 
 #[test]
-fn a_program_may_declare_its_own_mul_div_ratio_sign_and_prorate() {
-    assert_run(
-        "\
-mul(a: int, b: int) -> int {
-    return a * b
-}
-
-div(a: int, b: int) -> int {
-    return a / b
-}
-
-ratio(a: int, b: int) -> string {
-    return \"{a}:{b}\"
-}
-
-sign(n: int) -> string {
-    return if n < 0 { \"minus\" } else { \"plus\" }
-}
-
-prorate(a: int) -> int {
-    return a + 1
-}
-
-convert_div(a: int, b: int) -> int {
-    return a / b
-}
-
-main {
-    echo(mul(6, 7))
-    echo(div(7, 2))
-    echo(ratio(1, 2))
-    echo(sign(-3))
-    echo(prorate(1))
-    echo(convert_div(9, 2))
-}
-",
-        "42\n3\n1:2\nminus\n2\n4\n",
-    );
-    // Its own `mul` is typed as declared, not as the built-in.
-    let diags = check_source(
-        "test.sfr",
-        "mul(a: int, b: int) -> int {\n    return a * b\n}\n\nmain {\n    echo(mul(money(1d, \"EUR\"), 2d, Rounding.HalfUp))\n}\n",
-    )
-    .diagnostics;
-    assert_eq!(diags[0].id, "SFR-E0009", "{}", render_human(&diags));
-    assert!(
-        diags[0].message.contains("function `mul` expects 2"),
-        "{}",
-        diags[0].message
-    );
-    // Locals, parameters, fields, and methods with these names.
-    assert_run(
-        "\
-struct Share {
-    ratio: decimal,
-    sign: int
-}
-
-impl Share {
-    mul(self: &Share, n: int) -> int {
-        return self.sign * n
+fn a_program_cannot_declare_its_own_mul_div_ratio_sign_and_prorate() {
+    // v0.70 let a program's function take the name of a money built-in. Since
+    // v0.74 the names are reserved (SFR-E0007): `ensures sign(result) >= 0`
+    // must mean the built-in `sign` whatever the body's author declares.
+    for (source, names) in [
+        (
+            "mul(a: int, b: int) -> int {\n    return a * b\n}\n\ndiv(a: int, b: int) -> int {\n    return a / b\n}\n\nratio(a: int, b: int) -> int {\n    return a / b\n}\n\nsign(s: string) -> string {\n    return s\n}\n\nprorate(a: int) -> int {\n    return a\n}\n\nconvert_div(a: int) -> int {\n    return a\n}\n\nmain {\n    echo(mul(2, 3) + div(6, 3) + ratio(6, 3) + prorate(1) + convert_div(1))\n    echo(sign(\"x\"))\n}\n",
+            &[("mul", "a built-in function"), ("div", "a built-in function"), ("ratio", "a built-in function"), ("sign", "a built-in function"), ("prorate", "a built-in function"), ("convert_div", "a built-in function")][..],
+        ),
+    ] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!("`{name}` is {what}, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
     }
-}
-
-scaled(div: int, prorate: int) -> int {
-    return div * prorate
-}
-
-main {
-    sign := -1
-    ratio := fn(a: int, b: int) -> int { a * 100 / b }
-    mul := money(2d, \"EUR\")
-    convert_div := 7
-    echo(convert_div)
-    s := Share(ratio: 0.5d, sign: sign)
-    echo(sign)
-    echo(ratio(1, 4))
-    echo(mul)
-    echo(s.mul(3))
-    echo(s.ratio)
-    echo(scaled(2, 3))
-    echo(div(mul, 4, Rounding.HalfUp))
-}
-",
-        "7\n-1\n25\nEUR 2.00\n-3\n0.5\n6\nEUR 0.50\n",
+    // A local, a parameter, a field, or a method of those names is fine.
+    assert_run(
+        "struct Rate {\n    ratio: decimal\n}\n\nimpl Rate {\n    sign(self: &Rate) -> int {\n        return sign(self.ratio)\n    }\n}\n\nscale(mul: int, div: int) -> int {\n    return mul / div\n}\n\nmain {\n    prorate := Rate(ratio: -1.5d)\n    echo(prorate.sign())\n    echo(scale(6, 3))\n}\n",
+        "-1\n2\n",
     );
-    // A local that is not a function cannot be called, as with any built-in.
-    only_static(&main_of("sign := 1\necho(sign(2))"), "SFR-E0010");
 }
 
 // ------------------------------------------------- formatter, tests, limits
@@ -1820,7 +1770,7 @@ fn an_import_list_cannot_bring_in_a_name_of_a_new_built_in() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.sfr"),
-        "pub sign(n: int) -> string {\n    return \"own\"\n}\n\npub ratio(a: int, b: int) -> int {\n    return a / b\n}\n\npub convert_div(a: int) -> int {\n    return a + 1\n}\n",
+        "pub own_sign(n: int) -> string {\n    return \"own\"\n}\n\npub per(a: int, b: int) -> int {\n    return a / b\n}\n\npub bump(a: int) -> int {\n    return a + 1\n}\n",
     )
     .unwrap();
     let main = dir.join("main.sfr");
@@ -1828,29 +1778,53 @@ fn an_import_list_cannot_bring_in_a_name_of_a_new_built_in() {
         std::fs::write(&main, source).unwrap();
         run_source(main.to_str().unwrap(), source)
     };
-    let report = run("import \"lib.sfr\" (sign)\n\nmain {\n    echo(sign(1))\n}\n");
+    // Since v0.74 no file declares a function named like a built-in
+    // (SFR-E0007), so a list reaches such a name only by renaming.
+    let report = run("import \"lib.sfr\" (own_sign as sign)\n\nmain {\n    echo(sign(1))\n}\n");
     assert_eq!(report.diagnostics[0].id, "SFR-E0085");
     assert!(
         report.diagnostics[0].message.contains("built-in function"),
         "{}",
         report.diagnostics[0].message
     );
-    let report = run("import \"lib.sfr\" (convert_div)\n\nmain {\n    echo(convert_div(1))\n}\n");
+    let report =
+        run("import \"lib.sfr\" (bump as convert_div)\n\nmain {\n    echo(convert_div(1))\n}\n");
     assert_eq!(report.diagnostics[0].id, "SFR-E0085");
-    let report = run("import \"lib.sfr\" (convert_div as bump)\n\nmain {\n    echo(bump(1))\n    echo(convert_div(money(1d, \"USD\"), \"EUR\", 8d, Rounding.HalfUp))\n}\n");
+    let report = run("import \"lib.sfr\" (bump)\n\nmain {\n    echo(bump(1))\n    echo(convert_div(money(1d, \"USD\"), \"EUR\", 8d, Rounding.HalfUp))\n}\n");
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "2\nEUR 0.13\n");
-    // Renamed in the list, both are there; with an alias, or as a plain
-    // import, the file's own functions are used as before.
-    let report = run("import \"lib.sfr\" (sign as sgn, ratio as per)\n\nmain {\n    echo(sgn(1))\n    echo(sign(-1))\n    echo(per(6, 3))\n}\n");
+    // Under their own names, with an alias, or as a plain import, the
+    // file's functions and the built-ins are both there.
+    let report = run("import \"lib.sfr\" (own_sign as sgn, per)\n\nmain {\n    echo(sgn(1))\n    echo(sign(-1))\n    echo(per(6, 3))\n}\n");
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "own\n-1\n2\n");
-    let report =
-        run("import \"lib.sfr\" as lib\n\nmain {\n    echo(lib.sign(1))\n    echo(sign(-1))\n}\n");
+    let report = run(
+        "import \"lib.sfr\" as lib\n\nmain {\n    echo(lib.own_sign(1))\n    echo(sign(-1))\n}\n",
+    );
     assert_eq!(report.stdout, "own\n-1\n");
-    let report = run("import \"lib.sfr\"\n\nmain {\n    echo(sign(1))\n    echo(ratio(6, 3))\n    echo(convert_div(1))\n}\n");
+    let report = run("import \"lib.sfr\"\n\nmain {\n    echo(own_sign(1))\n    echo(per(6, 3))\n    echo(bump(1))\n}\n");
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert_eq!(report.stdout, "own\n2\n2\n");
+    // A library that declares one is refused where it declares it,
+    // however it is imported.
+    std::fs::write(
+        dir.join("taken.sfr"),
+        "pub sign(n: int) -> string {\n    return \"own\"\n}\n",
+    )
+    .unwrap();
+    for import in [
+        "import \"taken.sfr\" as lib\n\nmain {\n    echo(lib.sign(1))\n}\n",
+        "import \"taken.sfr\"\n\nmain {\n    echo(sign(1))\n}\n",
+    ] {
+        let report = run(import);
+        assert_eq!(report.diagnostics[0].id, "SFR-E0007", "{import}");
+        assert!(
+            report.diagnostics[0].file.ends_with("taken.sfr"),
+            "{}",
+            report.diagnostics[0].file
+        );
+        assert_eq!(report.stdout, "");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2118,9 +2092,9 @@ main {
 
 #[test]
 fn a_return_inside_a_loop_over_lines_leaves_the_amounts_for_the_paths_that_go_on() {
-    // v0.69 and v0.70: `if bad { return sum(vats) }` moves `vats` only on a
+    // v0.69 and v0.70: `if bad { return add(vats) }` moves `vats` only on a
     // path that leaves the function, so the loop over `&lines` goes on
-    // adding rounded amounts to it (no SFR-E0030), and `sum(vats)` after it.
+    // adding rounded amounts to it (no SFR-E0030), and `add(vats)` after it.
     assert_run(
         r#"struct Line {
     item: string,
@@ -2128,7 +2102,7 @@ fn a_return_inside_a_loop_over_lines_leaves_the_amounts_for_the_paths_that_go_on
     rate: decimal
 }
 
-sum(xs: [money]) -> money {
+add(xs: [money]) -> money {
     return fold(&xs, money(0d, "EUR"), fn(s: money, m: money) -> money { s + m })
 }
 
@@ -2138,12 +2112,12 @@ vat_until_credit(lines: &[Line]) -> money {
         bad := sign(line.net) < 0
         if bad {
             echo("stop at {line.item}")
-            return sum(vats)
+            return add(vats)
         }
         push(&mut vats, mul(line.net, line.rate, Rounding.HalfUp))
         push(&mut vats, prorate(line.net, 1, 100, Rounding.HalfUp))
     }
-    return sum(vats)
+    return add(vats)
 }
 
 main {

@@ -226,6 +226,24 @@ main {
 
 **Why copy for `&self`.** The alternatives were a shared loan confined to one call, like rule 23, or a move. A loan would forbid `size := home.norm`, the most common use, and needs a second kind of call-only capture; a move would make `map(&stops, home.dist)` consume `home`. A copy is what `clone(home).dist` would mean if that receiver were allowed, it is never observable as different from a loan for a method that cannot change its receiver, and its cost is one deep copy when the value is made. For a field path, `game.player.norm`, the copy is of the whole local `game`, as a closure capture would be: a later release may narrow it to the field.
 
+### Contract clauses only read (v0.74)
+
+A `requires`, `ensures`, or `invariant` clause is checked on every call, every `return`, and every value built, so it must leave everything as it found it. The move checker reads each clause before the function's body, with the parameters live, and for an `ensures` with `result` too, a local of the return type (the `T` of a `Result[T, E]`). In a clause:
+
+- a move of a parameter, a field, `result`, or any other name is `SFR-E0106`, not a move: `requires total_of(xs) > 0` with `total_of(xs: [int])` would take `xs` away from the body. Lend it (`&xs`), or read a part (`len(xs)`, `xs[0]`, `p.amount`). A closure in a clause that uses a moved type captures it by move, so that is refused too; a closure over copied values (`fn(p) { p <= cap }` with an `int` `cap`) is fine.
+- a `&mut` loan is `SFR-E0106`: `push(&mut xs, v)`, `sort(&mut xs)`, a method with `self: &mut`, and a closure that changes a capture.
+- a function value from outside the clause, a parameter or one read out of a field or an element, called or passed on, is `SFR-E0106`. It may be a closure that changes a local of the caller (v0.62), which the clause would then run. For the same reason a clause cannot reach a function that calls a function value other than its own parameter (`contracts::check_effects`): everything a check runs is then a closure written in the clause or a declared function.
+
+Inside a closure written in the clause, the closure's own parameters and locals follow the usual rules. Everything a clause is allowed to do is a read, so checking a clause changes no binding's state, and the body is checked as if the clauses were not there.
+
+When the program runs, the `requires` clauses run in the function's own frame. For the `ensures` clauses, each parameter they name is copied on entry into a slot the body cannot name: a deep copy of a value passed by value (the body may move it or shadow its name), and the loan itself of a `&T` or `&mut T` parameter (a `&T` cannot change during the call; a `&mut T` is read as the function leaves it). At a `return`, the value and those copies are handed to the clauses, and the value goes on to the caller only when they all hold; for a `Result`, the value inside `Ok` is taken out, checked, and put back. An invariant is checked with each field it names lent from the value itself, so nothing is copied.
+
+### Structs with an invariant (v0.74)
+
+An invariant is checked when a value is built and after an assignment to one of its fields or to a place inside one, for every struct with an invariant that the place is inside. An assignment through a `&mut` borrow of the whole struct (a parameter, a `&mut` loop variable, a closure's capture) is such an assignment, and is checked where it writes.
+
+A `&mut` loan of a part of such a struct is the one way to change it that is not an assignment: `push(&mut entry.lines, x)`, `sort(&mut entry.lines)`, `entry.index.insert(k, v)`, `for line in &mut entry.lines`, `r := &mut entry.lines`, `return &mut entry.lines`, and a `self: &mut` method called on a field. Each is `SFR-E0106`. The rule is on the place: a `&mut` borrow whose place goes through a field of a struct that has an invariant, at any depth (`&mut book.entries[0].lines`, `&mut t.0.memo` for a tuple that holds one). The whole struct may be lent, `&mut entry` and `&mut entries[0]`, since code that holds that loan can only change the struct by assigning its fields. Change a copy and assign the field whole, or build a new value with `..base`.
+
 ## Borrows
 
 A borrow lends a value, or one element of an array, without moving it. There are two kinds, written where the value is lent:
@@ -417,6 +435,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - The interpreter takes the moved value out of its slot, so two bindings do not observe one heap array after a move. A `string` is never taken out of its slot (v0.68): every use that is not a read copies it, so no two bindings share one string. The test `changing_one_string_never_changes_another` checks that.
 - `clone` is a deep copy. Writing through one owner does not change the other. The test `clone_deep_copies_and_later_mutation_does_not_alias` checks that.
 - `int`, `bool`, `string` (v0.68), and the other copied types may be copied freely, including elements read from an array.
+- A value of a struct that has an invariant (v0.74) satisfies it whenever the program can read it: it is checked when the value is built and after every assignment into it, and the only other way to change it, a `&mut` loan of a part, does not compile.
+- Checking a contract clause changes nothing (v0.74): a clause cannot move, lend as `&mut`, assign, do input or output, or call a function value it was given.
 - There is no garbage collector and no `unsafe` in the compiler (`#![forbid(unsafe_code)]`) or in the language.
 - There are no user-written lifetime annotations.
 
@@ -439,6 +459,8 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
 - The host process can still run out of memory, and a `while` loop can run forever. v0.11 imposes neither a heap limit nor a step limit.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
+- An invariant (v0.74) is checked after each assignment, so two fields that only hold together cannot be changed by two assignments; build the new value in one literal. And a part of a struct with an invariant cannot be lent as `&mut` at all, also by code that would keep the invariant.
+- A function that a contract clause reaches may call a function value only when it is that function's own parameter and its body never rebinds the name (v0.74). A helper that binds a closure to a local and calls it, or calls one out of a field or a list, cannot be called from a clause (`SFR-E0106`), also when what it runs is harmless.
 - Nothing here has been proved in a theorem prover. The interpreter is not a native code generator. These rules are what `check` and `run` implement today; they are not a proof that will survive LLVM unchanged.
 - `unsafe` is out of scope. There is no escape hatch.
 

@@ -203,19 +203,38 @@ echo(position(&xs, fn(n: int) -> bool { n > 100 }))",
 }
 
 #[test]
-fn a_program_may_declare_its_own_sort_by() {
-    assert_run(
-        "\
-sort_by(n: int) -> int {
-    return n * 2
-}
-
-main {
-    echo(sort_by(4))
-}
-",
-        "8\n",
-    );
+fn a_program_cannot_declare_its_own_sort_by() {
+    // Until v0.73 a program's `sort_by` replaced the prelude's; since v0.74
+    // the name is reserved (SFR-E0007).
+    for (source, names) in [(
+        "sort_by(n: int) -> int {\n    return n * 2\n}\n\nmain {\n    echo(sort_by(21))\n}\n",
+        &[("sort_by", "a function of the prelude")][..],
+    )] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!(
+                        "`{name}` is {what}, and a program cannot declare a function of that name"
+                    ),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
+    }
 }
 
 // ---------------------------------------------------------------- reading elements

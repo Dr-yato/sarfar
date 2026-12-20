@@ -24,6 +24,9 @@ pub(super) struct TraitInfo {
     pub(super) methods: Vec<(String, FuncSig)>,
     /// Parameter names of each method, for messages that show a signature.
     names: HashMap<String, Vec<String>>,
+    /// The parameter names of each method that has `requires` or `ensures`
+    /// clauses (v0.74), which every `impl` of it inherits.
+    pub(super) contracts: HashMap<String, Vec<String>>,
 }
 
 const SELF: &str = "Self";
@@ -50,8 +53,22 @@ impl Checker {
                     .entry(method.name.clone())
                     .or_insert_with(|| method.params.iter().map(|p| p.name.clone()).collect());
             }
-            self.traits
-                .insert(decl.name.clone(), TraitInfo { methods, names });
+            let mut contracts: HashMap<String, Vec<String>> = HashMap::new();
+            for method in &decl.methods {
+                if !method.contracts.is_empty() {
+                    contracts
+                        .entry(method.name.clone())
+                        .or_insert_with(|| method.params.iter().map(|p| p.name.clone()).collect());
+                }
+            }
+            self.traits.insert(
+                decl.name.clone(),
+                TraitInfo {
+                    methods,
+                    names,
+                    contracts,
+                },
+            );
         }
     }
 
@@ -194,6 +211,18 @@ impl Checker {
     }
 
     pub(super) fn unknown_trait(&mut self, name: &str, span: Span) {
+        // A trait of the program that imports this module (v0.74).
+        if let Some(bare) = super::contracts::hidden_name(name) {
+            self.emit(
+                ErrorId::UnknownTrait,
+                span,
+                format!("unknown trait `{bare}` in this file"),
+                Some(super::contracts::hidden_fix(bare)),
+                None,
+                None,
+            );
+            return;
+        }
         self.emit(
             ErrorId::UnknownTrait,
             span,
@@ -695,6 +724,7 @@ fn default_function(trait_name: &str, method: &TraitMethod) -> Function {
         }],
         params: method.params.clone(),
         ret: method.ret.clone(),
+        contracts: Vec::new(),
         body: method.body.clone().unwrap_or(Block {
             stmts: Vec::new(),
             span: method.span,
@@ -752,6 +782,7 @@ fn forwarder(trait_name: &str, method: &TraitMethod, line: u32) -> Function {
         bounds: Vec::new(),
         params: method.params.clone(),
         ret: method.ret.clone(),
+        contracts: Vec::new(),
         body: Block {
             // A method that returns nothing (v0.72) is forwarded by a call.
             stmts: vec![if method.ret.is_nothing() {

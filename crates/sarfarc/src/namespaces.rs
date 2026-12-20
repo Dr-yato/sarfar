@@ -11,8 +11,12 @@
 //! and `pub` makes no difference. A file that is only ever imported with an
 //! alias is a *module*: its items stay in a namespace of their own, so two
 //! modules, and the program, may each declare an `area`. Code in a module
-//! sees its own items first, then the shared namespace (the prelude and the
-//! built-ins included).
+//! sees its own items first, then the names its import lists bring, the
+//! items of the files it imports plainly itself, the built-ins, and the
+//! prelude. Since v0.74 it does not see the rest of the shared namespace:
+//! an item of the program that imports the module is undefined in it
+//! (`SFR-E0006`), so that program cannot put a function of its own behind
+//! a name the module calls.
 //!
 //! **How it is built.** This pass runs once all files are loaded and before
 //! any check, and leaves a program in which every item has one name:
@@ -53,6 +57,11 @@ use crate::builtins::Builtin;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::lexer::{StringPiece, Token, TokenKind};
 use crate::span::{Pos, Span};
+
+/// What starts the name a module's bare use gets when it would reach an
+/// item of the program that imports the module (v0.74). No name can start
+/// so, and no item has such a name, so the use is undefined.
+pub(crate) const HIDDEN: char = '~';
 
 /// One loaded file, before its items join the program.
 pub(crate) struct LoadedFile {
@@ -169,6 +178,14 @@ pub struct Namespaces {
     prefixes: Vec<Option<String>>,
     /// Per file: its top-level items, by declared name.
     members: Vec<HashMap<String, Member>>,
+    /// Per file: the files it reaches through plain imports, its own and
+    /// those of the files they name (v0.74). A module sees the items of
+    /// these files of the shared namespace, and of no other.
+    plain: Vec<HashSet<usize>>,
+    /// The names of the prelude's items (v0.74). In a module such a name,
+    /// like a built-in's, is the prelude's whatever the importing program
+    /// declares.
+    prelude: HashSet<String>,
     /// Per file: the names its import lists bring (v0.60), by the name the
     /// file uses.
     singles: Vec<HashMap<String, Single>>,
@@ -261,6 +278,34 @@ impl Namespaces {
     /// Whether the file at load index `file` is a module.
     pub fn is_module(&self, file: usize) -> bool {
         self.prefixes.get(file).is_some_and(Option::is_some)
+    }
+
+    /// Whether the bare name `name`, written in the module `file`, would
+    /// reach an item of the shared namespace that the module does not
+    /// import (v0.74): an item of the program that imports the module, or
+    /// of a file that program imports. A module sees its own items, the
+    /// names its import lists bring, the items of the files it imports
+    /// plainly, the built-ins, and the prelude. Until v0.73 it saw the
+    /// whole shared namespace, so the importing program could put its own
+    /// function behind a name a library calls.
+    fn hidden(&self, file: usize, name: &str) -> bool {
+        if !self.is_module(file)
+            || self.prelude.contains(name)
+            || Builtin::from_name(name).is_some()
+        {
+            return false;
+        }
+        let mut found = false;
+        for (other, members) in self.members.iter().enumerate() {
+            if self.is_module(other) || !members.contains_key(name) {
+                continue;
+            }
+            if self.plain[file].contains(&other) {
+                return false;
+            }
+            found = true;
+        }
+        found
     }
 
     /// The `pub` items `alias` reaches in the file that holds `pos`.
@@ -410,7 +455,25 @@ pub(crate) fn resolve(files: Vec<LoadedFile>) -> (Vec<Item>, Namespaces) {
             }
         }
     }
+    // What each file reaches through plain imports (v0.74).
+    let mut plain: Vec<HashSet<usize>> = vec![HashSet::new(); count];
+    for (index, reached) in plain.iter_mut().enumerate() {
+        let mut todo = vec![index];
+        while let Some(at) = todo.pop() {
+            for (import, target) in &files[at].imports {
+                if let (None, None, Some(t)) = (&import.alias, &import.names, target) {
+                    if reached.insert(*t) {
+                        todo.push(*t);
+                    }
+                }
+            }
+        }
+    }
     let mut ns = Namespaces {
+        plain,
+        prelude: members(&crate::prelude::items(), None)
+            .into_keys()
+            .collect(),
         prefixes: vec![None; count],
         aliases: vec![HashMap::new(); count],
         clashes: vec![HashSet::new(); count],
@@ -1132,6 +1195,11 @@ impl Walker<'_> {
             *name = member.internal.clone();
         } else if let Some(single) = self.ns.singles[self.file].get(name.as_str()) {
             *name = single.internal.clone();
+        } else if self.ns.hidden(self.file, name) {
+            // An item of the program that imports this module (v0.74) is
+            // not one the module sees: the name becomes one no item has,
+            // which the type checker reports as undefined in the module.
+            *name = format!("{HIDDEN}{name}");
         }
     }
 
@@ -1178,6 +1246,15 @@ impl Walker<'_> {
                         self.expr(default);
                     }
                 }
+                // An invariant (v0.74) sees the fields as locals.
+                if !decl.invariants.is_empty() {
+                    let fields = decl.fields.iter().map(|f| f.name.clone()).collect();
+                    self.scopes.push(fields);
+                    for clause in &mut decl.invariants {
+                        self.expr(&mut clause.cond);
+                    }
+                    self.scopes.pop();
+                }
                 self.type_params.clear();
             }
             Item::Enum(decl) => {
@@ -1199,6 +1276,7 @@ impl Walker<'_> {
                         self.bind(&param.name, param.name_span);
                     }
                     self.ty(&mut method.ret);
+                    self.contracts(&mut method.contracts);
                     if let Some(body) = &mut method.body {
                         self.block(body);
                     }
@@ -1249,9 +1327,24 @@ impl Walker<'_> {
             self.bind(&param.name, param.name_span);
         }
         self.ty(&mut func.ret);
+        self.contracts(&mut func.contracts);
         self.block(&mut func.body);
         self.scopes.pop();
         self.type_params.clear();
+    }
+
+    /// The clauses of a function (v0.74), whose parameters are the
+    /// innermost scope. An `ensures` also sees `result`.
+    fn contracts(&mut self, contracts: &mut [Contract]) {
+        for clause in contracts {
+            let mut scope = HashSet::new();
+            if clause.kind == ContractKind::Ensures {
+                scope.insert(RESULT.to_string());
+            }
+            self.scopes.push(scope);
+            self.expr(&mut clause.cond);
+            self.scopes.pop();
+        }
     }
 
     /// A type, trait, or `impl` target written by name: `alias.Name`, or

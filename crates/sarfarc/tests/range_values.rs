@@ -398,25 +398,42 @@ main {
 }
 
 #[test]
-fn programs_keep_their_own_step_to_array_and_range_names() {
+fn step_and_to_array_are_reserved_and_range_stays_a_name() {
+    // Until v0.73 a program's `step` and `to_array` took the names; since
+    // v0.74 a built-in function's name is reserved for it (SFR-E0007). A
+    // local named like one, or like the type `range`, is still fine.
+    for (source, names) in [
+        (
+            "step(n: int) -> int {\n    return n + 1\n}\n\nto_array(n: int) -> [int] {\n    return [n]\n}\n\nmain {\n    echo(step(1))\n    echo(to_array(4))\n}\n",
+            &[("step", "a built-in function"), ("to_array", "a built-in function")][..],
+        ),
+    ] {
+        let diags = sarfarc::check_source("test.sfr", source).diagnostics;
+        let found: Vec<(&str, String)> = diags
+            .iter()
+            .map(|d| (d.id.as_str(), d.message.clone()))
+            .collect();
+        let wanted: Vec<(&str, String)> = names
+            .iter()
+            .map(|(name, what)| {
+                (
+                    "SFR-E0007",
+                    format!("`{name}` is {what}, and a program cannot declare a function of that name"),
+                )
+            })
+            .collect();
+        assert_eq!(found, wanted, "{source}");
+        for (d, (name, _)) in diags.iter().zip(names) {
+            let fix = d.suggested_fix.as_deref().unwrap_or_default();
+            assert!(fix.contains(&format!("`{name}_of`")), "{fix}");
+        }
+        let ran = sarfarc::run_source("test.sfr", source);
+        assert!(!ran.ok);
+        assert_eq!(ran.stdout, "");
+    }
     assert_run(
-        "\
-step(n: int) -> int {
-    return n + 1
-}
-
-to_array(n: int) -> [int] {
-    return [n]
-}
-
-main {
-    echo(step(1))
-    echo(to_array(4))
-    range := 5
-    echo(range)
-}
-",
-        "2\n[4]\n5\n",
+        "main {\n    range := 5\n    step := 2\n    to_array := range + step\n    echo(to_array)\n}\n",
+        "7\n",
     );
 }
 
