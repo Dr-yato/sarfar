@@ -436,7 +436,7 @@ pub area(c: &Circle) -> float {
     return 3.0 * c.r * c.r
 }
 
-secret() -> int {
+hidden() -> int {
     return 1
 }
 ";
@@ -529,7 +529,7 @@ fn re_export_problems_are_sfr_e0077_and_sfr_e0086() {
         "reexport-bad",
         &[
             ("inner.sfr", INNER),
-            ("lib.sfr", "pub import \"inner.sfr\" (secret)\n"),
+            ("lib.sfr", "pub import \"inner.sfr\" (hidden)\n"),
             ("a.sfr", "pub import \"b.sfr\" (x)\n"),
             ("b.sfr", "pub import \"a.sfr\" (x)\n"),
             ("main.sfr", "main {\n}\n"),

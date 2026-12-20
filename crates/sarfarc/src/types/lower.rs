@@ -48,7 +48,7 @@ fn type_size(ty: &Type) -> usize {
             args.iter().map(type_size).sum()
         }
         Type::Map(key, value) => type_size(key) + type_size(value),
-        Type::Set(elem) => type_size(elem),
+        Type::Set(elem) | Type::Secret(elem) => type_size(elem),
         Type::Fn(params, ret) => params.iter().map(type_size).sum::<usize>() + type_size(ret),
         Type::Tuple(elems) => elems.iter().map(type_size).sum(),
         _ => 0,

@@ -50,11 +50,24 @@ pub enum AllowKind {
     Write,
     /// `env` (v0.67): `env`, the environment variables of the process.
     Env,
+    /// `reveal` (v0.76): the file may take a secret value out with
+    /// `reveal(s)`. Not a capability the run grants: a mark a reviewer
+    /// reads at the top of the file, required of every file that calls
+    /// `reveal`, whether or not the program declares anything else.
+    Reveal,
 }
 
 impl AllowKind {
-    /// Every kind, in the order they are reported.
+    /// Every kind a run grants, in the order they are reported.
     pub const ALL: [AllowKind; 3] = [AllowKind::Read, AllowKind::Write, AllowKind::Env];
+
+    /// Every kind that may be written, `reveal` (v0.76) last.
+    pub const WRITTEN: [AllowKind; 4] = [
+        AllowKind::Read,
+        AllowKind::Write,
+        AllowKind::Env,
+        AllowKind::Reveal,
+    ];
 
     /// The word written in the declaration: `read`, `write`, or `env`.
     pub fn name(self) -> &'static str {
@@ -62,6 +75,7 @@ impl AllowKind {
             AllowKind::Read => "read",
             AllowKind::Write => "write",
             AllowKind::Env => "env",
+            AllowKind::Reveal => "reveal",
         }
     }
 
@@ -71,6 +85,7 @@ impl AllowKind {
             "read" => Some(AllowKind::Read),
             "write" => Some(AllowKind::Write),
             "env" => Some(AllowKind::Env),
+            "reveal" => Some(AllowKind::Reveal),
             _ => None,
         }
     }
@@ -81,6 +96,7 @@ impl AllowKind {
             AllowKind::Read => Builtin::ReadFile,
             AllowKind::Write => Builtin::WriteFile,
             AllowKind::Env => Builtin::Env,
+            AllowKind::Reveal => Builtin::Reveal,
         }
     }
 
@@ -90,6 +106,7 @@ impl AllowKind {
             AllowKind::Read => "read_file",
             AllowKind::Write => "write_file",
             AllowKind::Env => "env",
+            AllowKind::Reveal => "reveal",
         }
     }
 
@@ -99,6 +116,8 @@ impl AllowKind {
             AllowKind::Read => "--allow-read",
             AllowKind::Write => "--allow-write",
             AllowKind::Env => "--allow-env",
+            // Never granted: `@allow(reveal)` needs no flag.
+            AllowKind::Reveal => "",
         }
     }
 
@@ -108,6 +127,7 @@ impl AllowKind {
             AllowKind::Read => "allow_read",
             AllowKind::Write => "allow_write",
             AllowKind::Env => "allow_env",
+            AllowKind::Reveal => "",
         }
     }
 
@@ -117,13 +137,20 @@ impl AllowKind {
         match self {
             AllowKind::Read | AllowKind::Write => "DIR",
             AllowKind::Env => "NAME",
+            AllowKind::Reveal => "",
         }
     }
 
     /// Whether its argument is a directory (`read`, `write`) rather than
     /// the name of a variable (`env`).
     pub fn takes_dir(self) -> bool {
-        !matches!(self, AllowKind::Env)
+        !matches!(self, AllowKind::Env | AllowKind::Reveal)
+    }
+
+    /// Whether a run grants it (`read`, `write`, `env`), as opposed to
+    /// `reveal` (v0.76), which only marks the file.
+    pub fn is_granted(self) -> bool {
+        !matches!(self, AllowKind::Reveal)
     }
 }
 
@@ -521,6 +548,14 @@ pub enum Type {
     /// Written `range`, a built-in type name that is not a reserved word.
     /// Copied, like an `int`.
     Range,
+    /// `secret[T]` (v0.76): a `T` that no display, text built-in,
+    /// operator other than `==` and `!=`, or write can read. A value
+    /// enters with `secret(v)` or `env_secret(name)` and leaves only
+    /// through `reveal(s)`, which its file must declare with
+    /// `@allow(reveal)`, or partly through `mask(s, keep)`. Copied when `T`
+    /// is. Two secret types are equal only when their `T`s are, with no
+    /// currency widening inside (see `crate::secrets`).
+    Secret(Box<Type>),
     Error,
 }
 
@@ -547,6 +582,8 @@ impl Type {
             | Type::Bool
             | Type::Range
             | Type::Fn(..) => true,
+            // v0.76: a secret is copied when what it holds is.
+            Type::Secret(inner) => inner.is_copy(),
             Type::Enum(name, args) => args.is_empty() && is_rounding_enum(name),
             // `money` as written, before the type checker resolves it: no
             // declared type can have that name (v0.46), nor `date` (v0.73).
@@ -557,7 +594,9 @@ impl Type {
             // `money[EUR]` (v0.75) is `money` with one argument, and copied
             // like it.
             Type::Named(name, args) => {
-                name == "money" || (args.is_empty() && (name == "date" || is_rounding_enum(name)))
+                name == "money"
+                    || (args.is_empty() && (name == "date" || is_rounding_enum(name)))
+                    || (name == "secret" && args.len() == 1 && args[0].is_copy())
             }
             _ => false,
         }
@@ -588,6 +627,51 @@ impl Type {
             Type::Map(key, value) => key.contains_ref() || value.contains_ref(),
             Type::Set(elem) => elem.contains_ref(),
             Type::Tuple(elems) => elems.iter().any(Type::contains_ref),
+            Type::Secret(inner) => inner.contains_ref(),
+            _ => false,
+        }
+    }
+
+    /// This type with every `secret[T]` in it written as its `T` (v0.76):
+    /// what the type would be without the secrets, by which a rule that
+    /// refuses a type tells whether a secret is the reason.
+    pub fn without_secrets(&self) -> Type {
+        let each = |types: &[Type]| types.iter().map(Type::without_secrets).collect();
+        let boxed = |ty: &Type| Box::new(ty.without_secrets());
+        match self {
+            Type::Secret(inner) => inner.without_secrets(),
+            Type::Array(inner) => Type::Array(boxed(inner)),
+            Type::Ref(inner) => Type::Ref(boxed(inner)),
+            Type::RefMut(inner) => Type::RefMut(boxed(inner)),
+            Type::Set(inner) => Type::Set(boxed(inner)),
+            Type::Named(name, args) => Type::Named(name.clone(), each(args)),
+            Type::Struct(name, args) => Type::Struct(name.clone(), each(args)),
+            Type::Enum(name, args) => Type::Enum(name.clone(), each(args)),
+            Type::Map(key, value) => Type::Map(boxed(key), boxed(value)),
+            Type::Fn(params, ret) => Type::Fn(each(params), boxed(ret)),
+            Type::Tuple(elems) => Type::Tuple(each(elems)),
+            other => other.clone(),
+        }
+    }
+
+    /// True when a `secret[T]` appears anywhere inside this type (v0.76),
+    /// where a value of it could be shown or read: as the type itself, an
+    /// element, a field's type argument, a map's key or value, a tuple's
+    /// part, or a borrow's referent. A function type does not count: a
+    /// function value holds no secret, it only takes or returns one. A
+    /// struct or enum whose declaration has a secret field is found by the
+    /// type checker, which knows the declarations
+    /// (`Checker::holds_secret`).
+    pub fn contains_secret(&self) -> bool {
+        match self {
+            Type::Secret(_) => true,
+            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
+                inner.contains_secret()
+            }
+            Type::Named(name, args) => name == "secret" || args.iter().any(Type::contains_secret),
+            Type::Struct(_, args) | Type::Enum(_, args) => args.iter().any(Type::contains_secret),
+            Type::Map(key, value) => key.contains_secret() || value.contains_secret(),
+            Type::Tuple(elems) => elems.iter().any(Type::contains_secret),
             _ => false,
         }
     }
@@ -616,6 +700,9 @@ impl Type {
             Type::Map(key, value) => key.has_currency() || value.has_currency(),
             Type::Fn(params, ret) => params.iter().any(Type::has_currency) || ret.has_currency(),
             Type::Tuple(elems) => elems.iter().any(Type::has_currency),
+            // v0.76: a secret's type is compared exactly, so no currency
+            // inside it is ever widened or checked on its way in.
+            Type::Secret(_) => false,
             Type::Int
             | Type::Float
             | Type::Decimal
@@ -655,6 +742,7 @@ impl Type {
             | Type::Range
             | Type::Param(_)
             | Type::Dyn(_)
+            | Type::Secret(_)
             | Type::Error => self.clone(),
         }
     }
@@ -699,6 +787,7 @@ impl Type {
                 params.iter().any(Type::contains_error) || ret.contains_error()
             }
             Type::Tuple(elems) => elems.iter().any(Type::contains_error),
+            Type::Secret(inner) => inner.contains_error(),
             Type::Int
             | Type::Float
             | Type::Decimal
@@ -751,6 +840,7 @@ impl std::fmt::Display for Type {
                 write!(f, "({})", shown.join(", "))
             }
             Type::Dyn(traits) => write!(f, "dyn {}", traits.join(" + ")),
+            Type::Secret(inner) => write!(f, "secret[{inner}]"),
             Type::Error => write!(f, "<error>"),
         }
     }

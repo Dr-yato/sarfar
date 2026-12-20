@@ -133,11 +133,17 @@ pub(super) enum Op {
     Index {
         span: Span,
     },
-    Echo,
+    /// `echo`; the span is the value's, for `SFR-E0117` (v0.76).
+    Echo {
+        span: Span,
+    },
     Concat {
         span: Span,
     },
-    Stringify,
+    /// An interpolated value as text; the span is the value's (v0.76).
+    Stringify {
+        span: Span,
+    },
     Call {
         name: String,
         argc: usize,
@@ -339,8 +345,8 @@ impl Op {
             | Op::MakeSet(_)
             | Op::MakeMap(_)
             | Op::MakeRange { .. }
-            | Op::Echo
-            | Op::Stringify
+            | Op::Echo { .. }
+            | Op::Stringify { .. }
             | Op::Enter
             | Op::Exit
             | Op::PopLoop

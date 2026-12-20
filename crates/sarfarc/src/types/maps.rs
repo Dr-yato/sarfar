@@ -27,6 +27,11 @@ impl Checker {
     pub(super) fn check_map_key(&mut self, key: &Type, span: Span) -> bool {
         match key {
             Type::Int | Type::String | Type::Date | Type::Error => true,
+            // v0.76: keys are kept in order and listed by `keys()`.
+            other if self.holds_secret(other) => {
+                self.secret_key(span, other, "a map key");
+                false
+            }
             other => {
                 self.emit(
                     ErrorId::TypeMismatch,

@@ -1,4 +1,4 @@
-# SARFAR grammar (v0.75)
+# SARFAR grammar (v0.76)
 
 This is the grammar the v0.1 lexer and parser implement. There is one syntax for each construct. Semicolons are not statement terminators. A newline ends a statement, except where this page says a newline is whitespace.
 
@@ -1038,7 +1038,7 @@ main {
 }
 ```
 
-`@allow(read)` and `@allow(write)` declare that the code of this file calls `read_file` or `write_file`; with `: "dir"`, only under that directory of the program. `@allow(env)` (v0.67) declares that it calls `env`; with `: "NAME"`, for that variable only, one name per declaration (`@allow(env: "HOME")`). A declaration is a top-level item, like `import`, and declares one capability: `@allow(read, write)` is `SFR-E0005`, so a file that reads and writes has two lines. The capability is `read`, `write`, or `env` (`@allow(net)` and `@allow(filesystem.read)` are `SFR-E0005`), and the directory or name is a plain string without interpolation, written relative to the directory of the file you run. `@allow` inside a block is `SFR-E0005`: a declaration speaks for the whole file. Comments may follow a declaration on its line.
+`@allow(read)` and `@allow(write)` declare that the code of this file calls `read_file` or `write_file`; with `: "dir"`, only under that directory of the program. `@allow(env)` (v0.67) declares that it calls `env`; with `: "NAME"`, for that variable only, one name per declaration (`@allow(env: "HOME")`). A declaration is a top-level item, like `import`, and declares one capability: `@allow(read, write)` is `SFR-E0005`, so a file that reads and writes has two lines. The capability is `read`, `write`, or `env` (`@allow(net)` and `@allow(filesystem.read)` are `SFR-E0005`), or since v0.76 `reveal`, which grants nothing and marks a file that calls `reveal` (see "Secret values (v0.76)"), and the directory or name is a plain string without interpolation, written relative to the directory of the file you run. `@allow` inside a block is `SFR-E0005`: a declaration speaks for the whole file. Comments may follow a declaration on its line.
 
 `@` starts a top-level item only as `@allow`, and a pattern never starts a top-level item, so `@allow` and the `name @ pattern` bindings of v0.42 never meet. `allow`, `read`, `write`, and `env` stay ordinary names everywhere else (a function may be called `allow`, a local `read`; a function of your own named `env` is not the built-in). The formatter writes `@allow(read: "data/")`, one per line, in the order written.
 
@@ -1406,6 +1406,11 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `read_file(path)` | `Result[string, string]` | The file's text. Needs `--allow-read` (see `docs/security.md`); otherwise `Err("permission denied ...")` (v0.18), which names the `allow_read` argument instead under `sarfar mcp` (v0.47). Once a program declares capabilities, needs `@allow(read...)` in the calling file (v0.52). |
 | `write_file(path, text)` | `Result[int, string]` | Creates or replaces the file and returns the bytes written. Needs `--allow-write` (v0.18). Once a program declares capabilities, needs `@allow(write...)` in the calling file (v0.52). |
 | `env(name)` | `Option[string]` | The environment variable `name` of the process, or `None` when it is not set (v0.67). Needs `--allow-env` or `--allow-env=NAME,...` (`allow_env` under `sarfar mcp`); without it the call stops the program with `SFR-E0094`. A name that is empty or holds `=` is `SFR-E0047`. A value that is not UTF-8 has U+FFFD in place of the bytes that are not. Once a program declares capabilities, needs `@allow(env...)` in the calling file. |
+| `env_secret(name)` | `Option[secret[string]]` | `env(name)` whose value is a `secret[string]` from the start (v0.76): the same grant, declaration, and errors. See "Secret values (v0.76)". |
+| `secret(v)` | `secret[T]` | `v` wrapped as a secret (v0.76). Takes `v` as a call does. |
+| `reveal(s)` | `T` | The value inside a `secret[T]` (v0.76). The calling file declares `@allow(reveal)` (`SFR-E0118`). |
+| `mask(s, keep)` | `string` | `****` and the last `keep` characters of a `secret[string]` or `secret[int]` (v0.76); `keep` from 0 to half the value's characters (`SFR-E0119`). |
+| `redact(v)` | `string` | `v` as `echo` prints it, with each secret in it written `<secret>` (v0.76). |
 | `to_float(n)` | `float` | An `int`, or (v0.30) a `decimal`, as the nearest float (v0.26). |
 | `to_int(x)` | `int` | A `float` or (v0.30) `decimal` without its fraction, toward zero. Outside `int` is `SFR-E0020` (v0.26). |
 | `to_int(d, r)` | `int` | The `decimal` `d` rounded to a whole number as `r: Rounding` says: `to_int(2.5d, Rounding.HalfUp)` is `3`, `to_int(-2.1d, Rounding.Floor)` is `-3`. Outside `int` is `SFR-E0020` (v0.71). |
@@ -1727,6 +1732,26 @@ Contracts are checked while the program runs, not proved before it runs: a rule 
 
 `examples/contracts.sfr` has three rules of accounting written this way, and `docs/contracts.md` explains how to choose them.
 
-## What v0.75 leaves out
+## Secret values (v0.76)
+
+```sfr
+@allow(reveal)
+
+struct Payment {
+    customer: string,
+    account: secret[string]
+}
+
+main {
+    p := Payment(customer: "ACME", account: secret("DE89370400440532013000"))
+    echo(mask(p.account, 4))            // ****3000
+    echo(redact(p))                     // Payment(customer: "ACME", account: <secret>)
+    echo(len(reveal(p.account)))        // 22: this file declares `@allow(reveal)`
+}
+```
+
+`secret[T]` is a built-in type with one type argument, written as `money[EUR]` and `Map[K, V]` are: `T` is any type but a borrow or a secret. A program cannot declare a struct, an enum, a trait, or a type parameter named `secret`, nor a function named `secret`, `reveal`, `mask`, `redact`, or `env_secret` (`SFR-E0007`). `@allow(reveal)` is a top-level declaration like `@allow(read)`, takes nothing after `reveal` (`@allow(reveal: "x")` is `SFR-E0005`), and is required in every file that calls `reveal`. No core form changed: the type is a type with an argument, the calls are calls of built-ins, and the declaration is one more kind of `@allow`. What a secret allows, the table of what it refuses (`SFR-E0117`), and the rules of `@allow(reveal)` (`SFR-E0118`) and `mask` (`SFR-E0119`) are in `secrets.md`.
+
+## What v0.76 leaves out
 
 The grammar has no closures that keep a change to what they capture beyond one call (v0.62 allows it for a closure passed straight to a call), no closures without a result and no function types without one (a declared function may have none since v0.72), no implicit `&mut` and no lending of a value without a name (v0.72 lends a place where `&T` is wanted), no method form of the prelude's functions (`xs.map(f)`; v0.72 gives the built-ins one), no explicit capture lists, no bound methods of a receiver that is not a local or fields of one (`make().dist2`, `points[0].dist2`; v0.65), no bare `Some`, `Ok`, or `Err` (a variant is named through its enum), no generic closures, no downcasting of a trait object (`dyn Trait`, v0.56) and no conversion of a container of values to one of trait objects, no associated functions in traits, no traits for arrays or maps, no generic traits or generic trait methods, no bounds on structs or enums, no traits for built-in types (`int`, `string`, arrays, maps), no explicit type arguments at a call, no inherent methods on built-in types, no patterns in `for` or `:=` that may not match (no literal or range patterns, variants of an enum with several, or-patterns, or `@` bindings there; struct patterns are v0.66), no `..` in struct or variant patterns (a field left out already matches anything), no positional patterns (`Some(Some(x))`; fields are named, `Some(value: Some(value: x))`), no constants or computed values in patterns (`LIMIT..`, `1 + 1`), no range patterns on anything but `int`s, no parentheses to group alternatives (`n @ (1 | 2)`; write `n @ 1 | 2`), no open ranges as values (`..5` is a pattern only), no ranges of anything but `int`s, no ranges as map keys or set values, no traits for `range`, no sets of anything but `int`, `string`, or `date` values, no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no date literals or date constants, no times of day, time zones, or durations, no holidays or business-day calendars, no clock (`today()`), no constants inside blocks or computed by calls, no stored references, no lifetime annotations, no regions, no capabilities but reading and writing files (`@allow`, v0.52), no decimals with more than 18 places or arbitrary precision, no money literals or money constants, no currencies beyond the fixed table, no exchange rates, no 32-bit or unsigned numbers, no private fields and methods (aliases and `pub` are v0.53; single names and re-exports, v0.60), no re-exports of a whole file or an alias, no wildcard imports (`(*)`), no packages but local ones (v0.59: no registry, no network, no version requirements), no test fixtures or benchmarks, and no concurrency. Those are described in `roadmap.md` and are not hidden syntax. Contracts (v0.74) are checked while the program runs and never proved before it runs; "Contracts" lists what they leave out (`old(expr)`, loop invariants, and clauses on closures, `main`, tests, and enum variants).

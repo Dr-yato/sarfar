@@ -168,7 +168,9 @@ impl Result {
     expect(self: Result[T, E], message: string) -> T {
         return match self {
             Ok(value) { value }
-            Err(error) { panic(message + ": " + to_string(error)) }
+            // v0.76: `redact` is `to_string` with each secret written
+            // `<secret>`, so an error that holds one is shown by its mark.
+            Err(error) { panic(message + ": " + redact(error)) }
         }
     }
 }

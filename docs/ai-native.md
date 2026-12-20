@@ -45,7 +45,7 @@ The design requires:
 - Sandboxed execution.
 - Explicit filesystem and network permissions. Files are declared and granted since v0.52; there is no network yet.
 - Resource limits and timeouts.
-- Secret isolation.
+- Secret isolation. Since v0.76 a value declared `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)` (`secrets.md`); that is not information-flow control, and not protection against the host.
 - Dependency verification once a package manager exists.
 - Audit logs.
 - A human approval checkpoint before any financial transfer, production deploy, database deletion, credential access, or other sensitive system change.

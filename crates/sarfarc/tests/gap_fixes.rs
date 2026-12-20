@@ -107,7 +107,11 @@ fn the_closure_for_every_built_in_type_checks_when_pasted() {
     assert!(names.len() > 50, "{names:?}");
     for name in names {
         let src = main_of(&format!("f := {name}"));
-        let fixed = apply_builtin_fix(&src, name);
+        let mut fixed = apply_builtin_fix(&src, name);
+        // v0.76: a file that calls `reveal` declares it, as the fix says.
+        if name == "reveal" {
+            fixed = format!("@allow(reveal)\n\n{fixed}");
+        }
         let report = check_source("test.sfr", &fixed);
         assert!(
             report.ok,

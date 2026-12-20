@@ -839,7 +839,12 @@ impl Checker {
             ErrorId::NotAFunction,
             span,
             format!("the built-in `{name}` cannot be used as a value"),
-            Some(format!("Wrap it in a closure, for example `{closure}`.")),
+            Some(if which == Builtin::Reveal {
+                // v0.76: the closure calls `reveal`, which its file declares.
+                format!("Wrap it in a closure, for example `{closure}`, and declare `@allow(reveal)` at the top of this file.")
+            } else {
+                format!("Wrap it in a closure, for example `{closure}`.")
+            }),
             None,
             Some("built-in function".into()),
         );

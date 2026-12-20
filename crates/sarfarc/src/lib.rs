@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.75.
+//! SARFAR compiler library (`sarfarc`) v0.76.
 //!
 //! Pipeline implemented here:
 //!
@@ -640,7 +640,8 @@ fn compile_as(
         Ok(program) => program,
         Err(diagnostics) => return done(Err(diagnostics), map, Default::default()),
     };
-    let declared = capabilities::Declared::collect(&program);
+    let mut declared = capabilities::Declared::collect(&program);
+    declared.attach(&map);
     let program = prelude::with_prelude(program);
     let typed = match mode {
         // A file with a `pub` item, declared or re-exported, and no `main`

@@ -1,0 +1,19 @@
+@allow(reveal)
+
+// The one place this program sends an account in full: the line of the
+// bank's transfer file. Everything else shows it masked.
+struct Payment {
+    customer: string,
+    iban: secret[string],
+    amount: money[EUR]
+}
+
+transfer_line(p: &Payment) -> string {
+    return "{p.customer};{reveal(p.iban)};{p.amount}"
+}
+
+main {
+    p := Payment(customer: "ACME", iban: secret("DE89370400440532013000"), amount: money(1200d, "EUR"))
+    echo("paying {p.customer} on {mask(p.iban, 4)}")
+    echo(transfer_line(&p))
+}

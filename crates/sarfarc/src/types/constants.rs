@@ -124,6 +124,10 @@ impl Checker {
     /// another constant (`SFR-E0007`).
     fn const_name_taken(&mut self, decl: &ConstDecl, earlier: &[&ConstDecl]) -> bool {
         let name = &decl.name;
+        if super::generics::is_secret_builtin_name(name) {
+            self.secret_name_taken(name, decl.name_span);
+            return true;
+        }
         let what = if earlier.iter().any(|d| d.name == *name) {
             format!("constant `{name}` is already defined")
         } else if self.functions.contains_key(name) {

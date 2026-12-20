@@ -35,6 +35,17 @@ use crate::span::{Pos, Span};
 /// Line numbers each file gets. Files past [`MAX_FILES`] would reach the
 /// prelude's range.
 const LINES_PER_FILE: u32 = 1_000_000;
+
+/// The most lines a source file may have (v0.76: checked by the lexer for
+/// every file, the one you run, imported files, editor buffers, and the
+/// text of the `sarfar mcp` tools), so that no line of a program reaches
+/// the next file's numbers or the prelude's ([`in_prelude`]).
+pub const MAX_LINES: u32 = LINES_PER_FILE - 1;
+
+// Every line of every file stays below the prelude's first line.
+const _: () = assert!(
+    (MAX_FILES as u64) * (LINES_PER_FILE as u64) <= crate::prelude::PRELUDE_FIRST_LINE as u64
+);
 const MAX_FILES: usize = 999;
 
 /// The line number within its own file, for messages that mention a line.
@@ -68,9 +79,18 @@ pub fn file_index(line: u32) -> Option<usize> {
 pub struct SourceMap {
     files: Vec<(String, String)>,
     namespaces: Namespaces,
+    /// Every import that loaded (v0.76): the importing file, the file it
+    /// names, and the span of the `import`, by load index.
+    imports: Vec<(usize, usize, Span)>,
 }
 
 impl SourceMap {
+    /// Every import that loaded, as (importing file, imported file, span
+    /// of the `import`), by load index (v0.76).
+    pub fn import_edges(&self) -> &[(usize, usize, Span)] {
+        &self.imports
+    }
+
     /// The program's import aliases and modules (v0.53).
     pub fn namespaces(&self) -> &Namespaces {
         &self.namespaces
@@ -192,6 +212,7 @@ pub fn load_with(
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
         namespaces: Namespaces::default(),
+        imports: Vec::new(),
     };
     // The package the main file is in (v0.59), and its dependencies. A
     // manifest that cannot be used stops the load: nothing in the package
@@ -272,7 +293,10 @@ pub fn load_with(
                         imports: how,
                     };
                     match queue(&mut map, &mut seen, &mut owners, &importer, &import, open) {
-                        Ok(target) => imports.push((import, Some(target))),
+                        Ok(target) => {
+                            map.imports.push((index, target, import.span));
+                            imports.push((import, Some(target)));
+                        }
                         Err(diag) => {
                             diagnostics.push(*diag);
                             imports.push((import, None));

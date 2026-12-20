@@ -16,6 +16,75 @@ impl Checker {
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
+        let before = self.diagnostics.len();
+        let ty = self.synth_builtin_args(which, args, span, expected);
+        self.join_secret_args(which, args, span, before);
+        ty
+    }
+
+    /// v0.76 review: a call that reads two or more secret arguments,
+    /// `min(x, secret(2))`, gets one `SFR-E0117` whose fix takes every one
+    /// out, so one paste is enough.
+    fn join_secret_args(&mut self, which: Builtin, args: &[Expr], span: Span, before: usize) {
+        if matches!(
+            which,
+            Builtin::Secret | Builtin::Reveal | Builtin::Mask | Builtin::Redact
+        ) {
+            return;
+        }
+        let code = crate::diagnostics::ErrorId::SecretShown.code();
+        let secret_arg = |cx: &Self, arg: &Expr| {
+            let reported = cx.diagnostics[before..]
+                .iter()
+                .any(|d| d.id == code && d.span == arg.span());
+            let typed = matches!(
+                cx.types_by_span.get(&arg.span()).map(Type::referent),
+                Some(Type::Secret(_))
+            );
+            reported || typed
+        };
+        let secret: Vec<bool> = args.iter().map(|a| secret_arg(self, a)).collect();
+        if secret.iter().filter(|s| **s).count() < 2 {
+            return;
+        }
+        let first = self.diagnostics[before..]
+            .iter()
+            .position(|d| d.id == code && args.iter().any(|a| a.span() == d.span));
+        let Some(first) = first else {
+            return;
+        };
+        let mut diag = self.diagnostics[before + first].clone();
+        self.diagnostics
+            .retain(|d| !(d.id == code && args.iter().any(|a| a.span() == d.span)));
+        let written: Vec<String> = args.iter().map(expr_text).collect();
+        let fixed: Vec<String> = args
+            .iter()
+            .zip(&secret)
+            .map(|(a, s)| {
+                if *s {
+                    format!("reveal({})", expr_text(a))
+                } else {
+                    expr_text(a)
+                }
+            })
+            .collect();
+        let name = which.name();
+        diag.span = span;
+        diag.suggested_fix = Some(format!(
+            "Write `{name}({})` in place of `{name}({})` and declare `@allow(reveal)` at the top of this file, where a reviewer reads it; or do this with the plain values before `secret(...)` wraps them.",
+            fixed.join(", "),
+            written.join(", ")
+        ));
+        self.diagnostics.push(diag);
+    }
+
+    fn synth_builtin_args(
+        &mut self,
+        which: Builtin,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&Type>,
+    ) -> Type {
         let name = which.name();
         // A call that leaves out only its rounding (v0.70) is checked as
         // far as it goes, and reported as `SFR-E0098` where the rounding
@@ -182,12 +251,15 @@ impl Checker {
                     Type::Error
                 }
             }
+            // v0.76: a value that holds a secret is not shown.
             Builtin::ToString => {
-                let _ = self.check_expr(&args[0], None);
+                let ty = self.check_expr(&args[0], None);
+                self.secret_shown(&args[0], &ty, "`to_string`");
                 Type::String
             }
             Builtin::Print => {
-                let _ = self.check_expr(&args[0], None);
+                let ty = self.check_expr(&args[0], None);
+                self.secret_shown(&args[0], &ty, "`print`");
                 Type::Int
             }
             // `int` or `float` (v0.26); every argument has the first one's type.
@@ -581,6 +653,7 @@ impl Checker {
             // `panic(message)` never returns (v0.35), so it takes the type
             // its place expects, or `int` where nothing is expected.
             Builtin::Panic => {
+                self.secret_display = Some("`panic`");
                 let _ = self.check_expr(&args[0], Some(&Type::String));
                 expected.map_or(Type::Int, |ty| ty.referent().clone())
             }
@@ -696,9 +769,19 @@ impl Checker {
             | Builtin::AddYears
             | Builtin::MonthsBetween
             | Builtin::DayCount => self.synth_date_builtin(which, args, span),
+            // Secret values (v0.76).
+            Builtin::Secret
+            | Builtin::Reveal
+            | Builtin::Mask
+            | Builtin::Redact
+            | Builtin::EnvSecret => self.synth_secret_builtin(which, args, expected),
             simple => {
                 let (params, ret) = simple_signature(simple);
-                for (arg, param) in args.iter().zip(&params) {
+                for (index, (arg, param)) in args.iter().zip(&params).enumerate() {
+                    // v0.76: the text `write_file` writes shows no secret.
+                    if simple == Builtin::WriteFile && index == 1 {
+                        self.secret_display = Some("`write_file`");
+                    }
                     let _ = self.check_expr(arg, Some(param));
                 }
                 ret
@@ -1215,6 +1298,40 @@ impl Checker {
         expected: &str,
         actual: &Type,
     ) {
+        // v0.76: a built-in that reads its argument reads no secret. A
+        // secret is the reason only when the built-in would take the value
+        // with every secret in it written as its `T`; otherwise the value
+        // is refused as a plain one of its kind would be, so a function
+        // form and a method form always agree (`len(m)` of a map is
+        // `SFR-E0008` with or without secrets in it, `m.len()` accepted).
+        let plain = actual.without_secrets();
+        let because_secret = self.holds_secret(actual)
+            && Builtin::from_name(name).is_some_and(|which| is_method_of(which, plain.referent()));
+        let sortable = matches!(
+            plain.referent(),
+            Type::Array(elem) if matches!(
+                **elem,
+                Type::Int | Type::Float | Type::Decimal | Type::Money(_) | Type::Date | Type::String
+            )
+        );
+        if name == "sort" && sortable && self.holds_secret(actual) {
+            let elem = match actual.referent() {
+                Type::Array(elem) => elem.to_string(),
+                other => other.to_string(),
+            };
+            self.emit(
+                ErrorId::SecretShown,
+                arg.span(),
+                format!("`sort` would order the secret values of `{}`, of type `{actual}`: the order tells what they hold", expr_text(arg)),
+                Some(format!("There is no order on secrets, so no call sorts `{elem}` values. Keep a plain key beside each one, `[(string, {elem})]`, and sort by it: `sort_by(&mut pairs, fn(a: (string, {elem}), b: (string, {elem})) -> bool {{ a.0 < b.0 }})`; or sort the records they belong to by a plain field.")),
+                Some("an array of `int`, `float`, `decimal`, `money`, `date`, or `string`".into()),
+                Some(actual.to_string()),
+            );
+            return;
+        }
+        if because_secret && self.secret_read(arg, actual, &format!("`{name}`")) {
+            return;
+        }
         self.emit(
             ErrorId::TypeMismatch,
             arg.span(),
@@ -1290,6 +1407,13 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         IsLeapYear => *ty == Type::Int,
         Date => false,
         Print | Panic | Assert | AssertEq | Args | ReadLine | ReadFile | WriteFile | Env => false,
+        // v0.76: `s.mask(4)` is `mask(s, 4)`. `reveal` is always written
+        // as the call `reveal(s)`, one spelling a reviewer searches for,
+        // and takes its argument as `secret(v)` does; `redact(v)` is a
+        // call too, so it is not offered on every value; `env_secret`
+        // reads the environment, so it is not about a first argument.
+        Mask => matches!(ty, Type::Secret(_)),
+        Reveal | Secret | Redact | EnvSecret => false,
         MapInsert | MapRemove | MapGet | MapHas | MapLen | MapKeys | MapValues | SetInsert
         | SetRemove | SetHas | SetLen | SetValues | SetUnion | SetIntersection | SetDifference => {
             false
@@ -1437,6 +1561,11 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         ),
         // The environment (v0.67).
         Builtin::Env => (vec![string()], Type::Enum("Option".into(), vec![string()])),
+        // v0.76: `env` whose value is a secret.
+        Builtin::EnvSecret => (
+            vec![string()],
+            Type::Enum("Option".into(), vec![Type::Secret(Box::new(string()))]),
+        ),
         // Dates (v0.73), typed apart; these are their signatures.
         Builtin::Date => (vec![Type::Int, Type::Int, Type::Int], Type::Date),
         Builtin::ParseDate => (
@@ -1872,6 +2001,35 @@ fn value_signature(
                 Type::Array(Box::new(Type::Money(None))),
             )
         }
+        // Secret values (v0.76): `secret(v)` of the value's type, a
+        // `secret[string]` when nothing is known.
+        Builtin::Secret => {
+            let value = first
+                .filter(|h| !h.is_ref() && !matches!(h, Type::Secret(_)))
+                .unwrap_or(string);
+            (
+                vec![("value", value.clone())],
+                Type::Secret(Box::new(value)),
+            )
+        }
+        Builtin::Reveal => match first.filter(|h| !h.is_ref()) {
+            Some(Type::Secret(inner)) => (vec![("s", Type::Secret(inner.clone()))], *inner),
+            _ => (vec![("s", Type::Secret(Box::new(string.clone())))], string),
+        },
+        Builtin::Mask => {
+            let secret = match first_ref {
+                Some(Type::Secret(inner)) if *inner == Type::Int => Type::Secret(inner),
+                _ => Type::Secret(Box::new(string.clone())),
+            };
+            (vec![("s", fit(0, &secret)), ("keep", fit(1, &int))], string)
+        }
+        Builtin::Redact => match first.filter(|h| !matches!(h, Type::RefMut(_))) {
+            Some(h) => (vec![("value", h)], string),
+            None => (
+                vec![("value", Type::Secret(Box::new(string.clone())))],
+                string,
+            ),
+        },
         // `panic` never returns, so the result is whatever is wanted.
         Builtin::Panic => (
             vec![("message", fit(0, &string))],
@@ -1935,7 +2093,7 @@ fn value_signature(
                 Builtin::CharCode => &["c"],
                 Builtin::ReadFile => &["path"],
                 Builtin::WriteFile => &["path", "text"],
-                Builtin::Env => &["name"],
+                Builtin::Env | Builtin::EnvSecret => &["name"],
                 Builtin::Date => &["year", "month", "day"],
                 Builtin::ParseDate => &["s"],
                 Builtin::IsLeapYear => &["year"],

@@ -144,6 +144,17 @@ Like a contract, this is not a sandbox: it is a control over what code somebody 
 
 What it does not give: the declarations are what a review reads. Code that declares plain `money` everywhere gets the checks of v0.46 and no more, and nothing stops an agent from writing `money` where `money[EUR]` was meant, or from converting with a rate it made up: the declarations and the source of each rate are what to protect.
 
+## Secret values (v0.76)
+
+A person marks a value as secret in a declaration, `account: secret[string]`, and no code that does not say so at the top of its file can show it (`secrets.md`):
+
+- **Refused before the run.** `echo`, `print`, `to_string`, interpolation, `+` with a string, `panic`, `write_file`, every built-in that reads text or numbers, the operators other than `==` and `!=`, an ordered comparison, a field, an index, and a map key or set value of a type that holds a secret are `SFR-E0117`, whose fix names `redact(v)` first, which always runs and shows nothing of a secret, then `mask(s, 4)` for long values, or `reveal(s)`. "Holds" goes through arrays, maps, `Option`, tuples, and the fields of structs and enums.
+- **Stopped while it runs.** Where a type parameter or a `dyn` hides the secret, `echo`, `print`, `to_string`, and interpolation look at the value and stop the program (`SFR-E0117`) before a byte of it is written.
+- **Never in what the tools say.** The interpreter's diagnostics (a broken contract, a failed `assert_eq`, an unhandled `Err`, `expect`), `sarfar test` reports, the `sarfar mcp` tools' results, and the language server write a secret as `<secret>`. A canary test runs a corpus of secret programs through every route and finds the value in none of them.
+- **One way out, declared.** `reveal(s)` needs `@allow(reveal)` at the top of every file that calls it or imports, directly or not, a file that does, the file you run included (`SFR-E0118`), always, not only when a program declares capabilities. `mask(s, keep)` shows `****` and at most half of a value's end (`SFR-E0119`). `env_secret(name)` reads an environment variable as a secret from the start, under the grant `env` needs.
+
+What it does not give: it is not information-flow control. `==` between two secrets answers a plain `bool`, so a program can find a secret out by comparing it with guesses and print what it learned; `==` is not constant time; the content is plain in the interpreter's memory and in any source file that writes it as a literal. It stops disclosure by accident, through display and writing, not a program written to disclose. See "What the claim is, and what it is not" in `secrets.md`.
+
 ## What v0.1 actually enforces
 
 SARFAR v0.1 programs have no filesystem, network, or process operations. They can compute and `echo`. The CLI reads the source path the user passed; that is the host tool opening a file, not a capability granted to the program.
@@ -157,7 +168,8 @@ The interpreter refuses more nested calls than its heap-frame cap (default 10000
 - Declarations are optional. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens or which variables a call of `env` reads.
 - Only files and environment variables can be declared, because there is nothing else to declare: no network or process access exists.
 - No OS sandbox around the interpreter.
-- No secret isolation beyond the grant. Since v0.67 a program reads no environment variable it is not granted, but a granted value is plain text the program may print, write to a granted file, or return to an MCP client; nothing marks or redacts it. The interpreter runs in the host's process, with its environment.
+- No information-flow control. Since v0.76 a value declared `secret[T]` cannot be shown, written, or read as text or numbers by code whose file does not declare `@allow(reveal)` (above), but a value that is not declared secret, an environment variable read with `env` among them, is plain text the program may print, write to a granted file, or return to an MCP client. And a program may compare a secret with guesses and act on the plain `bool` it gets back. Which data is secret is what the declarations say, nothing more.
+- No protection of memory against the host. A secret's content is plain in the interpreter's process, which runs in the host's process with its environment; nothing is encrypted or wiped, and `==` is not constant time.
 - No dependency verification beyond noticing changes: since v0.59 `sarfar.lock` records a hash of each local dependency, which is not a signature, and a stale lock is a note, not an error.
 - No audit log.
 - No human-approval gate, because the language cannot yet transfer money, deploy, delete a database, or read credentials.
@@ -166,4 +178,4 @@ A program that `sarfar run` accepts is not a trusted program. v0.1 cannot compil
 
 ## What is planned
 
-Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Environment variables joined them in v0.67. Still planned: requiring them of every program that touches files or the environment, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits, timeouts, and secret isolation belong with that work, described for agents in `ai-native.md`. They are not hidden flags.
+Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Environment variables joined them in v0.67. Still planned: requiring them of every program that touches files or the environment, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits and timeouts belong with that work, described for agents in `ai-native.md`. They are not hidden flags. Secret values are v0.76 (above); information-flow control is not planned.

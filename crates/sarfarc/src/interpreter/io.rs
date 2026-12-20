@@ -164,7 +164,7 @@ impl Vm<'_> {
             },
             Builtin::Print => {
                 let value = self.pop(span)?;
-                let text = super::value::display_value(&value);
+                let text = self.shown(&value, "`print`", span)?;
                 self.write_out(&text);
                 let len = i64::try_from(text.chars().count())
                     .map_err(|_| self.overflow(span, "print"))?;
@@ -185,14 +185,16 @@ impl Vm<'_> {
                     .and_then(|real| write_no_follow(&real, &path, text.as_bytes()));
                 self.result(result, span)
             }
-            Builtin::Env => {
+            // `env_secret` (v0.76) reads as `env` does, and its value is a
+            // secret from the start.
+            Builtin::Env | Builtin::EnvSecret => {
                 let name = self.pop_str(span)?;
                 if let Some(problem) = crate::capabilities::env_name_problem(&name) {
                     return Err(self.diag(
                         ErrorId::InvalidArgument,
                         span,
-                        format!("`env` cannot read `{}`: {problem}", name.escape_debug()),
-                        Some("Pass the variable's name alone, such as `env(\"HOME\")`: no platform allows an empty name, or `=` or a NUL character in one.".into()),
+                        format!("`{}` cannot read `{}`: {problem}", which.name(), name.escape_debug()),
+                        Some(format!("Pass the variable's name alone, such as `{}(\"HOME\")`: no platform allows an empty name, or `=` or a NUL character in one.", which.name())),
                     ));
                 }
                 if !self.io.options.env.allows(&name) {
@@ -202,11 +204,15 @@ impl Vm<'_> {
                 // of the bytes that are not, as a path that is not is
                 // shown: SARFAR strings are UTF-8.
                 match std::env::var_os(&name) {
-                    Some(value) => self.variant(
-                        "Option.Some",
-                        vec![Value::Str(value.to_string_lossy().into_owned())],
-                        span,
-                    ),
+                    Some(value) => {
+                        let text = Value::Str(value.to_string_lossy().into_owned());
+                        let value = if which == Builtin::EnvSecret {
+                            Value::Secret(Box::new(text))
+                        } else {
+                            text
+                        };
+                        self.variant("Option.Some", vec![value], span)
+                    }
                     None => self.variant("Option.None", Vec::new(), span),
                 }
             }

@@ -42,6 +42,10 @@ impl Checker {
                 );
                 continue;
             }
+            if super::generics::is_secret_builtin_name(name) {
+                self.secret_name_taken(name, span);
+                continue;
+            }
             if let Some(first) = taken.get(name) {
                 let (message, fix) = if crate::prelude::in_prelude(first.start.line) {
                     (

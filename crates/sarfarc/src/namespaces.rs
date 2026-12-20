@@ -1386,9 +1386,11 @@ impl Walker<'_> {
                     self.ty(arg);
                 }
             }
-            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
-                self.ty(inner)
-            }
+            Type::Array(inner)
+            | Type::Ref(inner)
+            | Type::RefMut(inner)
+            | Type::Set(inner)
+            | Type::Secret(inner) => self.ty(inner),
             Type::Map(key, value) => {
                 self.ty(key);
                 self.ty(value);

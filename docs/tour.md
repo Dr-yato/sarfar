@@ -57,11 +57,11 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.75.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.76.0.
 
 ## Language tour
 
-Every snippet below was run against v0.75. The full EBNF is in [docs/grammar.md](grammar.md).
+Every snippet below was run against v0.76. The full EBNF is in [docs/grammar.md](grammar.md).
 
 ### Variables and mutation
 
@@ -4917,3 +4917,152 @@ error[SFR-E0108]: wrong currency: parameter `fee` of `payout` is `money[EUR]`, a
 ```
 
 A `&mut` loan and a function type keep the currency exactly (`SFR-E0008`). Which money type to write, and the rules, are in "The currency in the type" in [docs/types.md](types.md).
+
+### Secret values
+
+Since v0.76 a person marks a value as secret in a declaration, `account: secret[string]`, and no code can show it by accident: `echo`, `print`, `to_string`, interpolation, `+` with a string, `write_file`, `panic`, every built-in that reads text or numbers, ordered comparisons, and arithmetic on a value that holds a secret do not compile (`SFR-E0117`). `secret(v)` makes one, `env_secret(name)` reads an environment variable as one, `==` and `!=` compare two, `mask(s, 4)` shows `****` and the last 4 characters, and `redact(v)` shows a value with each secret in it as `<secret>`. [`examples/secrets.sfr`](../examples/secrets.sfr):
+
+```sfr
+// Secret values (v0.76). An account number is a `secret[string]`: no `echo`,
+// interpolation, text built-in, comparison of order, or write can show it, so
+// code that prints to debug or builds a message out of whatever is at hand
+// does not compile. `mask(s, 4)` shows `****` and the last 4 characters,
+// `redact(v)` shows a value with each secret in it written `<secret>`, and
+// `==` finds the same account without reading either. The one way out is
+// `reveal(s)`, which a file must declare with `@allow(reveal)`; this one
+// does not, so it cannot disclose an account, whatever its code does.
+//
+// Here the accounts are written in the source to keep the example short. A
+// real program reads them, from a file or with `env_secret(name)`, and wraps
+// them with `secret(...)` where they are read.
+
+struct Payment {
+    customer: string,
+    account: secret[string],
+    amount: money[EUR]
+}
+
+struct Total {
+    customer: string,
+    account: secret[string],
+    total: money[EUR]
+}
+
+// The payments of each customer added up, in the order the customers first
+// appear.
+totals(payments: &[Payment]) -> [Total] {
+    mut out: [Total] := []
+    for p in payments {
+        mut found := false
+        for i in 0..len(out) {
+            if out[i].customer == p.customer {
+                out[i].total = out[i].total + p.amount
+                found = true
+            }
+        }
+        if !found {
+            out.push(Total(customer: p.customer, account: p.account, total: p.amount))
+        }
+    }
+    return out
+}
+
+main {
+    mut payments: [Payment] := []
+    payments.push(Payment(customer: "ACME", account: secret("DE89370400440532013000"), amount: money(1200d, "EUR")))
+    payments.push(Payment(customer: "Bolt", account: secret("FR7630006000011234567890189"), amount: money(80.50d, "EUR")))
+    payments.push(Payment(customer: "ACME", account: secret("DE89370400440532013000"), amount: money(300d, "EUR")))
+    for t in totals(&payments) {
+        echo("{t.customer} {mask(t.account, 4)} {t.total}")
+    }
+    // The same account, found without reading it.
+    echo(payments[0].account == payments[2].account)
+    echo(redact(payments[1]))
+}
+```
+
+```console
+$ sarfar run examples/secrets.sfr
+ACME ****3000 EUR 1500.00
+Bolt ****0189 EUR 80.50
+true
+Payment(customer: "Bolt", account: <secret>, amount: EUR 80.50)
+```
+
+Showing it is a compile error whose fix names the call to write in its place, first `redact`, which runs for every value, then `mask(..., 4)` for a value of 8 characters or more, then `reveal`. [`examples/errors/secret-shown.sfr`](../examples/errors/secret-shown.sfr):
+
+```sfr
+// `echo` of a struct that holds a secret does not compile (SFR-E0117): the
+// fix writes `redact(p)`, which shows the account as `<secret>`, or
+// `mask(p.account, 4)` for the account alone.
+
+struct Payment {
+    customer: string,
+    account: secret[string]
+}
+
+main {
+    p := Payment(customer: "ACME", account: secret("DE89370400440532013000"))
+    echo("paying {p.customer} on {p.account}")
+    echo(p)
+}
+```
+
+```console
+$ sarfar run examples/errors/secret-shown.sfr
+error[SFR-E0117]: interpolation would show the secret value `p.account` of type `secret[string]`
+  --> examples/errors/secret-shown.sfr:12:35
+   |
+12 |     echo("paying {p.customer} on {p.account}")
+   |                                   ^^^^^^^^^
+   |
+   = expected type: a value without a secret
+   = actual type: secret[string]
+   = suggested fix: Write `redact(p.account)` in place of `p.account`: it shows `<secret>`, for any value. For a value of 8 characters or more, write `mask(p.account, 4)` in place of `p.account`: it shows `****` and its last 4, and stops the program for a shorter one. To show the whole value, write `reveal(p.account)` in place of `p.account` and declare `@allow(reveal)` at the top of this file, where a reviewer reads it.
+   = docs: docs/diagnostics.md#sfr-e0117
+
+error[SFR-E0117]: `echo` would show `p` of type `Payment`, which holds a secret
+  --> examples/errors/secret-shown.sfr:13:10
+   |
+13 |     echo(p)
+   |          ^
+   |
+   = expected type: a value without a secret
+   = actual type: Payment
+   = suggested fix: Write `redact(p)` in place of `p`: it shows the value with each secret in it written `<secret>`, for any value. To show a secret in it whole, take that secret out with `reveal(...)` and declare `@allow(reveal)` at the top of this file, where a reviewer reads it.
+   = docs: docs/diagnostics.md#sfr-e0117
+```
+
+The one way out is `reveal(s)`, and a file that calls it declares `@allow(reveal)` at its top, so a reviewer sees from the first lines of a file whether it can disclose anything (`SFR-E0118` without it). `sarfar check` lists the declaration:
+
+```sfr
+@allow(reveal)
+
+// The one place this program sends an account in full: the line of the
+// bank's transfer file. Everything else shows it masked.
+struct Payment {
+    customer: string,
+    iban: secret[string],
+    amount: money[EUR]
+}
+
+transfer_line(p: &Payment) -> string {
+    return "{p.customer};{reveal(p.iban)};{p.amount}"
+}
+
+main {
+    p := Payment(customer: "ACME", iban: secret("DE89370400440532013000"), amount: money(1200d, "EUR"))
+    echo("paying {p.customer} on {mask(p.iban, 4)}")
+    echo(transfer_line(&p))
+}
+```
+
+```console
+$ sarfar run transfer.sfr
+paying ACME on ****3000
+ACME;DE89370400440532013000;EUR 1200.00
+$ sarfar check transfer.sfr
+transfer.sfr:1:1: @allow(reveal) needs no grant: this file may show secret values with `reveal`
+```
+
+This stops disclosure by accident, through display and writing. It is not information-flow control: `==` answers a plain `bool`, so a program written to find a secret out by comparing it with guesses can. The rules, the table of every built-in, and what is and is not claimed are in [docs/secrets.md](secrets.md).

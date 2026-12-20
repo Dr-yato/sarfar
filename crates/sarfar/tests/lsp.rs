@@ -9,6 +9,9 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
 
+#[path = "../../sarfarc/tests/support/canary.rs"]
+mod canary;
+
 struct Client {
     child: Child,
     out: BufReader<ChildStdout>,
@@ -4038,5 +4041,98 @@ fn contracts_hover_complete_rename_and_report_like_check() {
         diags[0]["range"]["start"],
         json!({"line": 7, "character": 23})
     );
+    client.finish();
+}
+
+// ------------------------------------------------ v0.76: secret values
+
+#[test]
+fn the_editor_shows_types_and_marks_never_a_secrets_content() {
+    // A secret written in the source, to see that no answer copies it
+    // anywhere the cursor is not on the literal itself.
+    const LITERAL: &str = "LSP-CANARY-0b1e9d";
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/secrets.sfr";
+    let text = format!(
+        "@allow(reveal)\n\nstruct Payment {{\n    customer: string,\n    account: secret[string]\n}}\n\nmain {{\n    s := secret(\"{LITERAL}\")\n    p := Payment(customer: \"ACME\", account: s)\n    echo(mask(p.account, 4))\n    echo(len(reveal(s)))\n}}\n"
+    );
+    open(&mut client, uri, &text);
+    assert!(client.diagnostics_for(uri).is_empty());
+    let mut seen = String::new();
+    let hover = |client: &mut Client, needle: &str, nth: usize, offset: usize| -> Value {
+        client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, needle, nth, offset)}),
+        )
+    };
+    let on_s = hover(&mut client, "account: s)", 0, 9);
+    assert!(on_s.to_string().contains("secret[string]"), "{on_s}");
+    seen.push_str(&on_s.to_string());
+    let on_field = hover(&mut client, "p.account", 0, 3);
+    assert!(
+        on_field.to_string().contains("secret[string]"),
+        "{on_field}"
+    );
+    seen.push_str(&on_field.to_string());
+    let on_p = hover(&mut client, "p := ", 0, 0);
+    seen.push_str(&on_p.to_string());
+    let on_reveal = hover(&mut client, "reveal(s)", 0, 9);
+    seen.push_str(&on_reveal.to_string());
+    let on_allow = hover(&mut client, "@allow(reveal)", 0, 8);
+    assert!(
+        on_allow.to_string().contains("may call `reveal`"),
+        "{on_allow}"
+    );
+    seen.push_str(&on_allow.to_string());
+    let completion = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, "p.account", 0, 2)}),
+    );
+    assert!(
+        completion.to_string().contains("\"account\""),
+        "{completion}"
+    );
+    seen.push_str(&completion.to_string());
+    let help = client.request(
+        "textDocument/signatureHelp",
+        json!({"textDocument": {"uri": uri}, "position": lsp_pos(&text, "mask(p", 0, 5)}),
+    );
+    assert!(
+        help.to_string()
+            .contains("mask(s: secret[string], keep: int) -> string"),
+        "{help}"
+    );
+    seen.push_str(&help.to_string());
+    assert!(!seen.contains(LITERAL), "{seen}");
+    // A secret shown is published as SFR-E0117, quoting the expression.
+    let broken = "file:///tmp/sarfar-lsp-demo/secret-shown.sfr";
+    open(
+        &mut client,
+        broken,
+        &format!("main {{\n    s := secret(\"{LITERAL}\")\n    echo(s)\n}}\n"),
+    );
+    let diags = client.diagnostics_for(broken);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "SFR-E0117");
+    assert!(!Value::Array(diags).to_string().contains(LITERAL));
+    // The corpus, opened from disk: nothing to report, nothing of the
+    // canary, which is in none of its files.
+    for program in canary::corpus() {
+        let uri = file_uri(&program.path);
+        open(&mut client, &uri, &program.source);
+        let diags = client.diagnostics_for(&uri);
+        assert!(diags.is_empty(), "{}: {diags:?}", program.name);
+        let mut seen = Value::Array(diags).to_string();
+        for (line, row) in program.source.lines().enumerate() {
+            if let Some(column) = row.find("key()") {
+                let reply = client.request(
+                    "textDocument/hover",
+                    json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": column + 1}}),
+                );
+                seen.push_str(&reply.to_string());
+            }
+        }
+        canary::assert_absent(&seen, &program.name);
+    }
     client.finish();
 }

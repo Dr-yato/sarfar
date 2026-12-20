@@ -510,7 +510,7 @@ impl Compiler<'_> {
             }
             Stmt::Echo { value, .. } => {
                 self.expr(value, Use::Read);
-                self.code.push(Op::Echo);
+                self.code.push(Op::Echo { span: value.span() });
             }
             Stmt::Return { value, span } => {
                 self.expr(value, Use::Move);
@@ -1093,7 +1093,7 @@ impl Compiler<'_> {
                         StrPart::Text(text) => self.code.push(Op::Str(text.clone())),
                         StrPart::Expr(inner) => {
                             self.expr(inner, Use::Read);
-                            self.code.push(Op::Stringify);
+                            self.code.push(Op::Stringify { span: inner.span() });
                         }
                     }
                     self.code.push(Op::Concat { span: *span });
@@ -1292,6 +1292,16 @@ impl Compiler<'_> {
                         }
                     });
                     argc = 2;
+                }
+                // v0.76: `mask(s, keep)` gets `s` as written, for the fix
+                // of a value too short for `keep`, which names it.
+                if which == Builtin::Mask && argc == 2 {
+                    let written = match &args[0] {
+                        Expr::Borrow { expr, .. } => expr,
+                        other => other,
+                    };
+                    self.code.push(Op::Str(crate::pretty::expr_text(written)));
+                    argc = 3;
                 }
                 self.code.push(Op::Builtin {
                     which,

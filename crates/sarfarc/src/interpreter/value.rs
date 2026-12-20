@@ -63,7 +63,15 @@ pub(super) enum Value {
         name: String,
         path: Vec<RefStep>,
     },
+    /// A secret value (v0.76): `secret(v)`. Only `reveal` takes it out;
+    /// every rendering of a value writes it as [`SECRET_MARK`], and the
+    /// output of the program refuses it (`crate::secrets`).
+    Secret(Box<Value>),
 }
+
+/// How a secret is written wherever the interpreter or a tool renders a
+/// value for a person: a diagnostic, a test report, `redact` (v0.76).
+pub(crate) const SECRET_MARK: &str = "<secret>";
 
 /// One step of a loan's path inside its owner.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +157,7 @@ impl Drop for Fields {
                 Value::Struct { mut fields, .. } => pending.append(&mut fields.0),
                 Value::Array(items) => pending.extend(items),
                 Value::Map(map) => pending.extend(map.into_values()),
+                Value::Secret(inner) => pending.push(*inner),
                 _ => {}
             }
         }
@@ -161,6 +170,7 @@ enum CloneTask<'a> {
     Struct(Rc<Shape>, usize),
     Array(usize),
     Map(Vec<MapKey>),
+    Secret,
 }
 
 impl Clone for Value {
@@ -199,7 +209,15 @@ impl Clone for Value {
                         tasks.push(CloneTask::Map(map.keys().cloned().collect()));
                         tasks.extend(map.values().rev().map(CloneTask::Visit));
                     }
+                    Value::Secret(inner) => {
+                        tasks.push(CloneTask::Secret);
+                        tasks.push(CloneTask::Visit(inner));
+                    }
                 },
+                CloneTask::Secret => {
+                    let inner = done.pop().unwrap_or(Value::Bool(false));
+                    done.push(Value::Secret(Box::new(inner)));
+                }
                 CloneTask::Map(keys) => {
                     let values = done.split_off(done.len() - keys.len());
                     done.push(Value::Map(keys.into_iter().zip(values).collect()));
@@ -248,6 +266,7 @@ pub(super) fn weight(value: &Value) -> u64 {
         match value {
             Value::Str(text) => text.len() >= TEXT_PER_STEP,
             Value::Array(_) | Value::Struct { .. } | Value::Map(_) | Value::Set(_) => true,
+            Value::Secret(inner) => heavy(inner),
             _ => false,
         }
     }
@@ -279,6 +298,7 @@ pub(super) fn weight(value: &Value) -> u64 {
                 }
             }
             Value::Set(set) => total += set_weight(set),
+            Value::Secret(inner) => pending.push(inner),
             _ => {}
         }
     }
@@ -359,6 +379,8 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal>
                     return Ok(false);
                 }
             }
+            // v0.76: two secrets are equal when what they hold is.
+            (Value::Secret(a), Value::Secret(b)) => pairs.push((a, b)),
             (Value::Map(a), Value::Map(b)) => {
                 if a.len() != b.len() || !a.keys().eq(b.keys()) {
                     return Ok(false);
@@ -397,15 +419,35 @@ enum Piece<'a> {
     Value(&'a Value, bool),
 }
 
-/// How `echo` and interpolation print a value.
+/// How `echo` and interpolation print a value. A secret inside it is
+/// written [`SECRET_MARK`] (v0.76): the program's own output refuses one
+/// before it gets here ([`holds_secret`]), so this is how `redact` and
+/// the interpreter's messages show it.
 pub(super) fn display_value(value: &Value) -> String {
     render(value, false)
 }
 
 /// A value as it appears inside an array: strings quoted. Used where the
 /// difference between `1` and `"1"` matters, as in `assert_eq` (v0.24).
+/// A secret is written [`SECRET_MARK`] (v0.76).
 pub(super) fn debug_value(value: &Value) -> String {
     render(value, true)
+}
+
+/// Whether a secret is anywhere inside `value` (v0.76). A loan is not
+/// followed: the interpreter loads through it before it shows a value.
+pub(super) fn holds_secret(value: &Value) -> bool {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Secret(_) => return true,
+            Value::Array(items) => pending.extend(items.iter()),
+            Value::Struct { fields, .. } => pending.extend(fields.iter()),
+            Value::Map(map) => pending.extend(map.values()),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn render(root: &Value, nested: bool) -> String {
@@ -498,6 +540,8 @@ fn render(root: &Value, nested: bool) -> String {
             },
             // Loads always follow a loan to its owner, so a loan is never printed.
             Value::Ref { name, .. } => out.push_str(&format!("<loan of {name}>")),
+            // v0.76: never its content.
+            Value::Secret(_) => out.push_str(SECRET_MARK),
         }
     }
     out

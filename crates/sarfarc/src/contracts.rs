@@ -325,6 +325,7 @@ fn does_io(which: Builtin) -> bool {
             | Builtin::ReadFile
             | Builtin::WriteFile
             | Builtin::Env
+            | Builtin::EnvSecret
             | Builtin::Args
     )
 }

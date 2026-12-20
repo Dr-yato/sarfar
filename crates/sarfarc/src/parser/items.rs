@@ -496,15 +496,26 @@ impl Parser<'_> {
             self.error(
                 capability.span,
                 format!(
-                    "`@allow` takes `read`, `write`, or `env`, found {}",
+                    "`@allow` takes `read`, `write`, `env`, or `reveal`, found {}",
                     capability.kind.describe()
                 ),
-                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`.".into()),
+                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`; and a file that takes a secret value out declares `@allow(reveal)` for `reveal`.".into()),
             );
             return None;
         };
         self.bump();
         let mut dir = None;
+        // v0.76: `@allow(reveal)` marks the file; it names nothing.
+        if kind == AllowKind::Reveal && self.at(Tk::Colon) {
+            self.error_here(
+                "`@allow(reveal)` takes nothing after `reveal`",
+                Some(
+                    "Write `@allow(reveal)`: it says that code in this file may call `reveal`."
+                        .into(),
+                ),
+            );
+            return None;
+        }
         if self.eat(Tk::Colon) {
             let tok = self.bump();
             let text = match &tok.kind {

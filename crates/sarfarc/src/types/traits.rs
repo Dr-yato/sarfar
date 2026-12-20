@@ -76,6 +76,9 @@ impl Checker {
         let name = &decl.name;
         let what = if super::generics::is_builtin_type_name(name) {
             format!("`{name}` is a built-in type and cannot be declared again")
+        } else if super::generics::is_secret_builtin_name(name) {
+            self.secret_name_taken(name, decl.name_span);
+            return true;
         } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
             format!("`{name}` is already defined as a type")
         } else if self.traits.contains_key(name) {
