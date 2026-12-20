@@ -45,6 +45,7 @@ pub fn lex(file: &str, source: &str) -> LexOutput {
 pub fn lex_at(file: &str, source: &str, first_line: u32) -> LexOutput {
     let mut lexer = Lexer::new(file, source);
     lexer.line = first_line;
+    lexer.first_line = first_line;
     let mut tokens = Vec::new();
     loop {
         let tok = lexer.next_token();
@@ -85,6 +86,8 @@ struct Lexer<'a> {
     /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
     /// noise from the cut-off input.
     aborted: bool,
+    /// The line number the source begins on ([`lex_at`]).
+    first_line: u32,
 }
 
 impl<'a> Lexer<'a> {
@@ -103,6 +106,7 @@ impl<'a> Lexer<'a> {
             after_dot: false,
             interp: 0,
             aborted: false,
+            first_line: 1,
         }
     }
 
@@ -576,17 +580,44 @@ impl<'a> Lexer<'a> {
             if self.peek_char() == Some('\n') {
                 self.pos += 1;
             }
-            self.line += 1;
-            self.col = 1;
+            self.new_line();
             return Some('\n');
         }
         if ch == '\n' {
-            self.line += 1;
-            self.col = 1;
+            self.new_line();
             return Some('\n');
         }
         self.col += 1;
         Some(ch)
+    }
+
+    /// The next line begins (v0.76). A file of more than
+    /// [`crate::sources::MAX_LINES`] lines is `SFR-E0046` and its lexing
+    /// stops there: every line of a file must stay inside the block of
+    /// line numbers its file is given, below the next file's and far below
+    /// the prelude's, by which passes tell the prelude from the program.
+    fn new_line(&mut self) {
+        self.line += 1;
+        self.col = 1;
+        // A file that ends right after its last line break is not one line
+        // longer: only text on a line past the limit is refused.
+        if self.line - self.first_line >= crate::sources::MAX_LINES
+            && self.pos < self.source.len()
+            && !self.aborted
+        {
+            let span = Span::point(self.line, 1);
+            self.error(
+                ErrorId::TooDeep,
+                span,
+                format!(
+                    "a source file may have at most {} lines",
+                    crate::sources::MAX_LINES
+                ),
+                Some("Split the file into files that import each other.".into()),
+            );
+            self.aborted = true;
+            self.pos = self.source.len();
+        }
     }
 
     fn error(

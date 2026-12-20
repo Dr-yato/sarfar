@@ -26,6 +26,11 @@ impl Checker {
     pub(super) fn check_set_elem(&mut self, elem: &Type, span: Span) -> bool {
         match elem {
             Type::Int | Type::String | Type::Date | Type::Error => true,
+            // v0.76: a set keeps its values in order.
+            other if self.holds_secret(other) => {
+                self.secret_key(span, other, "a set value");
+                false
+            }
             other => {
                 self.emit(
                     ErrorId::TypeMismatch,

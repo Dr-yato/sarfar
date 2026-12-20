@@ -131,6 +131,10 @@ impl Checker {
         if name == "money" {
             return self.resolve_money(args, span, report);
         }
+        // v0.76: `secret[T]`, a built-in type with one type argument.
+        if name == "secret" {
+            return self.resolve_secret(args, span, report);
+        }
         // v0.73: `date` is a built-in type, written like `money`.
         if name == "date" {
             if !args.is_empty() {
@@ -218,6 +222,49 @@ impl Checker {
     /// `money`, or `money[EUR]` (v0.75): after `money` the brackets hold
     /// one currency code of the table, which is not the name of a type. A
     /// struct, an enum, or a type parameter of that name changes nothing.
+    /// `secret[T]` (v0.76). `T` is any type that a value can hold: not a
+    /// borrow (`SFR-E0031`, as for a field), and not a secret already,
+    /// which would add nothing (`SFR-E0048`).
+    fn resolve_secret(&mut self, args: &[Type], span: Span, report: bool) -> Type {
+        let [inner] = args else {
+            if report {
+                self.emit(
+                    ErrorId::GenericArgs,
+                    span,
+                    format!("`secret` takes 1 type argument, found {}", args.len()),
+                    Some("Write the type of the value it holds: `secret[string]`, `secret[int]`, or `secret[Customer]`.".into()),
+                    None,
+                    None,
+                );
+            }
+            return Type::Error;
+        };
+        if inner.contains_ref() {
+            if report {
+                self.ref_outside_param(span, inner, "inside `secret[...]`");
+            }
+            return Type::Error;
+        }
+        let resolved = self.resolve_type_with(inner, span, report);
+        match resolved {
+            Type::Error => Type::Error,
+            Type::Secret(_) => {
+                if report {
+                    self.emit(
+                        ErrorId::GenericArgs,
+                        span,
+                        format!("`secret[{resolved}]` is a secret of a secret"),
+                        Some(format!("Write `{resolved}`: it is secret already.")),
+                        None,
+                        None,
+                    );
+                }
+                Type::Error
+            }
+            other => Type::Secret(Box::new(other)),
+        }
+    }
+
     fn resolve_money(&mut self, args: &[Type], span: Span, report: bool) -> Type {
         match args {
             [] => Type::MONEY,
@@ -349,8 +396,12 @@ impl Checker {
     pub(super) fn declare_type_params(&mut self, params: &[(String, Span)]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for (name, span) in params {
-            if name == "money" || name == "date" || crate::ast::is_rounding_enum(name) {
-                let what = if name == "money" || name == "date" {
+            if name == "money"
+                || name == "date"
+                || name == "secret"
+                || crate::ast::is_rounding_enum(name)
+            {
+                let what = if name == "money" || name == "date" || name == "secret" {
                     "a built-in type"
                 } else {
                     "an enum of the prelude"
@@ -711,6 +762,7 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
             Box::new(substitute(value, subst)),
         ),
         Type::Set(elem) => Type::Set(Box::new(substitute(elem, subst))),
+        Type::Secret(inner) => Type::Secret(Box::new(substitute(inner, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -737,6 +789,8 @@ pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
         | (Type::RefMut(p), Type::RefMut(a)) => unify(p, a, subst),
         (Type::Map(pk, pv), Type::Map(ak, av)) => super::maps::unify_map((pk, pv), (ak, av), subst),
         (Type::Set(p), Type::Set(a)) => unify(p, a, subst),
+        // v0.76: a secret's `T` exactly, currencies included.
+        (Type::Secret(p), Type::Secret(a)) => unify(p, a, subst),
         (Type::Struct(pn, pa), Type::Struct(an, aa)) | (Type::Enum(pn, pa), Type::Enum(an, aa)) => {
             pn == an && pa.len() == aa.len() && pa.iter().zip(aa).all(|(p, a)| unify(p, a, subst))
         }
@@ -779,6 +833,8 @@ fn unify_but_currencies(pattern: &Type, actual: &Type, subst: &mut Subst) -> boo
         | (Type::Ref(p), Type::Ref(a))
         | (Type::RefMut(p), Type::RefMut(a))
         | (Type::Set(p), Type::Set(a)) => unify_but_currencies(p, a, subst),
+        // v0.76: no currency inside a secret gives way.
+        (Type::Secret(p), Type::Secret(a)) => unify(p, a, subst),
         (Type::Map(pk, pv), Type::Map(ak, av)) => {
             unify_but_currencies(pk, ak, subst) && unify_but_currencies(pv, av, subst)
         }
@@ -815,7 +871,7 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
             collect_vars(key, out);
             collect_vars(value, out);
         }
-        Type::Set(elem) => collect_vars(elem, out),
+        Type::Set(elem) | Type::Secret(elem) => collect_vars(elem, out),
         Type::Fn(params, ret) => {
             for param in params {
                 collect_vars(param, out);
@@ -838,7 +894,18 @@ fn collect_vars(ty: &Type, out: &mut HashSet<String>) {
 pub(super) fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         declared_name(name),
-        "Map" | "Set" | "money" | "range" | "date"
+        "Map" | "Set" | "money" | "range" | "date" | "secret"
+    )
+}
+
+/// The names of the built-ins of secret values (v0.76), which no struct,
+/// enum, trait, or constant may have either, in any file: a call
+/// `reveal(s)` always means the built-in, which `@allow(reveal)` is found
+/// by. (`secret` is a built-in type name as well.)
+pub(super) fn is_secret_builtin_name(name: &str) -> bool {
+    matches!(
+        declared_name(name),
+        "secret" | "reveal" | "mask" | "redact" | "env_secret"
     )
 }
 

@@ -434,7 +434,16 @@ impl Checker {
         if self.functions.contains_key(field)
             || self.structs.contains_key(field)
             || self.enums.contains_key(field)
-            || !super::builtins::is_method_of(which, recv_ty.referent())
+            || !(super::builtins::is_method_of(which, recv_ty.referent())
+                // v0.76 review: a value that holds secrets has the method
+                // forms its type would have without them, so `xs.join(",")`
+                // of secrets is refused as `join(xs, ",")` is (`SFR-E0117`),
+                // not as a missing method.
+                || (self.holds_secret(recv_ty)
+                    && super::builtins::is_method_of(
+                        which,
+                        recv_ty.without_secrets().referent(),
+                    )))
         {
             return None;
         }
@@ -539,6 +548,25 @@ impl Checker {
         span: Span,
         args: &[Expr],
     ) {
+        // v0.76: a secret has no methods but `mask`; one that would read
+        // it is refused as a read, and `s.reveal()` is the call.
+        if let Type::Secret(_) = recv_ty.referent() {
+            let text = crate::pretty::expr_text(recv);
+            if field == "reveal" {
+                self.emit(
+                    ErrorId::NoSuchField,
+                    span,
+                    format!("type `{type_name}` has no method `reveal`"),
+                    Some(format!("Write the call `reveal({text})`, the one spelling a reviewer searches for, and declare `@allow(reveal)` at the top of this file.")),
+                    None,
+                    Some(field.to_string()),
+                );
+            } else {
+                self.secret_read(recv, recv_ty.referent(), &format!("`.{field}()`"));
+            }
+            self.check_args_untyped(args);
+            return;
+        }
         let Some(sig) = self.functions.get(field).cloned() else {
             return self.no_method(type_name, field, span, args);
         };

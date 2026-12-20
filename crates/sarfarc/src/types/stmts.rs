@@ -261,7 +261,9 @@ impl Checker {
                 false
             }
             Stmt::Echo { value, .. } => {
-                let _ = self.check_expr(value, None);
+                let ty = self.check_expr(value, None);
+                // v0.76: `echo` shows no secret.
+                self.secret_shown(value, &ty, "`echo`");
                 false
             }
             Stmt::Return { value, span, .. } => {

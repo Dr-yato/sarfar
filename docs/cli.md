@@ -1,6 +1,6 @@
 # Command line
 
-| Command | What it does in v0.75 |
+| Command | What it does in v0.76 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18), and so are environment variables (v0.67); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -10,7 +10,7 @@
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), and to list symbols and find the type, declaration, and uses at a position (v0.57). Setup: [docs/mcp.md](mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.75.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.76.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error.

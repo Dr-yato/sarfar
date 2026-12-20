@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "../../sarfarc/tests/support/canary.rs"]
+mod canary;
+
 /// The newest revision with the `initialize` handshake.
 const LATEST_LEGACY: &str = "2025-11-25";
 /// The current revision, which has no handshake.
@@ -3371,4 +3374,91 @@ fn check_run_explain_and_symbols_know_contracts() {
     let size = symbols.iter().find(|s| s["name"] == "size").unwrap();
     assert!(size.get("contracts").is_none());
     server.finish();
+}
+
+// ------------------------------------------------ v0.76: secret values
+
+#[test]
+fn no_tool_shows_the_canary_unless_the_program_reveals_it() {
+    let here = std::env::current_dir().unwrap();
+    let mut server = Server::start_with(&here, &[(canary::VAR, canary::CANARY)]);
+    let reply = server.request(
+        "initialize",
+        json!({"protocolVersion": LATEST_LEGACY, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+    );
+    assert!(reply.get("result").is_some(), "{reply}");
+    for program in canary::corpus() {
+        let source = program.source.as_str();
+        let mut seen = String::new();
+        let checked = server.call(
+            "sarfar_check",
+            json!({"source": source, "path": program.name}),
+        );
+        assert_eq!(checked["isError"], false, "{}: {checked}", program.name);
+        seen.push_str(&checked.to_string());
+        let tool = if program.tests {
+            "sarfar_test"
+        } else {
+            "sarfar_run"
+        };
+        let ran = server.call(
+            tool,
+            json!({"source": source, "path": program.name, "allow_env": [canary::VAR]}),
+        );
+        seen.push_str(&ran.to_string());
+        seen.push_str(
+            &server
+                .call("sarfar_symbols", json!({"source": source}))
+                .to_string(),
+        );
+        for (line, text) in source.lines().enumerate() {
+            if let Some(column) = text.find("key()") {
+                let at = json!({"source": source, "line": line + 1, "column": column + 2});
+                seen.push_str(&server.call("sarfar_type_at", at).to_string());
+            }
+        }
+        if program.reveals {
+            canary::assert_present(&seen, &program.name);
+        } else {
+            canary::assert_absent(&seen, &program.name);
+        }
+    }
+    // `sarfar_check` reports a secret that would be shown, with the fix,
+    // and lists `@allow(reveal)` as needing no grant.
+    let shown = "main {\n    s := secret(\"x\")\n    echo(s)\n}\n";
+    let result = server.call("sarfar_check", json!({"source": shown}));
+    let d = first_diagnostic(&result);
+    assert_eq!(d["id"], "SFR-E0117", "{result}");
+    assert_eq!(d["category"], "secret");
+    assert!(d["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .starts_with("Write `redact(s)` in place of `s`"));
+    let revealed = "@allow(reveal)\n\nmain {\n    echo(reveal(secret(1)))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": revealed}));
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(structured(&result)["capabilities"][0]["kind"], "reveal");
+    let result = server.call("sarfar_run", json!({"source": revealed}));
+    assert_eq!(structured(&result)["stdout"], "1\n", "{result}");
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0117"}));
+    assert!(
+        result
+            .to_string()
+            .contains("a secret value would be shown or read"),
+        "{result}"
+    );
+    // A source past the line limit is refused, and its `reveal` never runs.
+    let padding = "\n".repeat(1_000_000);
+    let big = format!("const PAD := (\n{padding}1)\n\nmain {{\n    echo(reveal(env_secret(\"{}\").expect(\"x\")))\n}}\n", canary::VAR);
+    for tool in ["sarfar_check", "sarfar_run"] {
+        let mut arguments = json!({"source": big});
+        if tool == "sarfar_run" {
+            arguments["allow_env"] = json!([canary::VAR]);
+        }
+        let result = server.call(tool, arguments);
+        assert_eq!(first_diagnostic(&result)["id"], "SFR-E0046", "{tool}");
+        canary::assert_absent(&result.to_string(), tool);
+    }
+    let stderr = server.finish();
+    canary::assert_absent(&stderr, "the server's stderr");
 }

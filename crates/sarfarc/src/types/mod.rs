@@ -29,6 +29,7 @@ mod methods;
 mod money;
 mod patterns;
 mod results;
+mod secrets;
 mod sets;
 mod stmts;
 mod trait_objects;
@@ -206,6 +207,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         branch_place: None,
         soft_branches: false,
         branch_soft: false,
+        secret_display: None,
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -485,6 +487,12 @@ struct Checker {
     headers: HashMap<String, String>,
     /// The key of the function whose body is checked (v0.72).
     current_fn: Option<String>,
+    /// Set right before checking an expression whose value is shown as
+    /// text if it has the type expected (v0.76): the right side of
+    /// `string + x`, the message of `panic`, the text of `write_file`.
+    /// A secret there is reported as shown, with `mask` or `redact` in the
+    /// fix, not as read. `check_expr` consumes it.
+    secret_display: Option<&'static str>,
 }
 
 impl Checker {
@@ -758,6 +766,7 @@ impl Checker {
         // currencies is the caller's to judge.
         let place = self.place_hint.take();
         let soft = std::mem::take(&mut self.currency_soft);
+        let display = self.secret_display.take();
         // A check recorded when this expression was checked before (a
         // receiver, a closure checked again once its types are known) is
         // decided again now. One that a part of this expression with the
@@ -845,6 +854,15 @@ impl Checker {
                         return exp.clone();
                     }
                 }
+                // v0.76: a secret where a plain value is wanted, or the
+                // other way round.
+                self.secret_display = display;
+                let secret = self.secret_mismatch(expr, exp, &actual);
+                self.secret_display = None;
+                if secret {
+                    self.record_type(expr, &Type::Error);
+                    return Type::Error;
+                }
                 let mixed_fix =
                     mixed
                         .filter(|(first, _)| first == exp)
@@ -903,7 +921,9 @@ impl Checker {
             Expr::Str { parts, .. } => {
                 for part in parts {
                     if let StrPart::Expr(inner) = part {
-                        let _ = self.check_expr(inner, None);
+                        let ty = self.check_expr(inner, None);
+                        // v0.76: interpolation shows no secret.
+                        self.secret_shown(inner, &ty, "interpolation");
                     }
                 }
                 Type::String
@@ -1008,6 +1028,8 @@ impl Checker {
                     Type::Decimal => Type::Decimal,
                     Type::Money(code) => Type::Money(code),
                     Type::Error => Type::Error,
+                    // v0.76.
+                    other if self.secret_read(expr, &other, "`-`") => Type::Error,
                     other => {
                         self.type_mismatch_text(
                             expr.span(),
@@ -1073,6 +1095,24 @@ impl Checker {
                         *inner
                     }
                     Type::Error => {
+                        let _ = self.check_expr(index, Some(&Type::Int));
+                        Type::Error
+                    }
+                    // v0.76: a secret has no elements to read.
+                    // A string is not indexed even when plain: its
+                    // characters are, `chars(reveal(x))[0]`.
+                    Type::Secret(inner) if *inner == Type::String => {
+                        let text = crate::pretty::expr_text(recv);
+                        self.secret_read_as(
+                            recv,
+                            &Type::Secret(inner),
+                            "indexing",
+                            format!("chars(reveal({text}))"),
+                        );
+                        let _ = self.check_expr(index, Some(&Type::Int));
+                        Type::Error
+                    }
+                    other if self.secret_read(recv, &other, "indexing") => {
                         let _ = self.check_expr(index, Some(&Type::Int));
                         Type::Error
                     }
@@ -1163,6 +1203,12 @@ impl Checker {
                 // calls (v0.73).
                 if *recv_ty.referent() == Type::Date && dates::takes_a_date_first(field) {
                     self.date_builtin_as_member(recv, field, *field_span);
+                    return Type::Error;
+                }
+                // v0.76: a secret has no fields to read.
+                if matches!(recv_ty.referent(), Type::Secret(_))
+                    && self.secret_read(recv, recv_ty.referent(), &format!("`.{field}`"))
+                {
                     return Type::Error;
                 }
                 self.field_type(recv_ty.referent(), field, *field_span)
@@ -1355,6 +1401,12 @@ impl Checker {
                     Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
+                    // v0.76: no arithmetic on a secret.
+                    other @ Type::Secret(_) => {
+                        let r = self.check_expr(right, None);
+                        self.secret_operands(expr, op, left, right, &other, &r);
+                        return Type::Error;
+                    }
                     other => {
                         self.emit(
                             ErrorId::TypeMismatch,
@@ -1371,7 +1423,12 @@ impl Checker {
                         return Type::Error;
                     }
                 };
+                // v0.76: `"text" + secret` would show it.
+                if want == Type::String {
+                    self.secret_display = Some("`+`");
+                }
                 let r = self.right_operand(op, left, &want, right, span);
+                self.secret_display = None;
                 if l == Type::Error || r == Type::Error {
                     Type::Error
                 } else {
@@ -1387,6 +1444,12 @@ impl Checker {
                     Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
                     Type::Int | Type::Error => Type::Int,
+                    // v0.76: no arithmetic on a secret.
+                    other @ Type::Secret(_) => {
+                        let r = self.check_expr(right, None);
+                        self.secret_operands(expr, op, left, right, &other, &r);
+                        return Type::Error;
+                    }
                     other => {
                         self.type_mismatch_text(
                             left.span(),
@@ -1454,6 +1517,11 @@ impl Checker {
                 if self.reject_fn_compare(left.span().merge(right.span()), &l, &symbol) {
                     return Type::Error;
                 }
+                // v0.76: two secrets of one type compare; a secret and a
+                // plain value do not.
+                if l != r && self.secret_compared(op, left, right, &l, &r) {
+                    return Type::Error;
+                }
                 // v0.75: two values that differ in currencies at most are
                 // compared while the program runs (`SFR-E0070`), unless
                 // their types name two currencies.
@@ -1501,6 +1569,15 @@ impl Checker {
                 let l = self.check_expr(left, None);
                 let r = self.check_expr(right, None);
                 if l == Type::Error || r == Type::Error {
+                    return Type::Error;
+                }
+                // v0.76: an order would tell about a secret's content.
+                let what = format!("`{}`", op.symbol());
+                if matches!(l, Type::Secret(_)) || matches!(r, Type::Secret(_)) {
+                    self.secret_operands(expr, op, left, right, &l, &r);
+                    return Type::Error;
+                }
+                if self.secret_read(left, &l, &what) || self.secret_read(right, &r, &what) {
                     return Type::Error;
                 }
                 // v0.75: money in one currency; the types may name it.
@@ -1838,6 +1915,34 @@ impl Checker {
         if self.diagnostics.len() >= MAX_DIAGNOSTICS {
             return;
         }
+        // v0.76: whatever rule finds a type it cannot use, a value that
+        // holds a secret is reported as one, so its id and fix say what to
+        // write instead. The checks with the expression at hand
+        // (`secrets.rs`) give the exact replacement; this is the net for
+        // any other.
+        let (id, message, suggestion) = match (&actual, &expected) {
+            (Some(found), wanted)
+                if matches!(
+                    id,
+                    ErrorId::TypeMismatch
+                        | ErrorId::NotIndexable
+                        | ErrorId::NoSuchField
+                        | ErrorId::MatchPattern
+                        | ErrorId::ConditionNotBool
+                        | ErrorId::RepeatNotInt
+                ) && secrets::is_a_secret(found)
+                    && !wanted.as_deref().is_some_and(secrets::names_secret) =>
+            {
+                let message: String = message.into();
+                let fix = secrets::fix_at(&self.source, span, found, &message);
+                (
+                    ErrorId::SecretShown,
+                    format!("a secret value cannot be used here: {message}"),
+                    Some(fix),
+                )
+            }
+            _ => (id, message.into(), suggestion),
+        };
         self.diagnostics.push(
             Diagnostic::new(&self.file, &self.source, id, span, message, suggestion)
                 .with_types(expected, actual),

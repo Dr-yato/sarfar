@@ -58,21 +58,68 @@ pub struct Capability {
 /// the file it is in: 0 is the file you run.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Declared {
+    /// The capabilities a run grants: `read`, `write`, `env`.
     decls: Vec<(usize, AllowDecl)>,
+    /// `@allow(reveal)` (v0.76), which no run grants: checked against the
+    /// calls of `reveal` always, whatever else the program declares.
+    reveals: Vec<(usize, AllowDecl)>,
+    /// Each file's path as loaded, by load index (v0.76).
+    paths: Vec<String>,
+    /// Every import that loaded: importing file, imported file, span.
+    edges: Vec<(usize, usize, Span)>,
 }
 
 impl Declared {
     /// The declarations of `program`, as loaded with its imports.
     pub(crate) fn collect(program: &Program) -> Declared {
-        let decls = program
+        let (decls, reveals) = program
             .items
             .iter()
             .filter_map(|item| match item {
                 Item::Allow(decl) => Some((file_index(decl.span.start.line)?, decl.clone())),
                 _ => None,
             })
-            .collect();
-        Declared { decls }
+            .partition(|(_, decl)| decl.kind.is_granted());
+        Declared {
+            decls,
+            reveals,
+            ..Declared::default()
+        }
+    }
+
+    /// The path of loaded file `file` as a person is shown it: below the
+    /// program's directory, as the file you run is named (relative to
+    /// `root` under `sarfar mcp`), or as loaded when it is outside.
+    fn shown_path(&self, file: usize, path: &str, imports: &Imports) -> String {
+        let loaded = self.paths.get(file).cloned().unwrap_or_default();
+        let (Some(base), Some(dir)) = (shown_base(path, imports), program_dir(path, imports))
+        else {
+            return loaded;
+        };
+        let real = if dir.as_os_str().is_empty() {
+            canonicalize(Path::new("."))
+        } else {
+            canonicalize(&dir)
+        };
+        let Ok(real) = real else {
+            return loaded;
+        };
+        match Path::new(&loaded).strip_prefix(&real) {
+            Ok(rest) => {
+                let parts: Vec<String> = rest
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                shown(&base, &parts)
+            }
+            Err(_) => loaded,
+        }
+    }
+
+    /// The files of the program and its imports (v0.76), from the load.
+    pub(crate) fn attach(&mut self, map: &crate::sources::SourceMap) {
+        self.paths = map.files().map(|(path, _, _)| path.to_string()).collect();
+        self.edges = map.import_edges().to_vec();
     }
 
     /// Whether the program declares capabilities at all. Without any, v0.52
@@ -93,7 +140,35 @@ impl Declared {
     /// them, for the file at `path` read as `imports` says.
     pub(crate) fn listed(&self, path: &str, imports: &Imports) -> Vec<Capability> {
         let base = shown_base(path, imports);
-        self.main()
+        // v0.76: `@allow(reveal)` of the file you run.
+        // v0.76: `@allow(reveal)` of every file of the program, the file
+        // you run first, each with its own path and line.
+        let reveals: Vec<(usize, Capability)> = self
+            .reveals
+            .iter()
+            .map(|(file, decl)| {
+                let shown = match *file {
+                    0 => path.to_string(),
+                    _ => self.shown_path(*file, path, imports),
+                };
+                let mut span = decl.span;
+                span.start.line = local_line(span.start.line);
+                span.end.line = local_line(span.end.line);
+                (
+                    *file,
+                    Capability {
+                        kind: decl.kind.name().to_string(),
+                        dir: None,
+                        path: None,
+                        name: None,
+                        file: shown,
+                        span,
+                    },
+                )
+            })
+            .collect();
+        let mut listed = self
+            .main()
             .map(|decl| Capability {
                 kind: decl.kind.name().to_string(),
                 dir: decl
@@ -115,7 +190,13 @@ impl Declared {
                 file: path.to_string(),
                 span: decl.span,
             })
-            .collect()
+            .map(|cap| (0, cap))
+            .chain(reveals)
+            .collect::<Vec<_>>();
+        // In source order, file by file: `@allow(reveal)` among the others.
+        listed.sort_by_key(|(file, cap)| (*file, cap.span.start.line, cap.span.start.column));
+        let listed: Vec<Capability> = listed.into_iter().map(|(_, cap)| cap).collect();
+        listed
     }
 }
 
@@ -277,6 +358,9 @@ fn shown(base: &Path, parts: &[String]) -> String {
 /// A call of `read_file`, `write_file`, or `env` that needs a declaration.
 struct Call {
     kind: AllowKind,
+    /// The built-in called: `env` and, since v0.76, `env_secret` are both
+    /// of the kind `env`.
+    function: &'static str,
     span: Span,
 }
 
@@ -291,9 +375,165 @@ pub(crate) fn check(
     declared: &Declared,
     program: &Program,
 ) -> Vec<Diagnostic> {
-    if !declared.any() {
-        return Vec::new();
+    let calls = calls_in(program);
+    let mut out = check_reveals(main_path, main_source, declared, &calls);
+    if declared.any() {
+        out.extend(check_granted(main_path, main_source, declared, &calls));
     }
+    out.sort_by_key(|d| (d.span.start.line, d.span.start.column));
+    out.truncate(MAX_DIAGNOSTICS);
+    out
+}
+
+/// `SFR-E0118` (v0.76). A file *discloses* when it calls `reveal`, or
+/// imports, directly or through other files, a file that calls it. Every
+/// file that discloses declares `@allow(reveal)`, and a file that does not
+/// disclose may not declare it; a second declaration in one file is an
+/// error too. The rule looks only at a file and what it imports, so a file
+/// checks the same alone and imported, and the file you run declares it
+/// exactly when the program can disclose. Always checked: `reveal` is new
+/// in v0.76, so no older program calls it without a declaration.
+fn check_reveals(
+    main_path: &str,
+    main_source: &str,
+    declared: &Declared,
+    calls: &[Call],
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let emit = |out: &mut Vec<Diagnostic>, span: Span, message: String, fix: String| {
+        out.push(Diagnostic::new(
+            main_path,
+            main_source,
+            ErrorId::RevealNotDeclared,
+            span,
+            message,
+            Some(fix),
+        ));
+    };
+    let reveals = &declared.reveals;
+    for later in 0..reveals.len() {
+        let (file, decl) = &reveals[later];
+        if let Some((_, first)) = reveals[..later].iter().find(|(f, _)| f == file) {
+            emit(
+                &mut out,
+                decl.span,
+                format!(
+                    "`@allow(reveal)` is declared twice: it means the same as `@allow(reveal)` on line {}",
+                    local_line(first.span.start.line)
+                ),
+                "Remove one of the two.".to_string(),
+            );
+        }
+    }
+    let declares = |file: usize| reveals.iter().any(|(f, _)| *f == file);
+    let reveal_calls: Vec<&Call> = calls
+        .iter()
+        .filter(|call| call.kind == AllowKind::Reveal)
+        .collect();
+    let calls_in_file = |file: usize| {
+        reveal_calls
+            .iter()
+            .any(|c| file_index(c.span.start.line) == Some(file))
+    };
+    // Which files disclose: those that call `reveal`, then, until nothing
+    // changes, those that import one that does (imports may form cycles).
+    let files = declared
+        .edges
+        .iter()
+        .flat_map(|(from, to, _)| [*from, *to])
+        .chain(reveals.iter().map(|(f, _)| *f))
+        .chain(
+            reveal_calls
+                .iter()
+                .filter_map(|c| file_index(c.span.start.line)),
+        )
+        .max()
+        .map_or(1, |most| most + 1);
+    let mut discloses: Vec<bool> = (0..files).map(calls_in_file).collect();
+    loop {
+        let mut changed = false;
+        for (from, to, _) in &declared.edges {
+            if discloses[*to] && !discloses[*from] {
+                discloses[*from] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // A call in a file that does not declare it.
+    for call in &reveal_calls {
+        let Some(file) = file_index(call.span.start.line) else {
+            continue;
+        };
+        if !declares(file) {
+            emit(
+                &mut out,
+                call.span,
+                "this file calls `reveal` without declaring `@allow(reveal)`".to_string(),
+                "Add the line `@allow(reveal)` at the top of this file. `reveal` is the one way a secret value leaves its type, so every file that calls it, or imports a file that does, says so where a reviewer reads first.".to_string(),
+            );
+        }
+    }
+    // A file that imports one that discloses, without a call of its own,
+    // reported once, at the first such import.
+    for file in 0..files {
+        if !discloses[file] || declares(file) || calls_in_file(file) {
+            continue;
+        }
+        let Some((_, to, span)) = declared
+            .edges
+            .iter()
+            .filter(|(from, to, _)| *from == file && discloses[*to])
+            .min_by_key(|(_, _, span)| (span.start.line, span.start.column))
+        else {
+            continue;
+        };
+        let name = declared
+            .paths
+            .get(*to)
+            .map(|p| shown_file(p))
+            .unwrap_or_default();
+        emit(
+            &mut out,
+            *span,
+            format!("this file imports `{name}`, which may show secret values with `reveal`, without declaring `@allow(reveal)`"),
+            "Add the line `@allow(reveal)` at the top of this file. A file declares what it and the files it imports may disclose, so a reviewer sees it in the first lines of each file, and of the file you run.".to_string(),
+        );
+    }
+    // A declaration that nothing needs.
+    for (file, decl) in reveals {
+        if discloses.get(*file).copied().unwrap_or(false) {
+            continue;
+        }
+        if reveals.iter().find(|(f, _)| f == file).map(|(_, d)| d.span) != Some(decl.span) {
+            continue;
+        }
+        emit(
+            &mut out,
+            decl.span,
+            "`@allow(reveal)` is not used: nothing in this file calls `reveal`, and no file it imports does".to_string(),
+            "Remove it. A reviewer reads it as \"this file may show secret values\", so it stands only where code calls `reveal` or imports code that does.".to_string(),
+        );
+    }
+    out
+}
+
+/// The file name of `path`, for a message.
+fn shown_file(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The static check of `read`, `write`, and `env` (v0.52, v0.67).
+fn check_granted(
+    main_path: &str,
+    main_source: &str,
+    declared: &Declared,
+    calls: &[Call],
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let emit = |out: &mut Vec<Diagnostic>, span: Span, message: String, fix: String| {
         out.push(Diagnostic::new(
@@ -374,8 +614,7 @@ pub(crate) fn check(
     }
 
     // Every call needs a declaration of its kind in its own file.
-    let calls = calls_in(program);
-    for call in &calls {
+    for call in calls.iter().filter(|call| call.kind.is_granted()) {
         let Some(file) = file_index(call.span.start.line) else {
             continue;
         };
@@ -401,7 +640,7 @@ pub(crate) fn check(
             call.span,
             format!(
                 "this file calls `{}` without declaring `@allow({kind})`",
-                call.kind.function()
+                call.function
             ),
             format!(
                 "Add {what}, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
@@ -483,9 +722,6 @@ pub(crate) fn check(
             "Remove it. A declaration asks the person who runs the program for access, so it asks only for what the code uses.".to_string(),
         );
     }
-
-    out.sort_by_key(|d| (d.span.start.line, d.span.start.column));
-    out.truncate(MAX_DIAGNOSTICS);
     out
 }
 
@@ -520,20 +756,33 @@ fn bad_dir(decl: &AllowDecl, bad: BadDir) -> (String, String) {
     }
 }
 
-/// Every call of `read_file`, `write_file`, and `env` in the program's own files,
+/// Every call of `read_file`, `write_file`, `env`, `env_secret`, and
+/// `reveal` (v0.76) in the program's own files,
 /// in program order. Calls in the prelude are left out (it has none).
 fn calls_in(program: &Program) -> Vec<Call> {
     let mut walker = Walker {
         user_fns: user_functions(program),
         calls: Vec::new(),
     };
+    // v0.76: the conditions of contracts too, where a call of `reveal`
+    // counts like any other (a clause can do no input or output, so no
+    // call of the other kinds is ever there).
+    let clauses = |walker: &mut Walker, contracts: &[Contract]| {
+        for contract in contracts {
+            walker.expr(&contract.cond);
+        }
+    };
     for item in &program.items {
         match item {
-            Item::Function(func) => walker.block(&func.body),
+            Item::Function(func) => {
+                clauses(&mut walker, &func.contracts);
+                walker.block(&func.body);
+            }
             Item::Main(main) => walker.block(&main.body),
             Item::Test(test) => walker.block(&test.body),
             Item::Const(decl) => walker.expr(&decl.init),
             Item::Struct(decl) => {
+                clauses(&mut walker, &decl.invariants);
                 for field in &decl.fields {
                     if let Some(default) = &field.default {
                         walker.expr(default);
@@ -542,11 +791,13 @@ fn calls_in(program: &Program) -> Vec<Call> {
             }
             Item::Impl(block) => {
                 for method in &block.methods {
+                    clauses(&mut walker, &method.contracts);
                     walker.block(&method.body);
                 }
             }
             Item::Trait(decl) => {
                 for method in &decl.methods {
+                    clauses(&mut walker, &method.contracts);
                     if let Some(body) = &method.body {
                         walker.block(body);
                     }
@@ -638,9 +889,18 @@ impl Walker {
         match expr {
             Expr::Call { callee, args, .. } => {
                 if let Some(which) = builtin_target(callee, &self.user_fns) {
-                    if let Some(kind) = AllowKind::ALL.into_iter().find(|k| k.builtin() == which) {
+                    // v0.76: `env_secret` reads the environment as `env` does.
+                    let kind = if which == Builtin::EnvSecret {
+                        Some(AllowKind::Env)
+                    } else {
+                        AllowKind::WRITTEN
+                            .into_iter()
+                            .find(|k| k.builtin() == which)
+                    };
+                    if let Some(kind) = kind {
                         self.calls.push(Call {
                             kind,
+                            function: which.name(),
                             span: callee.span(),
                         });
                     }
@@ -1120,6 +1380,12 @@ fn hover(decl: &AllowDecl) -> String {
         "`{}`\n\nCode in this file may call `{function}`.",
         decl.text()
     );
+    // v0.76.
+    if kind == AllowKind::Reveal {
+        return format!(
+            "{head} `reveal(s)` takes a secret value out of its `secret[T]`, after which it can be shown, written, or returned: this file may disclose secret values. No run grants it, and it grants nothing; it is the mark a reviewer looks for. In an imported file, the file you run must declare it too."
+        );
+    }
     if !kind.takes_dir() {
         return match &decl.dir {
             Some((name, _)) => format!(

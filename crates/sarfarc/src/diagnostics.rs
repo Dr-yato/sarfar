@@ -176,6 +176,18 @@ pub enum ErrorId {
     /// An amount whose currency is known only while the program runs
     /// enters a `money[X]` place in another currency (v0.75).
     WrongCurrency,
+    /// A value that holds a secret would be shown or read (v0.76): by
+    /// `echo`, interpolation, a text built-in, an operator, an ordered
+    /// comparison. Before the run, and while it runs for a secret that a
+    /// type parameter or a `dyn` hid from the checker.
+    SecretShown,
+    /// A call of `reveal` in a file that does not declare
+    /// `@allow(reveal)`, or such a declaration that is unused, repeated,
+    /// or not covered by the file you run (v0.76).
+    RevealNotDeclared,
+    /// `mask(s, keep)` would show more than half of the secret, or a
+    /// negative `keep` (v0.76).
+    MaskTooMuch,
 }
 
 impl ErrorId {
@@ -277,6 +289,9 @@ impl ErrorId {
         ErrorId::ContractNotAllowed,
         ErrorId::CurrencyTypes,
         ErrorId::WrongCurrency,
+        ErrorId::SecretShown,
+        ErrorId::RevealNotDeclared,
+        ErrorId::MaskTooMuch,
     ];
 
     pub fn code(self) -> &'static str {
@@ -378,6 +393,9 @@ impl ErrorId {
             ErrorId::ContractNotAllowed => "SFR-E0106",
             ErrorId::CurrencyTypes => "SFR-E0107",
             ErrorId::WrongCurrency => "SFR-E0108",
+            ErrorId::SecretShown => "SFR-E0117",
+            ErrorId::RevealNotDeclared => "SFR-E0118",
+            ErrorId::MaskTooMuch => "SFR-E0119",
         }
     }
 
@@ -480,6 +498,9 @@ impl ErrorId {
             ErrorId::ContractNotAllowed => "sfr-e0106",
             ErrorId::CurrencyTypes => "sfr-e0107",
             ErrorId::WrongCurrency => "sfr-e0108",
+            ErrorId::SecretShown => "sfr-e0117",
+            ErrorId::RevealNotDeclared => "sfr-e0118",
+            ErrorId::MaskTooMuch => "sfr-e0119",
         }
     }
 
@@ -575,7 +596,9 @@ impl ErrorId {
             ErrorId::Io => Category::Io,
             ErrorId::CapabilityDeclaration
             | ErrorId::CapabilityNotGranted
-            | ErrorId::EnvNotGranted => Category::Capability,
+            | ErrorId::EnvNotGranted
+            | ErrorId::RevealNotDeclared => Category::Capability,
+            ErrorId::SecretShown | ErrorId::MaskTooMuch => Category::Secret,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
         }
@@ -614,6 +637,9 @@ pub enum Category {
     /// `requires`, `ensures`, and `invariant` clauses (v0.74): one that
     /// does not hold when the program runs, or one the checker refuses.
     Contract,
+    /// Secret values (v0.76): one that would be shown or read, or a
+    /// `mask` that would show too much of one.
+    Secret,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -845,7 +871,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 97);
+        assert_eq!(seen.len(), 100);
     }
 
     #[test]

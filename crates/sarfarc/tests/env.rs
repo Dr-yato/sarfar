@@ -287,7 +287,10 @@ fn completion_offers_env_inside_allow() {
             .map(|c| c.label)
             .collect()
     };
-    assert_eq!(labels("@allow(\n", 1, 8), ["read", "write", "env"]);
+    assert_eq!(
+        labels("@allow(\n", 1, 8),
+        ["read", "write", "env", "reveal"]
+    );
     assert_eq!(labels("@allow(en\n", 1, 10), ["env"]);
     // And the built-in where an expression goes, with its signature.
     let source = "main {\n    x := en\n}\n";

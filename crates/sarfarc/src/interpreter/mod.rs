@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.75.
+//! Interpreter for SARFAR v0.76.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -36,6 +36,7 @@ mod memory;
 mod money;
 mod ops;
 mod ranges;
+mod secrets;
 mod sets;
 mod text;
 mod value;
@@ -852,9 +853,9 @@ impl Vm<'_> {
                     _ => return Err(self.internal(span, "indexed a non-array")),
                 }
             }
-            Op::Echo => {
-                let value = self.pop(Span::point(1, 1))?;
-                let mut line = display_value(&value);
+            Op::Echo { span } => {
+                let value = self.pop(span)?;
+                let mut line = self.shown(&value, "`echo`", span)?;
                 line.push('\n');
                 self.write_out(&line);
             }
@@ -869,9 +870,10 @@ impl Vm<'_> {
                     _ => return Err(self.internal(span, "concatenated non-strings")),
                 }
             }
-            Op::Stringify => {
-                let value = self.pop(Span::point(1, 1))?;
-                self.stack.push(Value::Str(display_value(&value)));
+            Op::Stringify { span } => {
+                let value = self.pop(span)?;
+                let text = self.shown(&value, "interpolation", span)?;
+                self.stack.push(Value::Str(text));
             }
             Op::Call { name, argc, span } => self.call(&name, argc, span)?,
             Op::CallDyn { method, argc, span } => self.call_dyn(&method, argc, span)?,
@@ -1732,6 +1734,16 @@ impl Vm<'_> {
     }
 
     fn binary(&self, op: BinOp, left: Value, right: Value, span: Span) -> Rt<Value> {
+        // v0.76: a secret is compared with `==` and `!=` only, and enters
+        // no arithmetic; the checker refuses the rest, and this is the net.
+        // No program is known to reach it: an operator other than `==` and
+        // `!=` never takes a type parameter or a `dyn`, so the checker sees
+        // every secret operand. It stays as a second line of defence.
+        if !matches!(op, BinOp::Eq | BinOp::NotEq)
+            && (matches!(left, Value::Secret(_)) || matches!(right, Value::Secret(_)))
+        {
+            return Err(self.secret_shown(&format!("`{}`", op.symbol()), span));
+        }
         match op {
             // v0.46: money on either side of `+`, `-`, or `*`.
             BinOp::Add | BinOp::Sub | BinOp::Mul

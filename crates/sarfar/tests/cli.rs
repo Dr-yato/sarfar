@@ -6,6 +6,9 @@ use std::process::Command;
 
 use sarfarc::Report;
 
+#[path = "../../sarfarc/tests/support/canary.rs"]
+mod canary;
+
 fn sarfar() -> Command {
     Command::new(env!("CARGO_BIN_EXE_sarfar"))
 }
@@ -133,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.75.0"
+        "sarfar 0.76.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -149,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.75"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.76"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -3669,4 +3672,195 @@ fn a_wrong_currency_at_run_time_is_sfr_e0108_and_keeps_the_output() {
         stderr.contains("`convert_div(fee, \"EUR\", <USD for 1 EUR>, Rounding.HalfUp)`"),
         "{stderr}"
     );
+}
+
+// ------------------------------------------------------ v0.76: secret values
+
+#[test]
+fn run_secrets_example() {
+    // Totals per customer, each account masked; the same account found
+    // with `==`; a payment shown with its account as `<secret>`.
+    let example = workspace().join("examples").join("secrets.sfr");
+    let output = sarfar().arg("run").arg(&example).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "ACME ****3000 EUR 1500.00\nBolt ****0189 EUR 80.50\ntrue\nPayment(customer: \"Bolt\", account: <secret>, amount: EUR 80.50)\n"
+    );
+    assert!(!stdout.contains("DE89"), "{stdout}");
+    for command in [&["check"][..], &["fmt", "--check"]] {
+        let output = sarfar().args(command).arg(&example).output().unwrap();
+        assert!(output.status.success(), "{command:?}");
+    }
+}
+
+#[test]
+fn showing_a_secret_is_sfr_e0117_before_the_run_with_the_call_to_write() {
+    let example = workspace()
+        .join("examples")
+        .join("errors")
+        .join("secret-shown.sfr");
+    for command in ["check", "run"] {
+        let output = sarfar()
+            .args([command, "--output", "json"])
+            .arg(&example)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report.stdout, "");
+        let ids: Vec<&str> = report.diagnostics.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["SFR-E0117", "SFR-E0117"]);
+        let (first, second) = (&report.diagnostics[0], &report.diagnostics[1]);
+        assert_eq!(first.category, sarfarc::Category::Secret);
+        assert_eq!(
+            first.message,
+            "interpolation would show the secret value `p.account` of type `secret[string]`"
+        );
+        assert!(first
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .starts_with("Write `redact(p.account)` in place of `p.account`"));
+        assert!(first
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .contains("write `mask(p.account, 4)` in place of `p.account`"));
+        assert!(second
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .starts_with("Write `redact(p)` in place of `p`"));
+        assert_eq!(first.docs, "docs/diagnostics.md#sfr-e0117");
+    }
+    // Pasted back, the fixes check and print no account.
+    let source = fs::read_to_string(&example).unwrap();
+    let fixed = source
+        .replace("{p.account}", "{mask(p.account, 4)}")
+        .replace("echo(p)", "echo(redact(p))");
+    let dir = temp_dir("secret-shown-fixed");
+    let file = dir.join("fixed.sfr");
+    fs::write(&file, fixed).unwrap();
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "paying ACME on ****3000\nPayment(customer: \"ACME\", account: <secret>)\n"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn check_lists_allow_reveal_as_needing_no_grant() {
+    let dir = temp_dir("reveal-listed");
+    let file = dir.join("open.sfr");
+    fs::write(
+        &file,
+        "@allow(reveal)\n\nmain {\n    echo(reveal(secret(1)))\n}\n",
+    )
+    .unwrap();
+    let output = sarfar().arg("check").arg(&file).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{}:1:1: @allow(reveal) needs no grant: this file may show secret values with `reveal`\n",
+            file.display()
+        )
+    );
+    let output = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let report: Report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.capabilities.len(), 1);
+    assert_eq!(report.capabilities[0].kind, "reveal");
+    assert_eq!(report.capabilities[0].dir, None);
+    // Without the declaration: SFR-E0118, whose fix is the line.
+    fs::write(&file, "main {\n    echo(reveal(secret(1)))\n}\n").unwrap();
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[SFR-E0118]"), "{stderr}");
+    assert!(stderr.contains("Add the line `@allow(reveal)`"), "{stderr}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn no_command_of_the_cli_shows_the_canary_unless_the_program_reveals_it() {
+    let grant = format!("--allow-env={}", canary::VAR);
+    for program in canary::corpus() {
+        let path = &program.path;
+        let mut seen = String::new();
+        let mut commands: Vec<Vec<String>> = vec![
+            vec!["check".into()],
+            vec!["check".into(), "--output".into(), "json".into()],
+        ];
+        let action = if program.tests { "test" } else { "run" };
+        commands.push(vec![action.into(), grant.clone()]);
+        commands.push(vec![
+            action.into(),
+            grant.clone(),
+            "--output".into(),
+            "json".into(),
+        ]);
+        for command in commands {
+            let output = sarfar()
+                .args(&command)
+                .arg(path)
+                .env(canary::VAR, canary::CANARY)
+                .output()
+                .unwrap();
+            seen.push_str(&String::from_utf8_lossy(&output.stdout));
+            seen.push_str(&String::from_utf8_lossy(&output.stderr));
+        }
+        if program.reveals {
+            canary::assert_present(&seen, &program.name);
+        } else {
+            canary::assert_absent(&seen, &program.name);
+        }
+    }
+}
+
+#[test]
+fn a_file_past_the_line_limit_is_refused_and_its_reveal_never_runs() {
+    // v0.76 review: a call on a line numbered like the prelude's was not
+    // counted. No file may have more than `MAX_LINES` lines.
+    let dir = temp_dir("line-limit");
+    let file = dir.join("big.sfr");
+    let padding = "\n".repeat(sarfarc::sources::MAX_LINES as usize);
+    fs::write(
+        &file,
+        format!("const PAD := (\n{padding}1)\n\nmain {{\n    s := env_secret(\"{}\").expect(\"set\")\n    echo(reveal(s))\n}}\n", canary::VAR),
+    )
+    .unwrap();
+    for command in [
+        &["run", "--allow-env"][..],
+        &["check"],
+        &["test"],
+        &["fmt", "--check"],
+    ] {
+        let output = sarfar()
+            .args(command)
+            .arg(&file)
+            .env(canary::VAR, canary::CANARY)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command:?}");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(all.contains("SFR-E0046"), "{command:?}: {all}");
+        canary::assert_absent(&all, "a file past the line limit");
+    }
+    let _ = fs::remove_dir_all(dir);
 }

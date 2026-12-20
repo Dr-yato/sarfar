@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for money, accounting, banking and ERP logic written by AI agents: a wrong program stops instead of returning wrong money.**
 
-> **Status: v0.75 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
+> **Status: v0.76 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2154 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2191 tests passing
 
 ## Why
 
@@ -19,6 +19,7 @@ A person writes the rules of the books: amounts are exact, a cent is never lost,
 | Mixed currencies: euros added to dollars | Adding or comparing two currencies stops the program (`SFR-E0070`). `money[EUR]` puts the currency in the type, so two currencies in one place is a compile error (`SFR-E0107`), and a dollar amount entering a `money[EUR]` place stops at that point (`SFR-E0108`) | v0.46, v0.75 |
 | An amount finer than the currency's minor unit, such as half a cent | A `money` value cannot hold it. The amount is refused where the data enters (`SFR-E0071`) | v0.46 |
 | Hand-rolled date arithmetic: day counts, month ends, off-by-one | A `date` type. A month's end rule and a day-count convention (30E/360, Bond Basis, SIA 30/360 US, Actual) are named in the call. There is no clock | v0.73 |
+| Account numbers in logs: an agent prints a value to debug, or builds an error message out of whatever is at hand | A person declares `account: secret[string]`. Showing it in `echo`, interpolation, a file, or a message does not compile (`SFR-E0117`); `mask` and `redact` show it partly or as `<secret>`, and only a file that declares `@allow(reveal)` can take it out | v0.76 |
 | A rule the code quietly breaks: parts that do not add up, a balance below zero | A person writes `requires`, `ensures` and `invariant` next to the declaration. A rule that does not hold stops the program (`SFR-E0105`), and the names of built-ins are reserved so code cannot redefine what a rule means | v0.74 |
 
 Contracts are checks made on every run, not proofs. A rule is checked on the paths that run, and the reviewer still has to read what it does not say: [docs/contracts.md](docs/contracts.md) lists that.
@@ -68,7 +69,7 @@ A Python `Decimal` carries no currency, so a Python program cannot notice a mixe
 **What this does not show.**
 
 - The tasks and the language cards were written by the project. The language changed between rounds in response to round 1, so later rounds are not a blind test of one fixed language.
-- Rounds 1 to 3 measured SARFAR 0.67, 0.70 and 0.74. Nothing measures v0.75 (`money[EUR]`).
+- Rounds 1 to 3 measured SARFAR 0.67, 0.70 and 0.74. Nothing measures v0.75 (`money[EUR]`) or v0.76 (secret values).
 - The bad-data probe is not part of the task score: the tickets do not ask for those checks.
 - Contracts were not in the benchmark's declarations, so their effect is not measured. Round 3 says so.
 - Two models, 40 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
@@ -135,6 +136,7 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 | Contracts | `requires`, `ensures`, `invariant`: rules a person writes, checked on every run | [contracts](docs/tour.md#contracts), [docs/contracts.md](docs/contracts.md) |
 | Checked arithmetic and bounds | Integer overflow, division by zero and an index out of bounds are diagnostics, not wrap-around | [checked arithmetic](docs/tour.md#checked-arithmetic-and-bounds-checks) |
 | Ownership | Moves and borrows are checked before the program runs | [ownership](docs/tour.md#ownership-moves-and-clone), [docs/memory-safety.md](docs/memory-safety.md) |
+| Secret values | `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)`; diagnostics and reports show `<secret>`. Not information-flow control | [secret values](docs/tour.md#secret-values), [docs/secrets.md](docs/secrets.md) |
 | Capabilities | A program reads no file and no environment variable it was not granted, and may declare what it needs | [permissions](docs/tour.md#input-output-and-permissions), [declared capabilities](docs/tour.md#declared-capabilities-allow), [docs/security.md](docs/security.md) |
 
 ## For agents
@@ -154,6 +156,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 - **No audit log**, no human-approval gate, and no network, database, or process access.
 - **Money has limits.** A fixed table of 33 currencies, no exchange-rate source (a conversion takes a rate the program supplies), no money literals. Dates have no clock, times of day, time zones, or business-day calendars.
 - **Contracts are run-time checks**, not proofs: no `old(expr)` and no loop invariants.
+- **Secret values are not information-flow control.** A `secret[T]` cannot be shown by accident, but a program can compare it with guesses, and its content is plain in the interpreter's memory.
 
 [docs/status.md](docs/status.md) lists every area, what it lacks, and what is planned. [docs/security.md](docs/security.md) lists what is not enforced.
 
@@ -209,6 +212,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/agents.md](docs/agents.md) | JSON diagnostics, the language server, and the MCP server |
 | [docs/contracts.md](docs/contracts.md) | Contracts for the reviewer: what a rule can state, rules of accounting, what a reviewer must still read |
 | [docs/security.md](docs/security.md) | Security design and current limits |
+| [docs/secrets.md](docs/secrets.md) | Secret values: the rules, the table of every built-in, what is and is not claimed, how a reviewer uses it |
 | [docs/grammar.md](docs/grammar.md) | Formal EBNF grammar |
 | [docs/types.md](docs/types.md) | Type rules and inference |
 | [docs/memory-safety.md](docs/memory-safety.md) | Ownership model, guarantees, and limitations |

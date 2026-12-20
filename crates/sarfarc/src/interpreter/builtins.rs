@@ -1,6 +1,6 @@
 //! Running the built-in functions (see `crate::builtins`).
 
-use super::value::{display_value, Fields, Value};
+use super::value::{Fields, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
@@ -137,8 +137,14 @@ impl Vm<'_> {
             | Builtin::Print
             | Builtin::ReadFile
             | Builtin::WriteFile
-            | Builtin::Env => {
+            | Builtin::Env
+            | Builtin::EnvSecret => {
                 let value = self.io_builtin(which, span)?;
+                self.stack.push(value);
+            }
+            // v0.76.
+            Builtin::Secret | Builtin::Reveal | Builtin::Mask | Builtin::Redact => {
+                let value = self.secret_builtin(which, span)?;
                 self.stack.push(value);
             }
             // v0.70: `round_to(m, places, r)` of money; its first argument
@@ -359,6 +365,23 @@ impl Vm<'_> {
 
     /// `sort` and `reverse`: change the loaned array in place, push its length.
     fn reorder(&mut self, which: Builtin, span: Span) -> Rt<()> {
+        // v0.76: an order of secrets would tell what they hold. The loan
+        // is looked at where it lies, on top of the stack. No program is
+        // known to reach this: the checker refuses `sort` of secrets, and
+        // a type parameter or a `dyn` cannot be sorted at all. It stays as
+        // a second line of defence, should the checker ever let one by.
+        if which == Builtin::Sort {
+            let secret = match self.stack.last() {
+                Some(Value::Ref { scope, name, path }) => matches!(
+                    self.value_at(*scope, name, path),
+                    Some(Value::Array(items)) if items.iter().any(super::value::holds_secret)
+                ),
+                _ => false,
+            };
+            if secret {
+                return Err(self.secret_shown("`sort`", span));
+            }
+        }
         let items = self.loaned_array(span)?;
         if which == Builtin::Reverse {
             items.reverse();
@@ -419,7 +442,10 @@ impl Vm<'_> {
     /// Built-ins that read `string` and `int` arguments and return a value.
     fn text_or_number(&mut self, which: Builtin, span: Span) -> Rt<Value> {
         let value = match which {
-            Builtin::ToString => Value::Str(display_value(&self.pop(span)?)),
+            Builtin::ToString => {
+                let value = self.pop(span)?;
+                Value::Str(self.shown(&value, "`to_string`", span)?)
+            }
             Builtin::Split => {
                 let sep = self.pop_str(span)?;
                 let text = self.pop_str(span)?;

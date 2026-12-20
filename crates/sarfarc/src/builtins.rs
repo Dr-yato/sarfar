@@ -240,6 +240,23 @@ pub enum Builtin {
     /// `to_array(r: range) -> [int]` (v0.58): the numbers of `r`, at most
     /// 1,000,000 (`SFR-E0047` otherwise).
     ToArray,
+    /// Secret values (v0.76, `docs/secrets.md`). `secret(v: T) ->
+    /// secret[T]`: `v` wrapped so that no display, text built-in, or write
+    /// can read it.
+    Secret,
+    /// `reveal(s: secret[T]) -> T`: the one way out. A file that calls it
+    /// declares `@allow(reveal)` (`SFR-E0118`).
+    Reveal,
+    /// `mask(s: secret[string], keep: int) -> string`: `****` and the last
+    /// `keep` characters, which may be at most half of them (`SFR-E0119`).
+    Mask,
+    /// `redact(v) -> string`: `v` as `echo` prints it, with every secret
+    /// inside it written `<secret>`.
+    Redact,
+    /// `env_secret(name) -> Option[secret[string]]`: `env` whose value is
+    /// a secret from the start. Needs `--allow-env` and `@allow(env...)`
+    /// exactly as `env` does.
+    EnvSecret,
     /// Map methods (v0.19), named `Map.name`, which no program can write, so
     /// they are only reached through `m.name(...)`.
     MapInsert,
@@ -357,6 +374,11 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::AssertEq, "assert_eq", 2, true),
     (Builtin::Step, "step", 2, true),
     (Builtin::ToArray, "to_array", 1, true),
+    (Builtin::Secret, "secret", 1, false),
+    (Builtin::Reveal, "reveal", 1, false),
+    (Builtin::Mask, "mask", 2, true),
+    (Builtin::Redact, "redact", 1, true),
+    (Builtin::EnvSecret, "env_secret", 1, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
     (Builtin::MapRemove, "Map.remove", 2, false),
     (Builtin::MapGet, "Map.get", 2, true),

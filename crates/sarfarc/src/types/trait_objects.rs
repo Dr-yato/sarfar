@@ -135,9 +135,11 @@ fn object_safety(decl: &TraitDecl) -> Option<Unsafe> {
 fn mentions_self(ty: &Type) -> bool {
     match ty {
         Type::Named(name, args) => name == "Self" || args.iter().any(mentions_self),
-        Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
-            mentions_self(inner)
-        }
+        Type::Array(inner)
+        | Type::Ref(inner)
+        | Type::RefMut(inner)
+        | Type::Set(inner)
+        | Type::Secret(inner) => mentions_self(inner),
         Type::Map(key, value) => mentions_self(key) || mentions_self(value),
         Type::Fn(params, ret) => params.iter().any(mentions_self) || mentions_self(ret),
         Type::Tuple(elems) => elems.iter().any(mentions_self),
@@ -770,9 +772,11 @@ impl Checker {
     fn find_dyn(&self, ty: &Type, seen: &mut HashSet<String>) -> Option<Type> {
         match ty {
             Type::Dyn(_) => Some(ty.clone()),
-            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
-                self.find_dyn(inner, seen)
-            }
+            Type::Array(inner)
+            | Type::Ref(inner)
+            | Type::RefMut(inner)
+            | Type::Set(inner)
+            | Type::Secret(inner) => self.find_dyn(inner, seen),
             Type::Map(key, value) => self
                 .find_dyn(key, seen)
                 .or_else(|| self.find_dyn(value, seen)),

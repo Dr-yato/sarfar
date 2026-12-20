@@ -1833,7 +1833,7 @@ fn allow_completions(before: &str) -> Option<Vec<Completion>> {
         return None;
     }
     Some(
-        AllowKind::ALL
+        AllowKind::WRITTEN
             .into_iter()
             .map(|kind| {
                 completion(
@@ -2059,6 +2059,8 @@ impl Analysis {
                 | Type::Float
                 | Type::Decimal
                 | Type::Money(_)
+                // v0.76: `s.mask(4)`.
+                | Type::Secret(_)
         ) {
             return out;
         }
