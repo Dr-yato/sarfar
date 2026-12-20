@@ -416,6 +416,8 @@ impl Checker {
                 );
                 continue;
             }
+            // It is declared all the same, so the one error stands alone.
+            let _ = self.reserved_json_name(name, *span, "a type parameter");
             if names.contains(name) {
                 self.emit(
                     ErrorId::DuplicateDef,

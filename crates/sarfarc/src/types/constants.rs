@@ -128,6 +128,9 @@ impl Checker {
             self.secret_name_taken(name, decl.name_span);
             return true;
         }
+        if self.reserved_json_name(name, decl.name_span, "a constant") {
+            return true;
+        }
         let what = if earlier.iter().any(|d| d.name == *name) {
             format!("constant `{name}` is already defined")
         } else if self.functions.contains_key(name) {

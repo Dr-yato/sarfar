@@ -33,6 +33,9 @@ impl Vm<'_> {
                 (Value::Array(items), RefStep::At(i)) => items.get(*i)?,
                 (Value::Struct { fields, .. }, RefStep::At(i)) => fields.get(*i)?,
                 (Value::Map(map), RefStep::Key(key)) => map.get(key)?,
+                // A struct inside a decoded secret (v0.77): its
+                // invariants read its own fields through this step.
+                (Value::Secret(inner), RefStep::At(0)) => inner,
                 _ => return None,
             };
         }

@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.76.
+//! SARFAR compiler library (`sarfarc`) v0.77.
 //!
 //! Pipeline implemented here:
 //!
@@ -23,6 +23,7 @@ pub mod date;
 pub mod decimal;
 pub mod diagnostics;
 pub mod interpreter;
+pub mod json;
 pub mod lexer;
 pub mod lines;
 pub mod money;
@@ -197,7 +198,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     let mode = Mode::Run(options.interface);
     let compiled = compile_as(path, source, mode, &options.imports, &|_| None);
     let listed = compiled.declared.listed(path, &options.imports);
-    let (program, types, checks) = match compiled.result {
+    let (program, types, checks, json) = match compiled.result {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
@@ -205,7 +206,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
-    let exec = execute(path, source, &program, &types, &checks, &options);
+    let exec = execute(path, source, &program, &types, &checks, &json, &options);
     let report = if exec.diagnostics.is_empty() {
         Report::success(exec.stdout)
     } else {
@@ -250,7 +251,7 @@ pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> Test
 fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
     let compiled = compile_as(path, source, Mode::Tests, &options.run.imports, &|_| None);
     let map = compiled.map;
-    let (program, types, checks) = match compiled.result {
+    let (program, types, checks, json) = match compiled.result {
         Ok(compiled) => compiled,
         Err(diagnostics) => return TestReport::not_run(diagnostics),
     };
@@ -272,8 +273,9 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
         ..granted
     };
     let select = |name: &str| options.selects(name);
-    let (runs, filtered_out, skipped) =
-        execute_tests(path, source, &program, &types, &checks, &run, &select);
+    let (runs, filtered_out, skipped) = execute_tests(
+        path, source, &program, &types, &checks, &json, &run, &select,
+    );
     let tests = runs
         .into_iter()
         .map(|run| TestOutcome {
@@ -586,6 +588,7 @@ type Compiled = Result<
         Program,
         std::collections::HashMap<Span, Type>,
         currency::CurrencyChecks,
+        json::Codecs,
     ),
     Vec<Diagnostic>,
 >;
@@ -693,7 +696,12 @@ fn compile_as(
         return done(Err(diagnostics), map, declared);
     }
     done(
-        Ok((typed.lowered, typed.types_by_span, typed.currency_checks)),
+        Ok((
+            typed.lowered,
+            typed.types_by_span,
+            typed.currency_checks,
+            typed.json,
+        )),
         map,
         declared,
     )

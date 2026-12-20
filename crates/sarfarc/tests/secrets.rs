@@ -792,6 +792,22 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("mask", "x := mask(s, 4)", "ok"),
     ("redact", "x := redact(c)", "ok"),
     ("env_secret", "x := env_secret(s)", "SFR-E0117"),
+    // Typed JSON (v0.77): a secret is never written into a document, and
+    // a text that is one is not read; a document is decoded into a
+    // secret, which is how one arrives.
+    ("to_json", "x := to_json(s)", "SFR-E0117"),
+    ("to_json", "x := to_json(xs)", "SFR-E0117*"),
+    ("to_json_numbers", "x := to_json_numbers(d)", "SFR-E0117"),
+    (
+        "from_json",
+        "x: Result[int, string] := from_json(s)",
+        "SFR-E0117",
+    ),
+    (
+        "from_json",
+        "x: Result[[secret[string]], string] := from_json(\"[]\")",
+        "ok",
+    ),
     ("Map.insert", "by.insert(\"b\", s)", "ok"),
     ("Map.remove", "x := by.remove(\"a\")", "ok"),
     ("Map.get", "x := by.get(\"a\")", "ok"),
@@ -890,7 +906,9 @@ fn every_built_in_and_operator_on_a_secret_is_accepted_or_refused_as_the_table_s
             assert!(after != src, "`{name}`");
         } else {
             assert!(
-                fix_of(d).contains("sort_by") || fix_of(d).contains("a plain id"),
+                fix_of(d).contains("sort_by")
+                    || fix_of(d).contains("a plain id")
+                    || fix_of(d).contains("a type that holds no secret"),
                 "{}",
                 fix_of(d)
             );
@@ -914,6 +932,7 @@ const NO_METHOD_FORM: &[&str] = &[
     "redact",
     "env_secret",
     "date",
+    "from_json",
 ];
 
 #[test]

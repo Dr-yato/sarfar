@@ -188,6 +188,10 @@ pub enum ErrorId {
     /// `mask(s, keep)` would show more than half of the secret, or a
     /// negative `keep` (v0.76).
     MaskTooMuch,
+    /// A type that JSON cannot carry is decoded or encoded (v0.77): a
+    /// function, a `dyn` value, a type parameter, a map whose keys are
+    /// not strings or dates, an `Option` directly inside an `Option`.
+    JsonType,
 }
 
 impl ErrorId {
@@ -292,6 +296,7 @@ impl ErrorId {
         ErrorId::SecretShown,
         ErrorId::RevealNotDeclared,
         ErrorId::MaskTooMuch,
+        ErrorId::JsonType,
     ];
 
     pub fn code(self) -> &'static str {
@@ -396,6 +401,7 @@ impl ErrorId {
             ErrorId::SecretShown => "SFR-E0117",
             ErrorId::RevealNotDeclared => "SFR-E0118",
             ErrorId::MaskTooMuch => "SFR-E0119",
+            ErrorId::JsonType => "SFR-E0114",
         }
     }
 
@@ -501,6 +507,7 @@ impl ErrorId {
             ErrorId::SecretShown => "sfr-e0117",
             ErrorId::RevealNotDeclared => "sfr-e0118",
             ErrorId::MaskTooMuch => "sfr-e0119",
+            ErrorId::JsonType => "sfr-e0114",
         }
     }
 
@@ -543,6 +550,7 @@ impl ErrorId {
             | ErrorId::ReturnValue
             | ErrorId::DateArithmetic
             | ErrorId::CurrencyTypes
+            | ErrorId::JsonType
             | ErrorId::NotObjectSafe
             | ErrorId::MatchOnDyn
             | ErrorId::InvalidRange
@@ -871,7 +879,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 100);
+        assert_eq!(seen.len(), 101);
     }
 
     #[test]

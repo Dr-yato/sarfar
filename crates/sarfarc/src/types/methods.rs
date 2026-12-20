@@ -84,6 +84,10 @@ impl Checker {
     }
 
     fn register_method(&mut self, type_name: &str, method: &Function) {
+        // `to_json` and `from_json` always mean the built-in (v0.77).
+        // It is registered all the same, so the one error stands alone;
+        // nothing runs.
+        let _ = self.reserved_json_method(type_name, &method.name, method.name_span);
         let key = method_key(type_name, &method.name);
         let is_variant = self
             .enums
@@ -278,6 +282,16 @@ impl Checker {
             return Some(Err(Type::Error));
         }
         let recv_ty = self.check_expr(recv, None);
+        // `value.to_json()` (v0.77) is the built-in whatever the value
+        // is: no trait can declare the method, so a type parameter or a
+        // `dyn` value gets the built-in's own refusal (`SFR-E0114`).
+        if matches!(recv_ty.referent(), Type::Param(_) | Type::Dyn(_))
+            && Builtin::from_name(field).is_some_and(Builtin::is_json)
+        {
+            if let Some(ty) = self.builtin_method(recv, &recv_ty, field, *field_span, args, span) {
+                return Some(Err(ty));
+            }
+        }
         let type_name = match recv_ty.referent() {
             Type::Error => {
                 self.check_args_untyped(args);

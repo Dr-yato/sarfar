@@ -1,0 +1,15 @@
+// SFR-E0114 (v0.77): a type that JSON cannot carry. A `Job` holds a
+// function, and a document holds data, never code, so neither `from_json`
+// nor `to_json` takes the type. The fix writes out the struct to declare
+// without the field. See docs/json.md.
+
+struct Job {
+    name: string,
+    retries: int,
+    run: fn(int) -> int
+}
+
+main {
+    job := Job.from_json("\{\"name\": \"nightly\", \"retries\": 3\}")?
+    echo(job.run(1))
+}

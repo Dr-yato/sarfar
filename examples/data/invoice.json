@@ -1,0 +1,11 @@
+{
+  "number": "2026-0412",
+  "issued": "2026-12-15",
+  "due": "2027-01-14",
+  "customer": "Meyer & Söhne GmbH",
+  "lines": [
+    {"description": "Consulting, 12.5 hours", "quantity": "12.5", "unit_price": {"amount": "120.00", "currency": "EUR"}, "vat_rate": "0.19"},
+    {"description": "Travel", "quantity": 1, "unit_price": {"amount": "84.03", "currency": "EUR"}, "vat_rate": "0.19"},
+    {"description": "Handbook, printed", "quantity": 3, "unit_price": {"amount": "19.99", "currency": "EUR"}, "vat_rate": "0.07"}
+  ]
+}

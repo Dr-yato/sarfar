@@ -3462,3 +3462,83 @@ fn no_tool_shows_the_canary_unless_the_program_reveals_it() {
     let stderr = server.finish();
     canary::assert_absent(&stderr, "the server's stderr");
 }
+
+#[test]
+fn check_run_and_explain_know_typed_json_of_v0_77() {
+    let mut server = Server::ready();
+    let result = server.call("sarfar_explain", json!({"id": "SFR-E0114"}));
+    assert_eq!(result["isError"], false);
+    let out = structured(&result);
+    assert_eq!(out["id"], "SFR-E0114");
+    assert_eq!(out["title"], "a type that JSON cannot carry");
+    assert!(out["markdown"]
+        .as_str()
+        .unwrap()
+        .starts_with("### SFR-E0114 — a type that JSON cannot carry"));
+    assert_eq!(DIAGNOSTICS_MD.matches("### SFR-E0114 ").count(), 1);
+    // `sarfar_check` reports what `sarfar check --output json` reports: a
+    // type JSON cannot carry, a `from_json` that names no type, and a
+    // method that takes a built-in's name.
+    let src = "struct Job {\n    name: string,\n    run: fn(int) -> int\n}\n\nstruct Plain {\n    n: int\n}\n\nimpl Plain {\n    to_json(self: &Plain) -> string {\n        return \"lie\"\n    }\n}\n\nmain {\n    job := Job.from_json(\"x\")\n    plain := from_json(\"x\")\n    echo(1)\n}\n";
+    let dir = temp_dir("json");
+    let file = dir.join("types.sfr");
+    fs::write(&file, src).unwrap();
+    let cli = cli_json(&["check", &lit(&file), "--output", "json"]);
+    let result = server.call("sarfar_check", json!({"source": src, "path": lit(&file)}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(structured(&result), &cli);
+    let diags = structured(&result)["diagnostics"].as_array().unwrap();
+    let ids: Vec<&str> = diags.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["SFR-E0007", "SFR-E0114", "SFR-E0048"]);
+    assert_eq!(diags[1]["actual_type"], "fn(int) -> int");
+    assert!(diags[1]["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .contains("`struct JobData { name: string }`"));
+    assert!(diags[2]["suggested_fix"]
+        .as_str()
+        .unwrap()
+        .contains("`decoded: Result[<type>, string] := from_json(\"x\")`"));
+    // `sarfar_run` gives a program its data as a file under `root`, with
+    // `allow_read`: there is no standard input and there are no
+    // arguments. The decode, its `Err`, and the encoded result come back
+    // in `stdout`.
+    let root = temp_dir("json-root");
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(
+        root.join("data").join("payment.json"),
+        "{\"id\": 7, \"amount\": {\"amount\": \"19.99\", \"currency\": \"EUR\"}, \"booked\": \"2026-12-15\"}",
+    )
+    .unwrap();
+    fs::write(
+        root.join("data").join("wrong.json"),
+        "{\"id\": 8, \"amount\": {\"amount\": 19.999, \"currency\": \"EUR\"}, \"booked\": \"2026-12-15\"}",
+    )
+    .unwrap();
+    let program = "struct Payment {\n    id: int,\n    amount: money[EUR],\n    booked: date\n}\n\nload(path: string) -> Result[Payment, string] {\n    return Payment.from_json(read_file(path)?)\n}\n\nmain {\n    echo(args())\n    echo(read_line())\n    echo(to_json(load(\"data/payment.json\")))\n    echo(to_json(load(\"data/wrong.json\")))\n}\n";
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": program, "root": lit(&root), "allow_read": ["data"]}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        structured(&result)["stdout"],
+        "[]\nOption.None\n{\"Ok\":{\"value\":{\"id\":7,\"amount\":{\"amount\":\"19.99\",\"currency\":\"EUR\"},\"booked\":\"2026-12-15\"}}}\n{\"Err\":{\"error\":\"$.amount.amount: the amount 19.999 is finer than the minor unit of EUR, which has 2 decimal places: nothing is rounded (line 1, column 32)\"}}\n"
+    );
+    // A decode costs steps: a loop of them stops at the tool's limit.
+    let looping = "main {\n    text := \"[\" + repeated(\"1,\", 20000) + \"1]\"\n    while true {\n        xs: [int] := from_json(text)?\n    }\n}\n";
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": looping, "max_steps": 200000}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0064");
+    // Hover through the tool shows what a decode gives.
+    let src = "struct P {\n    x: int\n}\n\nmain {\n    p := P.from_json(\"x\")\n    echo(p)\n}\n";
+    let result = server.call(
+        "sarfar_type_at",
+        json!({"source": src, "line": 7, "column": 10}),
+    );
+    assert_eq!(structured(&result)["type"], "Result[P, string]", "{result}");
+    server.finish();
+}

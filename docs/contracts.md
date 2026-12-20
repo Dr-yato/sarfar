@@ -217,6 +217,30 @@ error[SFR-E0105]: contract broken: `share_out` returned a value that does not me
 
 `result.sum()` is the built-in `sum(result)` written as a method (v0.72); a program cannot declare a `sum` of its own (`SFR-E0007`), so the rule means the built-in.
 
+## Rules and data from outside (v0.77)
+
+A struct's invariant also holds for every value `from_json` decodes into the struct (`json.md`): the clauses run on each decoded struct, the innermost first, before the program sees the value. So a rule written once in the declaration covers the literals the program writes and the documents it is handed, and a reviewer does not have to look for a second check after each decode.
+
+```sfr
+struct Line {
+    account: string,
+    debit: money[EUR],
+    credit: money[EUR]
+    invariant sign(debit) >= 0 && sign(credit) >= 0
+    invariant sign(debit) == 0 || sign(credit) == 0
+}
+
+main {
+    lines: Result[[Line], string] := from_json(read_file("lines.json")?)
+    match lines {
+        Ok(value) { echo(len(value)) }
+        Err(error) { echo(error) }      (* $[3]: this `Line` does not meet `invariant sign(debit) == 0 || sign(credit) == 0` *)
+    }
+}
+```
+
+A decoded value that breaks its rule is the `Err` of the decode, not the stop of `SFR-E0105`. The stop is for a program that built a wrong value itself; here the program was handed wrong data, which it must be able to refuse and report, and the value does not exist either way. `Line.from_json(text)?` in `main`, or `.expect(...)`, stops the program for whoever wants that.
+
 ## How to choose rules
 
 - **Write what the ticket says in one line.** "The months must add up exactly to the invoice", "the instalment is never more than a regular one", "the refund is never negative". If the sentence is in the ticket, it belongs in the declaration.

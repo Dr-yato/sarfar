@@ -143,6 +143,9 @@ impl Checker {
             args
         };
         match which {
+            // Typed JSON (v0.77).
+            Builtin::FromJson => self.synth_from_json(args, span, expected),
+            Builtin::ToJson | Builtin::ToJsonNumbers => self.synth_to_json(which, args, span),
             Builtin::Len => {
                 let ty = self.check_expr(&args[0], None);
                 // Also the numbers of a range (v0.58).
@@ -1370,6 +1373,10 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         Slice => matches!(ty, Type::Array(_) | Type::String),
         Push | Pop | Sort | Reverse => matches!(ty, Type::Array(_)),
         ToString => !matches!(ty, Type::Error),
+        // v0.77: `v.to_json()`. `from_json` reads a text into a type, and
+        // is written `T.from_json(text)`.
+        ToJson | ToJsonNumbers => !matches!(ty, Type::Error),
+        FromJson => false,
         Split => matches!(ty, Type::String | Type::Money(_)),
         Join => matches!(ty, Type::Array(elem) if **elem == Type::String),
         Trim | TrimStart | TrimEnd | Chars | Upper | Lower | StartsWith | EndsWith | Replace
@@ -1676,7 +1683,20 @@ pub(crate) fn builtin_signature(
     args: &[Option<Type>],
     longer: bool,
 ) -> (Vec<(&'static str, Type)>, Type) {
-    value_signature(which, args, None, longer)
+    // v0.77: the JSON built-ins work for any type that is data, which a
+    // signature shows as `T`; a closure that calls one is written with a
+    // type of its own ([`closure_for`]).
+    let t = || Type::Param("T".into());
+    match which {
+        Builtin::FromJson => (
+            vec![("text", Type::String)],
+            Type::Enum("Result".into(), vec![t(), Type::String]),
+        ),
+        Builtin::ToJson | Builtin::ToJsonNumbers if !matches!(args.first(), Some(Some(_))) => {
+            (vec![("value", t())], Type::String)
+        }
+        _ => value_signature(which, args, None, longer),
+    }
 }
 
 /// The forms of `which`, for signature help (v0.63): the first-argument
@@ -1819,6 +1839,28 @@ fn value_signature(
                 ],
                 seq,
             )
+        }
+        // v0.77: `from_json` decodes into the type the place wants, and
+        // `to_json` writes a value of any type that is data.
+        Builtin::FromJson => {
+            let ret = match ret_hint {
+                Some(Type::Enum(name, parts))
+                    if name == "Result"
+                        && parts.len() == 2
+                        && parts[1] == string
+                        && !parts[0].contains_ref() =>
+                {
+                    Type::Enum(name, parts)
+                }
+                _ => Type::Enum("Result".into(), vec![int, string.clone()]),
+            };
+            (vec![("text", fit(0, &string))], ret)
+        }
+        Builtin::ToJson | Builtin::ToJsonNumbers => {
+            let value = first
+                .filter(|h| !matches!(h, Type::RefMut(_)) && !matches!(h.referent(), Type::Fn(..)))
+                .unwrap_or(int);
+            (vec![("value", value)], string)
         }
         Builtin::ToString | Builtin::Print => {
             let (value, ret) = if which == Builtin::Print {

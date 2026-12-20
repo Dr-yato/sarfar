@@ -1,0 +1,103 @@
+// Typed JSON (v0.77): an invoice file in, its totals and the VAT of each
+// rate out, both JSON. See docs/json.md.
+//
+//     sarfar run --allow-read=examples/data examples/json_invoice.sfr -- examples/data/invoice.json
+//
+// The file is decoded straight into `Invoice`. Nothing is converted,
+// defaulted, rounded, or ignored on the way: a field the type does not
+// declare, an amount finer than a cent or in another currency, a day the
+// calendar does not have, or a line that breaks its `invariant` makes the
+// whole decode an `Err` that names the place, as examples/data/invoice-wrong.json
+// shows. What is written is decoded again by `Report.from_json` to the
+// same value.
+
+@allow(read: "data/")
+
+struct Line {
+    description: string,
+    quantity: decimal,
+    unit_price: money[EUR],
+    vat_rate: decimal
+    invariant quantity > 0d
+    invariant vat_rate >= 0d && vat_rate < 1d
+}
+
+struct Invoice {
+    number: string,
+    issued: date,
+    due: Option[date],
+    customer: string,
+    lines: [Line],
+    notes: [string] := []
+    invariant len(lines) > 0
+}
+
+struct RateTotal {
+    rate: decimal,
+    net: money[EUR],
+    vat: money[EUR]
+}
+
+struct Report {
+    invoice: string,
+    net: money[EUR],
+    vat: money[EUR],
+    gross: money[EUR],
+    by_rate: [RateTotal]
+    invariant net + vat == gross
+}
+
+// The net amount of each VAT rate, in the order the rates first appear.
+// A line's net is its price times its quantity, rounded once to the cent.
+net_by_rate(lines: &[Line]) -> [RateTotal]
+    ensures len(result) <= len(lines)
+{
+    mut totals: [RateTotal] := []
+    for line in lines {
+        rate := line.vat_rate
+        net := mul(line.unit_price, line.quantity, Rounding.HalfUp)
+        match position(&totals, fn(t) { t.rate == rate }) {
+            Some(value) {
+                totals[value].net = totals[value].net + net
+            }
+            None {
+                totals.push(RateTotal(rate: rate, net: net, vat: money(0d, "EUR")))
+            }
+        }
+    }
+    return totals
+}
+
+// The VAT of a rate is computed on the net total of that rate, rounded
+// once, not line by line.
+report(invoice: &Invoice) -> Report
+    ensures sum(map(&result.by_rate, fn(t) { t.net }), money(0d, "EUR")) == result.net
+    ensures sum(map(&result.by_rate, fn(t) { t.vat }), money(0d, "EUR")) == result.vat
+{
+    mut by_rate := net_by_rate(&invoice.lines)
+    mut net := money(0d, "EUR")
+    mut vat := money(0d, "EUR")
+    for total in &mut by_rate {
+        total.vat = mul(total.net, total.rate, Rounding.HalfUp)
+        net = net + total.net
+        vat = vat + total.vat
+    }
+    return Report(invoice: invoice.number, net: net, vat: vat, gross: net + vat, by_rate: by_rate)
+}
+
+// One file: the report of its invoice, or why it is no invoice.
+process(path: string) -> Result[Report, string] {
+    text := read_file(path)?
+    invoice := Invoice.from_json(text)?
+    return Result.Ok(value: report(&invoice))
+}
+
+main {
+    for path in args() {
+        result := process(path)
+        echo(to_json(result))
+        // What was written reads back as the same value.
+        back: Result[Result[Report, string], string] := Result.from_json(to_json(result))
+        assert_eq(back, Result.Ok(value: result))
+    }
+}

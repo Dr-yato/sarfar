@@ -1596,6 +1596,7 @@ fn a_check_that_is_not_in_the_compiled_code_stops_the_program_from_starting() {
             &typed.lowered,
             &typed.types_by_span,
             checks,
+            &typed.json,
             &sarfarc::RunOptions::default(),
         )
     };
@@ -2234,6 +2235,7 @@ fn an_amount_whose_type_names_another_currency_stops_at_its_first_use() {
                 &typed.lowered,
                 types,
                 &typed.currency_checks,
+                &typed.json,
                 &sarfarc::RunOptions::default(),
             )
         };
@@ -2286,6 +2288,7 @@ fn an_amount_whose_type_names_another_currency_stops_at_its_first_use() {
         &typed.lowered,
         &wrong,
         &typed.currency_checks,
+        &typed.json,
         &sarfarc::RunOptions::default(),
     );
     assert_eq!(out.stdout, "");
