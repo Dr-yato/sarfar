@@ -1018,7 +1018,9 @@ test \"a few calls\" {
     let endless = &report.tests[0];
     assert!(!endless.ok);
     assert_eq!(endless.diagnostics[0].id, "SFR-E0064");
-    assert_eq!(endless.diagnostics[0].span.start.line, 5);
+    // v0.79: the limit stops the op that spends the last step; inside a
+    // loop the stop points at the loop, as a jump back always did.
+    assert_eq!(endless.diagnostics[0].span.start.line, 4);
     let mapped = &report.tests[1];
     assert_eq!(mapped.diagnostics[0].id, "SFR-E0064", "{mapped:?}");
     assert!(report.tests[2].ok, "{:?}", report.tests[2]);

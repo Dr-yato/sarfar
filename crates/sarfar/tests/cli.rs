@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.78.0"
+        "sarfar 0.79.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -152,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.78"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.79"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -4471,4 +4471,532 @@ fn a_call_that_cannot_read_its_input_reports_in_the_call_s_shape() {
     assert_eq!(report["status"], "refused");
     assert_eq!(code, 5);
     let _ = fs::remove_dir_all(dir);
+}
+
+// v0.79: limits, strict mode, and the audit log.
+
+#[test]
+fn run_takes_step_memory_and_output_limits() {
+    let dir = temp_dir("limits");
+    let endless = dir.join("endless.sfr");
+    fs::write(&endless, "main {\n    while true {\n    }\n}\n").unwrap();
+    let output = sarfar()
+        .args(["run", "--max-steps", "1000"])
+        .arg(&endless)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("SFR-E0064"), "{stderr}");
+    assert!(
+        stderr.contains("stopped after 1000 interpreter steps"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("`sarfar run --max-steps 2000`"), "{stderr}");
+
+    let big = dir.join("big.sfr");
+    fs::write(
+        &big,
+        "main {\n    s := repeated(\"x\", 100000)\n    echo(\"done\")\n}\n",
+    )
+    .unwrap();
+    let output = sarfar()
+        .args(["run", "--max-memory=64K"])
+        .arg(&big)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("SFR-E0109"), "{stderr}");
+    assert!(
+        stderr.contains("`sarfar run --max-memory 131072`"),
+        "{stderr}"
+    );
+    let output = sarfar()
+        .args(["run", "--max-memory", "1M"])
+        .arg(&big)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    let loud = dir.join("loud.sfr");
+    fs::write(&loud, "main {\n    echo(\"abc\")\n    echo(\"defgh\")\n}\n").unwrap();
+    let output = sarfar()
+        .args(["run", "--max-output", "6"])
+        .arg(&loud)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "abc\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("SFR-E0110"), "{stderr}");
+    assert!(stderr.contains("`sarfar run --max-output 12`"), "{stderr}");
+
+    for (args, needle) in [
+        (vec!["--max-memory", "lots"], "is not a size"),
+        (vec!["--max-steps", "0"], "above 0"),
+        (vec!["--audit-max-records", "5"], "give `--audit FILE` too"),
+        (vec!["--strict", "--strict"], "more than once"),
+    ] {
+        let output = sarfar().arg("run").args(&args).arg(&loud).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(needle), "{args:?}: {stderr}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn strict_refuses_an_undeclared_capability_and_the_fix_runs() {
+    let dir = temp_dir("strict");
+    let file = dir.join("greet.sfr");
+    fs::write(&file, "main {\n    echo(args())\n}\n").unwrap();
+    let plain = sarfar()
+        .arg("run")
+        .arg(&file)
+        .args(["--", "x"])
+        .output()
+        .unwrap();
+    assert!(plain.status.success());
+    let strict = sarfar()
+        .args(["run", "--strict"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(strict.status.code(), Some(1));
+    assert!(strict.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(stderr.contains("SFR-E0075"), "{stderr}");
+    assert!(stderr.contains("`@allow(args)`"), "{stderr}");
+    // The fix, pasted in, runs.
+    fs::write(&file, "@allow(args)\n\nmain {\n    echo(args())\n}\n").unwrap();
+    let fixed = sarfar()
+        .args(["run", "--strict"])
+        .arg(&file)
+        .args(["--", "x"])
+        .output()
+        .unwrap();
+    assert!(
+        fixed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&fixed.stdout), "[\"x\"]\n");
+    // `sarfar test --strict` and `sarfar check --strict` refuse it alike.
+    fs::write(&file, "test \"t\" {\n    assert(len(args()) == 0)\n}\n").unwrap();
+    let test = sarfar()
+        .args(["test", "--strict"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(test.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&test.stdout).contains("SFR-E0075")
+            || String::from_utf8_lossy(&test.stderr).contains("SFR-E0075")
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn check_strict_prints_the_review_and_its_json() {
+    let file = workspace().join("examples").join("audited_invoice.sfr");
+    let human = sarfar()
+        .args(["check", "--strict"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("review (--strict):"), "{stdout}");
+    assert!(stdout.contains("struct `Line`"), "{stdout}");
+    assert!(
+        stdout.contains("chooses Rounding.HalfUp in vat"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("chooses Leftover.First in main"),
+        "{stdout}"
+    );
+    let json = sarfar()
+        .args([
+            "check",
+            "--strict",
+            "--max-memory",
+            "1G",
+            "--output",
+            "json",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["review"]["limits"]["max_memory"], 1u64 << 30);
+    assert_eq!(value["review"]["limits"]["max_steps"], 100_000_000);
+    assert_eq!(value["review"]["choices"].as_array().unwrap().len(), 3);
+    // Without `--strict`, no review, and limits are a usage error.
+    let plain = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(value.get("review").is_none());
+    let output = sarfar()
+        .args(["check", "--max-steps", "5"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn run_writes_an_audit_log_and_audit_summarize_adds_it_up() {
+    let dir = temp_dir("audit");
+    let log = dir.join("invoice.jsonl");
+    let file = workspace().join("examples").join("audited_invoice.sfr");
+    let run = sarfar()
+        .args(["run", "--strict", "--audit"])
+        .arg(&log)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "net EUR 1324.55, VAT EUR 251.66, total EUR 1576.21\na partner pays EUR 525.41\na partner pays EUR 525.40\na partner pays EUR 525.40\nthe first partner pays USD 569.70\n"
+    );
+    let text = fs::read_to_string(&log).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let kinds: Vec<&str> = records
+        .iter()
+        .map(|r| r["record"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "header",
+            "rounding",
+            "split",
+            "conversion",
+            "contract_passed",
+            "contract_passed",
+            "contract_passed",
+            "end"
+        ]
+    );
+    // 1324.55 * 0.19 = 251.6645; 525.41 * 1.0843 = 569.702063.
+    assert_eq!(records[1]["exact"], "251.6645");
+    assert_eq!(records[1]["difference"], "-0.0045");
+    assert_eq!(records[3]["exact"], "569.702063");
+    assert_eq!(records[3]["difference"], "-0.002063");
+    // The same run writes the same bytes.
+    let again = dir.join("again.jsonl");
+    sarfar()
+        .args(["run", "--strict", "--audit"])
+        .arg(&again)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(fs::read(&log).unwrap(), fs::read(&again).unwrap());
+
+    let summary = sarfar()
+        .args(["audit", "summarize"])
+        .arg(&log)
+        .output()
+        .unwrap();
+    assert!(summary.status.success());
+    let stdout = String::from_utf8_lossy(&summary.stdout);
+    assert!(
+        stdout.contains("EUR: sum -0.0045 over 1 rounding"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("largest single difference: -0.0045 EUR"),
+        "{stdout}"
+    );
+    let json = sarfar()
+        .args(["audit", "summarize", "--output", "json"])
+        .arg(&log)
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["roundings"], 2);
+    assert_eq!(value["by_currency"][1]["currency"], "USD");
+
+    // A log that cannot be written: the program does not start.
+    let nowhere = dir.join("missing").join("log.jsonl");
+    let output = sarfar()
+        .args(["run", "--audit"])
+        .arg(&nowhere)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("audit log"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The worked example of `docs/audit.md` is what `sarfar run --audit`
+/// writes, record for record (the header's version and hash aside: the
+/// hash is of the file's text, which a checkout may give other line ends).
+#[test]
+fn the_audit_log_in_the_docs_is_the_one_sarfar_writes() {
+    let docs = fs::read_to_string(workspace().join("docs").join("audit.md")).unwrap();
+    let documented: Vec<serde_json::Value> = docs
+        .lines()
+        .filter(|line| line.starts_with("{\"record\":"))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(documented.len(), 8);
+    let dir = temp_dir("audit-docs");
+    let log = dir.join("invoice.jsonl");
+    let run = sarfar()
+        .current_dir(workspace())
+        .args(["run", "--strict", "--audit"])
+        .arg(&log)
+        .arg(Path::new("examples").join("audited_invoice.sfr"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let written: Vec<serde_json::Value> = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(written.len(), documented.len());
+    for (mut wrote, mut doc) in written.into_iter().zip(documented) {
+        for record in [&mut wrote, &mut doc] {
+            if record["record"] == "header" {
+                record["sarfar"] = serde_json::Value::Null;
+                record["files"][0]["sha256"] = serde_json::Value::Null;
+                // The file as the command named it, with the platform's
+                // separator.
+                record["files"][0]["file"] = serde_json::Value::Null;
+            }
+            if let Some(file) = record.get_mut("file") {
+                *file = serde_json::Value::Null;
+            }
+        }
+        assert_eq!(wrote, doc);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// v0.79 (second review): `--max-source` is a limit of strict mode, on
+/// `run`, `test`, and `check`, and a name is at most 255 bytes.
+#[test]
+fn strict_mode_limits_the_source() {
+    let dir = temp_dir("max-source");
+    let file = dir.join("p.sfr");
+    fs::write(&file, "main {\n    echo(1)\n}\n").unwrap();
+    for command in ["run", "test", "check"] {
+        let output = sarfar()
+            .args([command, "--strict", "--max-source", "16"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stderr.contains("SFR-E0046") || stdout.contains("SFR-E0046"),
+            "{command}: {stderr} {stdout}"
+        );
+        // Since the third review `--max-source` holds without `--strict`
+        // too (16 MiB by default there).
+        let output = sarfar()
+            .args([command, "--max-source", "16"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let both = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(both.contains("SFR-E0046"), "{command}: {both}");
+    }
+    let output = sarfar()
+        .args(["run", "--strict", "--max-source", "1K"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let long = "v".repeat(256);
+    fs::write(&file, format!("main {{\n    {long} := 1\n}}\n")).unwrap();
+    let output = sarfar().arg("check").arg(&file).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("error[SFR-E0005]: the name `vvvvvvvvvvvvvvvv...` is 256 bytes long"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Third review (LOW): `--audit` never overwrites a source file of the
+/// program, `@allow(args)` names no flag that does not exist, and a reader
+/// that closes the pipe ends the command without a panic.
+#[test]
+fn the_audit_log_is_never_a_source_file_and_messages_name_real_flags() {
+    let dir = temp_dir("audit-self");
+    let file = dir.join("p.sfr");
+    let source = "@allow(args)\n\nmain {\n    echo(len(args()))\n}\n";
+    fs::write(&file, source).unwrap();
+    let output = sarfar()
+        .args(["run", "--audit"])
+        .arg(&file)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("a source file of the program"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    let output = sarfar().arg("check").arg(&file).output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("@allow(args) needs no grant"), "{stdout}");
+    assert!(!stdout.contains("--allow-args"), "{stdout}");
+    // `| head -c 1`: the pipe closes; no panic, no exit 101.
+    let mut child = sarfar()
+        .args(["check", "--output", "json"])
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_ne!(output.status.code(), Some(101));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// v0.79: `sarfar call` takes the limits, strict mode, and the audit log
+/// of `sarfar run`; its log hashes the arguments and the result and never
+/// holds them; a limit met while decoding is exit 1, not 5; and a closed
+/// pipe ends it without a panic.
+#[test]
+fn call_takes_the_limits_strict_mode_and_the_audit_log_of_run() {
+    // A step limit, with the fix naming `sarfar call`.
+    let (_, err, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--max-steps",
+        "10",
+    ]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("SFR-E0064") && err.contains("sarfar call --max-steps 20"),
+        "{err}"
+    );
+    // A memory limit met by the arguments: the program's stop, exit 1.
+    let many = format!(
+        "{{\"payment\": {{\"amount\": \"1.00\", \"currency\": \"EUR\"}}, \"invoices\": [{}]}}",
+        vec![r#"{"number": "n", "open": {"amount": "1.00", "currency": "EUR"}}"#; 2000].join(",")
+    );
+    // From a file: 130 KB is more than a Windows command line holds.
+    let args_dir = temp_dir("call-many-args");
+    let args_file = args_dir.join("many.json");
+    fs::write(&args_file, &many).unwrap();
+    let (_, err, code) = call_cli(&[
+        "examples/calling.sfr",
+        "apply_payment",
+        "--args-file",
+        args_file.to_str().unwrap(),
+        "--max-memory",
+        "64K",
+    ]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("SFR-E0109"), "{err}");
+    let _ = fs::remove_dir_all(args_dir);
+    // Strict mode applies its defaults and its checks.
+    let (out, err, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--strict",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "{\"amount\":\"19.00\",\"currency\":\"EUR\"}\n");
+    // The audit log.
+    let dir = temp_dir("call-audit");
+    let log = dir.join("call.jsonl");
+    let (_, err, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--audit",
+        log.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let text = fs::read_to_string(&log).unwrap();
+    let header: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(header["call"]["function"], "vat");
+    assert_eq!(header["call"]["arguments"]["bytes"], VAT_ARGS.len());
+    assert!(!text.contains("100.00"), "{text}");
+    let end: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(end["result"]["bytes"], 35);
+    // `audit summarize` reads a call's log.
+    let summary = sarfar()
+        .args(["audit", "summarize"])
+        .arg(&log)
+        .output()
+        .unwrap();
+    assert!(
+        summary.status.success(),
+        "{}",
+        String::from_utf8_lossy(&summary.stderr)
+    );
+    // A closed pipe: no panic.
+    let mut child = sarfar()
+        .current_dir(workspace())
+        .args([
+            "call",
+            "examples/calling.sfr",
+            "vat",
+            "--args",
+            VAT_ARGS,
+            "--output",
+            "json",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_ne!(output.status.code(), Some(101));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+    // A source over `--max-source`.
+    let (_, err, code) = call_cli(&[
+        "examples/calling.sfr",
+        "vat",
+        "--args",
+        VAT_ARGS,
+        "--max-source",
+        "100",
+    ]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("SFR-E0046"), "{err}");
+    fs::remove_dir_all(&dir).unwrap();
 }

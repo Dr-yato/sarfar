@@ -28,9 +28,10 @@ use std::path::{Path, PathBuf};
 use sarfarc::package::{self, Graph, LockCheck, LockNote, LockStatus};
 use sarfarc::{
     check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
-    report_exit_code, run_source_with, test_source_with, type_at_with, Access, Diagnostic,
-    EnvAccess, FileSymbol, Imports, Input, Interface, Location, RunOptions, Span,
-    DEFAULT_MCP_STEPS, VERSION,
+    report_exit_code, run_source_with, test_source_with, type_at_with, Access, AuditOptions,
+    AuditTo, Diagnostic, EnvAccess, FileSymbol, Imports, Input, Interface, Location, RunOptions,
+    Span, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY, DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS,
+    DEFAULT_STRICT_SOURCE, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -64,6 +65,10 @@ const DEFAULT_MAX_STEPS: u64 = DEFAULT_MCP_STEPS;
 /// The most a call may ask for, a hundred times the default, so one call
 /// stays bounded.
 const MAX_MAX_STEPS: u64 = 1_000_000_000;
+/// The most memory or output a call may allow: 4 GiB.
+const MAX_MAX_BYTES: u64 = 4 << 30;
+/// The most audit records a call may ask for.
+const MAX_AUDIT_RECORDS: u64 = 1_000_000;
 /// Program output returned per run or per test. More is cut, and the cut
 /// is marked in the text.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -493,20 +498,38 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
             failed,
             raw: Some(raw),
         }) => {
-            let _ = structured;
+            // A text of its own for the text block when the structured
+            // content holds audit records (limits): they go once.
+            let text = match structured {
+                Value::String(text) => text,
+                _ => raw.clone(),
+            };
             json!({
-                "content": [{"type": "text", "text": raw.clone()}],
+                "content": [{"type": "text", "text": text}],
                 "structuredContent": raw_marker(raw),
                 "isError": failed
             })
         }
         Ok(Outcome {
             structured, failed, ..
-        }) => json!({
-            "content": [{"type": "text", "text": structured.to_string()}],
-            "structuredContent": structured,
-            "isError": failed
-        }),
+        }) => {
+            // The audit records go once, in `structuredContent` (limits:
+            // they were also written out again in the text).
+            let text = match structured.get("audit").and_then(Value::as_array) {
+                Some(records) => {
+                    let mut short = structured.clone();
+                    short["audit"] =
+                        json!(format!("{} records, in structuredContent", records.len()));
+                    short.to_string()
+                }
+                None => structured.to_string(),
+            };
+            json!({
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": structured,
+                "isError": failed
+            })
+        }
         Err(message) => json!({
             "content": [{"type": "text", "text": format!("Invalid arguments for `{name}`: {message}")}],
             "isError": true
@@ -525,7 +548,7 @@ struct Outcome {
 }
 
 fn tool_check(arguments: &Map<String, Value>) -> Result<Outcome, String> {
-    let args = Args::read(arguments, &[])?;
+    let args = Args::read(arguments, CHECK_KEYS)?;
     let mut report = check_source_with(&args.path, &args.source, &args.options);
     report.lock = lock_note(&args.options.imports).map(Box::new);
     Ok(Outcome {
@@ -553,6 +576,18 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
             })
             .ok_or("`args` must be a list of strings, what `args()` returns")?;
     }
+    // A bound on the data a call passes (limits): what the program reads
+    // of it is counted against `max_memory` besides.
+    let passed = match &args.options.stdin {
+        Input::Text(text) => text.len(),
+        Input::Inherit => 0,
+    } + args.options.args.iter().map(String::len).sum::<usize>();
+    if passed > sarfarc::MAX_ARGUMENT_BYTES {
+        return Err(format!(
+            "`input` and `args` take at most {} bytes together; this call passes {passed}",
+            sarfarc::MAX_ARGUMENT_BYTES
+        ));
+    }
     let mut report = run_source_with(&args.path, &args.source, &args.options);
     let exit_code = report_exit_code(&report);
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
@@ -562,6 +597,10 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         "stdout": report.stdout,
         "diagnostics": report.diagnostics
     });
+    // `"audit": true` (v0.79): the log, in the result, record by record.
+    if args.options.audit.is_some() {
+        structured["audit"] = json!(report.audit);
+    }
     if let Some(lock) = lock_note(&args.options.imports) {
         structured["lock"] = json!(lock);
     }
@@ -615,9 +654,22 @@ fn tool_call(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
     let lock = lock_note(&args.options.imports);
     let text = crate::call_json(&report, Some(report.exit_code()), lock.as_ref(), false);
+    // The audit records go once, in `structuredContent` (limits): the
+    // text block says how many there are.
+    let short = if report.audit.is_empty() {
+        Value::Null
+    } else {
+        let count = report.audit.len();
+        report.audit = Vec::new();
+        let mut short = crate::call_json(&report, Some(report.exit_code()), lock.as_ref(), false);
+        if let Some(stripped) = short.strip_suffix('}') {
+            short = format!("{stripped},\"audit\":\"{count} records, in structuredContent\"}}");
+        }
+        Value::String(short)
+    };
     Ok(Outcome {
         failed: !report.ok,
-        structured: Value::Null,
+        structured: short,
         raw: Some(text),
     })
 }
@@ -1049,9 +1101,26 @@ fn cap_output(text: String) -> String {
 
 /// The arguments every source tool takes, besides its own.
 const SOURCE_KEYS: [&str; 3] = ["source", "path", "root"];
-const RUN_KEYS: &[&str] = &["max_steps", "allow_read", "allow_write", "allow_env"];
+const CHECK_KEYS: &[&str] = &["strict", "max_source"];
+const RUN_KEYS: &[&str] = &[
+    "max_steps",
+    "max_memory",
+    "max_output",
+    "strict",
+    "max_source",
+    "allow_read",
+    "allow_write",
+    "allow_env",
+    "audit",
+    "audit_max_records",
+    "audit_max_bytes",
+];
 const TEST_KEYS: &[&str] = &[
     "max_steps",
+    "max_memory",
+    "max_output",
+    "strict",
+    "max_source",
     "allow_read",
     "allow_write",
     "allow_env",
@@ -1097,6 +1166,78 @@ impl Args {
         // The server's own environment reaches a program only through
         // `allow_env` (v0.67).
         let env = env_access(arguments)?;
+        // Limits for memory and output (v0.79): always some, as for steps.
+        let bytes = |key: &str, default: u64| {
+            match arguments.get(key) {
+            None => Ok(default),
+            Some(value) => value
+                .as_u64()
+                .filter(|n| (1..=MAX_MAX_BYTES).contains(n))
+                .ok_or(format!(
+                    "`{key}` must be an integer number of bytes from 1 to {MAX_MAX_BYTES} (default {default})"
+                )),
+        }
+        };
+        let max_memory = bytes("max_memory", DEFAULT_MCP_MEMORY)?;
+        let max_output = bytes("max_output", DEFAULT_MCP_OUTPUT)?;
+        let strict = match arguments.get("strict") {
+            None => false,
+            Some(Value::Bool(strict)) => *strict,
+            Some(_) => return Err("`strict` must be `true` or `false`".to_string()),
+        };
+        // The source limit: 1 MiB by default under `strict`, 16 MiB
+        // without (limits).
+        let max_source = match arguments.get("max_source") {
+            None => None,
+            Some(_) => Some(bytes("max_source", DEFAULT_STRICT_SOURCE)?),
+        };
+        let audit = match arguments.get("audit") {
+            None | Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => Some(AuditOptions {
+                to: AuditTo::Report,
+                max_records: DEFAULT_AUDIT_RECORDS,
+                max_bytes: DEFAULT_MCP_AUDIT_BYTES,
+            }),
+            Some(_) => return Err("`audit` must be `true` or `false`".to_string()),
+        };
+        let audit = match (audit, arguments.get("audit_max_records")) {
+            (audit, None) => audit,
+            (None, Some(_)) => {
+                return Err(
+                    "`audit_max_records` caps the log `\"audit\": true` returns: pass `\"audit\": true` too"
+                        .to_string(),
+                )
+            }
+            (Some(audit), Some(value)) => Some(AuditOptions {
+                max_records: value
+                    .as_u64()
+                    .filter(|n| (1..=MAX_AUDIT_RECORDS).contains(n))
+                    .ok_or(format!(
+                        "`audit_max_records` must be an integer from 1 to {MAX_AUDIT_RECORDS} (default {DEFAULT_AUDIT_RECORDS})"
+                    ))?,
+                ..audit
+            }),
+        };
+        // The bytes of the records the result returns (v0.79): kept in
+        // memory, they count as a file would.
+        let audit = match (audit, arguments.get("audit_max_bytes")) {
+            (audit, None) => audit,
+            (None, Some(_)) => {
+                return Err(
+                    "`audit_max_bytes` caps the log `\"audit\": true` returns: pass `\"audit\": true` too"
+                        .to_string(),
+                )
+            }
+            (Some(audit), Some(value)) => Some(AuditOptions {
+                max_bytes: value
+                    .as_u64()
+                    .filter(|n| (1..=MAX_MAX_BYTES).contains(n))
+                    .ok_or(format!(
+                        "`audit_max_bytes` must be an integer number of bytes from 1 to {MAX_MAX_BYTES} (default {DEFAULT_MCP_AUDIT_BYTES})"
+                    ))?,
+                ..audit
+            }),
+        };
         let files_dir = match &imports {
             Imports::Under(root) => Some(root.clone()),
             _ => None,
@@ -1113,6 +1254,11 @@ impl Args {
                 write,
                 env,
                 max_steps: Some(max_steps),
+                max_memory: Some(max_memory),
+                max_output: Some(max_output),
+                strict,
+                max_source,
+                audit,
                 imports,
                 // Advice names `allow_read` and `sarfar_test`, not the
                 // CLI's `--allow-read` and `sarfar test` (v0.47).
@@ -1230,6 +1376,29 @@ fn under_root(access: Access, imports: &Imports) -> Access {
     }
 }
 
+/// The `strict` argument (v0.79).
+fn strict_prop() -> Value {
+    json!({
+        "type": "boolean",
+        "default": false,
+        "description": "Strict mode, like `--strict`: every capability the code uses, `args()` and `read_line()` included, must be declared with `@allow(...)` (SFR-E0075 otherwise). In sarfar_check, a program that checks also gets a `review`: every contract, every Rounding, Leftover, MonthEnd, and DayCount chosen, every `amount` call, and the limits of a strict run."
+    })
+}
+
+/// The bytes of audit records a `sarfar_run` result holds when the call
+/// names no cap (limits): 4 MiB, where a file's log takes 64 MiB.
+const DEFAULT_MCP_AUDIT_BYTES: u64 = 4 << 20;
+
+/// The `max_source` argument (v0.79, second review).
+fn max_source_prop() -> Value {
+    json!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_MAX_BYTES,
+        "description": "The most bytes of source, the program and its imports together, tested before any of it is read: 1048576 (1 MiB) by default with `strict`, 16777216 (16 MiB) without. More is SFR-E0046."
+    })
+}
+
 /// `tools/list`: every tool, in a fixed order.
 fn tools() -> Value {
     let source_props = || {
@@ -1266,6 +1435,22 @@ fn tools() -> Value {
             "default": DEFAULT_MAX_STEPS,
             "description": format!("Interpreter steps {what} may take. Past them, the next loop turn or call stops it with SFR-E0064.")
         });
+        props["max_memory"] = json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_MAX_BYTES,
+            "default": DEFAULT_MCP_MEMORY,
+            "description": format!("Bytes the values of {what} may take, as the interpreter counts them (docs/security.md). Past them it stops with SFR-E0109.")
+        });
+        props["max_output"] = json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_MAX_BYTES,
+            "default": DEFAULT_MCP_OUTPUT,
+            "description": format!("Bytes {what} may write with echo, print, and write_file. A write that would pass them stops it with SFR-E0110 and is not made.")
+        });
+        props["strict"] = strict_prop();
+        props["max_source"] = max_source_prop();
         props["allow_read"] = grant("read", "read_file", "--allow-read");
         props["allow_write"] = grant("create or replace", "write_file", "--allow-write");
         props["allow_env"] = json!({
@@ -1341,7 +1526,7 @@ fn tools() -> Value {
         "items": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["read", "write", "env", "reveal"]},
+                "kind": {"type": "string", "enum": ["read", "write", "env", "args", "stdin", "reveal"]},
                 "dir": {"type": ["string", "null"], "description": "The directory as written; null for a bare declaration, which takes whatever directories the run grants."},
                 "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`, written relative to `root`, as `allow_read` and `allow_write` directories are. Null for a bare declaration or without `root`."},
                 "name": {"type": "string", "description": "For `@allow(env: \"NAME\")` only: the environment variable, which `allow_env` must list. Absent for a bare `@allow(env)` and for `read` and `write`; `dir` and `path` are null for `env`."},
@@ -1412,26 +1597,73 @@ fn tools() -> Value {
         "items": diagnostics["items"].clone()
     });
     let runs_code = |title: &str| json!({"title": title, "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
+    let mut check_props = source_props();
+    check_props["strict"] = strict_prop();
+    check_props["max_source"] = max_source_prop();
     let mut test_props = run_props("each test");
     test_props["filter"] = json!({
         "type": "string",
         "description": "Only run the tests whose name contains this text (like `sarfar test --filter`)."
+    });
+    let mut run_input = run_props("the program");
+    run_input["audit"] = json!({
+        "type": "boolean",
+        "default": false,
+        "description": "Return the run's audit log as `audit`: one record per rounding (with its exact unrounded value), split, allocation, conversion, capability use, and failed contract, then a pass count per contract clause and the totals (docs/audit.md). The interpreter writes it; the program cannot reach it."
+    });
+    run_input["audit_max_records"] = json!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_AUDIT_RECORDS,
+        "default": DEFAULT_AUDIT_RECORDS,
+        "description": "Cap on the log's event records. Past it a `truncated` record is written and the rest are counted in the `end` record; under `strict` the program stops instead (SFR-E0111)."
+    });
+    run_input["audit_max_bytes"] = json!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_MAX_BYTES,
+        "default": DEFAULT_MCP_AUDIT_BYTES,
+        "description": "Cap on the bytes of the log's event records, counted as JSON Lines would hold them. Past it, as past `audit_max_records`."
+    });
+    let mut run_output = with_lock(output(json!({
+        "ok": {"type": "boolean"},
+        "exit_code": {"type": "integer"},
+        "stdout": {"type": "string"},
+        "diagnostics": diagnostics
+    })));
+    run_output["properties"]["audit"] = json!({
+        "type": "array",
+        "description": "Present only with `\"audit\": true`: the records of the audit log, each an object with `record` (its kind) and `seq`.",
+        "items": {"type": "object", "properties": {"record": {"type": "string"}, "seq": {"type": "integer"}}, "required": ["record", "seq"]}
+    });
+    check_output["properties"]["review"] = json!({
+        "type": "object",
+        "description": "Present only with `\"strict\": true` for a program that checks (docs/audit.md): `strict`, `capabilities`, `contracts`, `choices`, `unwraps`, and `limits`.",
+        "properties": {
+            "strict": {"type": "boolean"},
+            "capabilities": {"type": "array"},
+            "contracts": {"type": "array"},
+            "choices": {"type": "array"},
+            "unwraps": {"type": "array"},
+            "limits": {"type": "object"}
+        },
+        "required": ["strict", "capabilities", "contracts", "choices", "unwraps", "limits"]
     });
     json!([
         {
             "name": "sarfar_check",
             "title": "Check SARFAR code",
             "description": "Parse, type-check, and ownership-check a SARFAR program without running it, and check its `@allow(...)` declarations against its file calls. Returns its diagnostics, and the file access it declares as `capabilities`, as `sarfar check --output json` does. isError is true when there are any diagnostics.",
-            "inputSchema": object(source_props(), &["source"]),
+            "inputSchema": object(check_props, &["source"]),
             "outputSchema": check_output,
             "annotations": reads_only("Check SARFAR code")
         },
         {
             "name": "sarfar_run",
             "title": "Run a SARFAR program",
-            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
+            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps or past `max_memory` bytes of values or `max_output` bytes of output, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
             "inputSchema": object({
-                let mut props = run_props("the program");
+                let mut props = run_input.clone();
                 props["input"] = json!({
                     "type": "string",
                     "description": "The program's standard input, read with `read_line()` and `read_input()`. Default: none."
@@ -1443,12 +1675,7 @@ fn tools() -> Value {
                 });
                 props
             }, &["source"]),
-            "outputSchema": with_lock(output(json!({
-                "ok": {"type": "boolean"},
-                "exit_code": {"type": "integer"},
-                "stdout": {"type": "string"},
-                "diagnostics": diagnostics
-            }))),
+            "outputSchema": run_output,
             "annotations": runs_code("Run a SARFAR program")
         },
         {
@@ -1579,9 +1806,9 @@ fn tools() -> Value {
         {
             "name": "sarfar_call",
             "title": "Call a SARFAR entry",
-            "description": "Call one `@entry` function of a SARFAR program with its arguments as a JSON object, one key for each parameter, and return its result as JSON. The arguments are data: they are decoded strictly into the parameters' declared types (an unknown, missing, or repeated key, a wrong currency, an amount finer than its currency, a broken invariant are refused, SFR-E0122), then the function's `requires` clauses are checked (one that does not hold is the caller's fault, SFR-E0122), and only then does its body run; its `ensures` are checked on the result. `status` is `returned`, `returned_err` (the function returned the `Err` of its `Result`), `refused` (SFR-E0121 or SFR-E0122: fix the call), `failed` (the program stopped: fix the program), `does_not_check`, or `does_not_start`. Permissions and the step limit are those of sarfar_run; the program gets no standard input. List what may be called with sarfar_entries.",
+            "description": "Call one `@entry` function of a SARFAR program with its arguments as a JSON object, one key for each parameter, and return its result as JSON. The arguments are data: they are decoded strictly into the parameters' declared types (an unknown, missing, or repeated key, a wrong currency, an amount finer than its currency, a broken invariant are refused, SFR-E0122), then the function's `requires` clauses are checked (one that does not hold is the caller's fault, SFR-E0122), and only then does its body run; its `ensures` are checked on the result. `status` is `returned`, `returned_err` (the function returned the `Err` of its `Result`), `refused` (SFR-E0121 or SFR-E0122: fix the call), `failed` (the program stopped: fix the program), `does_not_check`, or `does_not_start`. Permissions, the limits (`max_steps`, `max_memory`, `max_output`, `max_source`), `strict`, and `audit` are those of sarfar_run, and decoding the arguments and encoding the result count against them: a limit met there is `failed`, not `refused`. The audit log of a call records the function and the length and SHA-256 of the arguments and of the result, never their text. The program gets no standard input. List what may be called with sarfar_entries.",
             "inputSchema": object({
-                let mut props = run_props("the call");
+                let mut props = run_input.clone();
                 props["function"] = json!({
                     "type": "string",
                     "description": "The name of an `@entry` function of `source` (not of a file it imports)."
@@ -1604,7 +1831,12 @@ fn tools() -> Value {
                 "function": {"type": "string"},
                 "result": {"description": "The result as JSON, as `to_json` writes it, every digit of a number kept; null for a function that returns nothing, and null when the call did not return. A `Result` is {\"Ok\": {\"value\": ...}} or {\"Err\": {\"error\": ...}}."},
                 "stdout": {"type": "string", "description": "What the program wrote with `echo` and `print` during the call."},
-                "diagnostics": diagnostics
+                "diagnostics": diagnostics,
+                "audit": {
+                    "type": "array",
+                    "description": "Present only with `\"audit\": true`: the records of the call's audit log.",
+                    "items": {"type": "object", "properties": {"record": {"type": "string"}, "seq": {"type": "integer"}}, "required": ["record", "seq"]}
+                }
             }))),
             "annotations": runs_code("Call a SARFAR entry")
         },

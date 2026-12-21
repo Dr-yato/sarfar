@@ -28,7 +28,14 @@ impl Vm<'_> {
         let receiver = self.pop(span)?;
         let found = self.with_map(receiver, span, |map| match (which, key) {
             (Builtin::MapInsert, Some(key)) => Found::Maybe(map.insert(key, value)),
-            (Builtin::MapRemove, Some(key)) => Found::Maybe(map.remove(&key)),
+            (Builtin::MapRemove, Some(key)) => {
+                let removed = map.remove(&key);
+                // An emptied map gives its last node back (limits).
+                if map.is_empty() {
+                    *map = std::collections::BTreeMap::new();
+                }
+                Found::Maybe(removed)
+            }
             (Builtin::MapGet, Some(key)) => Found::Maybe(map.get(&key).cloned()),
             (Builtin::MapHas, Some(key)) => Found::Plain(Value::Bool(map.contains_key(&key))),
             (Builtin::MapLen, _) => Found::Len(map.len()),

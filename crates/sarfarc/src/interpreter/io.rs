@@ -24,9 +24,13 @@ pub(super) struct Io<'a> {
     pub(super) result: Option<String>,
 }
 
-/// A line of standard input that is not UTF-8 (v0.78): which line
-/// it is, from 1.
-pub(super) struct NotUtf8(pub(super) u64);
+/// Why `read_line` returned no line.
+pub(super) enum LineError {
+    /// Line `n`, from 1, is not UTF-8 (v0.78).
+    NotUtf8(u64),
+    /// The line is this many bytes, more than the memory limit (limits).
+    TooLong(u64),
+}
 
 impl<'a> Io<'a> {
     pub(super) fn new(options: &'a RunOptions) -> Self {
@@ -42,14 +46,36 @@ impl<'a> Io<'a> {
         }
     }
 
+    /// Who runs the program: the CLI or `sarfar mcp`.
+    pub(super) fn interface(&self) -> Interface {
+        self.options.interface
+    }
+
+    /// The command whose flags a stop's fix names under the CLI: `call`
+    /// for a call of an entry, else `run`.
+    pub(super) fn command(&self) -> &'static str {
+        if self.options.entry_arguments.is_some() {
+            "call"
+        } else {
+            "run"
+        }
+    }
+
     /// The next line, without its line ending. A line that is not UTF-8
     /// is an error, never the end of the input (v0.78; before, it
-    /// ended the input without a word).
-    fn read_line(&mut self) -> Result<Option<String>, NotUtf8> {
+    /// ended the input without a word). A line longer than `most` bytes
+    /// is `TooLong` (limits): no more than `most + 2` bytes of it are
+    /// read into the host's memory.
+    fn read_line(&mut self, most: u64) -> Result<Option<String>, LineError> {
         let line = match self.options.stdin {
             Input::Text(_) => {
                 if self.rest.is_empty() {
                     return Ok(None);
+                }
+                let end = self.rest.find('\n').unwrap_or(self.rest.len());
+                let len = self.rest[..end].trim_end_matches('\r').len() as u64;
+                if len > most {
+                    return Err(LineError::TooLong(len));
                 }
                 let line = match self.rest.find('\n') {
                     Some(at) => {
@@ -63,12 +89,20 @@ impl<'a> Io<'a> {
             }
             Input::Inherit => {
                 let mut bytes = Vec::new();
-                match std::io::stdin().lock().read_until(b'\n', &mut bytes) {
+                let mut input = std::io::stdin().lock().take(most.saturating_add(2));
+                match input.read_until(b'\n', &mut bytes) {
                     Ok(0) | Err(_) => return Ok(None),
-                    Ok(_) => match String::from_utf8(bytes) {
-                        Ok(line) => trim_newline(line),
-                        Err(_) => return Err(NotUtf8(self.lines_read + 1)),
-                    },
+                    Ok(_) => {
+                        let ends = bytes.ends_with(b"\n");
+                        let len = bytes.len() as u64 - u64::from(ends);
+                        if len > most {
+                            return Err(LineError::TooLong(len));
+                        }
+                        match String::from_utf8(bytes) {
+                            Ok(line) => trim_newline(line),
+                            Err(_) => return Err(LineError::NotUtf8(self.lines_read + 1)),
+                        }
+                    }
                 }
             }
         };
@@ -77,21 +111,32 @@ impl<'a> Io<'a> {
     }
 
     /// All of standard input that is left (v0.78), or why it is
-    /// not text: the offset of the first byte that is not UTF-8.
-    fn read_input(&mut self) -> Result<String, String> {
+    /// not text: the offset of the first byte that is not UTF-8. More
+    /// than `most` bytes is `Err(Err(n))` (limits): at most `most + 1`
+    /// bytes are read into the host's memory.
+    fn read_input(&mut self, most: u64) -> Result<Result<String, String>, u64> {
         match self.options.stdin {
-            Input::Text(_) => Ok(std::mem::take(&mut self.rest)),
+            Input::Text(_) => {
+                if self.rest.len() as u64 > most {
+                    return Err(self.rest.len() as u64);
+                }
+                Ok(Ok(std::mem::take(&mut self.rest)))
+            }
             Input::Inherit => {
                 let mut bytes = Vec::new();
-                if let Err(err) = std::io::stdin().lock().read_to_end(&mut bytes) {
-                    return Err(format!("cannot read standard input: {err}"));
+                let mut input = std::io::stdin().lock().take(most.saturating_add(1));
+                if let Err(err) = input.read_to_end(&mut bytes) {
+                    return Ok(Err(format!("cannot read standard input: {err}")));
                 }
-                String::from_utf8(bytes).map_err(|err| {
+                if bytes.len() as u64 > most {
+                    return Err(bytes.len() as u64);
+                }
+                Ok(String::from_utf8(bytes).map_err(|err| {
                     format!(
                         "standard input is not UTF-8: the byte at offset {} does not start a UTF-8 character, or ends one too early",
                         err.utf8_error().valid_up_to()
                     )
-                })
+                }))
             }
         }
     }
@@ -189,7 +234,10 @@ impl Need {
 
 impl Vm<'_> {
     /// Program output: streamed to the process's stdout, or collected.
-    pub(super) fn write_out(&mut self, text: &str) {
+    /// `what` and `span` name the call for the output cap (v0.79), which
+    /// refuses a write that would pass it before any of it is written.
+    pub(super) fn write_out(&mut self, text: &str, what: &str, span: Span) -> Rt<()> {
+        self.reserve_output(text.len() as u64, what, span)?;
         if self.io.options.stream {
             let mut out = std::io::stdout().lock();
             // A closed stdout (for example `| head`) must not stop the program.
@@ -198,74 +246,146 @@ impl Vm<'_> {
         } else {
             self.stdout.push_str(text);
         }
+        Ok(())
     }
 
     /// The I/O built-ins, which all return a value.
     pub(super) fn io_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
         match which {
-            Builtin::Args => Ok(Value::Array(
-                self.io
-                    .options
-                    .args
-                    .iter()
-                    .cloned()
-                    .map(Value::Str)
-                    .collect(),
-            )),
-            Builtin::ReadLine => match self.io.read_line() {
-                Ok(Some(line)) => self.variant("Option.Some", vec![Value::Str(line)], span),
-                Ok(None) => self.variant("Option.None", Vec::new(), span),
-                Err(NotUtf8(line)) => Err(self.diag(
-                    ErrorId::InvalidArgument,
-                    span,
-                    format!("`read_line` read line {line} of standard input, which is not UTF-8 text"),
-                    Some("Read the input with `read_input()`, which returns the whole input as a `Result[string, string]` with an `Err` that says where it is not UTF-8, and handle that `Err` with `match` or `?`. `read_line` stops here rather than end the input early: the lines after this one would be lost without a word.".into()),
-                )),
-            },
-            // All of standard input (v0.78).
+            Builtin::Args => {
+                self.record_capability(span, "args", None, true)?;
+                // Counted like any list of texts the program holds (limits).
+                if self.budget.limited() {
+                    let args = &self.io.options.args;
+                    let bytes = args.iter().fold(
+                        super::budget::room_bytes(args.len(), args.len()),
+                        |sum, arg| sum + super::record::text_size(arg.len() as u64),
+                    );
+                    self.reserve(bytes, "args", span)?;
+                }
+                Ok(Value::Array(
+                    self.io
+                        .options
+                        .args
+                        .iter()
+                        .cloned()
+                        .map(Value::Str)
+                        .collect(),
+                ))
+            }
+            Builtin::ReadLine => {
+                self.record_capability(span, "stdin", None, true)?;
+                // Under a memory limit no line longer than the limit is
+                // read into the host's memory (limits).
+                let most = self.input_most();
+                match self.io.read_line(most) {
+                    Ok(Some(line)) => {
+                        self.reserve(
+                            super::record::text_size(line.len() as u64),
+                            "read_line",
+                            span,
+                        )?;
+                        self.variant("Option.Some", vec![Value::Str(line)], span)
+                    }
+                    Ok(None) => self.variant("Option.None", Vec::new(), span),
+                    Err(LineError::TooLong(len)) => {
+                        self.reserve(super::record::text_size(len), "read_line", span)?;
+                        Err(self.internal(span, "a line over the memory limit fit under it"))
+                    }
+                    Err(LineError::NotUtf8(line)) => Err(self.diag(
+                        ErrorId::InvalidArgument,
+                        span,
+                        format!("`read_line` read line {line} of standard input, which is not UTF-8 text"),
+                        Some("Read the input with `read_input()`, which returns the whole input as a `Result[string, string]` with an `Err` that says where it is not UTF-8, and handle that `Err` with `match` or `?`. `read_line` stops here rather than end the input early: the lines after this one would be lost without a word.".into()),
+                    )),
+                }
+            }
+            // All of standard input (v0.78), counted and charged like
+            // `read_file` (limits): no more of it than the memory limit is
+            // read into the host's memory.
             Builtin::ReadInput => {
-                let read = self.io.read_input();
-                self.result(read.map(Value::Str), span)
+                self.record_capability(span, "stdin", None, true)?;
+                let most = self.input_most();
+                match self.io.read_input(most) {
+                    Ok(read) => {
+                        if let Ok(text) = &read {
+                            self.reserve(
+                                super::record::text_size(text.len() as u64),
+                                "read_input",
+                                span,
+                            )?;
+                            self.pre_charge(text.len() as u64 / 1024)?;
+                        }
+                        self.result(read.map(Value::Str), span)
+                    }
+                    Err(len) => {
+                        self.reserve(super::record::text_size(len), "read_input", span)?;
+                        Err(self.internal(span, "input over the memory limit fit under it"))
+                    }
+                }
             }
             // A call of an entry (v0.78): the host's JSON text,
             // only ever read by the code the compiler writes for the call.
-            Builtin::EntryInput => Ok(Value::Str(
-                self.io.options.entry_arguments.clone().unwrap_or_default(),
-            )),
+            // Counted like any text the program holds (limits).
+            Builtin::EntryInput => {
+                let text = self.io.options.entry_arguments.clone().unwrap_or_default();
+                self.reserve(
+                    super::record::text_size(text.len() as u64),
+                    "the arguments of the call",
+                    span,
+                )?;
+                self.pre_charge(text.len() as u64 / 1024)?;
+                Ok(Value::Str(text))
+            }
             Builtin::EntryOutput => {
                 let text = self.pop_str(span)?;
                 self.io.result = Some(text);
                 Ok(Value::Struct {
-                    shape: std::rc::Rc::new(super::value::Shape {
-                        name: String::new(),
-                        fields: Vec::new(),
-                        display: String::new(),
-                        owner: String::new(),
-                    }),
+                    shape: std::rc::Rc::new(super::value::Shape::new(
+                        String::new(),
+                        Vec::new(),
+                        String::new(),
+                        String::new(),
+                    )),
                     fields: super::value::Fields(Vec::new()),
                 })
             }
             Builtin::Print => {
                 let value = self.pop(span)?;
-                let text = self.shown(&value, "`print`", span)?;
-                self.write_out(&text);
+                let text = self.shown_text(&value, "print", true, span)?;
+                self.write_out(&text, "print", span)?;
                 let len = i64::try_from(text.chars().count())
                     .map_err(|_| self.overflow(span, "print"))?;
                 Ok(Value::Int(len))
             }
             Builtin::ReadFile => {
                 let path = self.pop_str(span)?;
-                let result = self
-                    .permitted(&path, Need::Read)
-                    .and_then(|real| read_regular_file(&real, &path));
+                self.charge_path(&path)?;
+                let permitted = self.permitted_path(&path, Need::Read);
+                self.record_capability(span, "read", Some(path.clone()), permitted.is_ok())?;
+                if let Ok(real) = &permitted {
+                    if let Some(size) = fs::metadata(real).ok().map(|m| m.len()) {
+                        self.reserve(super::record::text_size(size), "read_file", span)?;
+                    }
+                }
+                let result = permitted.and_then(|real| read_regular_file(&real, &path));
                 self.result(result.map(Value::Str), span)
             }
             Builtin::WriteFile => {
                 let text = self.pop_str(span)?;
                 let path = self.pop_str(span)?;
-                let result = self
-                    .permitted(&path, Need::Write)
-                    .and_then(|real| write_no_follow(&real, &path, text.as_bytes()));
+                self.charge_path(&path)?;
+                let permitted = self.permitted_path(&path, Need::Write);
+                self.record_capability(span, "write", Some(path.clone()), permitted.is_ok())?;
+                if permitted.is_ok() {
+                    // A file costs its text and a fixed amount besides
+                    // (v0.79), so the cap bounds how many files a program
+                    // makes, not only their bytes.
+                    let cost = (text.len() as u64).saturating_add(super::record::FILE_COST);
+                    self.reserve_output(cost, "write_file", span)?;
+                }
+                let result =
+                    permitted.and_then(|real| write_no_follow(&real, &path, text.as_bytes()));
                 self.result(result, span)
             }
             // `env_secret` (v0.76) reads as `env` does, and its value is a
@@ -280,7 +400,10 @@ impl Vm<'_> {
                         Some(format!("Pass the variable's name alone, such as `{}(\"HOME\")`: no platform allows an empty name, or `=` or a NUL character in one.", which.name())),
                     ));
                 }
-                if !self.io.options.env.allows(&name) {
+                let allowed = self.io.options.env.allows(&name);
+                // The name, never the value (v0.79).
+                self.record_capability(span, "env", Some(name.clone()), allowed)?;
+                if !allowed {
                     return Err(self.env_refused(&name, span));
                 }
                 // A value that is not UTF-8 is read with U+FFFD in place
@@ -395,6 +518,37 @@ impl Vm<'_> {
     /// The real path `path` names, if the run's permissions allow `need` on
     /// it. `..` and symbolic links are resolved first, so neither can lead
     /// out of an allowed directory.
+    /// Resolving a path asks the operating system about each of its
+    /// parts, several times: under a step limit a path costs four steps
+    /// per part and one per 16 bytes, before it is resolved (limits: a
+    /// path of 440 `dir/..` cost 49 µs for one step).
+    /// The most bytes of standard input one read may bring into the
+    /// host's memory: the memory limit, or no bound without one.
+    fn input_most(&self) -> u64 {
+        if self.budget.limited() {
+            self.budget.limit
+        } else {
+            u64::MAX - 2
+        }
+    }
+
+    fn charge_path(&mut self, path: &str) -> Rt<()> {
+        let parts = path.split(['/', '\\']).count() as u64;
+        self.pre_charge(parts.saturating_mul(4) + path.len() as u64 / 16)
+    }
+
+    /// [`Vm::permitted`], refusing a path of more than [`MAX_PATH_PARTS`]
+    /// parts before the operating system is asked about it.
+    fn permitted_path(&self, path: &str, need: Need) -> Result<PathBuf, String> {
+        let parts = path.split(['/', '\\']).count();
+        if parts > MAX_PATH_PARTS {
+            return Err(format!(
+                "the path has {parts} parts between `/`, more than the {MAX_PATH_PARTS} a path may have"
+            ));
+        }
+        self.permitted(path, need)
+    }
+
     fn permitted(&self, path: &str, need: Need) -> Result<PathBuf, String> {
         let access = match need {
             Need::Read => &self.io.options.read,
@@ -433,6 +587,22 @@ impl Vm<'_> {
             Some(dir) if Path::new(path).is_relative() => dir.join(path),
             _ => PathBuf::from(path),
         };
+        // The run's audit log (v0.79) is never the program's to read or
+        // write, whatever the grants: compared after `..` and links are
+        // resolved.
+        if let Some(log) = &self.guarded {
+            if let Ok(real) = resolve(&target, need) {
+                if same_file(&real, log) {
+                    return Err(format!(
+                        "permission denied: `{path}` is this run's audit log, which the program can never {}",
+                        match need {
+                            Need::Read => "read",
+                            Need::Write => "write",
+                        }
+                    ));
+                }
+            }
+        }
         let roots = match access {
             Access::Denied => return Err(denied()),
             Access::Everywhere => return Ok(target),
@@ -455,11 +625,37 @@ impl Vm<'_> {
     }
 }
 
+/// Whether `real`, resolved, is the file `log`: the same path (without
+/// regard to case on Windows and macOS, whose file systems usually ignore
+/// it), or on Unix the same device and inode, which a hard link shares.
+fn same_file(real: &Path, log: &Path) -> bool {
+    if real == log {
+        return true;
+    }
+    if cfg!(any(windows, target_os = "macos"))
+        && real.to_string_lossy().to_lowercase() == log.to_string_lossy().to_lowercase()
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (fs::metadata(real), fs::metadata(log)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
+}
+
 /// The canonical path a read or write would touch. A file being written may
 /// not exist yet, so its parent directory is resolved instead. It is
 /// compared with roots resolved the same way and then opened, never shown,
 /// so on Windows it keeps the `\\?\` prefix `std` gives it, unlike the
 /// paths of [`crate::paths`].
+/// The most parts between `/` (or `\\`) a path of `read_file` or
+/// `write_file` may have (limits).
+pub(crate) const MAX_PATH_PARTS: usize = 256;
+
 fn resolve(path: &Path, need: Need) -> std::io::Result<PathBuf> {
     match need {
         Need::Read => path.canonicalize(),

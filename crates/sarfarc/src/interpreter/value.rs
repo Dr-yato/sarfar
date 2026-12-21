@@ -23,6 +23,43 @@ pub(super) struct Shape {
     /// struct, or a variant's enum, as named in the program. Empty for a
     /// tuple.
     pub(super) owner: String,
+    /// Each field's position by name, for a shape of more than
+    /// [`Shape::SCANNED`] fields (v0.79): finding the last of 20,000
+    /// fields costs what finding the first does.
+    pub(super) index: std::collections::HashMap<String, usize>,
+}
+
+impl Shape {
+    /// Up to this many fields, a field is found by looking at each.
+    pub(super) const SCANNED: usize = 8;
+
+    pub(super) fn new(name: String, fields: Vec<String>, display: String, owner: String) -> Shape {
+        let index = if fields.len() > Shape::SCANNED {
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, field)| (field.clone(), i))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+        Shape {
+            name,
+            fields,
+            display,
+            owner,
+            index,
+        }
+    }
+
+    /// The position of the field `field`.
+    pub(super) fn position(&self, field: &str) -> Option<usize> {
+        if self.fields.len() > Shape::SCANNED {
+            self.index.get(field).copied()
+        } else {
+            self.fields.iter().position(|name| name == field)
+        }
+    }
 }
 
 pub(super) enum Value {
@@ -79,7 +116,10 @@ pub(super) enum RefStep {
     /// An array element or a struct field, by position.
     At(usize),
     /// The value of a map's entry (v0.51, `for key, value in &mut m`).
-    Key(MapKey),
+    /// The key is shared, never copied, by every loan that names it
+    /// (limits: a loan of a value under a key of 64 MB copied the key at
+    /// every use).
+    Key(std::rc::Rc<MapKey>),
 }
 
 /// What a function value calls: the compiled function at `func`, with
@@ -90,6 +130,9 @@ pub(super) struct Closure {
     pub(super) captured: Vec<Value>,
     /// The declared function's name; `None` for a closure.
     pub(super) name: Option<String>,
+    /// The last memory count that counted the captured values (v0.79):
+    /// copies share them, so each count visits them once.
+    pub(super) counted: std::cell::Cell<u64>,
 }
 
 /// A map key. `int` and `string` only, and `date` since v0.73, so keys
@@ -149,17 +192,36 @@ impl DerefMut for Fields {
 
 impl Drop for Fields {
     fn drop(&mut self) {
-        let mut pending = std::mem::take(&mut self.0);
-        while let Some(value) = pending.pop() {
-            match value {
-                // Taking the children first leaves `fields` empty, so its own
-                // drop does not recurse.
-                Value::Struct { mut fields, .. } => pending.append(&mut fields.0),
-                Value::Array(items) => pending.extend(items),
-                Value::Map(map) => pending.extend(map.into_values()),
-                Value::Secret(inner) => pending.push(*inner),
-                _ => {}
+        drop_all(std::mem::take(&mut self.0));
+    }
+}
+
+/// A closure's captured values are dropped without recursion too
+/// (limits: a chain of 4 million closures, each holding the one before,
+/// overflowed the stack when the last was dropped).
+impl Drop for Closure {
+    fn drop(&mut self) {
+        drop_all(std::mem::take(&mut self.captured));
+    }
+}
+
+/// Drop `pending` and everything inside it with an explicit stack.
+fn drop_all(mut pending: Vec<Value>) {
+    while let Some(value) = pending.pop() {
+        match value {
+            // Taking the children first leaves `fields` empty, so its own
+            // drop does not recurse.
+            Value::Struct { mut fields, .. } => pending.append(&mut fields.0),
+            Value::Array(items) => pending.extend(items),
+            Value::Map(map) => pending.extend(map.into_values()),
+            Value::Secret(inner) => pending.push(*inner),
+            // The last copy of a closure gives up its captured values here.
+            Value::Func(closure) => {
+                if let Ok(mut closure) = Rc::try_unwrap(closure) {
+                    pending.append(&mut closure.captured);
+                }
             }
+            _ => {}
         }
     }
 }
@@ -424,14 +486,7 @@ enum Piece<'a> {
 /// before it gets here ([`holds_secret`]), so this is how `redact` and
 /// the interpreter's messages show it.
 pub(super) fn display_value(value: &Value) -> String {
-    render(value, false)
-}
-
-/// A value as it appears inside an array: strings quoted. Used where the
-/// difference between `1` and `"1"` matters, as in `assert_eq` (v0.24).
-/// A secret is written [`SECRET_MARK`] (v0.76).
-pub(super) fn debug_value(value: &Value) -> String {
-    render(value, true)
+    render(value, false, usize::MAX)
 }
 
 /// Whether a secret is anywhere inside `value` (v0.76). A loan is not
@@ -450,10 +505,109 @@ pub(super) fn holds_secret(value: &Value) -> bool {
     false
 }
 
-fn render(root: &Value, nested: bool) -> String {
+/// The most of a program value a diagnostic shows (v0.79): the rule a
+/// broken contract has used since v0.74, now for every message that
+/// quotes a value (`panic`, `assert_eq`, an unhandled error).
+pub(super) const SHOWN_CHARS: usize = 240;
+
+/// `text` as a diagnostic shows it: whole when short, else its first
+/// [`SHOWN_CHARS`] characters and `...`.
+pub(super) fn shorten_text(text: &str) -> String {
+    match text.char_indices().nth(SHOWN_CHARS) {
+        None => text.to_string(),
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+    }
+}
+
+/// `display_value` as a diagnostic shows it: never more than
+/// [`SHOWN_CHARS`] characters of it are built.
+pub(super) fn display_short(value: &Value) -> String {
+    shorten_text(&render(value, false, SHOWN_CHARS * 4 + 8))
+}
+
+/// `debug_value` as a diagnostic shows it.
+pub(super) fn debug_short(value: &Value) -> String {
+    shorten_text(&render(value, true, SHOWN_CHARS * 4 + 8))
+}
+
+/// How many bytes `display_value` (`nested` false) or `debug_value`
+/// (`nested` true) would build, worked out without building it (v0.79):
+/// text is sized before it is made, so a value that would print as
+/// gigabytes is refused by a limit instead.
+pub(super) fn display_len(root: &Value, nested: bool) -> u64 {
+    let mut total = 0u64;
+    let mut pending = vec![(root, nested)];
+    let add = |total: &mut u64, n: usize| *total = total.saturating_add(n as u64);
+    while let Some((value, nested)) = pending.pop() {
+        match value {
+            Value::Str(text) if nested => add(&mut total, escaped_len(text) + 2),
+            Value::Str(text) => add(&mut total, text.len()),
+            Value::Array(items) => {
+                add(&mut total, 2 + 2 * items.len().saturating_sub(1));
+                pending.extend(items.iter().map(|item| (item, true)));
+            }
+            Value::Set(set) => {
+                add(&mut total, 2 + 2 * set.len().saturating_sub(1));
+                for key in set {
+                    add(&mut total, key_len(key));
+                }
+            }
+            Value::Map(map) => {
+                add(&mut total, 2 + 2 * map.len().saturating_sub(1));
+                for (key, value) in map {
+                    add(&mut total, key_len(key) + 2);
+                    pending.push((value, true));
+                }
+            }
+            Value::Struct { shape, fields } if shape.name.is_empty() => {
+                add(&mut total, 2 + 2 * fields.len().saturating_sub(1));
+                pending.extend(fields.iter().map(|field| (field, true)));
+            }
+            Value::Struct { shape, fields } if fields.is_empty() => {
+                add(&mut total, shape.display.len())
+            }
+            Value::Struct { shape, fields } => {
+                add(&mut total, shape.display.len() + 2);
+                add(&mut total, 2 * fields.len().saturating_sub(1));
+                for (name, field) in shape.fields.iter().zip(fields.iter()) {
+                    add(&mut total, name.len() + 2);
+                    pending.push((field, true));
+                }
+            }
+            Value::Func(closure) => match &closure.name {
+                Some(name) => add(&mut total, name.len() + 5),
+                None => add(&mut total, 4),
+            },
+            Value::Ref { name, .. } => add(&mut total, name.len() + 10),
+            scalar => add(&mut total, render(scalar, nested, usize::MAX).len()),
+        }
+    }
+    total
+}
+
+fn escaped_len(text: &str) -> usize {
+    text.len()
+        + text
+            .bytes()
+            .filter(|b| matches!(b, b'\\' | b'"' | b'\n' | b'\r' | b'\t'))
+            .count()
+}
+
+fn key_len(key: &MapKey) -> usize {
+    match key {
+        MapKey::Str(text) => escaped_len(text) + 2,
+        other => other.shown().len(),
+    }
+}
+
+/// The text of `root`, built until it is longer than `cap` bytes.
+fn render(root: &Value, nested: bool, cap: usize) -> String {
     let mut out = String::new();
     let mut pieces = vec![Piece::Value(root, nested)];
     while let Some(piece) = pieces.pop() {
+        if out.len() > cap {
+            break;
+        }
         let (value, nested) = match piece {
             Piece::Text(text) => {
                 out.push_str(&text);
@@ -477,10 +631,10 @@ fn render(root: &Value, nested: bool) -> String {
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Str(text) if nested => {
                 out.push('"');
-                out.push_str(&escape_display(text));
+                out.push_str(&escape_display(prefix(text, cap)));
                 out.push('"');
             }
-            Value::Str(text) => out.push_str(text),
+            Value::Str(text) => out.push_str(prefix(text, cap)),
             Value::Array(items) => {
                 out.push('[');
                 pieces.push(Piece::Text("]".into()));
@@ -493,9 +647,16 @@ fn render(root: &Value, nested: bool) -> String {
             }
             // `{1, 2}`, with strings quoted (v0.38).
             Value::Set(set) => {
-                let shown: Vec<String> = set.iter().map(MapKey::shown).collect();
                 out.push('{');
-                out.push_str(&shown.join(", "));
+                for (i, key) in set.iter().enumerate() {
+                    if out.len() > cap {
+                        break;
+                    }
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&key.shown());
+                }
                 out.push('}');
             }
             Value::Map(map) => {
@@ -545,6 +706,18 @@ fn render(root: &Value, nested: bool) -> String {
         }
     }
     out
+}
+
+/// At most the first `cap` bytes of `text`, cut at a character.
+fn prefix(text: &str, cap: usize) -> &str {
+    if text.len() <= cap {
+        return text;
+    }
+    let mut cut = cap;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &text[..cut]
 }
 
 fn escape_display(text: &str) -> String {

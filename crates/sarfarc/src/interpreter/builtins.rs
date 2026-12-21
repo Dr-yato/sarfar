@@ -40,13 +40,24 @@ impl Vm<'_> {
             Builtin::Push => {
                 let value = self.pop(span)?;
                 let items = self.loaned_array(span)?;
+                let room = items.capacity();
                 items.push(value);
                 let len = items.len();
+                // Room the array grew by counts at once (v0.79).
+                let grown = items.capacity().saturating_sub(room) as u64;
+                self.budget.add(grown * super::budget::VALUE_BYTES);
                 let len = i64::try_from(len).map_err(|_| self.overflow(span, "push"))?;
                 self.stack.push(Value::Int(len));
             }
             Builtin::Pop => {
-                let popped = self.loaned_array(span)?.pop();
+                // An array that is three quarters empty gives half its
+                // room back (v0.79): kept room counts against the memory
+                // limit, and so does not pile up.
+                let items = self.loaned_array(span)?;
+                let popped = items.pop();
+                if items.capacity() > 64 && items.len() <= items.capacity() / 4 {
+                    items.shrink_to(items.capacity() / 2);
+                }
                 match popped {
                     Some(value) => self.stack.push(value),
                     None => {
@@ -120,7 +131,7 @@ impl Vm<'_> {
                 return Err(self.diag(
                     ErrorId::Panic,
                     at,
-                    format!("stopped: {message}"),
+                    format!("stopped: {}", super::value::shorten_text(&message)),
                     Some("The program stopped itself here. Handle the case that leads here, for example with `match` or `unwrap_or`, instead of `expect` or `panic`.".into()),
                 ));
             }
@@ -385,6 +396,7 @@ impl Vm<'_> {
                 return Err(self.secret_shown("`sort`", span));
             }
         }
+        let mut extra = 0u64;
         let items = self.loaned_array(span)?;
         if which == Builtin::Reverse {
             items.reverse();
@@ -426,17 +438,27 @@ impl Vm<'_> {
                 _ => std::cmp::Ordering::Equal,
             });
         } else if items.iter().all(|v| matches!(v, Value::Str(_))) {
-            // Unicode scalar order, the same as `<` on strings.
+            // Unicode scalar order, the same as `<` on strings. Each
+            // comparison reads up to the shorter text: that is counted,
+            // with the comparisons themselves, and charged after (v0.79).
+            let mut read = 0u64;
+            let mut compared = 0u64;
             items.sort_by(|a, b| match (a, b) {
-                (Value::Str(a), Value::Str(b)) => a.cmp(b),
+                (Value::Str(a), Value::Str(b)) => {
+                    compared += 1;
+                    read += a.len().min(b.len()) as u64;
+                    a.cmp(b)
+                }
                 _ => std::cmp::Ordering::Equal,
             });
+            extra = compared.saturating_sub(items.len() as u64) + read / 1024;
         } else {
             return Err(self.internal(span, "sort of an array that is not [int] or [string]"));
         }
         let len = items.len();
-        // Every element moved counts as a step under a limit (v0.40).
-        self.charge_steps(len as u64);
+        self.charge_steps(extra);
+        // Every element moved counts as a step under a limit (v0.40),
+        // charged before the work since v0.79 (`loan_weight`).
         let len = i64::try_from(len).map_err(|_| self.overflow(span, which.name()))?;
         self.stack.push(Value::Int(len));
         Ok(())
@@ -447,7 +469,9 @@ impl Vm<'_> {
         let value = match which {
             Builtin::ToString => {
                 let value = self.pop(span)?;
-                Value::Str(self.shown(&value, "`to_string`", span)?)
+                let text = self.shown_text(&value, "to_string", false, span)?;
+                self.float_text(&value, "to_string", &text, span)?;
+                Value::Str(text)
             }
             Builtin::Split => {
                 let sep = self.pop_str(span)?;

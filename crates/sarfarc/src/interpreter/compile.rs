@@ -512,7 +512,11 @@ impl Compiler<'_> {
                 });
             }
             Stmt::Echo { value, .. } => {
-                self.expr(value, Use::Read);
+                match value {
+                    // The text goes straight out (v0.79).
+                    Expr::Str { parts, span } => self.interpolation(parts, *span, true),
+                    _ => self.expr(value, Use::Read),
+                }
                 self.code.push(Op::Echo { span: value.span() });
             }
             Stmt::Return { value, span } => {
@@ -971,6 +975,25 @@ impl Compiler<'_> {
     /// when it enters a place with a currency (v0.75). Every expression
     /// is compiled through here, so no value reaches such a place
     /// unchecked.
+    /// A string with interpolations; `output` when its text goes
+    /// straight to `echo` or `print` (v0.79).
+    fn interpolation(&mut self, parts: &[StrPart], span: Span, output: bool) {
+        self.code.push(Op::Str(String::new()));
+        for part in parts {
+            match part {
+                StrPart::Text(text) => self.code.push(Op::Str(text.clone())),
+                StrPart::Expr(inner) => {
+                    self.expr(inner, Use::Read);
+                    self.code.push(Op::Stringify {
+                        output,
+                        span: inner.span(),
+                    });
+                }
+            }
+            self.code.push(Op::Concat { span });
+        }
+    }
+
     fn expr(&mut self, expr: &Expr, mode: Use) {
         self.expr_code(expr, mode);
         let span = expr.span();
@@ -1089,19 +1112,7 @@ impl Compiler<'_> {
                 });
             }
             Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
-            Expr::Str { parts, span } => {
-                self.code.push(Op::Str(String::new()));
-                for part in parts {
-                    match part {
-                        StrPart::Text(text) => self.code.push(Op::Str(text.clone())),
-                        StrPart::Expr(inner) => {
-                            self.expr(inner, Use::Read);
-                            self.code.push(Op::Stringify { span: inner.span() });
-                        }
-                    }
-                    self.code.push(Op::Concat { span: *span });
-                }
-            }
+            Expr::Str { parts, span } => self.interpolation(parts, *span, false),
             Expr::Name { name, span } => {
                 let take = matches!(mode, Use::Move) && self.non_copy(*span);
                 self.code.push(Op::Load {
@@ -1324,7 +1335,13 @@ impl Compiler<'_> {
                     Builtin::Sum | Builtin::Sort | Builtin::Contains | Builtin::Allocate
                 );
                 for arg in args {
-                    self.operand(arg, mode, whole);
+                    match arg {
+                        // `print("{x}")` writes the text out (v0.79).
+                        Expr::Str { parts, span } if which == Builtin::Print => {
+                            self.interpolation(parts, *span, true)
+                        }
+                        _ => self.operand(arg, mode, whole),
+                    }
                 }
                 // `sum(xs)` (v0.74) of no `int`s or `decimal`s is zero, which
                 // only the type can say once the array is empty, so the

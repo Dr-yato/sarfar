@@ -185,7 +185,7 @@ impl Declared {
                 name: decl
                     .dir
                     .as_ref()
-                    .filter(|_| !decl.kind.takes_dir())
+                    .filter(|_| decl.kind == AllowKind::Env)
                     .map(|(name, _)| name.clone()),
                 file: path.to_string(),
                 span: decl.span,
@@ -246,6 +246,9 @@ enum BadDir {
     /// A name with `=` or a NUL in it, which no platform's environment
     /// can hold (v0.67).
     NotAName,
+    /// `@allow(args: "...")` or `@allow(stdin: "...")` (v0.79), which
+    /// take nothing.
+    NoValue,
 }
 
 /// Why `name` cannot be an environment variable's name (v0.67), or `None`
@@ -299,6 +302,7 @@ fn components(dir: &str) -> Result<Vec<String>, BadDir> {
 fn scope(decl: &AllowDecl) -> Result<Scope, BadDir> {
     match &decl.dir {
         None => Ok(Scope::Bare),
+        Some(_) if !decl.kind.takes_value() => Err(BadDir::NoValue),
         Some((name, _)) if !decl.kind.takes_dir() => {
             if name.is_empty() {
                 Err(BadDir::EmptyName)
@@ -369,21 +373,36 @@ struct Call {
 /// is a plain call by name and every body is present, default trait methods
 /// included. `main_path` and `main_source` are the file you run; diagnostics
 /// in imported files are pointed at them later by the source map.
+///
+/// Under strict mode (v0.79) the check runs whether or not the program
+/// declares anything, and a call of `args` or `read_line` needs
+/// `@allow(args)` or `@allow(stdin)` too; otherwise those two need none.
 pub(crate) fn check(
     main_path: &str,
     main_source: &str,
     declared: &Declared,
     program: &Program,
+    strict: bool,
 ) -> Vec<Diagnostic> {
     let calls = calls_in(program);
-    let mut out = check_reveals(main_path, main_source, declared, &calls);
-    if declared.any() {
-        out.extend(check_granted(main_path, main_source, declared, &calls));
+    let mut out = check_reveals(declared, &calls);
+    if declared.any() || strict {
+        out.extend(check_granted(main_path, declared, &calls, strict));
     }
-    out.sort_by_key(|d| (d.span.start.line, d.span.start.column));
+    // Sorted and cut before they are made into diagnostics, each of which
+    // quotes its line of the source (limits, third review: 88,000 unused
+    // declarations each indexed the lines of the whole source, 37 s).
+    out.sort_by_key(|f| (f.1.start.line, f.1.start.column));
     out.truncate(MAX_DIAGNOSTICS);
-    out
+    out.into_iter()
+        .map(|(id, span, message, fix)| {
+            Diagnostic::new(main_path, main_source, id, span, message, Some(fix))
+        })
+        .collect()
 }
+
+/// A diagnostic before it is made: its id, place, message, and fix.
+type Finding = (ErrorId, Span, String, String);
 
 /// `SFR-E0118` (v0.76). A file *discloses* when it calls `reveal`, or
 /// imports, directly or through other files, a file that calls it. Every
@@ -393,22 +412,10 @@ pub(crate) fn check(
 /// checks the same alone and imported, and the file you run declares it
 /// exactly when the program can disclose. Always checked: `reveal` is new
 /// in v0.76, so no older program calls it without a declaration.
-fn check_reveals(
-    main_path: &str,
-    main_source: &str,
-    declared: &Declared,
-    calls: &[Call],
-) -> Vec<Diagnostic> {
+fn check_reveals(declared: &Declared, calls: &[Call]) -> Vec<Finding> {
     let mut out = Vec::new();
-    let emit = |out: &mut Vec<Diagnostic>, span: Span, message: String, fix: String| {
-        out.push(Diagnostic::new(
-            main_path,
-            main_source,
-            ErrorId::RevealNotDeclared,
-            span,
-            message,
-            Some(fix),
-        ));
+    let emit = |out: &mut Vec<Finding>, span: Span, message: String, fix: String| {
+        out.push((ErrorId::RevealNotDeclared, span, message, fix));
     };
     let reveals = &declared.reveals;
     for later in 0..reveals.len() {
@@ -527,23 +534,20 @@ fn shown_file(path: &str) -> String {
         .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// How many pairs of declarations the check of redundant declarations
+/// compares at most (limits): 48,000 declarations took 29 s.
+const MAX_PAIRS: u64 = 20_000_000;
+
 /// The static check of `read`, `write`, and `env` (v0.52, v0.67).
 fn check_granted(
     main_path: &str,
-    main_source: &str,
     declared: &Declared,
     calls: &[Call],
-) -> Vec<Diagnostic> {
+    strict: bool,
+) -> Vec<Finding> {
     let mut out = Vec::new();
-    let emit = |out: &mut Vec<Diagnostic>, span: Span, message: String, fix: String| {
-        out.push(Diagnostic::new(
-            main_path,
-            main_source,
-            ErrorId::CapabilityDeclaration,
-            span,
-            message,
-            Some(fix),
-        ));
+    let emit = |out: &mut Vec<Finding>, span: Span, message: String, fix: String| {
+        out.push((ErrorId::CapabilityDeclaration, span, message, fix));
     };
 
     // Each declaration's scope; a malformed directory is reported and then
@@ -564,8 +568,16 @@ fn check_granted(
     let mut reported: HashSet<usize> = HashSet::new();
 
     // Two declarations of one file where one already allows the other.
-    for later in 0..decls.len() {
+    // Comparing every pair is the square of the declarations: past
+    // `MAX_PAIRS` comparisons the rest are not compared (limits), which
+    // only leaves out a report that a declaration is redundant.
+    let mut pairs = 0u64;
+    'pairs: for later in 0..decls.len() {
         for earlier in 0..later {
+            pairs += 1;
+            if pairs > MAX_PAIRS {
+                break 'pairs;
+            }
             let ((file_a, a), (file_b, b)) = (&decls[earlier], &decls[later]);
             if file_a != file_b || a.kind != b.kind {
                 continue;
@@ -618,6 +630,9 @@ fn check_granted(
         let Some(file) = file_index(call.span.start.line) else {
             continue;
         };
+        if call.kind.strict_only() && !strict {
+            continue;
+        }
         if decls
             .iter()
             .any(|(f, decl)| *f == file && decl.kind == call.kind)
@@ -630,7 +645,9 @@ fn check_granted(
         } else {
             format!(", and cover it in the file you run, `{main_path}`")
         };
-        let what = if call.kind.takes_dir() {
+        let what = if call.kind.strict_only() {
+            format!("`@allow({kind})`")
+        } else if call.kind.takes_dir() {
             format!("`@allow({kind}: \"dir/\")` for the directory it uses, or `@allow({kind})` for any directory the run grants")
         } else {
             format!("`@allow({kind}: \"NAME\")` for each variable it reads, or `@allow({kind})` for any variable the run grants")
@@ -642,9 +659,15 @@ fn check_granted(
                 "this file calls `{}` without declaring `@allow({kind})`",
                 call.function
             ),
-            format!(
-                "Add {what}, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
-            ),
+            if strict {
+                format!(
+                    "Add {what}, at the top of this file{more}. Under `--strict` every file declares the access its own code uses."
+                )
+            } else {
+                format!(
+                    "Add {what}, at the top of this file{more}. Once a program declares capabilities, every file declares the access its own code uses."
+                )
+            },
         );
     }
 
@@ -666,6 +689,7 @@ fn check_granted(
         }
         let kind = decl.kind.name();
         let fix = match import {
+            Scope::Bare if decl.kind.strict_only() => format!("Add `@allow({kind})` to `{main_path}`: the file you run declares everything the program may touch."),
             Scope::Bare if decl.kind.takes_dir() => format!("Add `@allow({kind})`, or `@allow({kind}: \"dir/\")` for the directory the program uses, to `{main_path}`: the file you run declares everything the program may touch."),
             Scope::Bare => format!("Add `@allow({kind})`, or `@allow({kind}: \"NAME\")` for each variable the program reads, to `{main_path}`: the file you run declares everything the program may touch."),
             Scope::Dir(_) => format!("Add `{}`, a directory that contains it, or `@allow({kind})` to `{main_path}`: the file you run declares everything the program may touch.", decl.text()),
@@ -748,6 +772,10 @@ fn bad_dir(decl: &AllowDecl, bad: BadDir) -> (String, String) {
         BadDir::EmptyName => (
             format!("the name of `{text}` is empty"),
             format!("Write the variable's name, such as `@allow({kind}: \"HOME\")`, or leave the name out: `@allow({kind})`."),
+        ),
+        BadDir::NoValue => (
+            format!("`{text}` names something, but `@allow({kind})` takes nothing"),
+            format!("Write `@allow({kind})`: it allows `{}` as a whole.", decl.kind.function()),
         ),
         BadDir::NotAName => (
             format!("`{text}` is not the name of an environment variable: no platform allows `=` or a NUL character in one"),
@@ -892,6 +920,10 @@ impl Walker {
                     // v0.76: `env_secret` reads the environment as `env` does.
                     let kind = if which == Builtin::EnvSecret {
                         Some(AllowKind::Env)
+                    } else if which == Builtin::ReadInput {
+                        // `read_input` (v0.78) reads standard input as
+                        // `read_line` does: `@allow(stdin)` under strict mode.
+                        Some(AllowKind::Stdin)
                     } else {
                         AllowKind::WRITTEN
                             .into_iter()
@@ -1384,6 +1416,16 @@ fn hover(decl: &AllowDecl) -> String {
     if kind == AllowKind::Reveal {
         return format!(
             "{head} `reveal(s)` takes a secret value out of its `secret[T]`, after which it can be shown, written, or returned: this file may disclose secret values. No run grants it, and it grants nothing; it is the mark a reviewer looks for. In an imported file, the file you run must declare it too."
+        );
+    }
+    if kind.strict_only() {
+        let what = if kind == AllowKind::Args {
+            "the arguments the program is run with"
+        } else {
+            "standard input"
+        };
+        return format!(
+            "{head} It reads {what}, which nothing needs to grant. Only `--strict` (v0.79) requires the declaration; there every file that calls `{function}` declares it, and the file you run covers its imports'."
         );
     }
     if !kind.takes_dir() {

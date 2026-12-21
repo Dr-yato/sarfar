@@ -6,7 +6,7 @@
 //! value, v0.22) is the exception: its statements are separated by newlines
 //! again until its `}`.
 
-use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_NESTING};
+use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_NAME_BYTES, MAX_NESTING};
 use crate::span::{Pos, Span};
 
 mod token;
@@ -392,6 +392,22 @@ impl<'a> Lexer<'a> {
             "decimal" => TokenKind::TyDecimal,
             _ => TokenKind::Ident(text),
         };
+        // A name of more than 255 bytes (v0.79): every use of a name hashes
+        // or copies it, so its length must not be the program's to choose.
+        if let TokenKind::Ident(name) = &kind {
+            if name.len() > MAX_NAME_BYTES {
+                let shown: String = name.chars().take(16).collect();
+                let len = name.len();
+                self.error(
+                    ErrorId::Parse,
+                    Span::new(start, Pos::new(self.line, self.col)),
+                    format!("the name `{shown}...` is {len} bytes long, over the limit of {MAX_NAME_BYTES}"),
+                    Some(format!(
+                        "Use a shorter name, at most {MAX_NAME_BYTES} bytes, for example `{shown}`."
+                    )),
+                );
+            }
+        }
         self.finish(kind, start)
     }
 

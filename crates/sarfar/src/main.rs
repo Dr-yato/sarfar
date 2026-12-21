@@ -20,14 +20,55 @@ use std::process::ExitCode;
 use sarfarc::package::{self, Graph, LockCheck, LockNote};
 use sarfarc::sources::resolve;
 use sarfarc::{
-    check_package_source, check_source, format_source, io_diagnostic, list_tests,
+    check_package_source, check_source_with, format_source, io_diagnostic, list_tests,
     package_test_files, render_human, report_exit_code, run_source_with, test_directory,
-    test_files, test_package, test_source_opts, Access, Capability, Diagnostic, EnvAccess, Imports,
-    Input, Interface, Report, RunOptions, SuiteReport, TestFile, TestOptions, TestOutcome,
-    TestReport, TestStatus, VERSION,
+    test_files, test_package, test_source_opts, Access, AuditOptions, AuditTo, Capability,
+    Diagnostic, EnvAccess, Imports, Input, Interface, Report, RunOptions, SuiteReport, TestFile,
+    TestOptions, TestOutcome, TestReport, TestStatus, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS,
+    VERSION,
 };
 
+/// The address-space limit of this process, when it is below what sarfar
+/// needs to start (limits, third review: under 63 MB the process aborted
+/// with "memory allocation failed" after its compiler thread started).
+/// Linux only: elsewhere the limit is not read.
+fn small_address_space() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let limits = std::fs::read_to_string("/proc/self/limits").ok()?;
+    let line = limits
+        .lines()
+        .find(|l| l.starts_with("Max address space"))?;
+    let soft: u64 = line
+        .trim_start_matches("Max address space")
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    (soft < sarfarc::MIN_ADDRESS_SPACE as u64).then_some(soft)
+}
+
 fn main() -> ExitCode {
+    // A reader that closes the pipe early (`sarfar check ... | head`)
+    // ends the command quietly, as other command-line tools do, and not
+    // with a panic (limits).
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info.to_string();
+        if message.contains("Broken pipe") || message.contains("failed printing to stdout") {
+            std::process::exit(141);
+        }
+        default_hook(info);
+    }));
+    if let Some(limit) = small_address_space() {
+        eprintln!(
+            "error: sarfar needs at least {} MiB of address space, and `ulimit -v` gives it {} KiB: raise the limit",
+            sarfarc::MIN_ADDRESS_SPACE >> 20,
+            limit >> 10
+        );
+        return ExitCode::from(3);
+    }
     // `env::args` panics on an argument that is not UTF-8 (v0.47 fix).
     let raw: Vec<OsString> = env::args_os().skip(1).collect();
     let args: Vec<String> = raw
@@ -63,7 +104,7 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
     if bad == 0 {
         return usage("the command");
     }
-    if !matches!(command, "run" | "check" | "test" | "fmt") {
+    if !matches!(command, "run" | "check" | "test" | "fmt" | "audit") {
         return usage("the argument");
     }
     // Everything after `--` belongs to the program, whose `args()` are
@@ -73,7 +114,18 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
         return usage("the program argument");
     }
     let previous = args[bad - 1].as_str();
-    for flag in ["--output", "--filter", "--skip", "--timeout-steps"] {
+    for flag in [
+        "--output",
+        "--filter",
+        "--skip",
+        "--timeout-steps",
+        "--max-steps",
+        "--max-memory",
+        "--max-output",
+        "--audit",
+        "--audit-max-records",
+        "--audit-max-bytes",
+    ] {
         if previous == flag || arg.starts_with(&format!("{flag}=")) {
             return usage(&format!("the value of `{flag}`"));
         }
@@ -127,6 +179,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "test" => cmd_test(&args[1..]),
         "call" => cmd_call(&args[1..]),
         "lock" => cmd_lock(&args[1..]),
+        "audit" => cmd_audit(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
         other => Err(format!("unknown command `{other}`")),
     }
@@ -147,17 +200,40 @@ COMMANDS:
         --allow-env[=NAME,...]           Let env read environment variables (all, or the NAMEs;
                                          repeatable)
                                          A program's @allow(...) declarations narrow these grants
+        --max-steps N                    Stop after N interpreter steps (SFR-E0064; no limit by
+                                         default)
+        --max-memory BYTES               Stop when the program's values would take more than BYTES,
+                                         counted by the interpreter (SFR-E0109); K, M, G suffixes
+        --max-output BYTES               Stop before output and files written pass BYTES (SFR-E0110)
+        --strict                         Every capability, args() and read_line() too, must be
+                                         declared with @allow; limits default to 100000000 steps,
+                                         256M memory, 16M output, 1M of source (docs/security.md)
+        --max-source BYTES               Refuse more source than BYTES, imports included, before
+                                         reading it (SFR-E0046; 16M by default, 1M with --strict)
+        --audit FILE                     Write an audit log of every rounding, split, conversion,
+                                         capability use, and contract check (JSON Lines,
+                                         docs/audit.md)
+        --audit-max-records N            Cap on its event records (default 100000)
+        --audit-max-bytes BYTES          Cap on their bytes (default 64M)
         --output human|json              Diagnostics format (human output streams as it runs)
     check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
                                          do not run. Lists what the program declares. Without
                                          <file>, inside a package, every .sfr file of the package
+        --strict                         Check as `run --strict` would, and list for review every
+                                         contract, convention chosen, and amount() call, with the
+                                         limits a strict run applies (--max-* change them)
     test [<file|dir>] [options]          Run the `test "name" {{ ... }}` blocks of a file, or of
                                          every .sfr file under a directory; without either,
                                          inside a package, of every file of the package
         --filter TEXT                    Only the tests whose name contains TEXT
         --skip TEXT                      Leave out tests whose name contains TEXT (repeatable)
         --list                           Print the test names; run nothing
-        --timeout-steps N                Fail a test after N interpreter steps (default 50000000)
+        --timeout-steps N                Fail a test after N interpreter steps (default 50000000);
+                                         --max-steps N is the same
+        --max-memory BYTES               As for run, for each test on its own
+        --max-output BYTES               As for run, for each test on its own
+        --strict                         As for run (the step default stays 50000000)
+        --max-source BYTES               As for run
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
@@ -171,9 +247,17 @@ COMMANDS:
         --list                           List the file's entries, their types and contracts
         --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...]
                                          As for run
+        --max-steps, --max-memory, --max-output, --max-source, --strict,
+        --audit FILE, --audit-max-records, --audit-max-bytes
+                                         As for run; the arguments' decode and
+                                         the result's encode count (a limit hit
+                                         there is exit 1, not 5)
         --output human|json              Result and diagnostics format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
+    audit summarize <file> [--output human|json]
+                                         Totals of an audit log: roundings per rule, the sum of
+                                         rounding differences per currency, the largest one
     lock                                 Write the package's sarfar.lock again, after a dependency
                                          changed (check, run, and test write a missing one when
                                          they succeed)
@@ -181,7 +265,7 @@ COMMANDS:
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain, and symbols, types,
                                          definitions, and references (docs/mcp.md)
-    build                                Not implemented in v0.78
+    build                                Not implemented in v0.79
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -190,7 +274,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.78
+    2    usage error, or a command that is not implemented in v0.79
     3    input/output error (missing file, unreadable path, scaffold conflict)
     4    call: the function returned the Err of its Result
     5    call: refused for what the caller passed (not an entry, or arguments refused)
@@ -201,9 +285,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.78");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.79");
     eprintln!(
-        "note: v0.78 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.79 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -222,18 +306,24 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let mut read = Access::Denied;
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
-    for arg in &args[..split] {
+    let mut limits = Limits::default();
+    let mine = &args[..split];
+    let mut index = 0;
+    while index < mine.len() {
+        let arg = &mine[index];
         if let Some(rest) = arg.strip_prefix("--allow-read") {
             grant(&mut read, rest, "--allow-read")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-write") {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
-        } else {
+        } else if !limits.flag(arg, mine, &mut index, LimitFlags::Run)? {
             own.push(arg.clone());
         }
+        index += 1;
     }
     let (file, output) = parse_file_output(&own)?;
+    let audit = limits.audit_options()?;
     // Without a file, inside a package: its main file (v0.59).
     let (file, package) = match file {
         Some(file) => (file, None),
@@ -288,8 +378,14 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         read,
         write,
         env,
-        // `sarfar run` has no step limit.
-        max_steps: None,
+        // `sarfar run` has no limit but those asked for (v0.79), or under
+        // `--strict` its defaults.
+        max_steps: limits.max_steps,
+        max_memory: limits.max_memory,
+        max_output: limits.max_output,
+        strict: limits.strict,
+        max_source: limits.max_source,
+        audit,
         imports: Imports::FileDir,
         interface: Interface::Cli,
         declared: Vec::new(),
@@ -316,6 +412,8 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     let mut read = Access::Denied;
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
+    // The limits, strict mode, and audit log of `sarfar run` (limits).
+    let mut limits = Limits::default();
     let mut index = 0;
     let given = |flag: &str, value: String, arguments: &mut Option<(String, String)>| {
         if let Some((first, _)) = arguments {
@@ -360,6 +458,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
+        } else if limits.flag(arg, args, &mut index, LimitFlags::Run)? {
         } else if arg.starts_with('-') {
             return Err(format!("unknown option `{arg}`"));
         } else {
@@ -367,6 +466,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         }
         index += 1;
     }
+    let audit = limits.audit_options()?;
     let file = positional
         .first()
         .ok_or_else(|| "missing file (`sarfar call <file> <function> --args JSON`)".to_string())?
@@ -385,6 +485,9 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     }
     if list && (arguments.is_some() || numbers) {
         return Err("`--list` runs nothing, so it takes no arguments or `--numbers`".to_string());
+    }
+    if list && audit.is_some() {
+        return Err("`--list` runs nothing, so it writes no audit log".to_string());
     }
     // Whatever cannot be read is reported in the shape of the command's
     // report (v0.78): a call's, with status `cannot_be_read`, or a list.
@@ -413,6 +516,12 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         // The program has no standard input of its own: `--args-stdin`
         // may read it.
         stdin: Input::Text(String::new()),
+        max_steps: limits.max_steps,
+        max_memory: limits.max_memory,
+        max_output: limits.max_output,
+        strict: limits.strict,
+        max_source: limits.max_source,
+        audit,
         ..RunOptions::default()
     };
     let Some(function) = function.clone() else {
@@ -506,6 +615,8 @@ pub(crate) fn call_json(
         capabilities: &'a [Capability],
         #[serde(skip_serializing_if = "Option::is_none")]
         lock: Option<&'a LockNote>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        audit: &'a [sarfarc::audit::AuditRecord],
     }
     let out = Out {
         ok: report.ok,
@@ -520,6 +631,7 @@ pub(crate) fn call_json(
         diagnostics: &report.diagnostics,
         capabilities: &report.capabilities,
         lock,
+        audit: &report.audit,
     };
     let text = if pretty {
         serde_json::to_string_pretty(&out)
@@ -588,6 +700,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
     let mut list = false;
+    let mut limits = Limits::default();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].clone();
@@ -604,18 +717,16 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
             options.filter = Some(value);
         } else if let Some(value) = flag_value("--skip", &arg, args, &mut index)? {
             options.skip.push(value);
-        } else if let Some(value) = flag_value("--timeout-steps", &arg, args, &mut index)? {
+        } else if let Some((flag, value)) = ["--timeout-steps", "--max-steps"]
+            .into_iter()
+            .map(|flag| flag_value(flag, &arg, args, &mut index).map(|v| v.map(|v| (flag, v))))
+            .find_map(Result::transpose)
+            .transpose()?
+        {
+            // `--max-steps` (v0.79) is `--timeout-steps` by the name `run` uses.
             once("--timeout-steps", options.max_steps.is_some())?;
-            let steps = value
-                .parse::<u64>()
-                .ok()
-                .filter(|&n| n > 0)
-                .ok_or_else(|| {
-                    format!(
-                        "`--timeout-steps` needs a whole number of steps above 0, found `{value}`"
-                    )
-                })?;
-            options.max_steps = Some(steps);
+            options.max_steps = Some(positive(flag, &value, "steps")?);
+        } else if limits.flag(&arg, args, &mut index, LimitFlags::Test)? {
         } else {
             own.push(arg);
         }
@@ -626,6 +737,10 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         read,
         write,
         env,
+        max_memory: limits.max_memory,
+        max_output: limits.max_output,
+        strict: limits.strict,
+        max_source: limits.max_source,
         ..RunOptions::default()
     };
     // Without a file or directory, inside a package: all of it (v0.59).
@@ -840,6 +955,12 @@ fn print_failure(header: &str, test: &TestOutcome) {
     if !test.stdout.is_empty() && !test.stdout.ends_with('\n') {
         println!();
     }
+    if let Some(all) = test.stdout_cut {
+        println!(
+            "[output cut: the test printed {all} bytes; a report keeps {} of them]",
+            test.stdout.len()
+        );
+    }
     print!("{}", render_human(&test.diagnostics));
 }
 
@@ -1000,10 +1121,46 @@ fn grant_env(env: &mut EnvAccess, rest: &str) -> Result<(), String> {
 }
 
 fn cmd_check(args: &[String]) -> Result<i32, String> {
-    let (file, output) = parse_file_output(args)?;
+    let mut own = Vec::new();
+    let mut limits = Limits::default();
+    let mut index = 0;
+    while index < args.len() {
+        if !limits.flag(&args[index], args, &mut index, LimitFlags::Check)? {
+            own.push(args[index].clone());
+        }
+        index += 1;
+    }
+    let (file, output) = parse_file_output(&own)?;
+    if !limits.strict && limits.any() {
+        return Err(
+            "`sarfar check` takes `--max-steps`, `--max-memory`, and `--max-output` only with `--strict`, for the limits its review lists".to_string(),
+        );
+    }
+    if limits.strict && file.is_none() {
+        return Err("`sarfar check --strict` checks one file: name it".to_string());
+    }
     let report = match file {
         Some(file) => match read_source(&file) {
-            Ok(source) => check_source(&file, &source),
+            Ok(source) if limits.strict => {
+                let options = RunOptions {
+                    max_steps: limits.max_steps,
+                    max_memory: limits.max_memory,
+                    max_output: limits.max_output,
+                    strict: true,
+                    max_source: limits.max_source,
+                    ..RunOptions::default()
+                };
+                check_source_with(&file, &source, &options)
+            }
+            Ok(source) => {
+                // The source limit (`--max-source`, 16 MiB by default) holds
+                // without `--strict` too.
+                let options = RunOptions {
+                    max_source: limits.max_source,
+                    ..RunOptions::default()
+                };
+                check_source_with(&file, &source, &options)
+            }
             Err(report) => return Ok(emit(&report, output)),
         },
         // Without a file, inside a package: every file of it (v0.59).
@@ -1014,8 +1171,170 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
     };
     if output == Output::Human {
         print_capabilities(&report.capabilities);
+        if let Some(review) = &report.review {
+            print!("{}", review.render_human());
+        }
     }
     Ok(emit(&report, output))
+}
+
+/// Which command reads [`Limits`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LimitFlags {
+    Run,
+    Test,
+    Check,
+}
+
+/// The limits, strict mode, and audit log of a command (v0.79).
+#[derive(Default)]
+struct Limits {
+    max_steps: Option<u64>,
+    max_memory: Option<u64>,
+    max_output: Option<u64>,
+    /// `--max-source BYTES`: 1 MiB by default under `--strict`, 16 MiB
+    /// without.
+    max_source: Option<u64>,
+    strict: bool,
+    audit: Option<PathBuf>,
+    audit_max_records: Option<u64>,
+    audit_max_bytes: Option<u64>,
+}
+
+impl Limits {
+    fn any(&self) -> bool {
+        self.max_steps.is_some() || self.max_memory.is_some() || self.max_output.is_some()
+    }
+
+    /// Read `arg` (at `index` of `args`) if it is one of the flags
+    /// `command` takes; false if it is not one.
+    fn flag(
+        &mut self,
+        arg: &str,
+        args: &[String],
+        index: &mut usize,
+        command: LimitFlags,
+    ) -> Result<bool, String> {
+        if arg == "--strict" {
+            once("--strict", self.strict)?;
+            self.strict = true;
+            return Ok(true);
+        }
+        // `sarfar test` reads `--max-steps` as `--timeout-steps`.
+        if command != LimitFlags::Test {
+            if let Some(value) = flag_value("--max-steps", arg, args, index)? {
+                once("--max-steps", self.max_steps.is_some())?;
+                self.max_steps = Some(positive("--max-steps", &value, "steps")?);
+                return Ok(true);
+            }
+        }
+        for flag in ["--max-memory", "--max-output", "--max-source"] {
+            if let Some(value) = flag_value(flag, arg, args, index)? {
+                let bytes = sarfarc::parse_bytes(&value).map_err(|e| format!("`{flag}`: {e}"))?;
+                let slot = match flag {
+                    "--max-memory" => &mut self.max_memory,
+                    "--max-output" => &mut self.max_output,
+                    _ => &mut self.max_source,
+                };
+                once(flag, slot.is_some())?;
+                *slot = Some(bytes);
+                return Ok(true);
+            }
+        }
+        if command == LimitFlags::Run {
+            if let Some(value) = flag_value("--audit-max-records", arg, args, index)? {
+                once("--audit-max-records", self.audit_max_records.is_some())?;
+                self.audit_max_records = Some(positive("--audit-max-records", &value, "records")?);
+                return Ok(true);
+            }
+            if let Some(value) = flag_value("--audit-max-bytes", arg, args, index)? {
+                once("--audit-max-bytes", self.audit_max_bytes.is_some())?;
+                let bytes = sarfarc::parse_bytes(&value)
+                    .map_err(|e| format!("`--audit-max-bytes`: {e}"))?;
+                self.audit_max_bytes = Some(bytes);
+                return Ok(true);
+            }
+            if let Some(value) = flag_value("--audit", arg, args, index)? {
+                once("--audit", self.audit.is_some())?;
+                self.audit = Some(PathBuf::from(value));
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn audit_options(&self) -> Result<Option<AuditOptions>, String> {
+        match (&self.audit, self.audit_max_records, self.audit_max_bytes) {
+            (None, Some(_), _) => Err(
+                "`--audit-max-records` caps the log `--audit FILE` writes: give `--audit FILE` too"
+                    .to_string(),
+            ),
+            (None, None, Some(_)) => Err(
+                "`--audit-max-bytes` caps the log `--audit FILE` writes: give `--audit FILE` too"
+                    .to_string(),
+            ),
+            (None, None, None) => Ok(None),
+            (Some(file), cap, bytes) => Ok(Some(AuditOptions {
+                to: AuditTo::File(file.clone()),
+                max_records: cap.unwrap_or(DEFAULT_AUDIT_RECORDS),
+                max_bytes: bytes.unwrap_or(DEFAULT_AUDIT_BYTES),
+            })),
+        }
+    }
+}
+
+/// A whole number above 0 for `flag`.
+fn positive(flag: &str, value: &str, what: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("`{flag}` needs a whole number of {what} above 0, found `{value}`"))
+}
+
+/// `sarfar audit summarize FILE` (v0.79): the totals of an audit log.
+fn cmd_audit(args: &[String]) -> Result<i32, String> {
+    match args.first().map(String::as_str) {
+        Some("summarize") => {}
+        Some(other) => {
+            return Err(format!(
+                "unknown `sarfar audit` command `{other}` (expected `summarize`)"
+            ))
+        }
+        None => return Err("missing `sarfar audit` command (expected `summarize FILE`)".into()),
+    }
+    let (file, output) = parse_file_output(&args[1..])?;
+    let file =
+        file.ok_or_else(|| "missing audit log: `sarfar audit summarize FILE`".to_string())?;
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(err) => {
+            let mut diagnostic = io_diagnostic(&file, &err.to_string());
+            diagnostic.suggested_fix = Some(
+                "Name the file `sarfar run --audit FILE` wrote: `sarfar audit summarize FILE`."
+                    .to_string(),
+            );
+            return Ok(emit(&Report::failure("", vec![diagnostic]), output));
+        }
+    };
+    let summary = match sarfarc::audit::summarize(&text) {
+        Ok(summary) => summary,
+        Err(err) => {
+            eprintln!("error: `{file}` is not an audit log: {err}");
+            return Ok(1);
+        }
+    };
+    match output {
+        Output::Human => print!("{}", summary.render_human()),
+        Output::Json => match serde_json::to_string_pretty(&summary) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("error: failed to encode the summary: {err}");
+                return Ok(2);
+            }
+        },
+    }
+    Ok(0)
 }
 
 /// `sarfar check` inside a package (v0.59): lock its dependencies, then
@@ -1253,6 +1572,19 @@ fn print_capabilities(capabilities: &[Capability]) {
             println!(
                 "{}:{}:{}: @allow(reveal) needs no grant: this file may show secret values with `reveal`",
                 cap.file, cap.span.start.line, cap.span.start.column
+            );
+            continue;
+        }
+        // `@allow(args)` and `@allow(stdin)`: no flag grants them, only
+        // `--strict` asks for them (there is no `--allow-args`).
+        if cap.kind == "args" || cap.kind == "stdin" {
+            println!(
+                "{}:{}:{}: @allow({}) needs no grant: `--strict` asks for it of a file that calls `{}`",
+                cap.file,
+                cap.span.start.line,
+                cap.span.start.column,
+                cap.kind,
+                if cap.kind == "args" { "args" } else { "read_line" }
             );
             continue;
         }

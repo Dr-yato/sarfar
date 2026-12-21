@@ -686,6 +686,14 @@ pub fn package_hash(dir: &Path) -> String {
     format!("sha256:{}", hash.hex())
 }
 
+/// The SHA-256 of `bytes`, as 64 hexadecimal digits (v0.79: the source
+/// files in the header of an audit log).
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hash = sha256::Sha256::new();
+    hash.update(bytes);
+    hash.hex()
+}
+
 fn crlf_to_lf(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     for (i, &byte) in bytes.iter().enumerate() {

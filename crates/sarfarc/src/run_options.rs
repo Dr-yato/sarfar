@@ -2,8 +2,9 @@
 //! its standard input, where its output goes, and which files it may read or
 //! write. File access is denied unless the caller grants it, the way
 //! `sarfar run --allow-read` does, and so is reading the environment
-//! (v0.67, `--allow-env`). Also how long it may run (v0.40), and where the
-//! compiler may read its imports from (v0.44).
+//! (v0.67, `--allow-env`). Also how long it may run (v0.40), where the
+//! compiler may read its imports from (v0.44), and, since v0.79, how much
+//! memory and output it may use, strict mode, and its audit log.
 
 use std::path::PathBuf;
 
@@ -60,6 +61,124 @@ pub struct RunOptions {
     /// reads it, as a value while the call runs: it never becomes source
     /// text. `None` outside a call.
     pub entry_arguments: Option<String>,
+    /// The memory budget, in bytes, of the program's values (v0.79): past
+    /// it the program stops with `SFR-E0109`. Counted by the interpreter
+    /// in a fixed model (`docs/security.md`), not read from the operating
+    /// system, so a program stops at the same point on every machine.
+    /// `None`: no budget.
+    pub max_memory: Option<u64>,
+    /// The bytes `echo`, `print`, and `write_file` may produce together
+    /// (v0.79): a write that would pass it stops the program with
+    /// `SFR-E0110`, and nothing of that write is made. `None`: no cap.
+    pub max_output: Option<u64>,
+    /// Strict mode (v0.79): every use of a capability needs an `@allow`
+    /// declaration in its own file, `args` and `read_line` included, and a
+    /// run without a step, memory, or output limit gets the defaults
+    /// ([`RunOptions::with_strict_defaults`]).
+    pub strict: bool,
+    /// Under `strict` (v0.79, second review): the most bytes of source,
+    /// the file and everything it imports, the run or check takes. A larger
+    /// program is `SFR-E0046` before it is checked further, since the time
+    /// of a step and of the check grow with the source. `None` under
+    /// `strict` is [`DEFAULT_STRICT_SOURCE`].
+    pub max_source: Option<u64>,
+    /// Write an audit log of the run (v0.79). `None`: none.
+    pub audit: Option<AuditOptions>,
+}
+
+/// Where the audit log of a run goes, and how many event records it may
+/// hold (v0.79).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditOptions {
+    pub to: AuditTo,
+    /// Event records past this are dropped and counted; the log then has
+    /// a `truncated` record, and under strict mode the program stops with
+    /// `SFR-E0111`.
+    pub max_records: u64,
+    /// The same for the bytes of the event records (v0.79), as the file
+    /// holds them, and for a log kept for the report as it would be
+    /// written: a log never grows past this however long the values a
+    /// program puts in its records.
+    pub max_bytes: u64,
+}
+
+/// Where audit records go (v0.79).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditTo {
+    /// A JSON Lines file, created or emptied before the program starts,
+    /// one record written as each happens. The program can never read or
+    /// write it.
+    File(PathBuf),
+    /// [`crate::Report::audit`], for `sarfar mcp` and tests.
+    Report,
+}
+
+/// The steps a strict run gets when it names none (v0.79).
+pub const DEFAULT_STRICT_STEPS: u64 = 100_000_000;
+/// The memory budget a strict run gets when it names none (v0.79): 256 MiB.
+pub const DEFAULT_STRICT_MEMORY: u64 = 256 * 1024 * 1024;
+/// The output cap a strict run gets when it names none (v0.79): 16 MiB.
+pub const DEFAULT_STRICT_OUTPUT: u64 = 16 * 1024 * 1024;
+/// The source a strict run or check takes when it names no limit (v0.79,
+/// second review): 1 MiB, the program and its imports together. Checking
+/// holds a few hundred bytes for each byte of source (measured: up to
+/// about 400), so this keeps a strict check under about 400 MB.
+pub const DEFAULT_STRICT_SOURCE: u64 = 1 << 20;
+/// The memory budget of a `sarfar mcp` run or test that names none (v0.79).
+pub const DEFAULT_MCP_MEMORY: u64 = 256 * 1024 * 1024;
+/// The output cap of a `sarfar mcp` run or test that names none (v0.79).
+pub const DEFAULT_MCP_OUTPUT: u64 = 16 * 1024 * 1024;
+/// The event records an audit log holds when the caller names no cap
+/// (v0.79).
+pub const DEFAULT_AUDIT_RECORDS: u64 = 100_000;
+
+/// The bytes of event records an audit log may hold when no cap is
+/// named (v0.79): 64 MiB.
+pub const DEFAULT_AUDIT_BYTES: u64 = 64 << 20;
+
+impl RunOptions {
+    /// These options, with the default step, memory, and output limits
+    /// filled in when `strict` is set and the limit is not (v0.79). A
+    /// strict run is never unlimited. Without `strict`, unchanged.
+    pub fn with_strict_defaults(&self) -> RunOptions {
+        let mut options = self.clone();
+        if options.strict {
+            options.max_steps = options.max_steps.or(Some(DEFAULT_STRICT_STEPS));
+            options.max_memory = options.max_memory.or(Some(DEFAULT_STRICT_MEMORY));
+            options.max_output = options.max_output.or(Some(DEFAULT_STRICT_OUTPUT));
+            options.max_source = options.max_source.or(Some(DEFAULT_STRICT_SOURCE));
+        }
+        options
+    }
+}
+
+/// A size in bytes as `--max-memory` and `--max-output` take it (v0.79):
+/// a whole number above zero, alone or followed by `K`, `M`, or `G`
+/// (either case) for KiB, MiB, or GiB: `64M` is 67,108,864 bytes.
+pub fn parse_bytes(text: &str) -> Result<u64, String> {
+    let bad = || {
+        format!("`{text}` is not a size: write a whole number of bytes above 0, or one followed by K, M, or G, such as `64M` or `1G`")
+    };
+    let (digits, unit) = match text.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => (&text[..i], c.to_ascii_uppercase()),
+        _ => (text, 'B'),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let scale: u64 = match unit {
+        'B' => 1,
+        'K' => 1 << 10,
+        'M' => 1 << 20,
+        'G' => 1 << 30,
+        _ => return Err(bad()),
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(scale))
+        .filter(|n| *n > 0)
+        .ok_or_else(bad)
 }
 
 /// Who runs a program (v0.47), for the advice in messages: a refused

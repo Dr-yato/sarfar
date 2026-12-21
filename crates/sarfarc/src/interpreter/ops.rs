@@ -140,8 +140,12 @@ pub(super) enum Op {
     Concat {
         span: Span,
     },
-    /// An interpolated value as text; the span is the value's (v0.76).
+    /// Turn the value on top of the stack into its text, for an
+    /// interpolation; the span is the value's (v0.79). `output` when the
+    /// text goes straight to `echo` or `print`: a float's text is then
+    /// output, not a value the program goes on with, and is not recorded.
     Stringify {
+        output: bool,
         span: Span,
     },
     Call {
@@ -413,7 +417,7 @@ pub(super) enum Loop {
         /// For `for key, value in &mut m` (v0.51): the map's keys, fixed
         /// when the loop starts, since the map cannot change while it runs.
         /// Each value is lent by its key, and the first name gets the key.
-        keys: Option<Vec<MapKey>>,
+        keys: Option<Vec<std::rc::Rc<MapKey>>>,
     },
     For {
         items: Vec<Value>,

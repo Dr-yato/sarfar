@@ -9,7 +9,7 @@
 //! Everything else the interpreter renders, its messages and `redact`,
 //! writes a secret as `<secret>` (`value::SECRET_MARK`).
 
-use super::value::{display_value, holds_secret, Value};
+use super::value::{display_value, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
@@ -20,16 +20,6 @@ use crate::span::Span;
 pub(crate) const MASK_FILL: &str = "****";
 
 impl Vm<'_> {
-    /// `value` as `what` writes it for the program: `echo`, `print`,
-    /// `to_string`, or interpolation. A value that holds a secret stops
-    /// the program with `SFR-E0117`, and nothing of it is written.
-    pub(super) fn shown(&self, value: &Value, what: &str, span: Span) -> Rt<String> {
-        if holds_secret(value) {
-            return Err(self.secret_shown(what, span));
-        }
-        Ok(display_value(value))
-    }
-
     /// `SFR-E0117` while the program runs: a value that holds a secret
     /// reached `what` where the type checker could not see it, through a
     /// type parameter or a `dyn`.
@@ -52,7 +42,11 @@ impl Vm<'_> {
                 Ok(Value::Secret(Box::new(value)))
             }
             Builtin::Reveal => match self.pop(span)? {
-                Value::Secret(inner) => Ok(*inner),
+                Value::Secret(inner) => {
+                    // The audit log records where, never what.
+                    self.record_event(span, crate::audit::Event::Secret { builtin: "reveal" })?;
+                    Ok(*inner)
+                }
                 _ => Err(self.internal(span, "reveal of a value that is not secret")),
             },
             Builtin::Redact => {
@@ -86,6 +80,7 @@ impl Vm<'_> {
                         Some(format!("Write `redact({written})` in place of this call: it shows `<secret>` for any value. The value's length is not shown.")),
                     ));
                 };
+                self.record_event(span, crate::audit::Event::Secret { builtin: "mask" })?;
                 let tail: String = chars[chars.len() - keep..].iter().collect();
                 Ok(Value::Str(format!("{MASK_FILL}{tail}")))
             }

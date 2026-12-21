@@ -74,7 +74,7 @@ impl Shape {
 
     /// The alternatives of an or-pattern, nested ones included, or the
     /// shape itself.
-    fn flatten(&self) -> Vec<&Shape> {
+    pub(super) fn flatten(&self) -> Vec<&Shape> {
         match self {
             Shape::Or(alts) => alts.iter().flat_map(Shape::flatten).collect(),
             other => vec![other],
@@ -1032,6 +1032,7 @@ impl Checker {
     /// A value of `ty` that none of `pats` matches, written as a pattern
     /// such as `(false, _)`, or `None` when they cover every value (v0.37).
     pub(super) fn missing(&self, pats: &[&Shape], ty: &Type) -> Option<String> {
+        self.pattern_work.set(0);
         let rows: Vec<Vec<Shape>> = pats.iter().map(|p| vec![(*p).clone()]).collect();
         self.missing_rows(&rows, std::slice::from_ref(ty))
             .and_then(|mut values| values.pop())
@@ -1039,6 +1040,7 @@ impl Checker {
 
     /// Whether the patterns for `variant` among `pats` cover all its values.
     pub(super) fn covers_variant(&self, pats: &[&Shape], ty: &Type, variant: &str) -> bool {
+        self.pattern_work.set(0);
         let fields = self.pattern_variant_fields(ty, variant).unwrap_or_default();
         let rows: Vec<Vec<Shape>> = pats
             .iter()
@@ -1065,6 +1067,16 @@ impl Checker {
     /// never cover them. A column of names alone is dropped, which bounds
     /// the work by the size of the patterns.
     fn missing_rows(&self, rows: &[Vec<Shape>], types: &[Type]) -> Option<Vec<String>> {
+        // A budget of work per `match` (limits): the split can double at
+        // each column, and a `match` on a tuple of 30 `bool`s never ended.
+        // Past it the match counts as not covered, and the caller reports
+        // `SFR-E0046` instead of a missing case.
+        let work = self.pattern_work.get() + rows.len() as u64 + 1;
+        self.pattern_work.set(work);
+        if work > MAX_PATTERN_WORK {
+            self.pattern_work_out.set(true);
+            return Some(vec!["_".to_string(); types.len()]);
+        }
         let Some((ty, rest)) = types.split_first() else {
             return rows.is_empty().then(Vec::new);
         };
@@ -1341,10 +1353,13 @@ pub(super) fn literal_text(literal: &Expr) -> Option<String> {
 /// already match, to find a pattern that never could (`SFR-E0043`).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Seen {
-    /// Literals, as [`literal_text`] writes them.
-    keys: Vec<String>,
-    /// `int` literals and ranges, both ends included (v0.42).
-    ints: Vec<(i128, i128)>,
+    /// Literals, as [`literal_text`] writes them (a set since the limits
+    /// work: a `match` of 110,000 arms searched a list at every arm).
+    keys: std::collections::HashSet<String>,
+    /// `int` literals and ranges, both ends included (v0.42), merged into
+    /// disjoint runs by their first value, two runs that touch made one,
+    /// so whether a range is covered is one lookup.
+    ints: std::collections::BTreeMap<i128, i128>,
 }
 
 impl Seen {
@@ -1368,34 +1383,55 @@ impl Seen {
             Shape::Lit(key) => {
                 if ints {
                     if let Ok(value) = key.parse::<i128>() {
-                        self.ints.push((value, value));
+                        self.add_run(value, value);
                     }
                 }
-                self.keys.push(key.clone());
+                self.keys.insert(key.clone());
             }
-            Shape::Range(lo, hi) => self.ints.push((*lo, *hi)),
+            Shape::Range(lo, hi) => self.add_run(*lo, *hi),
             _ => {}
         }
     }
 
-    pub(super) fn has(&self, key: &str) -> bool {
-        self.keys.iter().any(|k| k == key)
+    /// Add the run `lo..=hi`, merged with the runs it touches.
+    fn add_run(&mut self, mut lo: i128, mut hi: i128) {
+        if lo > hi {
+            return;
+        }
+        // A run that starts before `lo` and reaches it.
+        if let Some((&start, &end)) = self.ints.range(..=lo).next_back() {
+            if end.saturating_add(1) >= lo {
+                lo = start;
+                hi = hi.max(end);
+                self.ints.remove(&start);
+            }
+        }
+        // Runs that start inside `lo..=hi + 1`.
+        let touching: Vec<(i128, i128)> = self
+            .ints
+            .range(lo..=hi.saturating_add(1))
+            .map(|(&s, &e)| (s, e))
+            .collect();
+        for (start, end) in touching {
+            hi = hi.max(end);
+            self.ints.remove(&start);
+        }
+        self.ints.insert(lo, hi);
     }
 
-    /// Whether the ranges seen so far cover every `int` from `lo` to `hi`.
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.keys.contains(key)
+    }
+
+    /// Whether the runs seen so far cover every `int` from `lo` to `hi`.
     fn covers(&self, lo: i128, hi: i128) -> bool {
-        let mut ranges = self.ints.clone();
-        ranges.sort_unstable();
-        let mut next = lo;
-        for (start, end) in ranges {
-            if next > hi {
-                break;
-            }
-            if start > next {
-                return false;
-            }
-            next = next.max(end + 1);
+        match self.ints.range(..=lo).next_back() {
+            Some((_, &end)) => end >= hi,
+            None => false,
         }
-        next > hi
     }
 }
+
+/// The work, in rows looked at, that checking one `match` for missing
+/// cases may take (limits). Past it the `match` is `SFR-E0046`.
+pub(crate) const MAX_PATTERN_WORK: u64 = 1_000_000;

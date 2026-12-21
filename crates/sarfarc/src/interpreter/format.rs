@@ -34,6 +34,7 @@ impl Vm<'_> {
                 let places = self.pop_int(span)?;
                 let d = self.pop_decimal(span)?;
                 self.in_range(places, "to_fixed", "places", 0, MAX_DECIMAL_PLACES, span)?;
+                let given = d;
                 let d = match rounding {
                     // Fewer places than `d` has: dividing the coefficient
                     // down cannot overflow; more are padded as text.
@@ -42,7 +43,21 @@ impl Vm<'_> {
                         .map_err(|e| self.decimal_error(e, "to_fixed", false, span))?,
                     _ => d,
                 };
-                Value::Str(decimal_fixed(d, places as u32))
+                let text = decimal_fixed(d, places as u32);
+                if self.audited() {
+                    // Without a rule `to_fixed` rounds half away from zero.
+                    let rule = rounding.unwrap_or(crate::decimal::Rounding::HalfUp);
+                    let shown = crate::decimal::Dec::parse(&text).unwrap_or(d);
+                    self.decimal_rounded(
+                        span,
+                        "to_fixed",
+                        rule,
+                        rounding.is_some(),
+                        super::record::exact(given),
+                        shown,
+                    )?;
+                }
+                Value::Str(text)
             }
             Builtin::GroupDigits => {
                 let sep = self.pop_str(span)?;

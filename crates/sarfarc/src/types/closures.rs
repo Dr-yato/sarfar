@@ -420,12 +420,23 @@ impl Checker {
                 ..param.clone()
             })
             .collect();
+        let keep_body = self.lambda_written;
         self.rewrites.insert(
             span,
             Expr::Lambda {
                 params: filled,
                 ret: Some(ret.clone().unwrap_or_else(|| ret_ty.clone())),
-                body: body.clone(),
+                // The body of a closure of the source is the one written:
+                // the rewriter keeps it (limits), so none is copied here.
+                // One the checker wrote itself has no other place.
+                body: if keep_body {
+                    body.clone()
+                } else {
+                    Block {
+                        stmts: Vec::new(),
+                        span: body.span,
+                    }
+                },
                 captures,
                 span,
             },

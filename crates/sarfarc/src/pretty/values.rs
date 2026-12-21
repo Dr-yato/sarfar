@@ -43,6 +43,7 @@ fn branch_body(block: &Block) -> String {
         used: Vec::new(),
         out: String::new(),
         indent: 0,
+        cap: usize::MAX,
     };
     printer.print_body(block);
     printer.out

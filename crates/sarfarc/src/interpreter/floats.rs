@@ -8,6 +8,7 @@ use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::exact::Ratio;
 use crate::span::Span;
 
 /// Largest number of decimals `to_fixed` writes for a float.
@@ -55,16 +56,118 @@ impl Vm<'_> {
         )
     }
 
+    /// `given` became `result`, both floats: a record if they differ.
+    fn lossy_floats(
+        &mut self,
+        span: Span,
+        builtin: &'static str,
+        rule: &'static str,
+        given: f64,
+        result: f64,
+    ) -> Rt<()> {
+        match Ratio::from_f64(given) {
+            Some(exact) => self.lossy_float(span, builtin, rule, exact, result),
+            None => Ok(()),
+        }
+    }
+
+    /// `exact` became the float `result`.
+    pub(super) fn lossy_float(
+        &mut self,
+        span: Span,
+        builtin: &'static str,
+        rule: &'static str,
+        exact: Ratio,
+        result: f64,
+    ) -> Rt<()> {
+        let Some(value) = Ratio::from_f64(result) else {
+            return Ok(());
+        };
+        self.record_lossy(span, builtin, rule, exact, value, format!("{result:?}"))
+    }
+
+    /// `parse_float(text)` read `x`. The text's own value is worked out
+    /// exactly when it is short; a longer one is recorded unmeasured.
+    fn lossy_text(&mut self, span: Span, text: &str, x: f64) -> Rt<()> {
+        if text.len() <= 1024 {
+            self.pre_charge(exact_cost(text_bits(text) + float_bits(x)))?;
+        }
+        let exact = if text.len() > 1024 {
+            None
+        } else {
+            float_text_value(text)
+        };
+        let Some(exact) = exact else {
+            return self.record_event(
+                span,
+                crate::audit::Event::Unmeasured {
+                    builtin: "parse_float",
+                    rule: "NearestFloat",
+                    input: text.to_string(),
+                    shown: format!("{x:?}"),
+                },
+            );
+        };
+        self.lossy_float(span, "parse_float", "NearestFloat", exact, x)
+    }
+
+    /// A float written as a text the program can go on with (v0.79,
+    /// second review): `"{x}"` or `to_string(x)`. The text is the shortest
+    /// that reads back as the same float, which is not the float's exact
+    /// binary value unless it is a whole number or a fraction of a power
+    /// of two: when they differ, a record gives both. Only a float itself
+    /// is recorded, not one inside a list or a struct.
+    pub(super) fn float_text(
+        &mut self,
+        value: &Value,
+        builtin: &'static str,
+        text: &str,
+        span: Span,
+    ) -> Rt<()> {
+        let Value::Float(x) = value else {
+            return Ok(());
+        };
+        if !self.audited() {
+            return Ok(());
+        }
+        self.pre_charge(exact_cost(float_bits(*x) + text_bits(text)))?;
+        let (Some(exact), Some(shown)) = (Ratio::from_f64(*x), float_text_value(text)) else {
+            return Ok(());
+        };
+        self.record_lossy(
+            span,
+            builtin,
+            "ShortestText",
+            exact,
+            shown,
+            text.to_string(),
+        )
+    }
+
     /// The float built-ins, with their arguments on the stack.
     pub(super) fn float_builtin(&mut self, which: Builtin, span: Span) -> Rt<Value> {
         let value = match which {
             Builtin::ToFloat => {
                 let n = self.pop_int(span)?;
                 // Every `int` converts; one beyond 2^53 to the nearest float.
-                Value::Float(n as f64)
+                let x = n as f64;
+                if self.audited() {
+                    self.lossy_float(
+                        span,
+                        "to_float",
+                        "NearestFloat",
+                        Ratio::from_int(i128::from(n)),
+                        x,
+                    )?;
+                }
+                Value::Float(x)
             }
             Builtin::ToInt => {
-                let x = self.pop_float(span)?.trunc();
+                let given = self.pop_float(span)?;
+                let x = given.trunc();
+                if self.audited() {
+                    self.lossy_floats(span, "to_int", "Down", given, x)?;
+                }
                 // `i64::MAX as f64` rounds up to 2^63, which does not fit.
                 if x >= -(2f64.powi(63)) && x < 2f64.powi(63) {
                     Value::Int(x as i64)
@@ -77,9 +180,19 @@ impl Vm<'_> {
                     ));
                 }
             }
-            Builtin::Floor => Value::Float(self.pop_float(span)?.floor()),
-            Builtin::Ceil => Value::Float(self.pop_float(span)?.ceil()),
-            Builtin::Round => Value::Float(self.pop_float(span)?.round()),
+            Builtin::Floor | Builtin::Ceil | Builtin::Round => {
+                let x = self.pop_float(span)?;
+                let (result, rule) = match which {
+                    Builtin::Floor => (x.floor(), "Floor"),
+                    Builtin::Ceil => (x.ceil(), "Ceiling"),
+                    // Half away from zero.
+                    _ => (x.round(), "HalfUp"),
+                };
+                if self.audited() {
+                    self.lossy_floats(span, which.name(), rule, x, result)?;
+                }
+                Value::Float(result)
+            }
             Builtin::Sqrt => {
                 let x = self.pop_float(span)?;
                 if x < 0.0 {
@@ -95,7 +208,12 @@ impl Vm<'_> {
             Builtin::ParseFloat => {
                 let text = self.pop_str(span)?;
                 match parse_float_literal(&text) {
-                    Ok(x) => self.variant("Result.Ok", vec![Value::Float(x)], span)?,
+                    Ok(x) => {
+                        if self.audited() {
+                            self.lossy_text(span, &text, x)?;
+                        }
+                        self.variant("Result.Ok", vec![Value::Float(x)], span)?
+                    }
                     Err(why) => self.variant("Result.Err", vec![Value::Str(why)], span)?,
                 }
             }
@@ -114,7 +232,13 @@ impl Vm<'_> {
                         )),
                     ));
                 }
-                Value::Str(to_fixed(x, digits as usize))
+                let text = to_fixed(x, digits as usize);
+                if self.audited() {
+                    if let (Some(exact), Some(result)) = (Ratio::from_f64(x), Ratio::parse(&text)) {
+                        self.record_lossy(span, "to_fixed", "HalfUp", exact, result, text.clone())?;
+                    }
+                }
+                Value::Str(text)
             }
             _ => return Err(self.internal(span, "not a float built-in")),
         };
@@ -159,6 +283,47 @@ fn to_fixed(x: f64, digits: usize) -> String {
         x
     };
     format!("{rounded:.digits$}")
+}
+
+/// The exact value a float text spells: digits, a fraction, an exponent.
+fn float_text_value(text: &str) -> Option<Ratio> {
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(at) => (&text[..at], text[at + 1..].parse::<i64>().ok()?),
+        None => (text, 0),
+    };
+    let base = Ratio::parse(mantissa)?;
+    if exponent.unsigned_abs() > 2000 {
+        return None;
+    }
+    Some(base.times_power_of_ten(exponent))
+}
+
+/// About how many bits the exact value of a float text has (v0.79):
+/// three and a third per digit and per place its exponent moves.
+fn text_bits(text: &str) -> u64 {
+    let exponent = text
+        .find(['e', 'E'])
+        .and_then(|at| text[at + 1..].parse::<i64>().ok())
+        .map_or(0, i64::unsigned_abs)
+        .min(4000);
+    (text.len() as u64 + exponent) * 10 / 3
+}
+
+/// About how many bits the exact value of `x` has: its 53 and how far
+/// its exponent is from that of a whole number.
+fn float_bits(x: f64) -> u64 {
+    let exponent = ((x.to_bits() >> 52) & 0x7ff) as i64;
+    53 + (exponent.max(1) - 1075).unsigned_abs()
+}
+
+/// The steps exact arithmetic on values of `bits` bits is charged in an
+/// audited run (v0.79, second review): none for the sizes most values
+/// have, then growing with the square of the size, as the work does. A
+/// float near the smallest one has an exact value of over a thousand
+/// digits, and a record of it cost 190 µs before.
+pub(super) fn exact_cost(bits: u64) -> u64 {
+    let over = bits.saturating_sub(256);
+    over.saturating_mul(over) / 512
 }
 
 /// What a `float` literal spells, with an optional leading `-`: digits,

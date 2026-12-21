@@ -564,10 +564,10 @@ impl Parser<'_> {
             self.error(
                 capability.span,
                 format!(
-                    "`@allow` takes `read`, `write`, `env`, or `reveal`, found {}",
+                    "`@allow` takes `read`, `write`, `env`, `args`, `stdin`, or `reveal`, found {}",
                     capability.kind.describe()
                 ),
-                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`; and a file that takes a secret value out declares `@allow(reveal)` for `reveal`.".into()),
+                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`; `@allow(args)` for `args()` and `@allow(stdin)` for `read_line()`, which only `--strict` requires; and a file that takes a secret value out declares `@allow(reveal)` for `reveal`.".into()),
             );
             return None;
         };

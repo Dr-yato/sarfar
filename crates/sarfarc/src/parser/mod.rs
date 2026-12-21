@@ -397,7 +397,19 @@ impl Parser<'_> {
         expr
     }
 
+    /// A type, one level deeper (v0.79): `[[[...]]]` and `Option[...]`
+    /// nest like expressions and share their cap (`SFR-E0046`).
     fn parse_type(&mut self) -> Type {
+        if !self.enter() {
+            self.leave();
+            return Type::Error;
+        }
+        let ty = self.parse_type_inner();
+        self.leave();
+        ty
+    }
+
+    fn parse_type_inner(&mut self) -> Type {
         if self.eat(Tk::Amp) {
             // Where a reference type may appear is a type-checker rule (SFR-E0031),
             // so the parser accepts `&T` in any type position.

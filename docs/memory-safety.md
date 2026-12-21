@@ -466,7 +466,7 @@ Indexes and the right-hand side run before the place they apply to. In `xs[i] = 
 - A loop that always runs at least once (`while true`, `repeat 3`) is still treated as one that may run zero times when its exits are joined.
 - A non-copy element cannot be moved out of a stored array. There are no partial moves.
 - Index assignment, including nested `name[i][j] = expr` (v0.8), writes in place and does not move the array. Each index is bounds-checked, outermost first. `len(x)` reads `x`.
-- The host process can still run out of memory, and a `while` loop can run forever. v0.11 imposes neither a heap limit nor a step limit.
+- The host process can still run out of memory, and a `while` loop can run forever, unless the run sets limits: a step limit (v0.40, `--max-steps` of `sarfar run` since v0.79) and a memory limit (v0.79, `--max-memory`, `SFR-E0109`), which counts the program's values in a fixed model, not the process's memory (`security.md`). `--strict` and `sarfar mcp` always set both.
 - Recursion is capped at 100000 heap frames by default (`SARFAR_RECURSION_LIMIT`). That cap is not the memory model.
 - An invariant (v0.74) is checked after each assignment, so two fields that only hold together cannot be changed by two assignments; build the new value in one literal. And a part of a struct with an invariant cannot be lent as `&mut` at all, also by code that would keep the invariant.
 - A function that a contract clause reaches may call a function value only when it is that function's own parameter and its body never rebinds the name (v0.74). A helper that binds a closure to a local and calls it, or calls one out of a field or a list, cannot be called from a clause (`SFR-E0106`), also when what it runs is harmless.

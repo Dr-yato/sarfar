@@ -2,11 +2,13 @@
 //! result that does not fit is `SFR-E0020` and a zero divisor `SFR-E0019`,
 //! as for `int`.
 
+use super::record::exact;
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
 use crate::decimal::{Dec, DecError, Rounding, MAX_SCALE};
 use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::exact::Ratio;
 use crate::span::Span;
 
 impl Vm<'_> {
@@ -110,6 +112,7 @@ impl Vm<'_> {
                 let rounded = d
                     .round_to_with(places as u32, rounding)
                     .map_err(|e| self.decimal_error(e, "round_to", false, span))?;
+                self.decimal_rounded(span, "round_to", rounding, argc == 3, exact(d), rounded)?;
                 Value::Decimal(rounded)
             }
             Builtin::ParseDecimal => {
@@ -148,9 +151,24 @@ impl Vm<'_> {
                 };
                 let result =
                     result.map_err(|e| self.decimal_error(e, which.name(), false, span))?;
+                if self.audited() {
+                    let unrounded = if which == Builtin::Mul {
+                        exact(a).mul(&exact(b))
+                    } else {
+                        exact(a).div(&exact(b))
+                    };
+                    self.decimal_rounded(span, which.name(), rounding, true, unrounded, result)?;
+                }
                 Value::Decimal(result)
             }
-            Builtin::ToFloat => Value::Float(self.pop_decimal(span)?.to_f64()),
+            Builtin::ToFloat => {
+                let d = self.pop_decimal(span)?;
+                let x = d.to_f64();
+                if self.audited() {
+                    self.lossy_float(span, "to_float", "NearestFloat", exact(d), x)?;
+                }
+                Value::Float(x)
+            }
             Builtin::ToInt => {
                 // `to_int(d)` drops the fraction (v0.30); `to_int(d, r)`
                 // rounds it as `r` says (v0.71).
@@ -160,6 +178,7 @@ impl Vm<'_> {
                     None
                 };
                 let d = self.pop_decimal(span)?;
+                let given = d;
                 let d = match rounding {
                     Some(rounding) => d
                         .round_to_with(0, rounding)
@@ -167,7 +186,20 @@ impl Vm<'_> {
                     None => d,
                 };
                 match i64::try_from(d.trunc()) {
-                    Ok(n) => Value::Int(n),
+                    Ok(n) => {
+                        // `to_int(d)` drops the fraction: `Down`.
+                        let rule = rounding.unwrap_or(Rounding::Down);
+                        let whole = Dec::from_int(n);
+                        self.decimal_rounded(
+                            span,
+                            "to_int",
+                            rule,
+                            rounding.is_some(),
+                            exact(given),
+                            whole,
+                        )?;
+                        Value::Int(n)
+                    }
                     Err(_) => {
                         return Err(self.diag(
                             ErrorId::Overflow,
@@ -181,6 +213,32 @@ impl Vm<'_> {
             _ => return Err(self.internal(span, "not a decimal built-in")),
         };
         Ok(value)
+    }
+
+    /// Record that `builtin` rounded `unrounded` to the decimal `result`
+    /// (v0.79); `named` is whether the call named its rule.
+    pub(super) fn decimal_rounded(
+        &mut self,
+        span: Span,
+        builtin: &'static str,
+        rule: Rounding,
+        named: bool,
+        unrounded: Ratio,
+        result: Dec,
+    ) -> Rt<()> {
+        if !self.audited() {
+            return Ok(());
+        }
+        self.record_rounding(
+            span,
+            builtin,
+            rule,
+            named,
+            None,
+            unrounded,
+            exact(result),
+            result.to_text(),
+        )
     }
 
     /// `abs`, `min`, and `max` on decimals.

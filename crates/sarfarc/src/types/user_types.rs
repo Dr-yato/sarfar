@@ -107,7 +107,7 @@ impl Checker {
                             self.with_type_scope(&params, |cx| cx.resolve_fields(&variant.fields));
                         variants.push((variant.name.clone(), fields));
                     }
-                    let known: Vec<String> = self.enums[&decl.name]
+                    let known: HashSet<String> = self.enums[&decl.name]
                         .iter()
                         .map(|(name, _)| name.clone())
                         .collect();
@@ -123,8 +123,10 @@ impl Checker {
 
     fn unique_fields(&mut self, decls: &[FieldDecl], owner: &str) -> Fields {
         let mut fields: Fields = Vec::new();
+        // Names seen in a set (limits: a struct of 88,902 fields took 14 s).
+        let mut seen: HashSet<&str> = HashSet::new();
         for field in decls {
-            if fields.iter().any(|(name, _)| *name == field.name) {
+            if !seen.insert(field.name.as_str()) {
                 self.emit(
                     ErrorId::DuplicateDef,
                     field.name_span,
@@ -142,10 +144,11 @@ impl Checker {
 
     fn unique_variants(&mut self, decl: &EnumDecl) -> Vec<(String, Fields)> {
         let mut variants: Vec<(String, Fields)> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for variant in &decl.variants {
             // `T.from_json` names the built-in, never a variant (v0.77).
             let _ = self.reserved_json_name(&variant.name, variant.name_span, "a variant");
-            if variants.iter().any(|(name, _)| *name == variant.name) {
+            if !seen.insert(variant.name.as_str()) {
                 self.emit(
                     ErrorId::DuplicateDef,
                     variant.name_span,
@@ -169,8 +172,9 @@ impl Checker {
     /// Resolve each field's type. A borrow inside a field is `SFR-E0031`.
     fn resolve_fields(&mut self, decls: &[FieldDecl]) -> Fields {
         let mut fields: Fields = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for field in decls {
-            if fields.iter().any(|(name, _)| *name == field.name) {
+            if !seen.insert(field.name.as_str()) {
                 continue;
             }
             if field.ty.contains_ref() {
@@ -306,13 +310,24 @@ impl Checker {
                 return Type::Error;
             }
         };
-        let fields = self.structs.get(struct_name).cloned().unwrap_or_default();
-        match fields.iter().find(|(name, _)| name == field) {
+        // The field's type, not a copy of every field (limits: copying
+        // them all at each access was the square of a struct's size).
+        let found = self.structs.get(struct_name).and_then(|fields| {
+            fields
+                .iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, ty)| ty.clone())
+        });
+        match found {
             // A generic struct's field reads as its type with the value's
             // type arguments (v0.16).
-            Some((_, ty)) => substitute(ty, &self.args_subst(struct_name, args)),
+            Some(ty) => substitute(&ty, &self.args_subst(struct_name, args)),
             None => {
-                let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                let names: Vec<String> = self
+                    .structs
+                    .get(struct_name)
+                    .map(|fields| fields.iter().map(|(name, _)| name.clone()).collect())
+                    .unwrap_or_default();
                 self.emit(
                     ErrorId::NoSuchField,
                     span,
@@ -972,7 +987,7 @@ impl Checker {
         // names, for coverage (v0.31). On a value: the values matched so far,
         // and the first arm that matches every value. On a tuple (v0.37):
         // the shapes, and that first arm.
-        let mut covered: Vec<String> = Vec::new();
+        let mut covered: HashSet<String> = HashSet::new();
         let mut rows: Vec<Shape> = Vec::new();
         let mut named: Vec<(bool, Vec<String>)> = Vec::new();
         let mut seen = Seen::default();
@@ -988,8 +1003,15 @@ impl Checker {
             // one may repeat what an earlier one matched.
             let guarded = arm.guard.is_some();
             let alts = arm.pattern.alternatives();
-            let mut arm_covered = covered.clone();
-            let mut arm_seen = seen.clone();
+            // What the arm adds counts for later arms only when it has no
+            // guard; only then is it added in place, without a copy
+            // (limits: a copy per arm made a `match` of 110,000 arms take
+            // minutes to check).
+            let (mut arm_covered, mut arm_seen) = if guarded {
+                (covered.clone(), seen.clone())
+            } else {
+                (std::mem::take(&mut covered), std::mem::take(&mut seen))
+            };
             let mut variants = Vec::new();
             for (alt, shape) in alts.iter().zip(shape.alternatives()) {
                 match &shape {
@@ -1005,7 +1027,7 @@ impl Checker {
                             );
                         }
                         if fields.iter().all(|(_, s)| s.irrefutable()) {
-                            arm_covered.push(variant.clone());
+                            arm_covered.insert(variant.clone());
                         }
                         variants.push(variant.clone());
                     }
@@ -1067,7 +1089,11 @@ impl Checker {
             // Structs (v0.66) the same way, field by field.
             whole @ (Type::Tuple(_) | Type::Struct(..)) if catch_all.is_none() => {
                 let refs: Vec<&Shape> = rows.iter().collect();
-                if let Some(missing) = self.missing(&refs, whole) {
+                let missing = self.missing(&refs, whole);
+                if self.match_too_large(subject.span()) {
+                    return false;
+                }
+                if let Some(missing) = missing {
                     let every = match whole {
                         Type::Struct(name, _) => {
                             let fields = self
@@ -1143,12 +1169,39 @@ impl Checker {
         named: &[(bool, Vec<String>)],
     ) -> bool {
         let order = self.enums.get(enum_name).cloned().unwrap_or_default();
-        let row_refs: Vec<&Shape> = rows.iter().collect();
+        // The arms of each variant, found once (limits: looking through
+        // every arm for every variant was the square of an enum's size),
+        // with the arms that match any variant in each.
+        let mut by_variant: HashMap<&str, Vec<&Shape>> = HashMap::new();
+        let mut any: Vec<&Shape> = Vec::new();
+        for row in rows {
+            for alt in row.flatten() {
+                match alt {
+                    Shape::Variant(v, _) => {
+                        let arms = by_variant.entry(v.as_str()).or_default();
+                        if !arms.last().is_some_and(|last| std::ptr::eq(*last, row)) {
+                            arms.push(row);
+                        }
+                    }
+                    Shape::Any if !any.last().is_some_and(|last| std::ptr::eq(*last, row)) => {
+                        any.push(row);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let missing: Vec<&str> = order
             .iter()
             .map(|(name, _)| name.as_str())
-            .filter(|name| !self.covers_variant(&row_refs, subject_ty, name))
+            .filter(|name| {
+                let mut arms = by_variant.get(name).cloned().unwrap_or_default();
+                arms.extend(any.iter().copied());
+                !self.covers_variant(&arms, subject_ty, name)
+            })
             .collect();
+        if self.match_too_large(subject.span()) {
+            return false;
+        }
         if missing.is_empty() {
             return true;
         }

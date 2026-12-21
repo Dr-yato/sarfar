@@ -50,6 +50,12 @@ pub enum AllowKind {
     Write,
     /// `env` (v0.67): `env`, the environment variables of the process.
     Env,
+    /// `args`: `args()`, the program's arguments. Needed only under
+    /// strict mode; nothing grants it, since whoever runs the program
+    /// passes the arguments.
+    Args,
+    /// `stdin`: `read_line()`, standard input. As `args`.
+    Stdin,
     /// `reveal` (v0.76): the file may take a secret value out with
     /// `reveal(s)`. Not a capability the run grants: a mark a reviewer
     /// reads at the top of the file, required of every file that calls
@@ -62,32 +68,33 @@ impl AllowKind {
     pub const ALL: [AllowKind; 3] = [AllowKind::Read, AllowKind::Write, AllowKind::Env];
 
     /// Every kind that may be written, `reveal` (v0.76) last.
-    pub const WRITTEN: [AllowKind; 4] = [
+    pub const WRITTEN: [AllowKind; 6] = [
         AllowKind::Read,
         AllowKind::Write,
         AllowKind::Env,
+        AllowKind::Args,
+        AllowKind::Stdin,
         AllowKind::Reveal,
     ];
 
-    /// The word written in the declaration: `read`, `write`, or `env`.
+    /// The word written in the declaration: `read`, `write`, `env`,
+    /// `args`, `stdin`, or `reveal`.
     pub fn name(self) -> &'static str {
         match self {
             AllowKind::Read => "read",
             AllowKind::Write => "write",
             AllowKind::Env => "env",
+            AllowKind::Args => "args",
+            AllowKind::Stdin => "stdin",
             AllowKind::Reveal => "reveal",
         }
     }
 
-    /// The kind `read`, `write`, or `env` names.
+    /// The kind a word names.
     pub fn from_name(name: &str) -> Option<AllowKind> {
-        match name {
-            "read" => Some(AllowKind::Read),
-            "write" => Some(AllowKind::Write),
-            "env" => Some(AllowKind::Env),
-            "reveal" => Some(AllowKind::Reveal),
-            _ => None,
-        }
+        AllowKind::WRITTEN
+            .into_iter()
+            .find(|kind| kind.name() == name)
     }
 
     /// The built-in that needs it.
@@ -96,6 +103,8 @@ impl AllowKind {
             AllowKind::Read => Builtin::ReadFile,
             AllowKind::Write => Builtin::WriteFile,
             AllowKind::Env => Builtin::Env,
+            AllowKind::Args => Builtin::Args,
+            AllowKind::Stdin => Builtin::ReadLine,
             AllowKind::Reveal => Builtin::Reveal,
         }
     }
@@ -106,28 +115,32 @@ impl AllowKind {
             AllowKind::Read => "read_file",
             AllowKind::Write => "write_file",
             AllowKind::Env => "env",
+            AllowKind::Args => "args",
+            AllowKind::Stdin => "read_line",
             AllowKind::Reveal => "reveal",
         }
     }
 
-    /// The `sarfar run` flag that grants it.
+    /// The `sarfar run` flag that grants it. `args` and `stdin` have none:
+    /// they are what the command line and standard input give; `reveal`
+    /// is never granted.
     pub fn flag(self) -> &'static str {
         match self {
             AllowKind::Read => "--allow-read",
             AllowKind::Write => "--allow-write",
             AllowKind::Env => "--allow-env",
-            // Never granted: `@allow(reveal)` needs no flag.
-            AllowKind::Reveal => "",
+            AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
         }
     }
 
-    /// The `sarfar mcp` argument that grants it.
+    /// The `sarfar mcp` argument that grants it; none for `args`, `stdin`,
+    /// and `reveal`.
     pub fn mcp_argument(self) -> &'static str {
         match self {
             AllowKind::Read => "allow_read",
             AllowKind::Write => "allow_write",
             AllowKind::Env => "allow_env",
-            AllowKind::Reveal => "",
+            AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
         }
     }
 
@@ -137,18 +150,32 @@ impl AllowKind {
         match self {
             AllowKind::Read | AllowKind::Write => "DIR",
             AllowKind::Env => "NAME",
-            AllowKind::Reveal => "",
+            AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
         }
     }
 
     /// Whether its argument is a directory (`read`, `write`) rather than
-    /// the name of a variable (`env`).
+    /// the name of a variable (`env`) or nothing.
     pub fn takes_dir(self) -> bool {
-        !matches!(self, AllowKind::Env | AllowKind::Reveal)
+        matches!(self, AllowKind::Read | AllowKind::Write)
     }
 
-    /// Whether a run grants it (`read`, `write`, `env`), as opposed to
-    /// `reveal` (v0.76), which only marks the file.
+    /// Whether it may name something after a `:`: `args`, `stdin`, and
+    /// `reveal` take nothing.
+    pub fn takes_value(self) -> bool {
+        matches!(self, AllowKind::Read | AllowKind::Write | AllowKind::Env)
+    }
+
+    /// Whether a call of its built-in needs the declaration only under
+    /// strict mode: `args` and `stdin`, which programs used without
+    /// declarations before strict mode existed.
+    pub fn strict_only(self) -> bool {
+        matches!(self, AllowKind::Args | AllowKind::Stdin)
+    }
+
+    /// Whether it is a capability declaration (`read`, `write`, `env`,
+    /// `args`, `stdin`), as opposed to `reveal` (v0.76), which only marks
+    /// the file and has rules of its own.
     pub fn is_granted(self) -> bool {
         !matches!(self, AllowKind::Reveal)
     }
@@ -752,6 +779,41 @@ impl Type {
         }
     }
 
+    /// How many parts the type has, each name, list, tuple, function, and
+    /// argument one (v0.79), counted up to `most + 1` and no further, so
+    /// counting a huge type costs no more than counting a small one.
+    pub fn parts_up_to(&self, most: usize) -> usize {
+        let mut count = 0;
+        let mut stack = vec![self];
+        while let Some(ty) = stack.pop() {
+            count += 1;
+            if count > most {
+                return count;
+            }
+            match ty {
+                Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
+                    stack.push(inner)
+                }
+                Type::Map(key, value) => {
+                    stack.push(key);
+                    stack.push(value);
+                }
+                Type::Named(_, args)
+                | Type::Struct(_, args)
+                | Type::Enum(_, args)
+                | Type::Tuple(args) => stack.extend(args.iter()),
+                Type::Fn(params, ret) => {
+                    stack.extend(params.iter());
+                    stack.push(ret);
+                }
+                _ => {}
+            }
+        }
+        count
+    }
+}
+
+impl Type {
     /// What a function declared without `-> type` returns (v0.72):
     /// nothing. It is held as the tuple of no elements, which no program
     /// can write as a type or as a value, so a tuple a program names

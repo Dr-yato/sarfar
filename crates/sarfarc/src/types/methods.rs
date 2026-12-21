@@ -544,8 +544,9 @@ impl Checker {
         all.extend(args.iter().cloned());
         let ty = self.synth_builtin(which, &all, span, None);
         self.pretyped.remove(&recv.span());
-        self.rewrites
-            .insert(span, plain_call(field.to_string(), field_span, all, span));
+        let mut plain = plain_call(field.to_string(), field_span, all, span);
+        super::desugar::hollow_receiver(&mut plain, recv);
+        self.rewrites.insert(span, plain);
         Some(ty)
     }
 

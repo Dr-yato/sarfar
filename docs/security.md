@@ -21,7 +21,7 @@ Imports (v0.20) are read by the compiler, not by the program, so they need no gr
 
 Inside a package (v0.59) imports are confined to the package's root, and the files of each dependency to that dependency's root, by the same rule (see "Packages" below).
 
-There is still no network or process access, so a program cannot reach those even with a grant. Environment variables can be read since v0.67, only with a grant (below).
+There is still no network or process access, so a program cannot reach those even with a grant. Environment variables can be read since v0.67, only with a grant (below). Arguments and standard input need no grant; under `--strict` (v0.79) they must be declared, `@allow(args)` and `@allow(stdin)` (below).
 
 ## Environment variables (v0.67)
 
@@ -93,7 +93,7 @@ examples/data/notes.txt: 13 words
 
 `sarfar check --output json` and the `sarfar_check` tool list the declarations of the file you check under `capabilities`, with the directory a grant must cover (for `env`, the `name`), so a person or an agent can read what a program needs before granting anything (see `diagnostics.md`). `sarfar check` prints one line per declaration, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data`. An editor shows the same on hover.
 
-The declarations cover files and, since v0.67, environment variables, because those are all a program can reach: there is no network or process access to declare.
+The declarations cover files and, since v0.67, environment variables, because those are all a program can reach: there is no network or process access to declare. Since v0.79 `@allow(args)` and `@allow(stdin)` declare `args()` and `read_line()`, which need no grant and which only strict mode requires (below).
 
 ## Packages (v0.59)
 
@@ -114,7 +114,9 @@ A package depends on other packages by local path (`packages.md`). What that mea
 - **The server's environment stays with the server (v0.67).** `env` is refused (`SFR-E0094`) unless the call passes `allow_env`: `true` is `--allow-env` (every variable of the server's process) and a list of names is `--allow-env=NAME,...`. Without it nothing of the server's environment, which may hold the credentials of the person who started it, reaches the program or the tool result. The refusal names the `allow_env` argument, never the CLI flag. A program that declares `@allow(env...)` is compared with `allow_env` before it starts and narrowed to its names, as under `sarfar run`.
 - **File access as for `sarfar run`.** `read_file` and `write_file` are denied unless the call passes `allow_read` or `allow_write`: `true` is `--allow-read` (any path) and a list of directories is `--allow-read=DIR` for each, with the rules above. A program that declares `@allow(...)` (v0.52) is compared with the grant before it starts and narrowed to its declarations, as under `sarfar run`; its declared directories are found under `root`. Since v0.54 the paths the tools show for them are relative to `root`, so a client is not told where `root` is on the server's disk (a link out of `root` is refused without its target), and a relative directory in `allow_read` or `allow_write`, like a relative path in the program's `read_file` and `write_file`, is relative to `root` when the call names one. That changes only where a relative path starts: the grant is checked on the resolved path, after `..` and links, as before.
 - **No input, no arguments, no streaming.** `read_line()` returns `None` at once, so a program cannot read the protocol stream, and `args()` is empty. Output is collected, never written to the server's stdout, and returned cut at 64 KiB.
-- **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds, and memory is not limited.
+- **A step limit.** Each run, and each test, stops with `SFR-E0064` after 10,000,000 interpreter steps unless the call sets `max_steps` (at most 1,000,000,000). This bounds endless loops and recursion. It is the step limit of `sarfar test` (v0.40), so a copy, and a built-in that builds or reorders a value, also count its size. It is not a timeout: steps are counted, not seconds.
+- **Memory and output limits (v0.79).** Each run, and each test, stops with `SFR-E0109` when its values would take more than 256 MiB as the interpreter counts them (below), and with `SFR-E0110` before its output and the files it writes pass 16 MiB, unless the call sets `max_memory` or `max_output` (each at most 4 GiB). The 64 KiB cut of the returned output is separate: it bounds the tool result, the output limit bounds what the program may write.
+- **Strict mode and the audit log (v0.79).** `"strict": true` on `sarfar_check`, `sarfar_run`, or `sarfar_test` is `--strict`; `"audit": true` on `sarfar_run` returns the run's audit log in the result, as `audit`, never as a file.
 - **No network listener.** The server reads stdin and writes stdout and stderr, nothing else.
 
 It is still not an OS sandbox. The server runs with the permissions of the user who started it, and a grant reaches whatever those permissions reach under the granted directories.
@@ -179,7 +181,88 @@ A host calls a rule, an `@entry` function, with its arguments as JSON (`calling.
 - **The mark grants nothing.** A call gets exactly the access `sarfar run` would get with the same flags (or `sarfar_run` with the same arguments), narrowed by the file's `@allow` declarations, and does not start when one is not granted (`SFR-E0076`). It gets no standard input.
 - **No secret goes back.** A parameter declared `secret[T]` is decoded as a secret and never quoted; an entry whose result type holds a secret does not compile (`SFR-E0117`), and the interpreter's net under it, which refuses to write a value that holds one, applies to the result as to every `to_json`.
 
-What it does not do: authenticate the host, limit memory or time (`sarfar_call` has the step limit of `sarfar_run`; `sarfar call` has none, like `sarfar run`), keep state between calls, or make several calls one transaction.
+What it does not do: authenticate the host, limit memory or time beyond the counted limits of a run (since v0.79 a call takes every limit, `--strict`, and `--audit` of `sarfar run`, the decode of its arguments and the encode of its result counted, and a limit met while decoding is `failed`, exit 1, not `refused`; see Limits below), keep state between calls, or make several calls one transaction.
+
+## Limits (v0.79)
+
+Every way of running a program can bound it, and a strict run always is:
+
+| Limit | `sarfar run` | `sarfar test` (each test) | `sarfar mcp` (`sarfar_run`, `sarfar_test`) | stops with |
+|---|---|---|---|---|
+| steps | `--max-steps N`; none by default | `--timeout-steps N` or `--max-steps N`; 50,000,000 | `max_steps`; 10,000,000 | `SFR-E0064` |
+| memory | `--max-memory BYTES`; none by default | `--max-memory BYTES`; none by default | `max_memory`; 256 MiB | `SFR-E0109` |
+| output | `--max-output BYTES`; none by default | `--max-output BYTES`; none by default | `max_output`; 16 MiB | `SFR-E0110` |
+| calls | `SARFAR_RECURSION_LIMIT`; 100,000 | the same | the same | `SFR-E0023` |
+| source | `--max-source BYTES`; 1 MiB under `--strict`, 16 MiB without (none before the third review) | the same | `max_source`; 1 MiB under `strict`, 16 MiB without | `SFR-E0046` |
+
+`sarfar call` takes the flags of `sarfar run`, and `sarfar_call` the arguments of `sarfar_run`, with the same defaults (v0.79). Sizes take `K`, `M`, and `G` (powers of 1024): `--max-memory 64M`. The library's `RunOptions` has the same fields, `max_steps`, `max_memory`, `max_output`, and `max_source`.
+
+Some limits hold for every program, whatever the flags (v0.79, second review): a name is at most 255 bytes (`SFR-E0005`), and the type of an expression has at most 4,096 parts, the types of a whole program 1,000,000 (`SFR-E0046`), so the checker's time and memory grow with the source, never faster: before, a program of 889 bytes whose tuple type doubled at each line took 2.66 GB and 7 s to check at 20 lines, and at 22 lines took the checker, and `sarfar mcp` with it, down. Since the third review also: the source limit is tested before the source is lexed and an import's size before it is read; checking that a `match` covers every value stops at 1,000,000 steps of work (`SFR-E0046`); a path given to `read_file` or `write_file` has at most 256 parts between `/` (a longer one is a `Result.Err`, before the operating system is asked); a test report keeps at most 64 KiB of each test's output and 4 MiB of all of them, and says how much it cut (`stdout_cut`); and `sarfar fmt` makes at most four times its source and 16 MiB besides.
+
+**Steps.** One interpreter operation is a step, and copying a value or a built-in that builds or reorders one also counts its size (v0.40). The limit is checked after every operation: once `N` steps are spent no further operation runs, in a loop or in straight-line code alike, and a program that ends on its `N`th step ends (v0.79; before, only a jump back or a call stopped a run). Built-ins pay for the data they touch, before they touch it:
+
+| Built-ins | Steps besides the one of the call |
+|---|---|
+| `push`, `pop`, `len` of an array, the lookups and updates of a map or set, and every built-in of numbers, money, and dates | none |
+| `len` of a lent text (`len(&s)`), which counts its characters | one per 1,024 bytes (v0.79, second review: it cost one step for a text of 67 MB) |
+| a string literal, each time it runs | one per 1,024 bytes, as any copy |
+| `repeated`, `chars`, `replace`, `join`, `split` of a text, `lines`, `words`, `pad_start`, `pad_end`, `pad_center`, `to_array` | one per element of the result and one per 1,024 bytes of its text, worked out from the arguments and charged before the result is built; `replace` also one per 8 matches |
+| `sort`, `reverse` | one per element, before they move them; `sort` of texts also one per comparison past the first `n` and one per 1,024 bytes the comparisons read, after |
+| any other built-in given a loan (`&xs`, `&m`) | one per element, nested elements included, and per 1,024 bytes of text, of what the loan reaches, before the call; a value passed by copy was charged when it was copied |
+| `union`, `intersection`, `difference` of sets | one per element of both sets, and the result |
+| every other built-in | one per element and per 1,024 bytes of text of its result |
+| `echo`, `print`, `to_string`, interpolation | one per 1,024 bytes of the text, worked out before the text is built |
+| an audit record that cuts a text or a list of the program's | one per 16 bytes it hashes, before it hashes them |
+| the parsers, tests, and searches of a text (`parse_int`, `parse_int_base`, `parse_float`, `parse_decimal`, `parse_money`, `parse_date`, `is_digit`, `is_alpha`, `is_space`, `upper`, `lower`, the `trim`s, `slice`, `find`, `last_find`, `contains`, `starts_with`, `ends_with`, the `strip_`s, `char_code`, `len`, and those above that split a text) | one per 256 bytes of every text argument, before the call (third review: `parse_money` of 1 MB cost 1.8 µs a step) |
+| a use of a loan (`&mut m[k].field`) | one per 16 steps of its path and one per 1,024 bytes of each map key in it, at each use (third review: a loan under a key of 64 MB cost 13.8 ms a step) |
+| `read_file`, `write_file` | four per part of the path between `/` and one per 16 bytes of it, before the path is resolved (third review: 440 `dir/../` cost 36 µs a step) |
+
+So `N` steps bound the work of a run, up to the work of the one operation that spends the last of them: an operation that would pass the limit by itself is refused before it starts. The fix of `SFR-E0064` under `sarfar run` names the flag with the limit doubled, `sarfar run --max-steps 2000`; a test and `sarfar mcp` keep the advice of v0.44.
+
+**Memory is counted, not measured.** The interpreter counts what the program's values take in a fixed model, never what the operating system reports, so a program stops at the same operation on every machine and every run of the same build. In the model:
+
+- every value takes 64 bytes, the size of the interpreter's value on a 64-bit host (32 before the second review of v0.79);
+- a string takes the room its text holds, used or not, and 16 bytes besides for the block the allocator gives it (none for an empty string);
+- an array, a struct, a tuple, and an enum value take 64 bytes for each value inside them and for each place of room not yet used, and 16 bytes for their block: an array that grew to a million elements and was emptied by `pop` holds its room, and the room counts; `pop` gives half the room back once an array is three quarters empty, so kept room does not pile up;
+- a map takes each key and value and a node of 1,024 bytes for every five entries or part of five, and a set a node of 320 bytes for every five values or part of five (third review: the host's tree gives even a map of one entry a node of about 1 KB, and the model's 48 bytes an entry let a list of one-entry maps take 4.2 times the limit, and of emptied maps 8.4 times); a map or set that `remove` empties gives its node back, on the host and in the count;
+- a closure takes 96 bytes for the box all its copies share and its captured values, once however many copies of it there are; a function named as a value (`f` in `push(&mut a, f)`) shares one closure per function, so it is one value of 64 bytes (before the second review each copy held the function's name: a name of a million characters pushed 1,500 times took 1.49 GB under a 1 MiB limit);
+- a variable takes 48 bytes and the length of its name besides its value, each scope 64 bytes and 112 bytes per slot of room in its table, and a call frame 160 bytes; since the third review the interpreter's own tables count by the room they hold, the operand stack, the frames, and the scopes alike, and each running loop takes the size of its state on the host and the names, the items, and the keys it holds (recursion through nested `repeat` loops took 3.1 times the limit before);
+- a loan (`&xs[3].field`, `&mut m[k]`) takes 64 bytes, its name, and the room of its path, a step of the path for each index or key it goes through; a key in a path is shared with the map, not copied (third review: each level of a recursion that lent on a deeper part of a value copied its whole path, and the process took 3.6 GB under the default 256 MiB);
+- a `secret[T]` takes 64 bytes, 16 for its box, and the value inside it; a value `from_json` decodes is counted like any other, before it is built: a document whose values would pass the limit stops at the call with `SFR-E0109`, and the steps of a decode or an encode are charged before its work (`SFR-E0064` at the call);
+- values on the operand stack and the items a running `for` loop holds count as values. A copy counts, as it does for steps: `len(s)` copies `s` today.
+
+What is not counted: the interpreter's own code, the program's compiled form, the prelude, and memory the host's allocator keeps after a value is freed. Every tuple of a size shares one shape since the second review (each made its own before). The constants were measured against the host (table below): for each of 109 kinds of value and of the interpreter's own state, a program that builds it until it stops with `SFR-E0109` grows the process by at most 1.56 times the limit, at 16, 64, and 256 MiB, on Linux x86-64 (release build); `crates/sarfarc/tests/host_memory.rs` holds the kinds that were the worst to at most 2 times the limit, on Linux, in a child process per kind. So the documented factor is 2: a run under `--max-memory M` takes at most about 2·M of the host's memory for its values, plus the interpreter itself (about 7 MB), its compiled program, and what the checker took for the source (under What is not enforced). On other platforms and allocators the factor is not measured. The limit stops the program at the first operation after which the count is above it; a built-in that builds much from little (`repeated`, `chars`, `replace`, `join`, `split` of a text, `lines`, `words`, the `pad_` built-ins, `to_array`, `read_file`, and `read_line`) is counted with its arguments before it builds its result, so the host never holds the result; `read_line` reads no more of a line than the limit. The text `echo`, `print`, `to_string`, and interpolation make of a value is sized before it is built, too (v0.79): a value of a few kilobytes can print as gigabytes, an array of variants with long names for one, and that text is refused, never built. The message gives the count and the limit, names that built-in when one crossed the line, and its fix names the flag with the limit doubled, `sarfar run --max-memory 131072` (`"max_memory": 131072` under `sarfar mcp`). Counting costs nothing without a limit or an audit log. With one, the interpreter adds up an estimate as it allocates (each operation adds what it may allocate; since the second review also the room an array or a scope's table grows by), and counts everything again when the estimate reaches the limit or has grown by an eighth (at least 1 KiB) since the last count: so the stop is exact for what the estimate tracks, the peak an audit log reports is never above the true one, and the cost stays a fixed share of what the program allocates. A few allocations are only seen at the next count (the keys a `for` loop over a map holds), so the count can pass the limit by what they take before the stop. With a large live count, a loop of cheap operations pays for the recounts: in the table below every figure includes it. Counting takes no steps, so a memory limit never moves the stop of a step limit. An operation that only moves a value (`pop`, a map's `remove` and `insert`, building an array or struct of values already made) adds what it allocates itself, never the size of what it moves, so counting costs a fixed amount per operation besides the recount, which is paid for by the allocations that call for it (v0.79).
+
+**Output.** The output limit counts the bytes of `echo`, `print`, and every `write_file`, together, and each `write_file` 1,024 bytes besides its text (v0.79), so the cap bounds how many files a program makes as well as their bytes. A write that would pass it is not made, not even in part: the program stops with `SFR-E0110` before it, and the output before it is kept.
+
+**Diagnostics.** A diagnostic quotes at most 240 characters of the values it shows of a `panic` message, the two sides of `assert_eq`, an unhandled error, and a broken contract, then `...` (v0.79). Since the second review every diagnostic is bounded where it is built and again where it is rendered or written as JSON, whatever built-in made it: its message, its fix, and its types at 4,096 characters each, then `… [cut: N characters in all]`, and its source line at 240 characters around the place it points at. Before, `money(1d, s)`, `convert`, `pad_start`, `char_code`, and a refused `env` quoted a whole argument: 16 to 50 MB of stderr under `--max-output 1K`, and 134 MB in one `sarfar mcp` result. So a diagnostic holds at most about 16,600 characters (a message, a fix, and two types of 4,096 each, and 240 of its line), and one diagnostic stops a run; diagnostics are not counted against the output limit.
+
+**No wall-clock timeout.** Steps are counted, not seconds, so a limit means the same on a fast and a slow machine, and a test that passes under it passes everywhere. A built-in such as `sort` of a large array counts its work, but the time of a step still varies with the machine. To bound time as well, pair a step limit with the operating system's: `timeout 60 sarfar run --max-steps 100000000 tool.sfr` on Linux, a job object on Windows, or the limits of the container the agent runs in.
+
+## Strict mode (v0.79)
+
+`--strict` on `sarfar run`, `sarfar test`, and `sarfar check`, and `"strict": true` on the `sarfar mcp` tools, is for code somebody else wrote, an AI agent included:
+
+- **Every capability is declared.** Every call of `read_file`, `write_file`, `env`, `args`, and `read_line` needs an `@allow(...)` in its own file (`SFR-E0075`, before anything runs), and the file you run must cover an imported file's, as in v0.52. `args()` needs `@allow(args)` and `read_line()` `@allow(stdin)`: they need no grant, but under strict mode a reader sees in the first lines of the file everything the program takes in. Without `--strict` neither needs declaring, so v0.52 programs keep working; the rules for unused and redundant declarations apply to them always.
+- **Never unlimited.** A limit not given defaults to 100,000,000 steps, 256 MiB of memory, 16 MiB of output, 1 MiB of source (the program and its imports, `--max-source`), and 64 MiB of audit log for `sarfar run`; a test keeps its 50,000,000 steps and takes the same memory and output limits; `sarfar mcp` keeps its own defaults.
+- **The audit log is complete or the program stops.** Past the record cap, a strict run stops with `SFR-E0111` instead of truncating its log (below).
+- **Contracts stay on**, as they always are (v0.74). The compiler has no warnings to turn into errors: everything it reports is an error already.
+
+`sarfar check --strict` checks the program as a strict run would and lists for review, in one `review` object of `--output json` (and in the human output), the capabilities the program declares, every function, method, and struct with a contract or invariant and its clauses, every place the program chooses a `Rounding`, `Leftover`, `MonthEnd`, or `DayCount`, every call of `amount`, where money becomes a plain `decimal`, every doorway of exact arithmetic (below), and the limits a strict run with the same flags applies. `audit.md` documents the schema.
+
+## The audit log (v0.79)
+
+`sarfar run --audit FILE` writes one JSON record per money-relevant event to `FILE`, in the order they happen: each rounding with its exact unrounded value, each `split` and `allocate`, each conversion, each failed contract and a pass count per clause, each use of a capability, and the totals. `audit.md` is the schema, with a worked example. What it guarantees:
+
+- **The interpreter writes it, not the program.** The program has no way to name the log: a `read_file` or `write_file` of its path, through `..`, a symbolic link, a hard link (on Unix), or another case of its name (on Windows and macOS), is refused with a `Result.Err` that says it is the audit log, whatever the grants, and the refusal is itself recorded.
+- **No file contents or variable values in it, but what the program chooses.** A capability record holds the path as the program wrote it or the variable's name, never a file's contents or a variable's value. The path is a text the program chose, though: a program that wants to can put a secret it was granted into a path and so into the log. A text of the program's longer than 256 bytes is cut, with its length and SHA-256 in a field of its own beside it, so what leaks that way is bounded, not prevented, and no text of the program can pass for a cut one.
+- **Deterministic.** No time, no process id, and no host path: files are named relative to the directory of the file run (for `sarfar mcp`, the `root`), the file run by its name alone, so the same program and inputs give the same bytes wherever they are. The header holds the SARFAR version and the SHA-256 of each source file.
+- **Written before the program starts.** A log that cannot be created, or whose path is a symbolic link, is `SFR-E0024` and the program does not run: the log never follows a link to overwrite another file (a link made between the check and the open is not caught). A write that fails later stops the program with `SFR-E0111`, and the half-written line is cut off the file again where the file allows it.
+- **Bounded.** At most `--audit-max-records N` event records (100,000 by default) and `--audit-max-bytes BYTES` of them (64 MiB by default; `audit_max_records` and `audit_max_bytes` under `sarfar mcp`, which counts the records it returns as a file would hold them). A text of the program's in a record keeps 256 bytes and a list 64 entries, and a `_cut` field gives the length and the SHA-256 of the whole. The pass counts written after the run count against the caps like any event (second review). Past a cap one `truncated` record is written, the rest are counted in the `end` record's `dropped`, and the run goes on, or under `--strict` stops with `SFR-E0111`; either way the log says what it lost.
+
+**Outside money.** Arithmetic on `int` and `float` is the program's own: SARFAR does not stop a program from turning money into text, a float, or an int, computing there, and turning the result back into money. The log records each step there that drops part of a number (`int / int` with a remainder, `floor`, `ceil`, `round`, `to_int`, and `to_fixed` of a float, `to_float`, `parse_float` when the float is not the exact value, and, since the second review, a float written as a text the program goes on with), with its exact value, but not float literals, which are binary approximations of what is written, nor the float arithmetic in between (`0.1 + 0.2`), which rounds in every operation. The review of `sarfar check --strict` lists every conversion between exact money or decimal and another representation: every place a `money` or `decimal`, or a value whose type holds one (a list, a tuple, a struct's field, declared or generic, an `Option`), or a value of a type parameter, becomes a text, a float, or an int (`amount`, `to_string`, `group_digits`, interpolation, `to_fixed`, `to_float`, `to_int`); every place money or a decimal is made from what is not a literal (`money` of a computed amount, `parse_money`, `parse_decimal`, `to_decimal`), and every int that enters money arithmetic (`money * int`, and `mul`, `div`, `prorate`, `allocate` given an int; third review); every float made into a text the program goes on with (an interpolation or `to_string` whose text is not printed straight away, and `to_fixed`); every conversion of typed JSON; `%` of decimals, and `%` and `/` of ints in code that computes with money; and every rounding by the fixed rule of a call that names none. A reviewer should refuse a program whose doorway list is not empty unless each doorway has a reason.
+
+It is a record, not a proof. The review cannot show that the program's own logic is right: a program can always compute a number its own way, and the second review computed 19% VAT truncated to the cent with `money * int` and comparisons alone. The tool for that is a contract the reviewer writes, `ensures result == mul(net, 0.19d, Rounding.HalfUp)`, which stops that program on its first amount that differs (`audit.md`, "What the review cannot show"). And a log on disk can be edited afterwards by whoever can write the file. To make edits detectable, hash-chain the records when you store them, each with the SHA-256 of the previous line, or sign the file; SARFAR does neither yet.
 
 ## What v0.1 actually enforces
 
@@ -187,21 +270,179 @@ SARFAR v0.1 programs have no filesystem, network, or process operations. They ca
 
 Integer overflow, division by zero, and out-of-bounds indexes are reported as diagnostics. They do not wrap and they do not abort with a host backtrace. That is defined arithmetic, not a sandbox.
 
-The interpreter refuses more nested calls than its heap-frame cap (default 100000, override with `SARFAR_RECURSION_LIMIT`). There is no timeout, no memory quota, and no CPU quota beyond that, except the step limit `sarfar test` sets for each test (v0.40) and `sarfar mcp` for the programs and tests it runs (v0.44). Under `sarfar run`, `repeat` of a huge count will run for a long time.
+The interpreter refuses more nested calls than its heap-frame cap (default 100000, override with `SARFAR_RECURSION_LIMIT`). Since v0.79 steps, memory as the interpreter counts it, and output can be limited for every way of running (above); without a limit, or `--strict`, `sarfar run` is unlimited, and `repeat` of a huge count will run for a long time.
+
+## What the counted limits are for, and what they were measured to do
+
+The interpreter's limits are a **deterministic counted model, not an operating-system boundary**. Steps are counted operations, not seconds, and memory is a count of the program's values in a fixed model, not the process's memory. That is what they are for: a program stops at the same operation on every machine and every run of the same build, so a limit can be written into a test, a stop can be reproduced and read in the audit log (`end` gives the steps and the counted peak), and a program that passes under a limit on one machine passes on every other. They make a run bounded in its own terms and reproducible; they do not by themselves bound the time and memory of the process, which follow from the model only as far as the model is calibrated. The tables below are that calibration, and they show where it ends.
+
+Every figure here was measured on 2026-12-20 on Linux x86-64 (12 cores, shared with other work, so times varied by a third between batches), with the release build of this version, under `timeout 120` and `ulimit -v 4000000`, by the scripts of the third review run unchanged against this build.
+
+**Memory against the count.** Method: each of 109 programs builds one kind of value, or one kind of interpreter state, until it stops with `SFR-E0109`, under `--max-memory` of 16, 64, and 256 MiB; the figure is the process's peak resident memory less the 7.2 MB the interpreter takes for an empty program, divided by the limit. Before is the build the third review attacked; after is this one.
+
+| Kind | Before (16 / 64 / 256 MiB) | After (16 / 64 / 256 MiB) |
+|---|---|---|
+| ints, floats, decimals, money, dates, unit variants, function values, empty strings | 0.55 to 0.57 | 0.56 to 0.61 |
+| short strings however built | 0.75 to 0.81 | 0.78 to 0.82 |
+| tuples, structs, variants with a payload, `dyn` values, bound methods | 0.82 to 1.06 | 0.84 to 1.06 |
+| closures of every kind | 0.86 to 1.09 | 0.89 to 1.27 (a chain of closures each holding the last took 1.25 at 16 MiB, and aborted while it was dropped at 256 MiB; it is dropped without recursion now) |
+| `chars`, `split`, `words`, `lines` | 1.12 to 1.18 | 1.16 to 1.18 |
+| one large map or set; a map with 200-byte keys | 0.56 to 1.48 | 0.52 to 1.19 |
+| a list of 12-entry maps | 1.42 to 1.46 | 0.78 to 0.80 |
+| a list of one-element sets | 2.81 to 2.87 | 0.83 to 0.85 |
+| a map of one-entry maps | 3.32 to 3.37 | 0.85 to 0.89 |
+| a list of one-entry maps | 4.17 to 4.22 | 0.92 to 0.95 |
+| a list of maps emptied by `remove` | 8.39 to 8.43 | 0.57 to 0.61 |
+| a list of 8-tuples of emptied maps | 14.6, then abort at 4 GB | 0.98 to 1.01 |
+| recursion: plain, locals, blocks, `while`, `match`, the operand stack, contracts | 0.74 to 1.00 | 0.46 to 0.91 |
+| recursion through `for` loops | 1.43 to 1.79 | 0.76 to 1.04 |
+| recursion through nested `repeat` loops | 3.10 to 3.13 | 0.61 to 1.55 |
+| a linked list (a recursive enum) | 1.45 to 1.56 | 1.48 to 1.56 |
+| loans lent deeper at each level of a recursion, under the default 256 MiB | no bound: 3.6 GB, then abort | `SFR-E0109` at 233 MB |
+| loans through 200 maps with keys of 100,000 bytes, under `--strict` | abort at 3.6 GB | finishes at 68 MB |
+
+So the worst kind measured takes 1.56 times its limit, and `crates/sarfarc/tests/host_memory.rs` holds 19 kinds, the worst of each family among them, to at most 2 times, in a child process each. The documented factor stays 2: a run under `--max-memory M` takes at most about 2·M for its values, plus about 7 MB for the interpreter, its compiled program, and what the checker took for the source (below). Other platforms and allocators are not measured.
+
+**Time per charged step.** Method: each of 157 programs repeats one operation, with its arguments chosen to make it as slow per charged step as a program can; it is run to two step limits 3,000,000 apart under `--max-memory 1G`, and the figure is the difference in CPU time divided by the difference in steps, so building the data does not count. A normal step (`n = n + 1` in a loop) took 25 to 42 ns in the same batches; the ratios are against 33 ns.
+
+| What one step pays for | Before | After |
+|---|---|---|
+| using a loan under a map key of 64 MB | 13,800,000 ns | 59 ns (a key of 100,000 bytes: 17 ns) |
+| `read_file` of a path that goes up and down 440 times, with a grant | 36,000 ns | refused: a path has at most 256 parts; at 254 parts, 280 to 295 ns |
+| `write_file` through 2,000 `./` | 4,160 ns | refused; at 254 parts, 41 ns |
+| `parse_money`, `parse_decimal` of 1 MB of zeros | 1,800 ns | 377 to 396 ns |
+| `parse_int_base`, `is_digit`, `is_space`, `is_alpha` of 1 MB by loan | 1,480 to 1,600 ns | 287 to 315 ns |
+| `to_string` of 1 MB of control characters, quotes, escapes | 760 to 1,210 ns | 730 to 1,270 ns (39 times) |
+| an audit record per operation (`prorate`, `to_float`, `mul`, `ratio`, `round_to`, `convert`, `div` under `--audit`) | 860 to 1,260 ns | 680 to 1,140 ns (35 times) |
+| `to_fixed` of a float; interpolation of long texts | 750 to 790 ns | 700 to 750 ns |
+| `to_string` of money, dates, decimals, floats | 270 to 400 ns | 240 to 540 ns |
+| `parse_int`, `upper`, `lower`, `slice` of 1 MB | 940 to 1,310 ns | 270 to 330 ns |
+| a `for` loop by loan over a map with text keys | 373 ns | 312 ns |
+| ten `let`s of 255-byte names | 267 ns | 248 ns |
+| calls, methods, `dyn` dispatch, closures, `map`, `filter` | 70 to 170 ns | 50 to 115 ns |
+
+The worst step found is now about 1.3 µs, about 40 times a normal one: `--max-steps N` bounds a run to roughly N × 1.3 µs of CPU on such a machine, about 130 seconds for the strict default of 100,000,000 steps and 13 seconds for the 10,000,000 of `sarfar mcp`. A slower machine takes longer, and a program can choose its slowest operation and repeat it.
+
+**The checker.** Checking has no step or memory limit of its own. Its work is bounded by the source limit (1 MiB under `--strict`, 16 MiB without), by the caps on types (4,096 parts an expression, 1,000,000 a program), on a `match`'s exhaustiveness work (1,000,000 steps), and on looking ahead for a loan's last use (50,000,000 statements a program, past which a loan lasts to the end of its block, which may refuse a program, never accept a wrong one). Method: `sarfar check --strict` of sources of about 1 MiB each built to be costly, wall time and peak resident memory.
+
+| Source (about 1 MiB unless stated) | Before | After |
+|---|---|---|
+| `v := 1` lines (96,987) | 0.45 s, 366 MB | 0.56 s, 366 MB |
+| `x = f(x)` lines | 1.75 s, 672 MB | 1.25 s, 672 MB |
+| an array literal of 524,272 elements | 1.3 s, 512 MB | 0.97 s, 512 MB |
+| `{}` lines (349,524) | 0.85 s, 1,103 MB | 1.03 s, 1,103 MB |
+| blocks nested 900 deep | 3.8 s, 2,672 MB | 3.45 s, 2,672 MB |
+| `x + x + …` at the cap of type parts | 3.3 s, 1,167 MB, `SFR-E0046` | 2.3 s, 1,167 MB, `SFR-E0046` |
+| a method chain 499 long (280 KB) | abort past 3,645 MB | 1.7 s, 118 MB |
+| a method chain, 1 MiB | abort | 4.2 s, 423 MB |
+| closures nested 330 deep (456 KB) | abort past 3,647 MB | 0.33 s, 180 MB |
+| a `match` on a tuple of 30 `bool`s (3.9 KB) | over 120 s | 0.07 s, 9 MB, `SFR-E0046` |
+| a `match` of 110,000 int arms | over 120 s | 0.54 s, 349 MB |
+| an enum of 152,404 variants | 40.7 s | 0.30 s, 107 MB |
+| a struct of 27,739 fields, with a literal and every field read | 34 s | 6.6 s, 318 MB |
+| 88,000 unused `@allow(env: …)` | 29 s | 2.1 s, 102 MB |
+| `r := &t` lines (88,903), each loan live to the end | over 120 s | 24.8 s, 457 MB |
+| 95,324 imports of missing files | 43.7 s, 95,324 diagnostics | 0.12 s, 100 diagnostics |
+| 8 MiB of `{}` lines, strict | 2.36 GB before the limit was reported | 12 MB, 0.01 s: `SFR-E0046` before lexing |
+| 8 MiB of `v := 1` lines, without `--strict` | 2.1 GB | 4.1 s, 2.1 GB (16 MiB is the limit without `--strict`) |
+
+So a check takes up to about 2,600 bytes of memory for each byte of source (blocks nested deep; 350 to 1,100 for flat code): up to 2.7 GB for the 1 MiB of a strict check, and several GB within the 16 MiB a check takes without `--strict`. Time is linear in the source for every shape measured but one: a block in which many loans are live at once checks in time that grows with the square of their number (the 88,903 loans above, 25 s). `sarfar fmt` of the nested blocks takes 1.4 GB and 1.6 s, then refuses to write 3.1 GB of indentation (`SFR-E0046`).
+
+**Address space.** `sarfar` needs at least 80 MiB of address space (`ulimit -v`, `sarfarc::MIN_ADDRESS_SPACE`) to start: measured, a small program runs in 66 MB, and a check of code nested as deep as the limit allows in 75 MB. Below 80 MiB it refuses to start, with exit 3 and a message that names the limit (before, under about 270 MB every command ended in a panic, and the third review saw allocation aborts lower down). A program's values, its source, and the checker's work come on top: about 2 times `--max-memory`, and the checker's figures above.
 
 ## What is not enforced
 
-- Declarations are optional. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens or which variables a call of `env` reads.
-- Only files and environment variables can be declared, because there is nothing else to declare: no network or process access exists.
-- No OS sandbox around the interpreter.
+- Declarations are optional without `--strict`. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens or which variables a call of `env` reads.
+- Only files, environment variables, arguments, and standard input can be declared, because there is nothing else to declare: no network or process access exists.
+- No operating-system limit around the interpreter yet. The counted limits bound a run in the model's terms (above); the process's own time and memory follow from them only as far as the tables show, and these are outside the count or the caps altogether:
+  - **Time.** A step is not a unit of time: the worst step measured takes about 40 times a normal one, and a step limit of `N` is about N × 1.3 µs of CPU at worst on the machine measured. There is no limit in seconds.
+  - **Memory outside the count.** The interpreter itself (about 7 MB), the compiled program, the prelude, memory the host's allocator keeps after a value is freed, and the transient memory of a built-in while it works, such as the parse tree `from_json` builds and counts only once it is built (how far it can pass its text was not measured). The count is exact for what it tracks only at each recount; the keys a `for` loop over a map holds are seen at the next one.
+  - **The checker.** No step or memory limit of its own: up to about 2,600 bytes of memory per byte of source, so 2.7 GB for the 1 MiB a strict check takes, and several GB within the 16 MiB a check takes without `--strict`; a block with many loans live at once checks in time quadratic in their number (25 s at 1 MiB). The caps that bound it (source, types, exhaustiveness work, look-ahead) refuse some large programs that are correct (`SFR-E0046`) or, past the look-ahead cap, make a loan last to the end of its block.
+  - **What the tools return.** `sarfar mcp` keeps each call's result in memory before it answers: a run's output up to `max_output` (16 MiB by default), up to 4 MiB of audit records, up to 4 MiB of test output, 100 diagnostics of at most about 16,600 characters each, a review (one entry per contract, choice, and doorway of the program, so it grows with the source), and a formatted file of up to four times its source and 16 MiB. All of these are bounded; none is counted against a limit of the program's.
+  - **Address space.** `sarfar` refuses to start under 80 MiB (`ulimit -v`), but within a larger limit an allocation the count did not foresee can still fail, and then the process aborts with the allocator's message rather than a diagnostic.
+  So a hostile program is to be run under operating-system limits as well: a limit on the process's time and memory (`timeout`, `ulimit -v` or a cgroup, a container), with the interpreter's limits inside it. That enforcing layer is the next section.
+- `sarfar run` and `sarfar test` have no memory or output limit unless one is given or `--strict` is, and `sarfar run` no step limit.
+- A value that is not declared `secret[T]` is not isolated beyond the grant: since v0.67 a program reads no environment variable it is not granted, but a granted value read with `env` is plain text the program may print, write to a granted file, put into a path its audit log records, or return to an MCP client. A declared secret never reaches the audit log or the review: a record that would hold one shows `<secret>`.
 - No information-flow control. Since v0.76 a value declared `secret[T]` cannot be shown, written, or read as text or numbers by code whose file does not declare `@allow(reveal)` (above), but a value that is not declared secret, an environment variable read with `env` among them, is plain text the program may print, write to a granted file, or return to an MCP client. And a program may compare a secret with guesses and act on the plain `bool` it gets back. Which data is secret is what the declarations say, nothing more.
 - No protection of memory against the host. A secret's content is plain in the interpreter's process, which runs in the host's process with its environment; nothing is encrypted or wiped, and `==` is not constant time.
 - No dependency verification beyond noticing changes: since v0.59 `sarfar.lock` records a hash of each local dependency, which is not a signature, and a stale lock is a note, not an error.
-- No audit log.
+- The audit log (v0.79) is not signed or chained, and only `sarfar run` and `sarfar_run` write one: a test writes none. It records the lossy steps of `int` and `float` arithmetic it can see, not float literals or float arithmetic, and a float written as a text only when it is the whole value written (not one inside a list or a struct). The review lists every conversion between exact money or decimal and another representation and every unnamed rounding; it cannot show that the program's own logic is right, which takes contracts the reviewer writes (`ensures`).
+- Diagnostics are bounded (a message, a fix, and types of at most 4,096 characters each and 240 characters of the source line, at most 100 diagnostics a command, imports included since the third review) but not counted against the output limit.
 - No human-approval gate, because the language cannot yet transfer money, deploy, delete a database, or read credentials.
+
+What a hostile program can still do within its grants and limits: read and overwrite every file its grants reach (except the audit log), print or write every value it was granted, put up to 256 bytes of one into each audit record it causes, compute a wrong amount without any rounding the log would show (only a contract stops that), take money out of exact arithmetic through a doorway the review lists, spend its whole step, memory, output, and log budget, repeat the slowest operation it can find (about 40 times a normal step, measured) for as many steps as it has, make the process take up to about twice its memory limit for its values, and make a check of its source take seconds and gigabytes (up to 25 s and 2.7 GB for the 1 MiB of a strict check, measured). What it cannot do: reach the network or start a process, read a variable, file, or directory it was not granted, read or change its audit log, make the log follow a link, or run past a limit it was given by more than the one operation that crossed it.
 
 A program that `sarfar run` accepts is not a trusted program. v0.1 cannot compile one either. When native compilation exists, a successful build will still not mean the program is trusted to touch production systems.
 
+## Hard operating-system limits
+
+<!-- This section belongs to the hard-limits work, written with it; the counted model above does not depend on it. -->
+
+Planned for the next version, and not described here yet: hard operating-system limits on the time and memory of `sarfar run`, and a worker process for each `sarfar mcp` call, so that a call that exhausts its process does not take the server with it. They are the enforcing layer; the counted model is what makes a stop reproducible and auditable inside it.
+
+## The review of v0.79 by a second model
+
+Before v0.79 was released, an adversarial review by a second model found that the first version of these limits could be got around. Each finding is now a test in `crates/sarfarc/tests/review079.rs` that fails on that first version:
+
+- **Straight-line code ignored `--max-steps`** (a program of 3,000 lines with no loop ran three billion steps under `--max-steps 1000`): the limit was checked only at a jump back or a call. It is checked after every operation now, and built-ins pay for the data they touch before they touch it (the table under Limits).
+- **Text made from a value was built before it was counted** (an array of variants with long names printed as 700 MB under a 1 MB limit; `assert_eq` of it took 2 GB): `echo`, `print`, `to_string`, and interpolation size their text first, and diagnostics quote at most 240 characters of a value.
+- **`lines`, `words`, and `read_line` were not sized** before they built their result: they are now, and `read_line` reads no more than the memory limit of a line.
+- **Counting memory did unbounded work per step**: moving a large array in and out of another walked it each time, and a chain of closures was walked again at each link. Moves add only what they allocate, and a closure's captured values count once.
+- **The audit log was outside every limit** (300 `read_file` calls of an 8 MB path wrote 2.5 GB of log under `--max-output 1K`): texts in records are cut at 256 bytes with their SHA-256, lists at 64 entries, and the log has a byte cap, `--audit-max-bytes`, also for `sarfar mcp`.
+- **Diagnostics were outside the output cap** (`panic` of a 32 MB text printed 32 MB): a diagnostic quotes at most 240 characters of a value.
+- **Money could be rounded with no record and an empty review**, by turning it into text, an int, or a float, computing there, and making money again: the log now records each lossy step of `int` and `float` arithmetic, and the review lists every doorway and every rounding by a fixed rule.
+- **`sarfar audit summarize` took minutes** for a thousand records with large denominators: sums are kept as scaled integers, a fraction that does not end is cut at 40 places and the sum says it is not exact, and 100,000 records add up in seconds.
+- **A strict log could lose a contract failure silently** at its record cap: a log that drops a record always says so, with a `truncated` record and `dropped` in `end`.
+- **The output cap counted bytes, not files** (30,000 empty files under `--max-output 3`): each file written costs 1,024 bytes.
+- **The log showed host paths** of imported files: files are named relative to the program now.
+- **The log followed a symbolic link at its path**, and a failed write could leave half a line: a link is refused, a half-written line is cut off, and this page no longer says the log holds no secrets without saying the program chooses its paths.
+- **A type nested 200,000 levels deep crashed the parser**: types share the 1,000-level cap of expressions (`SFR-E0046`).
+
+A second pass of the same review attacked the fixes and found nine more ways through. Each is now a test in `crates/sarfarc/tests/review079b.rs` (and `host_memory.rs` for host memory) that fails on the version before:
+
+- **Function values held their function's name** (a name of a million characters pushed 1,500 times: 1.49 GB under a 1 MiB limit, counted 96 KB). Every value of a declared function shares one closure, and a closure's box counts.
+- **The checker had no limit** (a tuple type doubling at each of 20 lines: 2.66 GB and 7 s; at 22 lines `sarfar mcp` died). A type has at most 4,096 parts, a program's types 1,000,000, wherever a type is built or inferred (`SFR-E0046`).
+- **A step did not bound time** (a name of four million characters cloned at each use: 590 µs a step, 15,500 times a normal one; a constant read at recursion depth 99,990: 200 µs; an 8 MB literal: 49 µs; the last of 20,000 fields: 10 µs; pass counting over 30,000 clauses: 1.2 µs). Names are at most 255 bytes, a strict run takes at most 1 MiB of source, operations are run where they are instead of copied, a name is found through an index of the scopes that bind it, fields and clauses through an index, and literals, `len` of a lent text, `sort` of texts, `replace`, and what a loan reaches pay for the bytes they read. The worst step left is in the table below.
+- **"Lists every doorway" was false** (19% VAT truncated to the cent with `money * int`, comparisons, and `x - x % 100`: an empty review; seven displays of money not listed). Any display of a value whose type holds money or a decimal is a doorway, so is `%` of decimals and `%` and `/` of ints in code that computes with money; and the documents now say what the review can and cannot show, with the contract that stops that program.
+- **Lossy steps without a record**: a float written as a text the program goes on with is recorded with its exact binary value, and listed.
+- **Built-ins quoted whole arguments in diagnostics** (16 to 50 MB of stderr under `--max-output 1K`, 134 MB in an MCP result). Every diagnostic is cut where it is built, rendered, and written as JSON.
+- **Room kept after `pop` was not counted** (452 MB under `--max-memory 40M`, counted 32 MB, growing with the steps). An array's room counts, and `pop` gives half of it back once three quarters is empty.
+- **The audit caps had edges**: pass counts were outside the byte cap (302 KB under 2 KiB), a path could imitate a cut, and `end.steps` could pass the limit. Cuts are fields of their own, pass counts are under the caps, and `end` gives the steps within the limit and `steps_over` apart.
+- **Ordinary values took 5 to 7 times the limit** (function values 6.8, closures 5.7, tuples 5.2, maps of tuples 4.8 at 64 MiB). The model's constants are the host's sizes now, every tuple of a size shares its shape, and the room of arrays, strings, and scope tables counts: at most 1.14 times the limit, measured, 2 times tested.
+
+The worst time per charged step found after the second round, release build, Linux x86-64, a normal step about 26 to 35 ns (`--max-memory 1G` on, so the cost of counting memory is in every figure):
+
+| What one step pays for | Time per charged step | Against a normal step (28 ns) |
+|---|---|---|
+| `upper` of a text of 1 MB of `é` (a step per 1,024 bytes copied and per 1,024 built) | 960 ns | 34 times |
+| `words` of 1 MB | 860 ns | 31 times |
+| `slice` of a text of 1 MB (counting characters) | 840 ns | 30 times |
+| `len(s)` and `len(&s)` of a text of 67 MB | 750 ns | 27 times |
+| an audit record per operation (`mul` of money, `to_int` of a float), written to a file | 650 to 740 ns | 23 to 26 times |
+| `parse_int` of 100,000 digits | 530 ns | 19 times |
+| following a loan lent on at each level of a recursion 20,000 deep | 390 to 430 ns | 14 to 15 times |
+| `parse_decimal` of 100,000 digits | 380 ns | 14 times |
+| `find` in 1 MB, `to_string` of 100,000 floats | 300 ns | 11 times |
+| `map` and `filter` over 100,000 elements, `sort_by` | 120 to 170 ns | 4 to 6 times |
+| a constant read at recursion depth 99,990; a name of 255 bytes; the last of 15,000 fields; an 8 MB literal in a loop; pass counting over 30,000 clauses under `--audit` | 10 to 60 ns | 2 times at most |
+
+Every other built-in measured (about 70 cases, with their arguments chosen to be as costly as a program can make them) took less than 300 ns a step. A float with an exact value of a thousand digits, under `--audit`, is charged by the square of its size, so it stays near 40 ns a step (it took 190 µs for one step before).
+
+A third pass attacked the second round's fixes and found that the counted limits still did not bound the real process: nine high findings and nine medium ones. Each fix is a test in `crates/sarfarc/tests/review079c.rs` (and `host_memory.rs`, `cli.rs`, `mcp.rs`); the measurements before and after are the tables under "What the counted limits are for". Every number in this page that the third pass contradicted has been measured again and replaced.
+
+- **Loans were outside the count** (3.6 GB and an abort under the default 256 MiB; one step through a loan under a 64 MB map key took 13.8 ms): a loan's path shares the map keys it goes through, counts at its size, and charges its length and its keys' bytes at each use.
+- **Small maps and sets took 4 to 15 times the limit**: a map or set counts a tree node per five entries, and an emptied one gives its node back.
+- **Paths cost up to 36 µs a step with a grant**: a path pays four steps a part, and has at most 256 parts.
+- **`sarfar test` kept every test's output**, and a file of tests took the MCP server down: a report keeps 64 KiB of each test's output and 4 MiB in all, and says what it cut, in the human output, the JSON, and `sarfar mcp`.
+- **Exhaustiveness checking was exponential** (3.9 KB of source never finished checking): it counts its work and stops at 1,000,000 steps with `SFR-E0046`, and its common cases are linear.
+- **The checker copied method chains and closure bodies at every level** (280 KB aborted past 3.6 GB): a rewrite holds the receiver once and a closure's body once.
+- **The strict source cap was tested after parsing**, and without `--strict` there was none: it is tested before lexing, each import before it is read, and a check without `--strict` takes 16 MiB at most.
+- **`sarfar fmt` amplified its source 1,800 to 3,600 times**: it writes at most four times its source and 16 MiB besides.
+- **Medium**: loops and the interpreter's own tables were outside the count; several checks were quadratic in the source (match arms, enum variants, struct fields, unused declarations); import errors were not capped at 100; the review missed money inside declared and generic structs, `to_fixed` of a float, and ints entering money arithmetic; `sarfar mcp` returned audit records twice and none after a strict stop at a cap; `audit summarize` panicked at 65,535 places and took 0.34 ms a record for long numbers; the documented time, memory, and checker figures were too low; and every command panicked under `ulimit -v` of about 270 MB.
+- **Low**: an `@allow(args)` message named a flag that does not exist; pass counts were written after `truncated`; `--audit` could name the program's own source and replace it; a memory stop inside a closure pointed at line 1; the human review showed host paths; a closed pipe panicked; `audit summarize` left the `null` currency's unmeasured roundings out of its count and summed logs that were not whole.
+
+Still open after the third pass, and why: a check's memory (up to 2,600 bytes per byte of source) and the quadratic time of a block with many live loans, both bounded by the source limit and, in the end, by the operating-system limits of the next section; the transient memory of `from_json`'s parse tree; and time per step, which the model bounds only in ratio.
+
 ## What is planned
 
-Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Environment variables joined them in v0.67. Still planned: requiring them of every program that touches files or the environment, capabilities for network and process access once those exist, and an OS sandbox behind them. Resource limits and timeouts belong with that work, described for agents in `ai-native.md`. They are not hidden flags. Secret values are v0.76 (above); information-flow control is not planned.
+Declared capabilities are checked by the compiler and enforced by the interpreter since v0.52. Environment variables joined them in v0.67; strict mode (v0.79) requires them of every program run with it, arguments and standard input included, and gives every run limits. Planned for the next version: hard operating-system limits on time and memory for `sarfar run`, and a worker process for each `sarfar mcp` call, so that a call that exhausts its process does not take the server with it ("Hard operating-system limits", above). Still planned after that: capabilities for network and process access once those exist, an OS sandbox behind them, and signed or chained audit logs, described for agents in `ai-native.md`. None of these exists yet, and none is a hidden flag. Secret values are v0.76 (above); information-flow control is not planned.

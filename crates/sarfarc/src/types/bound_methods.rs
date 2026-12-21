@@ -407,7 +407,9 @@ impl Checker {
         match self.bound_lambda(recv, &recv_ty, field, *field_span, *span, Some(&want)) {
             Some(Ok((lambda, bound))) => {
                 self.bound_capture = Some(bound);
+                self.lambda_written = true;
                 let ok = self.check_lambda_against(&lambda, pattern, subst);
+                self.lambda_written = false;
                 if let Some(ty) = self.types_by_span.get(span).cloned() {
                     self.fn_value_types.insert(*field_span, ty);
                 }
@@ -450,7 +452,11 @@ impl Checker {
             LambdaWant::Nothing
         };
         self.bound_capture = bound;
+        // A closure the checker writes keeps its body in its rewrite: no
+        // source holds it (limits; see `synth_lambda`).
+        self.lambda_written = true;
         let ty = self.synth_lambda(params, ret, body, *span, want);
+        self.lambda_written = false;
         self.bound_capture = None;
         ty
     }
@@ -640,7 +646,9 @@ impl Checker {
             return true;
         }
         let lambda = self.variant_lambda(enum_name, recv_span, variant, fields, field_span, span);
+        self.lambda_written = true;
         let ok = self.check_lambda_against(&lambda, pattern, subst);
+        self.lambda_written = false;
         if let Some(ty) = self.types_by_span.get(&span).cloned() {
             self.fn_value_types.insert(field_span, ty);
         }

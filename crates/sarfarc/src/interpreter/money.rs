@@ -4,12 +4,15 @@
 //! places are `SFR-E0047`; a result that does not fit is `SFR-E0020`, as for
 //! `decimal`; and a zero divisor is `SFR-E0019` (v0.70).
 
+use super::record::exact;
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::*;
+use crate::audit::Event;
 use crate::currency::{CurrencyCheck, Shape, Step};
 use crate::decimal::{Dec, Rounding};
 use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::exact::Ratio;
 use crate::money::{find_currency, Leftover, Money, MoneyError};
 use crate::span::Span;
 
@@ -244,7 +247,11 @@ impl Vm<'_> {
                     Some(rounding) => Money::rounded(amount, &code, rounding),
                     None => Money::new(amount, &code),
                 };
-                Value::Money(m.map_err(|e| self.money_error(e, what, span))?)
+                let m = m.map_err(|e| self.money_error(e, what, span))?;
+                if let Some(rounding) = rounding {
+                    self.money_rounded(span, what, rounding, exact(amount), m)?;
+                }
+                Value::Money(m)
             }
             Builtin::ParseMoney => {
                 let text = self.pop_str(span)?;
@@ -299,6 +306,24 @@ impl Vm<'_> {
                     }
                 };
                 let parts = parts.map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    let weights = items
+                        .iter()
+                        .map(|item| match item {
+                            Value::Int(n) => n.to_string(),
+                            Value::Decimal(d) => d.to_text(),
+                            Value::Money(w) => w.amount().to_text(),
+                            _ => String::new(),
+                        })
+                        .collect();
+                    let event = Event::Allocate {
+                        currency: m.code(),
+                        amount: m.amount().to_text(),
+                        weights,
+                        result: parts.iter().map(|p| p.amount().to_text()).collect(),
+                    };
+                    self.record_event(span, event)?;
+                }
                 Value::Array(parts.into_iter().map(Value::Money).collect())
             }
             Builtin::Split => {
@@ -308,6 +333,16 @@ impl Vm<'_> {
                 let parts = m
                     .split(n, leftover)
                     .map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    let event = Event::Split {
+                        currency: m.code(),
+                        amount: m.amount().to_text(),
+                        parts: n,
+                        rule: leftover.name(),
+                        result: parts.iter().map(|p| p.amount().to_text()).collect(),
+                    };
+                    self.record_event(span, event)?;
+                }
                 Value::Array(parts.into_iter().map(Value::Money).collect())
             }
             // `convert` multiplies by its rate; `convert_div` divides.
@@ -321,7 +356,31 @@ impl Vm<'_> {
                 } else {
                     m.convert_div(&to, rate, rounding)
                 };
-                Value::Money(converted.map_err(|e| self.money_error(e, what, span))?)
+                let converted = converted.map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    let exact = if which == Builtin::Convert {
+                        exact(m.amount()).mul(&super::record::exact(rate))
+                    } else {
+                        exact(m.amount()).div(&super::record::exact(rate))
+                    };
+                    let event = Event::Conversion {
+                        builtin: if which == Builtin::Convert {
+                            "convert"
+                        } else {
+                            "convert_div"
+                        },
+                        rule: rounding.name(),
+                        from: m.code(),
+                        to: converted.code(),
+                        amount: m.amount().to_text(),
+                        rate: rate.to_text(),
+                        exact,
+                        result: super::record::exact(converted.amount()),
+                        shown: converted.amount().to_text(),
+                    };
+                    self.record_event(span, event)?;
+                }
+                Value::Money(converted)
             }
             // `mul(m, by, r)` and `div(m, by, r)`: `by` is a `decimal` or
             // an `int`.
@@ -338,13 +397,33 @@ impl Vm<'_> {
                 } else {
                     m.divided_by(by, rounding)
                 };
-                Value::Money(result.map_err(|e| self.money_error(e, what, span))?)
+                let result = result.map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    let unrounded = if which == Builtin::Mul {
+                        exact(m.amount()).mul(&exact(by))
+                    } else {
+                        exact(m.amount()).div(&exact(by))
+                    };
+                    self.money_rounded(span, what, rounding, unrounded, result)?;
+                }
+                Value::Money(result)
             }
             Builtin::Prorate => {
                 let rounding = self.pop_rounding(span)?;
                 let whole = self.pop(span)?;
                 let part = self.pop(span)?;
                 let m = self.pop_money(span)?;
+                let share = match (&part, &whole) {
+                    (Value::Int(p), Value::Int(w)) => Some((
+                        Ratio::from_int(i128::from(*p)),
+                        Ratio::from_int(i128::from(*w)),
+                    )),
+                    (Value::Decimal(p), Value::Decimal(w)) => Some((exact(*p), exact(*w))),
+                    (Value::Money(p), Value::Money(w)) => {
+                        Some((exact(p.amount()), exact(w.amount())))
+                    }
+                    _ => None,
+                };
                 let result = match (part, whole) {
                     (Value::Int(part), Value::Int(whole)) => m.prorate(part, whole, rounding),
                     (Value::Decimal(part), Value::Decimal(whole)) => {
@@ -359,7 +438,12 @@ impl Vm<'_> {
                         )
                     }
                 };
-                Value::Money(result.map_err(|e| self.money_error(e, what, span))?)
+                let result = result.map_err(|e| self.money_error(e, what, span))?;
+                if let (true, Some((part, whole))) = (self.audited(), share) {
+                    let unrounded = exact(m.amount()).mul(&part).div(&whole);
+                    self.money_rounded(span, what, rounding, unrounded, result)?;
+                }
+                Value::Money(result)
             }
             // `ratio(a, b, places, r)` (v0.71).
             Builtin::Ratio => {
@@ -370,6 +454,19 @@ impl Vm<'_> {
                 let q = a
                     .ratio(b, places, rounding)
                     .map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    let unrounded = exact(a.amount()).div(&exact(b.amount()));
+                    self.record_rounding(
+                        span,
+                        "ratio",
+                        rounding,
+                        true,
+                        None,
+                        unrounded,
+                        exact(q),
+                        q.to_text(),
+                    )?;
+                }
                 Value::Decimal(q)
             }
             Builtin::RoundTo => {
@@ -379,11 +476,38 @@ impl Vm<'_> {
                 let rounded = m
                     .round_to(places, rounding)
                     .map_err(|e| self.money_error(e, what, span))?;
+                if self.audited() {
+                    self.money_rounded(span, what, rounding, exact(m.amount()), rounded)?;
+                }
                 Value::Money(rounded)
             }
             _ => return Err(self.internal(span, "not a money built-in")),
         };
         Ok(value)
+    }
+
+    /// Record that `builtin` rounded `unrounded` to the money `result`.
+    fn money_rounded(
+        &mut self,
+        span: Span,
+        builtin: &'static str,
+        rule: Rounding,
+        unrounded: Ratio,
+        result: Money,
+    ) -> Rt<()> {
+        if !self.audited() {
+            return Ok(());
+        }
+        self.record_rounding(
+            span,
+            builtin,
+            rule,
+            true,
+            Some(result.code()),
+            unrounded,
+            exact(result.amount()),
+            result.amount().to_text(),
+        )
     }
 
     /// True when the first of the `argc` arguments on the stack is money.

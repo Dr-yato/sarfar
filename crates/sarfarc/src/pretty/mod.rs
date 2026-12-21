@@ -24,13 +24,32 @@ const RANGE_PREC: u8 = 5;
 const UNARY_PREC: u8 = 8;
 const POSTFIX_PREC: u8 = 9;
 
+/// How much larger than its source a formatted file may be (limits): four
+/// times, and 16 MiB besides. Indentation is what grows a file: blocks
+/// nested 900 deep in 1 MiB wrote 1.9 GB.
+pub fn max_formatted(source: &str) -> usize {
+    source.len().saturating_mul(4).saturating_add(16 << 20)
+}
+
 pub fn format_program(program: &Program, source: &str, comments: &[Comment]) -> String {
+    format_program_capped(program, source, comments).unwrap_or_default()
+}
+
+/// [`format_program`], or `None` when the result would be larger than
+/// [`max_formatted`]: past it, no more indentation is written, so the
+/// work stops growing, and the result is dropped.
+pub fn format_program_capped(
+    program: &Program,
+    source: &str,
+    comments: &[Comment],
+) -> Option<String> {
     let mut printer = Printer {
         lines: source_lines(source),
         comments: comments.to_vec(),
         used: vec![false; comments.len()],
         out: String::new(),
         indent: 0,
+        cap: max_formatted(source),
     };
     printer
         .comments
@@ -47,7 +66,7 @@ pub fn format_program(program: &Program, source: &str, comments: &[Comment]) -> 
     if !printer.out.ends_with('\n') {
         printer.out.push('\n');
     }
-    printer.out
+    (printer.out.len() <= printer.cap).then_some(printer.out)
 }
 
 struct Printer {
@@ -56,6 +75,8 @@ struct Printer {
     used: Vec<bool>,
     out: String,
     indent: usize,
+    /// [`max_formatted`] of the source: past it no indentation is written.
+    cap: usize,
 }
 
 impl Printer {
@@ -740,11 +761,18 @@ impl Printer {
     /// An expression as text. A multi-line one (an `if` or `match` with
     /// statements in its branches) continues at the current indent.
     fn fmt(&self, expr: &Expr) -> String {
-        let pad = "    ".repeat(self.indent);
+        let pad = if self.out.len() > self.cap {
+            String::new()
+        } else {
+            "    ".repeat(self.indent)
+        };
         fmt_expr(expr, 0).replace('\n', &format!("\n{pad}"))
     }
 
     fn write_indent(&mut self) {
+        if self.out.len() > self.cap {
+            return;
+        }
         for _ in 0..self.indent {
             self.out.push_str("    ");
         }
