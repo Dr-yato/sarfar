@@ -260,4 +260,7 @@ CHECKS = [
   "out": "EUR 5.00\nEUR 5.00\ntrue\nEUR 0.00\nnone\nfalse"},
  {"claim": "For an `Option` field of a borrowed record write `clone(l.paid).unwrap_or(zero)`, or `match l.paid { Some(value) { ... } None { ... } }`, which leaves the record as it is.",
   "check": 'struct L {\n    paid: Option[money[EUR]]\n}\n\nmain {\n    xs := [L(paid: Option.None)]\n    for l in &xs {\n        echo(l.paid.unwrap_or(money(0d, "EUR")))\n    }\n}\n', "err": "SFR-E0029"},
+ {"claim": "`break` leaves a `for` or `while` loop and `continue` goes on with its next round.",
+  "run": 'main {\n    mut total := 0\n    for i in 0..10 {\n        if i % 2 == 0 { continue }\n        if i > 6 { break }\n        total = total + i\n    }\n    echo(total)\n    mut n := 0\n    while true {\n        n = n + 1\n        if n == 3 { break }\n    }\n    echo(n)\n    mut k := 0\n    mut odd := 0\n    while k < 5 {\n        k = k + 1\n        if k % 2 == 0 { continue }\n        odd = odd + 1\n    }\n    echo(odd)\n}\n',
+  "out": "9\n3\n3"},
 ]

@@ -51,6 +51,7 @@ main {
     label := if x > 0 { "pos" } else { "neg" }   // `if` and `match` are expressions
 }
 ```
+- `break` leaves a `for` or `while` loop and `continue` goes on with its next round.
 - `int` is 64-bit and checked: overflow and division by zero stop the program. `/` on `int` rounds toward zero, `%` is the remainder.
 - Arrays, maps and structs are moved when passed or assigned. `int`, `bool`, `decimal`, `money`, `date` and `string` are copied, also when read out of a borrowed array or struct (`d := inv.due_date`, `s := parts[0]`). Use `clone(v)` for a copy of the others, or pass the value to a parameter of type `&T` (written `&v` or just `v`; `&mut v` must be written). `for x in xs` over a borrowed array loops over the borrow. `t := &xs[i]` borrows a struct out of an array.
 - The names of built-in functions are reserved: do not declare a function called `sum`, `len`, `sign`, `parse_int`, `year`, `days_in_month` and so on (a local, a parameter or a field may have such a name).
