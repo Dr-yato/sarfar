@@ -1,0 +1,41 @@
+// v0.79: an invoice whose every rounding is written down. Run it with
+// an audit log, then add the log up:
+//
+//     sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr
+//     sarfar audit summarize invoice.jsonl
+//
+// The log holds the VAT rounding, the three-way split, and the conversion,
+// each with its exact unrounded value, and a pass count per contract
+// clause. docs/audit.md walks through it.
+
+struct Line {
+    item: string,
+    net: money
+    invariant net >= money(0d, "EUR")
+}
+
+vat(net: money, rate: decimal) -> money
+    requires rate >= 0d
+    ensures result >= money(0d, "EUR")
+{
+    return mul(net, rate, Rounding.HalfUp)
+}
+
+main {
+    consulting := Line(item: "Consulting", net: money(1234.56d, "EUR"))
+    travel := Line(item: "Travel", net: money(89.99d, "EUR"))
+    lines := [consulting, travel]
+    mut net := money(0d, "EUR")
+    for line in lines {
+        net = net + line.net
+    }
+    tax := vat(net, 0.19d)
+    total := net + tax
+    echo("net {net}, VAT {tax}, total {total}")
+    shares := split(total, 3, Leftover.First)
+    usd := convert(shares[0], "USD", 1.0843d, Rounding.HalfEven)
+    for share in shares {
+        echo("a partner pays {share}")
+    }
+    echo("the first partner pays {usd}")
+}

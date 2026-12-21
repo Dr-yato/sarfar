@@ -296,6 +296,10 @@ pub struct CallReport {
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<crate::Capability>,
+    /// The records of the call's audit log, when it was asked for in the
+    /// report (`"audit": true` of `sarfar_call`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audit: Vec<crate::audit::AuditRecord>,
 }
 
 impl CallReport {
@@ -310,6 +314,7 @@ impl CallReport {
             stdout: String::new(),
             diagnostics,
             capabilities: Vec::new(),
+            audit: Vec::new(),
         }
     }
 

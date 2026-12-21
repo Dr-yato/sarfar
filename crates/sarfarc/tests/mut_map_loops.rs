@@ -257,7 +257,9 @@ fn a_mutable_map_loop_charges_steps_like_other_loops() {
         max_steps: Some(steps),
         ..RunOptions::default()
     };
-    let report = run_source_with("loop.sfr", &src, &limited(500));
+    // v0.79: building the map spends about 600 steps, and a limit below
+    // that stops it there; this one stops the loop.
+    let report = run_source_with("loop.sfr", &src, &limited(1500));
     assert!(!report.ok);
     assert_eq!(report.diagnostics.len(), 1, "{report:?}");
     assert_eq!(report.diagnostics[0].id, "SFR-E0064");

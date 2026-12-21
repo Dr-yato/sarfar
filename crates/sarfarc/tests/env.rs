@@ -289,7 +289,7 @@ fn completion_offers_env_inside_allow() {
     };
     assert_eq!(
         labels("@allow(\n", 1, 8),
-        ["read", "write", "env", "reveal"]
+        ["read", "write", "env", "args", "stdin", "reveal"]
     );
     assert_eq!(labels("@allow(en\n", 1, 10), ["env"]);
     // And the built-in where an expression goes, with its signature.

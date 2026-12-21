@@ -109,7 +109,7 @@ $ sarfar call examples/calling.sfr apply_payment --args '{"payment": {"amount": 
 | `returned` | 0 | The function returned; for a `Result`, an `Ok`. | |
 | `returned_err` | 4 | It returned the `Err` of its `Result`. `ok` is still `true`. | Nobody's: the rule's answer |
 | `refused` | 5 | `SFR-E0121` (not an entry) or `SFR-E0122` (arguments, or a `requires` they break). Nothing of the function ran. | The caller's |
-| `failed` | 1 | The program stopped while the call ran: a broken `ensures`, a run-time error, the step limit. | The program's |
+| `failed` | 1 | The program stopped while the call ran: a broken `ensures`, a run-time error, a step, memory, or output limit, also one met while the arguments were decoded or the result encoded (v0.79). | The program's |
 | `does_not_check` | 1 | The file does not check; nothing ran. | The program's |
 | `does_not_start` | 1 | It checked, and an `@allow` declaration was not granted (`SFR-E0076`). | The run's grant |
 | `cannot_be_read` | 3 | The file, the `--args-file`, or standard input could not be read, or is not UTF-8 (`SFR-E0024`). The report has the same shape. | The run's |
@@ -151,14 +151,16 @@ error[SFR-E0121]: `paid_total` is not marked `@entry`, so a host cannot call it
 - **Data never becomes code.** The code the compiler writes for a call names the function, its parameters, and their types, taken from the file's declarations; the host's text reaches it only while it runs, as a value, through a built-in no program can name. Text that would be code if it were pasted into a source file is a string like any other.
 - **Nothing runs on arguments that are wrong.** An argument is decoded completely, every struct in it checked, and every `requires` holds, before the first statement of the function runs.
 - **Deterministic.** The same file, function, and arguments give byte-identical output: a call reads nothing but its arguments, unless the run grants a file or a variable. Struct fields are written in declared order and maps in their keys' order.
-- **The program's own limits apply.** `sarfar call` has no step limit, as `sarfar run` has none; `sarfar_call` has the step limit of `sarfar_run` (10,000,000 by default, `max_steps`), which counts the decode and the encode as `from_json` and `to_json` count (`json.md`). Recursion keeps its cap.
+- **The limits of a run apply (v0.79).** `sarfar call` takes `--max-steps`, `--max-memory`, `--max-output`, `--max-source`, `--strict`, and `--audit FILE` as `sarfar run` does, with the same defaults under `--strict`, and `sarfar_call` takes `max_steps` (10,000,000 by default), `max_memory` (256 MiB), `max_output`, `max_source`, `strict`, and `audit` as `sarfar_run` does. The arguments' text, their decode, and the result's encode count against them as `from_json` and `to_json` count (`json.md`). Recursion keeps its cap.
+- **A limit met while the arguments are taken in or decoded is a stop, not a refusal.** It is `failed`, exit code 1, with `SFR-E0064` or `SFR-E0109` at the function, never `refused` (exit 5): the same arguments may pass under a larger limit, and the limit belongs to whoever runs the program, who may not be the caller. A refusal (`SFR-E0122`) says the arguments are wrong for the function's types or its `requires` whatever the limits.
+- **The audit log of a call** (`--audit FILE`, `"audit": true`) has a `call` field in its header with the function's name and the length and SHA-256 of the arguments' text, and a `result` field in its `end` record with the length and SHA-256 of the result's text, never the arguments or the result themselves, which may hold secrets (`audit.md`).
 - **A secret argument stays secret** (`secrets.md`): nothing of it is in a refusal, a broken rule, the program's output, or the result.
 
 ## What is not guaranteed
 
 - **A call is one call.** There is no session and no state between calls, and no transaction across several calls: a host that calls `post` twice posts twice.
 - **No network.** A host runs `sarfar call` as a process, or talks to `sarfar mcp` over stdio. There is no HTTP server.
-- **Time and memory are not limited** by `sarfar call`, beyond the step limit of `sarfar_call`. A host that calls code it does not trust runs it under its own limits.
+- **The limits are counted, not enforced by the operating system** (`security.md`): a step is not a unit of time, and memory is counted in a fixed model. A host that calls code it does not trust runs it under its own operating-system limits as well, until the next version adds them.
 - **A request to `sarfar mcp` nests at most 128 levels**, the limit of its JSON-RPC reader; a deeper one is answered with `-32700` and the request's id. Arguments that nest deeper go as a string (`"arguments": "{...}"`), read by SARFAR's reader up to 1,000 levels. A key written twice anywhere in a request is refused (`-32600`, with the id), for every tool: no reader settles it.
 - **The program's own text, and `sarfar_run`'s `input` and `args`, are bounded only by the size of the request.**
 - **A plain `string` parameter is not a secret**, however it is used: declare `secret[string]` for what must not be shown.
@@ -187,4 +189,4 @@ This is the text a model writing SARFAR, or an integration calling it, is given,
 
 ## What v0.78 leaves out
 
-An HTTP or any network server, sessions with state between calls, several calls in one transaction, async, and a schema language beyond what the types say. A per-call memory or time limit (the version with resource limits adds them to `run`, `test`, and the MCP tools). Renaming a parameter for JSON: the keys are the parameter names. Calling a method or a function of an imported file by name. Positional arguments.
+An HTTP or any network server, sessions with state between calls, several calls in one transaction, async, and a schema language beyond what the types say. Operating-system limits on a call's time and memory (planned for the next version; v0.79 counts them, `security.md`). Renaming a parameter for JSON: the keys are the parameter names. Calling a method or a function of an imported file by name. Positional arguments.

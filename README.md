@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for money, accounting, banking and ERP logic written by AI agents: a wrong program stops instead of returning wrong money.**
 
-> **Status: v0.78 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
+> **Status: v0.79 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no operating-system sandbox. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2298 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2422 tests passing
 
 ## Why
 
@@ -141,13 +141,15 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 | Secret values | `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)`; diagnostics and reports show `<secret>`. Not information-flow control | [secret values](docs/tour.md#secret-values), [docs/secrets.md](docs/secrets.md) |
 | Typed JSON | Data from outside becomes values only through a declared type; nothing is converted, defaulted, rounded, or ignored, an invariant holds for what is decoded, and no code of the program can take the built-ins' names | [typed JSON](docs/tour.md#typed-json), [docs/json.md](docs/json.md) |
 | Calling a function | Only a function marked `@entry` can be called; its arguments are data, decoded strictly before it runs, and its result comes back as JSON | [calling a function](docs/tour.md#calling-a-function), [docs/calling.md](docs/calling.md) |
+| Limits, strict mode, audit log | Steps, memory, output and source can be limited on every run and call, in a deterministic counted model, not an enforced bound; `--strict` makes every capability declared and every run limited; `--audit` logs every rounding with its exact value | [limits](docs/tour.md#limits-strict-mode-and-the-audit-log), [docs/audit.md](docs/audit.md), [docs/security.md](docs/security.md) |
 | Capabilities | A program reads no file and no environment variable it was not granted, and may declare what it needs | [permissions](docs/tour.md#input-output-and-permissions), [declared capabilities](docs/tour.md#declared-capabilities-allow), [docs/security.md](docs/security.md) |
 
 ## For agents
 
 - **Stable diagnostic ids with fixes.** Every error has an `SFR-E` id, a span, the expected and actual types, a suggested fix meant to work when pasted, and a link to [docs/diagnostics.md](docs/diagnostics.md).
 - **JSON output.** `--output json` on `check`, `run` and `test` prints the same diagnostics as data.
-- **MCP server.** `sarfar mcp` serves check, run, test, format, explain, and read-only navigation tools over stdio, with a step limit and no file access unless the call grants it. See [docs/mcp.md](docs/mcp.md).
+- **MCP server.** `sarfar mcp` serves check, run, test, format, explain, and read-only navigation tools over stdio, with step, memory, and output limits and no file access unless the call grants it. See [docs/mcp.md](docs/mcp.md).
+- **Code an agent wrote, run with limits.** `--strict` on `run`, `test`, `check`, and `call` (`"strict": true` on the tools) requires every capability declared and applies default limits; `sarfar check --strict` lists for a reviewer the contracts, the entries, the rounding conventions chosen, and every place money leaves exact arithmetic; `--audit FILE` writes a log of every rounding with its exact value. See [docs/audit.md](docs/audit.md).
 - **Calling a rule.** `sarfar call FILE FUNCTION --args JSON`, and the MCP tools `sarfar_call` and `sarfar_entries`, call an `@entry` function with JSON arguments and list what may be called, with JSON Schemas and contracts. See [docs/calling.md](docs/calling.md).
 - **Language server.** `sarfar lsp` gives errors as you type, hover, go to definition, completion, references and rename. See [docs/editors.md](docs/editors.md).
 
@@ -158,8 +160,9 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 - **No native compiler.** `sarfar build` exits with code 2. Programs run in a tree-walking interpreter.
 - **Prototype speed.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
 - **No OS sandbox.** Capability checks live inside the interpreter, in the host's process.
-- **No audit log**, no human-approval gate, and no network, database, or process access.
-- **A call is one process, one call.** `sarfar call` has no time or memory limit (like `sarfar run`; `sarfar_call` has the step limit of the MCP tools), no network server, no state between calls, and no transaction across calls.
+- **The limits are a counted model, not an enforced bound.** `--max-steps` and `--max-memory` count interpreter operations and the program's values in a fixed model, so a stop is the same on every machine; the process's real time and memory follow only as far as measured (a step up to about 40 times a normal one, memory up to about twice the limit, the checker up to about 2,600 bytes per byte of source; [docs/security.md](docs/security.md)). Operating-system limits that enforce come in the next version.
+- **The audit log is not signed or chained**, and only a run and a call write one. No human-approval gate, and no network, database, or process access.
+- **A call is one process, one call.** No network server, no state between calls, and no transaction across calls.
 - **Money has limits.** A fixed table of 33 currencies, no exchange-rate source (a conversion takes a rate the program supplies), no money literals. Dates have no clock, times of day, time zones, or business-day calendars.
 - **Contracts are run-time checks**, not proofs: no `old(expr)` and no loop invariants.
 - **JSON is typed only.** No dynamic JSON value, no renamed keys, no pretty-printed form. An `int` is written as a JSON number, which a consumer that parses floats damages above 2^53. A program reads a document from a file or, since v0.78, all of standard input with `read_input()`.
@@ -201,6 +204,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--output human\|json]` | Run the `test "name" { ... }` blocks of a program and report each |
 | `sarfar call <file> <function> --args JSON`, `sarfar call <file> --list` | Call an `@entry` function with JSON arguments and print its result as JSON; list the entries ([docs/calling.md](docs/calling.md)) |
+| `--strict`, `--max-steps N`, `--max-memory BYTES`, `--max-output BYTES`, `--audit FILE` on `run`, `test`, `call`; `sarfar audit summarize <log>` | Limits, strict mode, and the audit log, and the totals of a log ([docs/audit.md](docs/audit.md)) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps comments and is idempotent |
 | `sarfar new <name>`, `sarfar lock` | Create a package, and write its `sarfar.lock` ([docs/packages.md](docs/packages.md)) |
 | `sarfar lsp`, `sarfar mcp` | Language server and Model Context Protocol server, over stdio |
@@ -219,7 +223,8 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/cli.md](docs/cli.md) | The command line in full |
 | [docs/agents.md](docs/agents.md) | JSON diagnostics, the language server, and the MCP server |
 | [docs/contracts.md](docs/contracts.md) | Contracts for the reviewer: what a rule can state, rules of accounting, what a reviewer must still read |
-| [docs/security.md](docs/security.md) | Security design and current limits |
+| [docs/security.md](docs/security.md) | Security design and current limits, with the measured worst cases of the counted limits |
+| [docs/audit.md](docs/audit.md) | Limits, strict mode, the review of `check --strict`, and the audit log: its schema, a worked example, `sarfar audit summarize` |
 | [docs/secrets.md](docs/secrets.md) | Secret values: the rules, the table of every built-in, what is and is not claimed, how a reviewer uses it |
 | [docs/calling.md](docs/calling.md) | Calling a function: `@entry`, `sarfar call`, the arguments and the result, status and exit codes, what is guaranteed, the card for an AI model |
 | [docs/json.md](docs/json.md) | Typed JSON: how each type is read and written, the strict rules, what a reviewer and a consumer must know, the card for an AI model |
@@ -236,7 +241,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 
 ## Roadmap
 
-Since 2026-12-13 the project has one goal: to be the safest language for AI agents that write money, accounting, banking and ERP logic. A native compiler, an OS sandbox and an audit log are planned and not built. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
+Since 2026-12-13 the project has one goal: to be the safest language for AI agents that write money, accounting, banking and ERP logic. A native compiler and an OS sandbox are planned and not built; operating-system limits on time and memory come in the next version. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
 
 ## Contributing
 

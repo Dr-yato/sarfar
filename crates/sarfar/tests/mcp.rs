@@ -150,7 +150,14 @@ impl Server {
         if let Some(structured) = result.get("structuredContent") {
             let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap())
                 .expect("the text content is the structured content as JSON");
-            assert_eq!(&text, structured);
+            // Audit records go once, in the structured content; the text
+            // counts them (third review).
+            let mut expected = structured.clone();
+            if let Some(records) = structured.get("audit").and_then(Value::as_array) {
+                expected["audit"] =
+                    json!(format!("{} records, in structuredContent", records.len()));
+            }
+            assert_eq!(text, expected);
         }
         result
     }
@@ -459,8 +466,30 @@ fn tools_list_gives_every_tool_its_schemas() {
         };
         assert_eq!(input["required"], required, "{name}");
         let runs = name == "sarfar_run" || name == "sarfar_test" || name == "sarfar_call";
-        for key in ["max_steps", "allow_read", "allow_write", "allow_env"] {
+        for key in [
+            "max_steps",
+            "max_memory",
+            "max_output",
+            "allow_read",
+            "allow_write",
+            "allow_env",
+        ] {
             assert_eq!(props.contains_key(key), runs, "{name}.{key}");
+        }
+        // v0.79: strict mode on every tool that checks or runs, the audit
+        // log on a run.
+        assert_eq!(
+            props.contains_key("strict"),
+            runs || name == "sarfar_check",
+            "{name}.strict"
+        );
+        // v0.79: and on a call.
+        for key in ["audit", "audit_max_records"] {
+            assert_eq!(
+                props.contains_key(key),
+                name == "sarfar_run" || name == "sarfar_call",
+                "{name}.{key}"
+            );
         }
         if runs {
             assert_eq!(props["max_steps"]["type"], "integer");
@@ -3829,4 +3858,179 @@ fn a_result_is_the_exact_text_on_stdout_in_json_and_over_mcp() {
     assert!(reply.contains(&structured), "{reply}");
     server.finish();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// v0.79: every run has a memory and an output limit, `strict` refuses
+/// undeclared capabilities and reviews a program, and `audit` returns the
+/// log.
+#[test]
+fn limits_strict_mode_and_the_audit_log_reach_the_tools() {
+    let mut server = Server::ready();
+    let big = "main {\n    s := repeated(\"x\", 100000)\n    echo(\"done\")\n}\n";
+    let result = server.call("sarfar_run", json!({"source": big, "max_memory": 20000}));
+    let diag = first_diagnostic(&result);
+    assert_eq!(diag["id"], "SFR-E0109");
+    assert_eq!(diag["category"], "limit");
+    let fix = diag["suggested_fix"].as_str().unwrap();
+    assert!(fix.contains("`\"max_memory\": 40000`"), "{fix}");
+    // The default leaves room for it.
+    let result = server.call("sarfar_run", json!({"source": big}));
+    assert_eq!(structured(&result)["stdout"], "done\n", "{result}");
+    let loud = "main {\n    echo(\"abc\")\n    echo(\"def\")\n}\n";
+    let result = server.call("sarfar_run", json!({"source": loud, "max_output": 5}));
+    let out = structured(&result);
+    assert_eq!(out["stdout"], "abc\n");
+    assert_eq!(out["diagnostics"][0]["id"], "SFR-E0110");
+    for (key, bad) in [
+        ("max_memory", json!(0)),
+        ("max_output", json!("1M")),
+        ("strict", json!("yes")),
+        ("audit", json!(1)),
+        ("audit_max_records", json!(5)),
+    ] {
+        let result = server.call("sarfar_run", json!({"source": loud, key: bad}));
+        let text = argument_error(&result);
+        assert!(text.contains(key), "{key}: {text}");
+    }
+
+    // Strict mode: `args()` needs `@allow(args)`, in check, run, and test.
+    let uses_args = "main {\n    echo(len(args()))\n}\n";
+    for tool in ["sarfar_check", "sarfar_run"] {
+        let result = server.call(tool, json!({"source": uses_args, "strict": true}));
+        assert_eq!(first_diagnostic(&result)["id"], "SFR-E0075", "{tool}");
+        let result = server.call(tool, json!({"source": uses_args}));
+        assert_eq!(result["isError"], false, "{tool}: {result}");
+    }
+    let tests = "test \"t\" {\n    assert(len(args()) == 0)\n}\n";
+    let result = server.call("sarfar_test", json!({"source": tests, "strict": true}));
+    assert_eq!(structured(&result)["status"], "does_not_check", "{result}");
+
+    // The review of a strict check.
+    let reviewed = "main {\n    x := mul(money(1.00d, \"EUR\"), 0.5d, Rounding.HalfEven)\n    echo(amount(x))\n}\n";
+    let result = server.call("sarfar_check", json!({"source": reviewed, "strict": true}));
+    let review = &structured(&result)["review"];
+    assert_eq!(review["choices"][0]["variant"], "HalfEven", "{result}");
+    assert_eq!(review["unwraps"][0]["line"], 3);
+    assert_eq!(review["limits"]["max_steps"], 10_000_000);
+    assert_eq!(review["limits"]["max_memory"], 256 * 1024 * 1024);
+
+    // The audit log, in the result.
+    let result = server.call("sarfar_run", json!({"source": reviewed, "audit": true}));
+    let out = structured(&result);
+    assert_eq!(out["stdout"], "0.50\n");
+    let audit = out["audit"].as_array().unwrap();
+    assert_eq!(audit[0]["record"], "header");
+    assert_eq!(audit[1]["record"], "rounding");
+    assert_eq!(audit[1]["exact"], "0.5");
+    assert_eq!(audit[1]["rule"], "HalfEven");
+    assert_eq!(audit.last().unwrap()["record"], "end");
+    let result = server.call("sarfar_run", json!({"source": reviewed}));
+    assert!(structured(&result).get("audit").is_none());
+    server.finish();
+}
+
+/// v0.79 (second review, N2): a program whose types double at every line
+/// gets `SFR-E0046` from every tool that checks it, and the server lives
+/// on to answer the next call.
+#[test]
+fn a_type_that_doubles_at_every_line_is_a_diagnostic_over_mcp() {
+    let mut body = String::from("    t0 := (0, 0)\n");
+    for i in 1..30 {
+        body.push_str(&format!("    t{i} := (t{}, t{})\n", i - 1, i - 1));
+    }
+    let program = format!("main {{\n{body}    echo(1)\n}}\n");
+    let tests = format!("test \"t\" {{\n{body}    assert(true)\n}}\n");
+    let mut server = Server::ready();
+    for (tool, source) in [
+        ("sarfar_check", &program),
+        ("sarfar_run", &program),
+        ("sarfar_test", &tests),
+    ] {
+        let result = server.call(tool, json!({"source": source}));
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        assert_eq!(
+            first_diagnostic(&result)["id"],
+            "SFR-E0046",
+            "{tool}: {result}"
+        );
+    }
+    let result = server.call("sarfar_run", json!({"source": "main {\n    echo(2)\n}\n"}));
+    assert_eq!(structured(&result)["stdout"], "2\n");
+    server.finish();
+}
+
+/// v0.79 (second review): `max_source` limits a strict call's source.
+#[test]
+fn strict_calls_take_a_source_limit() {
+    let mut server = Server::ready();
+    let source = "main {\n    echo(1)\n}\n";
+    for tool in ["sarfar_check", "sarfar_run", "sarfar_test"] {
+        // Since the third review `max_source` holds without `strict` too.
+        let result = server.call(tool, json!({"source": source, "max_source": 8}));
+        assert_eq!(
+            first_diagnostic(&result)["id"],
+            "SFR-E0046",
+            "{tool}: {result}"
+        );
+        let result = server.call(
+            tool,
+            json!({"source": source, "strict": true, "max_source": 8}),
+        );
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        assert_eq!(
+            first_diagnostic(&result)["id"],
+            "SFR-E0046",
+            "{tool}: {result}"
+        );
+    }
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": source, "strict": true, "max_source": 1024}),
+    );
+    assert_eq!(structured(&result)["stdout"], "1\n");
+    server.finish();
+}
+
+/// v0.79: `sarfar_call` takes the limits, `strict`, and `audit` of
+/// `sarfar_run`; the records go once; `sarfar_run`'s `input` and `args`
+/// have a bound.
+#[test]
+fn sarfar_call_takes_the_limits_and_the_audit_log() {
+    let mut server = Server::ready();
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/calling.sfr"),
+    )
+    .unwrap();
+    let args = json!({"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"});
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": source, "function": "vat", "arguments": args, "max_steps": 10}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0064");
+    assert_eq!(structured(&result)["status"], "failed");
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": source, "function": "vat", "arguments": args, "audit": true, "strict": true}),
+    );
+    let out = structured(&result);
+    assert_eq!(out["status"], "returned", "{result}");
+    let records = out["audit"].as_array().unwrap();
+    assert_eq!(records[0]["call"]["function"], "vat");
+    assert!(records[0]["strict"].as_bool().unwrap());
+    assert!(!result["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("\"record\""));
+    let result = server.call(
+        "sarfar_call",
+        json!({"source": source, "function": "vat", "arguments": args, "max_source": 100}),
+    );
+    assert_eq!(first_diagnostic(&result)["id"], "SFR-E0046");
+    let big = "x".repeat(sarfarc::MAX_ARGUMENT_BYTES + 1);
+    let result = server.call(
+        "sarfar_run",
+        json!({"source": "main {\n    echo(1)\n}\n", "input": big}),
+    );
+    assert!(argument_error(&result).contains("`input` and `args`"));
+    server.finish();
 }

@@ -57,11 +57,11 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.78.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.79.0.
 
 ## Language tour
 
-Every snippet below was run against v0.78. The full EBNF is in [docs/grammar.md](grammar.md).
+Every snippet below was run against v0.79. The full EBNF is in [docs/grammar.md](grammar.md).
 
 ### Variables and mutation
 
@@ -5424,3 +5424,131 @@ $ sarfar call examples/calling.sfr --list
 ```
 
 A function returning `Result` gives `{"Ok":{"value":...}}` or `{"Err":{"error":...}}`, and an `Err` exits with 4. The contract between a host and a file, the status of each outcome, and what is and is not guaranteed are in [docs/calling.md](calling.md).
+
+### Limits, strict mode, and the audit log
+
+Since v0.79 every way of running a program can bound it, and `--strict` always does: `--max-steps N` (`SFR-E0064`), `--max-memory BYTES` (`SFR-E0109`), `--max-output BYTES` (`SFR-E0110`), and `--max-source BYTES` (`SFR-E0046`) on `sarfar run`, `sarfar test`, and `sarfar call`, and `max_steps`, `max_memory`, `max_output`, and `max_source` on the MCP tools. These limits are a **deterministic counted model**: steps are interpreter operations, and memory is the interpreter's count of the program's values in a fixed model, never what the operating system reports. A program stops at the same operation on every machine, so a stop can be reproduced and written into a test; but the model bounds the process's real time and memory only as far as `security.md` measured it, and operating-system limits, which enforce, come in the next version. A step limit stops a loop:
+
+```console
+$ sarfar run --max-steps 300 examples/leaderboard.sfr
+error[SFR-E0064]: stopped after 300 interpreter steps; this loop or call may never end
+  --> examples/leaderboard.sfr:13:5
+   |
+13 |     for name, total in &points {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar run --max-steps 600` doubles it.
+   = docs: docs/diagnostics.md#sfr-e0064
+```
+
+A memory limit stops the operation that would pass it, with the count and the limit:
+
+```console
+$ sarfar run --max-memory 2K examples/leaderboard.sfr
+error[SFR-E0109]: the program's values would take 2955 bytes, over the memory limit of 2048 bytes
+  --> examples/leaderboard.sfr:6:5
+  |
+6 |     for game in ["ada:3", "lin:5", "ada:4", "bob:1", "lin:2"] {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = suggested fix: Use less memory, or raise the limit: `sarfar run --max-memory 4096` doubles it.
+  = docs: docs/diagnostics.md#sfr-e0109
+```
+
+`--strict` is for code somebody else wrote, an AI agent included. Every capability is declared in the file that uses it, `args()` and `read_line()` included, and the limits a run does not set default to 100,000,000 steps, 256 MiB of memory, 16 MiB of output, and 1 MiB of source. A program that reads a file without saying so does not start:
+
+```console
+$ sarfar run --strict examples/grep.sfr
+error[SFR-E0075]: this file calls `read_file` without declaring `@allow(read)`
+  --> examples/grep.sfr:8:17
+  |
+8 |         text := read_file(argv[1])?
+  |                 ^^^^^^^^^
+  |
+  = suggested fix: Add `@allow(read: "dir/")` for the directory it uses, or `@allow(read)` for any directory the run grants, at the top of this file. Under `--strict` every file declares the access its own code uses.
+  = docs: docs/diagnostics.md#sfr-e0075
+
+error[SFR-E0075]: this file calls `read_line` without declaring `@allow(stdin)`
+  --> examples/grep.sfr:13:15
+   |
+13 |         match read_line() {
+   |               ^^^^^^^^^
+   |
+   = suggested fix: Add `@allow(stdin)`, at the top of this file. Under `--strict` every file declares the access its own code uses.
+   = docs: docs/diagnostics.md#sfr-e0075
+
+error[SFR-E0075]: this file calls `args` without declaring `@allow(args)`
+  --> examples/grep.sfr:26:13
+   |
+26 |     argv := args()
+   |             ^^^^
+   |
+   = suggested fix: Add `@allow(args)`, at the top of this file. Under `--strict` every file declares the access its own code uses.
+   = docs: docs/diagnostics.md#sfr-e0075
+```
+
+`sarfar check --strict` lists for review what the program decides: its contracts, every rounding convention it chooses, every place money leaves exact arithmetic (a "doorway"), and the limits of a strict run:
+
+```console
+$ sarfar check --strict examples/audited_invoice.sfr
+review (--strict):
+examples/audited_invoice.sfr:11: struct `Line`
+    examples/audited_invoice.sfr:14: invariant net >= money(0d, "EUR")
+examples/audited_invoice.sfr:17: function `vat`
+    examples/audited_invoice.sfr:18: requires rate >= 0d
+    examples/audited_invoice.sfr:19: ensures result >= money(0d, "EUR")
+examples/audited_invoice.sfr:21:27: chooses Rounding.HalfUp in vat
+examples/audited_invoice.sfr:35:31: chooses Leftover.First in main
+examples/audited_invoice.sfr:36:47: chooses Rounding.HalfEven in main
+examples/audited_invoice.sfr:34:16: a money or decimal value leaves exact arithmetic through `interpolation` in main
+examples/audited_invoice.sfr:34:27: a money or decimal value leaves exact arithmetic through `interpolation` in main
+examples/audited_invoice.sfr:34:40: a money or decimal value leaves exact arithmetic through `interpolation` in main
+examples/audited_invoice.sfr:38:31: a money or decimal value leaves exact arithmetic through `interpolation` in main
+examples/audited_invoice.sfr:40:35: a money or decimal value leaves exact arithmetic through `interpolation` in main
+5 doorways of exact arithmetic: what happens on the other side is the program's own arithmetic; ask for a reason for each
+limits: --max-steps 100000000 --max-memory 268435456 --max-output 16777216 --max-source 1048576 --audit-max-records 100000 --audit-max-bytes 67108864
+```
+
+`--audit FILE` writes a JSON Lines log of every rounding with its exact unrounded value, every split, allocation, conversion, capability use, and contract check, written by the interpreter, out of the program's reach. `sarfar audit summarize` adds it up:
+
+```console
+$ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr && sarfar audit summarize invoice.jsonl
+net EUR 1324.55, VAT EUR 251.66, total EUR 1576.21
+a partner pays EUR 525.41
+a partner pays EUR 525.40
+a partner pays EUR 525.40
+the first partner pays USD 569.70
+8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
+status: finished
+roundings by rule:
+  HalfEven: 1
+  HalfUp: 1
+rounding differences by currency (result minus exact):
+  EUR: sum -0.0045 over 1 rounding; sum of sizes 0.0045
+  USD: sum -0.002063 over 1 rounding; sum of sizes 0.002063
+largest single difference: -0.0045 EUR at audited_invoice.sfr:21 in vat (`mul`, HalfUp)
+```
+
+A call of an `@entry` function takes the same limits, and decoding its arguments and encoding its result count against them; a limit met there is a stop of the program (exit 1), not a refusal of the caller's arguments (exit 5):
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --max-steps 20
+error[SFR-E0064]: stopped after 20 interpreter steps; this loop or call may never end, while checking `requires rate >= 0d && rate <= 1d` of `vat` (line 30 of the file that declares `vat`)
+  --> examples/calling.sfr:29:1
+   |
+29 | vat(net: money[EUR], rate: decimal) -> money[EUR]
+   | ^^^
+   |
+   = suggested fix: Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar call --max-steps 40` doubles it.
+   = docs: docs/diagnostics.md#sfr-e0064
+```
+
+The audit log of a call names the function and gives the length and SHA-256 of the arguments, and its `end` record those of the result, never their text, which may hold secrets:
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
+{"amount":"19.00","currency":"EUR"}
+{"record":"header","seq":1,"sarfar":"0.79.0","files":[{"file":"calling.sfr","sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true,"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"}}}
+```
+
+The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).

@@ -19,6 +19,7 @@ pub(super) fn rewrite_program(
     reads: &HashSet<Span>,
 ) -> Program {
     let rw = Rewriter {
+        receivers: Default::default(),
         calls,
         rename: None,
         units: Some(units),
@@ -84,6 +85,9 @@ pub(super) fn rewrite_program(
 
 pub(super) struct Rewriter<'a> {
     calls: &'a HashMap<Span, Expr>,
+    /// The receivers, rewritten, of the method calls being rewritten,
+    /// innermost last (see [`hollow`]).
+    receivers: std::cell::RefCell<Vec<Option<Expr>>>,
     /// Renames the callee of a call, used by lowering (v0.23).
     rename: Option<Rename<'a>>,
     /// Names in patterns that are unit variants (v0.31); see
@@ -102,6 +106,7 @@ impl<'a> Rewriter<'a> {
     /// A rewriter that only renames callees: the calls are already plain.
     pub(super) fn renaming(calls: &'a HashMap<Span, Expr>, rename: Rename<'a>) -> Self {
         Rewriter {
+            receivers: Default::default(),
             calls,
             rename: Some(rename),
             units: None,
@@ -359,6 +364,18 @@ impl<'a> Rewriter<'a> {
     }
 
     fn expr(&self, expr: &Expr) -> Expr {
+        if let Expr::Name { name, .. } = expr {
+            if name == RECEIVER {
+                if let Some(receiver) = self
+                    .receivers
+                    .borrow_mut()
+                    .last_mut()
+                    .and_then(Option::take)
+                {
+                    return receiver;
+                }
+            }
+        }
         // A method call becomes its plain call; a call of a function value an
         // `Apply`, a function used as a value a `FuncRef`, and a closure gets
         // its captures (v0.25).
@@ -374,6 +391,39 @@ impl<'a> Rewriter<'a> {
         | Expr::Field { span, .. } = expr
         {
             if let Some(plain) = self.calls.get(span) {
+                // A closure's rewrite keeps its signature; its body is the
+                // one written (limits: a copy of each body held nested
+                // closures the square of their size).
+                if let (
+                    Expr::Lambda {
+                        params,
+                        ret,
+                        captures,
+                        span,
+                        ..
+                    },
+                    Expr::Lambda { body, .. },
+                ) = (plain, expr)
+                {
+                    return Expr::Lambda {
+                        params: params.clone(),
+                        ret: ret.clone(),
+                        body: self.block(body),
+                        captures: captures.clone(),
+                        span: *span,
+                    };
+                }
+                // The receiver of a method call as written stands where
+                // the kept call names [`RECEIVER`].
+                if let Expr::Call { callee, .. } = expr {
+                    if let Expr::Field { recv, .. } = callee.as_ref() {
+                        let rewritten = self.expr(recv);
+                        self.receivers.borrow_mut().push(Some(rewritten));
+                        let out = self.children(plain);
+                        self.receivers.borrow_mut().pop();
+                        return out;
+                    }
+                }
                 // The plain call's arguments may hold method calls of their own.
                 return self.children(plain);
             }
@@ -568,4 +618,44 @@ impl<'a> Rewriter<'a> {
             | Expr::Error { .. } => expr.clone(),
         }
     }
+}
+
+/// The name that stands, in a rewritten method call kept for later, for the
+/// receiver of the call as written (limits). `$` starts no program name.
+pub(super) const RECEIVER: &str = "$receiver";
+
+/// In `plain`, the rewritten call of the method call whose callee is
+/// `callee`, replace the receiver when it is itself a call by
+/// [`RECEIVER`]: the rewriter puts the receiver as written back, so the
+/// kept call does not hold a copy of the whole chain before it (a chain
+/// of 499 calls held the square of them, gigabytes).
+pub(super) fn hollow(plain: &mut Expr, callee: &Expr) {
+    if let Expr::Field { recv, .. } = callee {
+        hollow_receiver(plain, recv);
+    }
+}
+
+/// [`hollow`] with the receiver as written.
+pub(super) fn hollow_receiver(plain: &mut Expr, recv: &Expr) {
+    if !matches!(recv, Expr::Call { .. }) {
+        return;
+    }
+    let target = recv.span();
+    let Expr::Call { args, .. } = plain else {
+        return;
+    };
+    let Some(first) = args.first_mut() else {
+        return;
+    };
+    let slot = match first {
+        Expr::Borrow { expr, .. } | Expr::TempRef { expr, .. } if expr.span() == target => {
+            expr.as_mut()
+        }
+        other if other.span() == target => other,
+        _ => return,
+    };
+    *slot = Expr::Name {
+        name: RECEIVER.to_string(),
+        span: target,
+    };
 }

@@ -83,11 +83,18 @@ fn a_stop_inside_the_prelude_points_at_the_program_s_call() {
 }
 
 #[test]
-fn straight_line_code_is_never_cut_off() {
+fn straight_line_code_is_held_to_the_limit_too() {
+    // Until v0.79 straight-line code was never cut off; a second-model
+    // review showed that let a program do unbounded work under any limit.
     let src = "main {\n    a := 1\n    b := a + 2\n    echo(b * 10)\n}\n";
     let report = run_source_with("line.sfr", src, &limited(1));
-    assert!(report.ok, "{}", render_human(&report.diagnostics));
-    assert_eq!(report.stdout, "30\n");
+    assert!(!report.ok);
+    assert_eq!(report.stdout, "");
+    assert_eq!(report.diagnostics[0].id, "SFR-E0064");
+    // A limit as large as the program's steps lets it end.
+    let roomy = run_source_with("line.sfr", src, &limited(100));
+    assert!(roomy.ok, "{}", render_human(&roomy.diagnostics));
+    assert_eq!(roomy.stdout, "30\n");
 }
 
 #[test]

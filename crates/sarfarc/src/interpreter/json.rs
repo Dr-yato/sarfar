@@ -14,7 +14,6 @@
 //! refuse and report.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 
 use super::ops::Clause;
 use super::value::{Fields, MapKey, RefStep, Value};
@@ -159,9 +158,29 @@ impl Vm<'_> {
                 let mut depth = 0;
                 let writing = Writing { codec, which, span };
                 let tree = self.tree_of(&value, codec.root, &mut depth, &writing)?;
+                // The document's tree and its text are counted before the
+                // text is kept (limits): a result too large for the memory
+                // limit is `SFR-E0109` at the call.
+                // The value written is held here, off the stack, so it is
+                // added to what a count finds.
+                let held = if self.budget.limited() {
+                    super::budget::size(&value).0 + tree_bytes(&tree)
+                } else {
+                    0
+                };
+                if self.budget.limited() {
+                    self.reserve(held, which.name(), span)?;
+                }
                 match json::encode(&tree, codec, decimals) {
                     Ok(text) => {
                         self.json_steps(text.len() as u64 / 64, span)?;
+                        if self.budget.limited() {
+                            self.reserve(
+                                held + super::record::text_size(text.len() as u64),
+                                which.name(),
+                                span,
+                            )?;
+                        }
                         self.stack.push(Value::Str(text));
                         Ok(())
                     }
@@ -194,6 +213,12 @@ impl Vm<'_> {
             Ok(tree) => tree,
             Err(message) => return self.decode_failed(message, span),
         };
+        // The values the document will become are counted before they are
+        // built (limits): a document too large for the memory limit is
+        // `SFR-E0109` at the call, and no value of it is made.
+        if self.budget.limited() {
+            self.reserve(tree_bytes(&tree), "from_json", span)?;
+        }
         let mut building = Building {
             codec,
             defaults: &parsed.defaults,
@@ -280,7 +305,7 @@ impl Vm<'_> {
         let message = format!(
             "{path}: this `{}` does not meet `{}`",
             clause.owner,
-            super::shorten(clause.text.clone())
+            super::value::shorten_text(&clause.text)
         );
         self.scopes.truncate(decoding.holder);
         self.stack.truncate(frame.stack_base);
@@ -320,7 +345,7 @@ impl Vm<'_> {
                 // A secret is the value it holds: no step of the path.
                 (Value::Secret(inner), RefStep::At(0)) => Some(&**inner),
                 (Value::Map(map), RefStep::Key(key)) => {
-                    match key {
+                    match &**key {
                         MapKey::Str(text) => json::path_key(&mut path, text),
                         other => path.push_str(&format!("[\"{}\"]", other.shown())),
                     }
@@ -406,13 +431,9 @@ impl Vm<'_> {
                     values.push(self.value_of(item, *part, building)?);
                     building.path.pop();
                 }
+                // Every tuple of a size shares one shape (limits).
                 Value::Struct {
-                    shape: Rc::new(super::value::Shape {
-                        name: String::new(),
-                        fields: (0..values.len()).map(|i| i.to_string()).collect(),
-                        display: String::new(),
-                        owner: String::new(),
-                    }),
+                    shape: self.tuple_shape(values.len()),
                     fields: Fields(values),
                 }
             }
@@ -423,7 +444,9 @@ impl Vm<'_> {
                 let mut map = BTreeMap::new();
                 for (key, tree) in entries {
                     let key = map_key(key);
-                    building.path.push(RefStep::Key(key.clone()));
+                    building
+                        .path
+                        .push(RefStep::Key(std::rc::Rc::new(key.clone())));
                     let item = self.value_of(tree, *value, building)?;
                     building.path.pop();
                     map.insert(key, item);
@@ -577,4 +600,45 @@ fn json_key(key: &MapKey) -> Key {
         MapKey::Str(s) => Key::Str(s.clone()),
         MapKey::Date(d) => Key::Date(*d),
     }
+}
+
+/// What the values a decoded document becomes take in the memory model
+/// (limits, `budget.rs`), worked out from the tree before they are built.
+fn tree_bytes(tree: &Tree) -> u64 {
+    use super::budget::{
+        key_text, nodes, BLOCK_BYTES, MAP_NODE_BYTES, SET_NODE_BYTES, VALUE_BYTES,
+    };
+    let mut total = 0u64;
+    let mut pending = vec![tree];
+    while let Some(tree) = pending.pop() {
+        total = total.saturating_add(VALUE_BYTES);
+        match tree {
+            Tree::Str(text) if !text.is_empty() => {
+                total = total.saturating_add(text.len() as u64 + BLOCK_BYTES)
+            }
+            Tree::List(items) | Tree::Struct(items) | Tree::Variant(_, items) => {
+                total = total.saturating_add(BLOCK_BYTES);
+                pending.extend(items.iter());
+            }
+            Tree::Some(inner) | Tree::Secret(inner) => {
+                total = total.saturating_add(BLOCK_BYTES);
+                pending.push(inner);
+            }
+            Tree::Set(keys) => {
+                total = total.saturating_add(nodes(keys.len()) * SET_NODE_BYTES);
+                for k in keys {
+                    total = total.saturating_add(key_text(&map_key(k.clone())));
+                }
+            }
+            Tree::Map(map) => {
+                total = total.saturating_add(nodes(map.len()) * MAP_NODE_BYTES);
+                for (k, value) in map {
+                    total = total.saturating_add(key_text(&map_key(k.clone())));
+                    pending.push(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    total
 }

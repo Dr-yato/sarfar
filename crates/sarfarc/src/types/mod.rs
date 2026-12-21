@@ -39,11 +39,22 @@ mod traits;
 mod user_types;
 mod values;
 
+/// `ty` with each type parameter that `args` names put in (v0.79, for
+/// the review).
+pub(crate) fn substitute_params(ty: &Type, args: &HashMap<String, Type>) -> Type {
+    if args.is_empty() {
+        return ty.clone();
+    }
+    generics::substitute(ty, args)
+}
+
 pub(crate) use builtins::{
     a_number_of, MAX_BASE, MAX_DECIMAL_PLACES, MAX_FLOAT_PLACES, MIN_BASE, ZERO_STEP_FIX,
 };
 
-use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::diagnostics::{
+    Diagnostic, ErrorId, MAX_DIAGNOSTICS, MAX_PROGRAM_TYPE_PARTS, MAX_TYPE_PARTS,
+};
 use crate::run_options::Interface;
 use crate::span::Span;
 use money::money_fix;
@@ -220,6 +231,10 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         branch_soft: false,
         secret_display: None,
         entries: Vec::new(),
+        type_parts: 0,
+        pattern_work: std::cell::Cell::new(0),
+        lambda_written: false,
+        pattern_work_out: std::cell::Cell::new(false),
     };
     // Default trait methods become functions and forwarders (v0.29).
     let expanded = traits::expand_defaults(program);
@@ -237,8 +252,19 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
             }
         }
     }
+    generics::TOO_LARGE.with(|flag| flag.set(false));
     cx.register(program);
     cx.check_items(program);
+    // A substitution refused outside any expression (v0.79) is reported
+    // too: its `Error` must never pass silently.
+    if generics::TOO_LARGE.with(|flag| flag.replace(false))
+        && !cx
+            .diagnostics
+            .iter()
+            .any(|d| d.id == ErrorId::TooDeep.code())
+    {
+        cx.type_too_large(Span::point(1, 1));
+    }
     cx.finish_division_fixes();
     // Hover shows a named function value's own type, even where it lends
     // its argument and so is used at another type (v0.50).
@@ -479,6 +505,17 @@ struct Checker {
     /// branches are joined: the value it ends in is checked softly.
     /// `check_block_impl` consumes it.
     branch_soft: bool,
+    /// The type parts held so far for the whole program (v0.79), capped
+    /// at [`MAX_PROGRAM_TYPE_PARTS`]; past it every expression's type is
+    /// `Error`, reported once.
+    type_parts: usize,
+    /// The work spent checking the `match` being checked for missing
+    /// cases, and whether it ran out (limits; see `patterns.rs`).
+    pattern_work: std::cell::Cell<u64>,
+    /// Set while the checker types a closure it wrote itself (a bound
+    /// method): its rewrite keeps its body (limits).
+    lambda_written: bool,
+    pattern_work_out: std::cell::Cell<bool>,
     /// Where a local's type is written, `: [dyn Same]` in
     /// `xs: [dyn Same] := []`, while it is resolved (v0.63), so that
     /// `SFR-E0079` can point at the `dyn` type rather than at the name.
@@ -808,6 +845,16 @@ impl Checker {
     }
 
     fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        // Past the program's cap on type parts (v0.79), which was reported,
+        // no more types are built: the rest of the check costs little.
+        if self.type_parts > MAX_PROGRAM_TYPE_PARTS {
+            self.mixed_hint = None;
+            self.lend_arg = false;
+            self.stmt_call = false;
+            self.place_hint = None;
+            self.currency_soft = false;
+            return Type::Error;
+        }
         let mixed = self.mixed_hint.take();
         let lend_arg = std::mem::take(&mut self.lend_arg);
         let stmt_call = std::mem::take(&mut self.stmt_call);
@@ -836,6 +883,7 @@ impl Checker {
                 self.synth(expr, expected)
             }
         };
+        let actual = self.held_type(expr, actual);
         // A call of a function that returns nothing has no value (v0.72):
         // it is a statement, and anywhere else `SFR-E0101`.
         if actual.is_nothing() {
@@ -943,6 +991,87 @@ impl Checker {
         };
         self.record_type(expr, &ty);
         ty
+    }
+
+    /// The type of `expr`, or `Error` when it has more than
+    /// [`MAX_TYPE_PARTS`] parts, when a type its checking would have built
+    /// had more (a substitution, a tuple), or when the program's types
+    /// together pass [`MAX_PROGRAM_TYPE_PARTS`] (v0.79): all `SFR-E0046`.
+    fn held_type(&mut self, expr: &Expr, ty: Type) -> Type {
+        if self.type_parts > MAX_PROGRAM_TYPE_PARTS {
+            generics::TOO_LARGE.with(|flag| flag.set(false));
+            return Type::Error;
+        }
+        let refused = generics::TOO_LARGE.with(|flag| flag.replace(false));
+        let parts = ty.parts_up_to(MAX_TYPE_PARTS);
+        if refused || parts > MAX_TYPE_PARTS {
+            self.type_too_large(expr.span());
+            // What was built to find out counts against the program's cap
+            // too, so a program of such lines stops building early.
+            self.type_parts += MAX_TYPE_PARTS;
+            if self.type_parts > MAX_PROGRAM_TYPE_PARTS {
+                self.program_types_too_large(expr.span());
+            }
+            return Type::Error;
+        }
+        self.type_parts += parts;
+        if self.type_parts > MAX_PROGRAM_TYPE_PARTS {
+            self.program_types_too_large(expr.span());
+            return Type::Error;
+        }
+        ty
+    }
+
+    /// `SFR-E0046` for a program whose types pass
+    /// [`MAX_PROGRAM_TYPE_PARTS`] together (v0.79), once.
+    fn program_types_too_large(&mut self, span: Span) {
+        {
+            self.emit(
+                ErrorId::TooDeep,
+                span,
+                format!(
+                    "the types of this program's expressions have more than {MAX_PROGRAM_TYPE_PARTS} parts together"
+                ),
+                Some("Give large tuple types a struct name, `struct Part { left: Piece, right: Piece }`: a struct's name is one part, however much it holds. The program and its imports may hold 1000000 parts of types together.".to_string()),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// `SFR-E0046` for a `match` whose check for missing cases ran out of
+    /// its budget (limits), when it did: true when reported.
+    fn match_too_large(&mut self, span: Span) -> bool {
+        if !self.pattern_work_out.replace(false) {
+            return false;
+        }
+        self.emit(
+            ErrorId::TooDeep,
+            span,
+            format!(
+                "this `match` is too large to check that it covers every value: it would take more than {} steps",
+                patterns::MAX_PATTERN_WORK
+            ),
+            Some("Match on fewer values at once: match on the first element of the tuple, or on one field, and match the rest inside each arm; or end the match with an `else { ... }` arm, which covers whatever the arms before it do not.".to_string()),
+            None,
+            None,
+        );
+        true
+    }
+
+    /// `SFR-E0046` for a type of more than [`MAX_TYPE_PARTS`] parts at
+    /// `span` (v0.79).
+    fn type_too_large(&mut self, span: Span) {
+        self.emit(
+            ErrorId::TooDeep,
+            span,
+            format!("the type of this expression has more than {MAX_TYPE_PARTS} parts"),
+            Some(format!(
+                "Declare a struct for the value and use its name as the type, for example `struct Part {{ left: Piece, right: Piece }}`: a struct's name is one part, however much it holds. A type may have at most {MAX_TYPE_PARTS} parts."
+            )),
+            None,
+            None,
+        );
     }
 
     /// Record the type of `expr` for [`TypeCheck::expr_types`] and
@@ -1119,7 +1248,7 @@ impl Checker {
                         self.synth_call(callee, args, *span, expected)
                     }
                     Some(Err(ty)) => ty,
-                    Some(Ok(plain)) => {
+                    Some(Ok(mut plain)) => {
                         let ret = match &plain {
                             Expr::Call { callee, args, .. } => {
                                 self.hint_is_soft = soft_branches;
@@ -1130,6 +1259,7 @@ impl Checker {
                             }
                             _ => Type::Error,
                         };
+                        desugar::hollow(&mut plain, callee);
                         self.rewrites.insert(*span, plain);
                         ret
                     }
@@ -1310,14 +1440,24 @@ impl Checker {
                     _ => None,
                 };
                 let mut tys = Vec::with_capacity(elems.len());
+                // The tuple's parts so far (v0.79): past the cap, the
+                // rest are checked but no longer kept.
+                let mut parts = 1;
                 for (i, elem) in elems.iter().enumerate() {
                     let want = wanted.as_ref().map(|w| &w[i]);
                     // v0.75: a tuple that is joined with another keeps
                     // the type of each of its own elements.
                     self.currency_soft = soft_branches && want.is_some();
-                    tys.push(self.check_expr(elem, want));
+                    let ty = self.check_expr(elem, want);
+                    if parts <= MAX_TYPE_PARTS {
+                        parts += ty.parts_up_to(MAX_TYPE_PARTS);
+                        tys.push(ty);
+                    }
                 }
-                if tys.contains(&Type::Error) {
+                if parts > MAX_TYPE_PARTS {
+                    generics::TOO_LARGE.with(|flag| flag.set(true));
+                    Type::Error
+                } else if tys.contains(&Type::Error) {
                     Type::Error
                 } else {
                     Type::Tuple(tys)

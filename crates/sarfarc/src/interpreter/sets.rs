@@ -47,7 +47,14 @@ impl Vm<'_> {
                     .ok_or_else(|| self.internal(span, "set value is not int or string"))?;
                 let found = self.with_set(receiver, span, |set| match which {
                     Builtin::SetInsert => set.insert(key),
-                    Builtin::SetRemove => set.remove(&key),
+                    Builtin::SetRemove => {
+                        let removed = set.remove(&key);
+                        // An emptied set gives its last node back (limits).
+                        if set.is_empty() {
+                            *set = std::collections::BTreeSet::new();
+                        }
+                        removed
+                    }
                     _ => set.contains(&key),
                 })?;
                 Ok(Value::Bool(found))

@@ -175,6 +175,7 @@ pub fn check_moves(
     types: &HashMap<Span, Type>,
 ) -> Vec<Diagnostic> {
     let mut cx = Checker {
+        looked_ahead: 0,
         file: file.to_string(),
         source: source.to_string(),
         types,
@@ -276,7 +277,13 @@ pub fn check_moves(
         .collect()
 }
 
+/// How many statements the search for the last use of loans may look at
+/// in one program (limits).
+const MAX_LOOKAHEAD: u64 = 50_000_000;
+
 struct Checker<'a> {
+    /// Statements looked at so far for the last use of loans (limits).
+    looked_ahead: u64,
     file: String,
     source: String,
     types: &'a HashMap<Span, Type>,
@@ -452,6 +459,19 @@ impl Checker<'_> {
     /// (v0.22): a move out of its place, or a read of it.
     fn stmts_mode(&mut self, stmts: &[Stmt], tail: Option<Mode>) {
         let depth = self.scopes.len() - 1;
+        // The first statement after which a loan of this block ends: the
+        // loans are only looked through then (limits, third review: looking
+        // through every loan after every statement was quadratic in a block
+        // of 88,903 `let`s that each lend, 30 s).
+        let ends = |loans: &[Loan]| {
+            loans
+                .iter()
+                .filter(|loan| loan.region == Some(depth))
+                .filter_map(|loan| loan.until)
+                .min()
+                .unwrap_or(usize::MAX)
+        };
+        let mut soonest = ends(&self.loop_borrows);
         for (i, stmt) in stmts.iter().enumerate() {
             // A `return` or a `panic(...)` after every path has already
             // ended (v0.72) never runs, and the type checker accepts it:
@@ -475,16 +495,40 @@ impl Checker<'_> {
                 }
             }
             if let Stmt::Let { name, .. } = stmt {
-                let until = last_use(stmts, i, name, &self.borrow_fns);
-                for loan in &mut self.loop_borrows[before..] {
-                    if loan.region == Some(depth) && loan.until.is_none() {
-                        loan.until = Some(until);
+                // Only a `let` that made a loan looks ahead for its last use
+                // (v0.79, second review): looking ahead from every `let`
+                // made checking a block quadratic in its length, 27 s for
+                // 40,000 lines.
+                let open = self.loop_borrows[before..]
+                    .iter()
+                    .any(|loan| loan.region == Some(depth) && loan.until.is_none());
+                if open {
+                    // Looking ahead is the block's length for each loan:
+                    // past `MAX_LOOKAHEAD` statements looked at in a
+                    // program, a loan lasts to the end of its block
+                    // (limits), which may refuse a program that lends a
+                    // value that often, never accept a wrong one.
+                    let left = (stmts.len() - i) as u64;
+                    self.looked_ahead = self.looked_ahead.saturating_add(left);
+                    let until = if self.looked_ahead > MAX_LOOKAHEAD {
+                        stmts.len() - 1
+                    } else {
+                        last_use(stmts, i, name, &self.borrow_fns)
+                    };
+                    for loan in &mut self.loop_borrows[before..] {
+                        if loan.region == Some(depth) && loan.until.is_none() {
+                            loan.until = Some(until);
+                        }
                     }
+                    soonest = soonest.min(until);
                 }
             }
-            self.loop_borrows.retain(|loan| {
-                !(loan.region == Some(depth) && loan.until.is_some_and(|until| until <= i))
-            });
+            if soonest <= i {
+                self.loop_borrows.retain(|loan| {
+                    !(loan.region == Some(depth) && loan.until.is_some_and(|until| until <= i))
+                });
+                soonest = ends(&self.loop_borrows);
+            }
         }
     }
 

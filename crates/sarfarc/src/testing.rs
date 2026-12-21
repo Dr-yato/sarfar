@@ -45,8 +45,14 @@ pub struct TestOutcome {
     pub name: String,
     /// True when the block ran to its end.
     pub ok: bool,
-    /// What the test printed with `echo` and `print`.
+    /// What the test printed with `echo` and `print`, its first 64 KiB
+    /// at most, and no more than 4 MiB for all the tests of a report
+    /// together (limits).
     pub stdout: String,
+    /// When `stdout` was cut: how many bytes the test printed in all.
+    /// Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_cut: Option<u64>,
     /// The run-time diagnostic that stopped the test: a failed `assert`
     /// (`SFR-E0059`) or any other. Empty when `ok`.
     pub diagnostics: Vec<Diagnostic>,

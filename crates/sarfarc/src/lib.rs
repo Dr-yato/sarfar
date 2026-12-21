@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.78.
+//! SARFAR compiler library (`sarfarc`) v0.79.
 //!
 //! Pipeline implemented here:
 //!
@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod audit;
 pub mod builtins;
 pub mod capabilities;
 pub mod check;
@@ -23,6 +24,7 @@ pub mod date;
 pub mod decimal;
 pub mod diagnostics;
 pub mod entry;
+pub mod exact;
 pub mod interpreter;
 pub mod json;
 pub mod lexer;
@@ -36,6 +38,7 @@ pub mod parser;
 pub mod paths;
 pub mod prelude;
 pub mod pretty;
+pub mod review;
 pub mod run_options;
 pub mod sources;
 pub mod span;
@@ -43,10 +46,10 @@ pub mod testing;
 pub mod types;
 
 pub use capabilities::{allow_at, Capability};
-pub use diagnostics::MAX_NESTING;
 pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
+pub use diagnostics::{MAX_NAME_BYTES, MAX_NESTING, MAX_PROGRAM_TYPE_PARTS, MAX_TYPE_PARTS};
 pub use navigation::contracts_at;
 pub use navigation::{
     completions_at, completions_at_open, definition_at, definition_at_open, document_symbols,
@@ -62,7 +65,10 @@ pub use navigation::{
 };
 pub use package::{LockNote, LockStatus};
 pub use run_options::{
-    same_env_name, Access, EnvAccess, Imports, Input, Interface, RunOptions, DEFAULT_MCP_STEPS,
+    parse_bytes, same_env_name, Access, AuditOptions, AuditTo, EnvAccess, Imports, Input,
+    Interface, RunOptions, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY,
+    DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_MEMORY, DEFAULT_STRICT_OUTPUT,
+    DEFAULT_STRICT_SOURCE, DEFAULT_STRICT_STEPS,
 };
 pub use span::{Pos, Span};
 pub use testing::{
@@ -72,11 +78,10 @@ pub use testing::{
 
 use ast::Program;
 use ast::Type;
-use interpreter::{execute, execute_tests};
+use interpreter::{execute_audited, execute_tests};
 use lexer::lex;
 use ownership::check_moves;
 use parser::parse;
-use pretty::format_program;
 
 pub use types::{typecheck, TypeCheck};
 
@@ -84,44 +89,98 @@ pub use types::{typecheck, TypeCheck};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack for the compiler thread. Every pass recurses over the tree, and
-/// [`MAX_NESTING`] bounds how deep it goes; this leaves room for that depth in
-/// unoptimized builds too. It is address space: pages are only used as the
-/// stack actually grows.
-const COMPILER_STACK_BYTES: usize = 256 * 1024 * 1024;
+/// [`MAX_NESTING`] bounds how deep it goes; this leaves room for that depth:
+/// 256 MiB in unoptimized builds, 32 MiB in a release build, which needs
+/// 16 MiB for code nested as deep as the limit allows (measured; limits).
+/// It is address space: pages are only used as the stack actually grows,
+/// but a process under `ulimit -v` cannot reserve more than it has.
+const COMPILER_STACK_BYTES: usize = if cfg!(debug_assertions) {
+    256 << 20
+} else {
+    32 << 20
+};
 
 /// Run `work` on a thread with [`COMPILER_STACK_BYTES`] of stack, as rustc
 /// does, so deep but legal programs do not depend on the caller's stack size.
 pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    // The stack is address space only, but a process under a small
+    // address-space limit (`ulimit -v`) cannot reserve 256 MiB: then a
+    // smaller stack is tried, down to [`MIN_COMPILER_STACK_BYTES`], which a
+    // release build needs for code nested as deep as [`MAX_NESTING`]
+    // allows (limits: the thread failed to start, and the process ended
+    // in a panic, under about 270 MB).
+    let cell = std::sync::Mutex::new(Some(work));
     std::thread::scope(|scope| {
-        let handle = std::thread::Builder::new()
-            .name("sarfarc".into())
-            .stack_size(COMPILER_STACK_BYTES)
-            .spawn_scoped(scope, work)
-            .expect("the operating system refused to start the compiler thread");
-        match handle.join() {
-            Ok(value) => value,
-            Err(panic) => std::panic::resume_unwind(panic),
+        for size in [COMPILER_STACK_BYTES, MIN_COMPILER_STACK_BYTES] {
+            let cell = &cell;
+            // The work stays in `cell` until a thread starts and takes it,
+            // so a refused start can be tried again with less.
+            let job = move || {
+                let work = cell.lock().ok().and_then(|mut slot| slot.take());
+                work.map(|work| work())
+            };
+            if let Ok(handle) = std::thread::Builder::new()
+                .name("sarfarc".into())
+                .stack_size(size)
+                .spawn_scoped(scope, job)
+            {
+                match handle.join() {
+                    Ok(Some(value)) => return value,
+                    Ok(None) => unreachable!("the work runs once"),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
         }
+        eprintln!(
+            "error: sarfar could not start its compiler thread: the operating system refused even {} MiB of stack. Run it with at least {} MiB of address space (`ulimit -v`).",
+            MIN_COMPILER_STACK_BYTES >> 20,
+            MIN_ADDRESS_SPACE >> 20
+        );
+        std::process::exit(3);
     })
 }
 
+/// The smallest stack the compiler thread is started with (limits).
+pub const MIN_COMPILER_STACK_BYTES: usize = 16 << 20;
+
+/// The least address space (`ulimit -v`) in which the release build of
+/// `sarfar` checks and runs a small program, and checks one nested as deep
+/// as the limit allows (measured on Linux x86-64 with glibc: 66 MB and
+/// 75 MB; limits). A program's values, its source, and the checker's work
+/// on it come on top.
+pub const MIN_ADDRESS_SPACE: usize = 80 << 20;
+
 /// Lex, parse, typecheck, and move-check `source`. Does not execute it.
 pub fn check_source(path: &str, source: &str) -> Report {
-    on_compiler_stack(|| check_source_here(path, source, &Imports::FileDir))
+    on_compiler_stack(|| check_source_here(path, source, &Imports::FileDir, None))
 }
 
 /// [`check_source`], with imports read as `options.imports` says (v0.44).
-/// Nothing runs, so the other options make no difference.
+/// Nothing runs. With `options.strict` (v0.79) every capability the code
+/// uses must be declared, and a program that checks gets a
+/// [`review::Review`] with the limits a strict run with these options
+/// applies.
 pub fn check_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
-    on_compiler_stack(|| check_source_here(path, source, &options.imports))
+    on_compiler_stack(|| {
+        let strict = options.strict.then_some(options);
+        with_call_limit(options, || {
+            check_source_here(path, source, &options.imports, strict)
+        })
+    })
 }
 
-fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
-    let compiled = compile_as(path, source, Mode::Check, imports, &|_| None);
-    let report = match compiled.result {
+fn check_source_here(
+    path: &str,
+    source: &str,
+    imports: &Imports,
+    strict: Option<&RunOptions>,
+) -> Report {
+    let compiled = compile_as(path, source, Mode::Check, imports, &|_| None, strict);
+    let mut report = match compiled.result {
         Ok(_) => Report::success(""),
         Err(diagnostics) => Report::failure("", diagnostics),
     };
+    report.review = compiled.review.map(Box::new);
     // What the program declares it needs (v0.52), even when it does not check.
     report.with_capabilities(compiled.declared.listed(path, imports))
 }
@@ -132,7 +191,14 @@ fn check_source_here(path: &str, source: &str, imports: &Imports) -> Report {
 /// dependencies included.
 pub fn check_package_source(path: &str, source: &str) -> Report {
     on_compiler_stack(|| {
-        let compiled = compile_as(path, source, Mode::Library, &Imports::FileDir, &|_| None);
+        let compiled = compile_as(
+            path,
+            source,
+            Mode::Library,
+            &Imports::FileDir,
+            &|_| None,
+            None,
+        );
         let report = match compiled.result {
             Ok(_) => Report::success(""),
             Err(diagnostics) => Report::failure("", diagnostics),
@@ -159,9 +225,14 @@ pub fn check_source_open(
 ) -> (Report, Vec<String>) {
     on_compiler_stack(|| {
         let buffers = sources::Buffers::new(open);
-        let compiled = compile_as(path, source, Mode::Editor, &Imports::FileDir, &|p| {
-            buffers.text(p)
-        });
+        let compiled = compile_as(
+            path,
+            source,
+            Mode::Editor,
+            &Imports::FileDir,
+            &|p| buffers.text(p),
+            None,
+        );
         let files = compiled
             .map
             .files()
@@ -192,12 +263,21 @@ pub fn run_source(path: &str, source: &str) -> Report {
 /// (v0.52) gets only the access it declares, and does not start when the
 /// grant in `options` does not cover a declaration (`SFR-E0076`).
 pub fn run_source_with(path: &str, source: &str, options: &RunOptions) -> Report {
-    on_compiler_stack(|| run_source_here(path, source, options))
+    on_compiler_stack(|| with_call_limit(options, || run_source_here(path, source, options)))
 }
 
 fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
+    // `--strict` (v0.79) applies its default limits where none was given.
+    let strict_options;
+    let options = if options.strict {
+        strict_options = options.with_strict_defaults();
+        &strict_options
+    } else {
+        options
+    };
     let mode = Mode::Run(options.interface);
-    let compiled = compile_as(path, source, mode, &options.imports, &|_| None);
+    let strict = options.strict.then_some(options);
+    let compiled = compile_as(path, source, mode, &options.imports, &|_| None, strict);
     let listed = compiled.declared.listed(path, &options.imports);
     let (program, types, checks, json) = match compiled.result {
         Ok(compiled) => compiled,
@@ -207,12 +287,57 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
-    let exec = execute(path, source, &program, &types, &checks, &json, &options);
-    let report = if exec.diagnostics.is_empty() {
+    // The audit log (v0.79) is opened, and its header written, before
+    // the program starts: a run that asks for a log never runs without.
+    let mut recorder = match &options.audit {
+        Some(audit) => {
+            let files: Vec<(String, String)> = compiled
+                .map
+                .files()
+                .map(|(file, text, _)| (file.to_string(), text.to_string()))
+                .collect();
+            match audit::Recorder::start(path, audit, &options, &files, None) {
+                Ok(recorder) => Some(recorder),
+                Err(diagnostic) => {
+                    return Report::failure("", vec![*diagnostic]).with_capabilities(listed)
+                }
+            }
+        }
+        None => None,
+    };
+    let exec = execute_audited(
+        path,
+        source,
+        &program,
+        &types,
+        &checks,
+        &json,
+        &options,
+        recorder.as_mut(),
+    );
+    let mut diagnostics = compiled.map.fix_all(exec.diagnostics);
+    let mut records = Vec::new();
+    if let Some(recorder) = recorder {
+        let id = diagnostics.first().map(|d| d.id.clone());
+        let (kept, failed) = recorder.finish(
+            path,
+            id.as_deref(),
+            exec.steps,
+            exec.steps_over,
+            exec.memory_peak,
+            None,
+        );
+        records = kept;
+        if let Some(diagnostic) = failed {
+            diagnostics.push(*diagnostic);
+        }
+    }
+    let mut report = if diagnostics.is_empty() {
         Report::success(exec.stdout)
     } else {
-        Report::failure(exec.stdout, compiled.map.fix_all(exec.diagnostics))
+        Report::failure(exec.stdout, diagnostics)
     };
+    report.audit = records;
     report.with_capabilities(listed)
 }
 
@@ -236,7 +361,11 @@ pub fn call_source_with(
     numbers: bool,
 ) -> entry::CallReport {
     let size = arguments.len() as u64;
-    on_compiler_stack(|| call_here(path, source, function, arguments, size, options, numbers))
+    on_compiler_stack(|| {
+        with_call_limit(options, || {
+            call_here(path, source, function, arguments, size, options, numbers)
+        })
+    })
 }
 
 /// [`call_source_with`] for arguments of `bytes` bytes that were not
@@ -250,7 +379,11 @@ pub fn call_source_too_large(
     bytes: u64,
     options: &RunOptions,
 ) -> entry::CallReport {
-    on_compiler_stack(|| call_here(path, source, function, "", bytes, options, false))
+    on_compiler_stack(|| {
+        with_call_limit(options, || {
+            call_here(path, source, function, "", bytes, options, false)
+        })
+    })
 }
 
 fn call_here(
@@ -271,8 +404,18 @@ fn call_here(
         stdout: String::new(),
         diagnostics,
         capabilities: Vec::new(),
+        audit: Vec::new(),
     };
-    let (loaded, map) = sources::load_with(path, source, &options.imports, &|_| None);
+    // Under `--strict` a call takes the defaults of a strict run (limits).
+    let strict_options;
+    let options = if options.strict {
+        strict_options = options.with_strict_defaults();
+        &strict_options
+    } else {
+        options
+    };
+    let strict = options.strict.then_some(options);
+    let (loaded, map) = load_limited(path, source, &options.imports, &|_| None, strict);
     let program = match loaded {
         Ok(program) => program,
         Err(diagnostics) => return report(CallStatus::DoesNotCheck, diagnostics),
@@ -316,7 +459,16 @@ fn call_here(
             .any(|p| matches!(p.ty, ast::Type::RefMut(_)));
     let driver = callable.then(|| entry::driver(&func, numbers));
     let extra = driver.as_ref().map(|d| d.items.clone()).unwrap_or_default();
-    let compiled = compile_loaded(path, source, Mode::Tests, Ok(program), map, extra);
+    let compiled = compile_loaded(
+        path,
+        source,
+        Mode::Tests,
+        Ok(program),
+        map,
+        extra,
+        &options.imports,
+        strict,
+    );
     let listed = compiled.declared.listed(path, &options.imports);
     let map = &compiled.map;
     let (program, types, checks, json) = match compiled.result {
@@ -360,12 +512,64 @@ fn call_here(
         entry_arguments: Some(arguments.to_string()),
         ..granted
     };
-    let exec = interpreter::execute_entry(path, source, &program, &types, &checks, &json, &run);
+    // The audit log of a call (limits): its header names the function and
+    // the length and SHA-256 of the arguments, never the arguments, and
+    // its `end` the result's, never the result: either may hold secrets.
+    let mut recorder = match &run.audit {
+        Some(audit) => {
+            let files: Vec<(String, String)> = map
+                .files()
+                .map(|(file, text, _)| (file.to_string(), text.to_string()))
+                .collect();
+            match audit::Recorder::start(path, audit, &run, &files, Some(function)) {
+                Ok(recorder) => Some(recorder),
+                Err(diagnostic) => {
+                    let mut out = report(CallStatus::CannotBeRead, vec![*diagnostic]);
+                    out.capabilities = listed;
+                    return out;
+                }
+            }
+        }
+        None => None,
+    };
+    let exec = interpreter::execute_entry(
+        path,
+        source,
+        &program,
+        &types,
+        &checks,
+        &json,
+        &run,
+        recorder.as_mut(),
+    );
     let mut out = report(CallStatus::Returned, Vec::new());
     out.stdout = exec.stdout;
     out.capabilities = listed;
-    let Some(diag) = exec.diagnostics.into_iter().next() else {
-        let result = exec.result.unwrap_or_else(|| "null".to_string());
+    let mut stop = exec.diagnostics.into_iter().next();
+    let returned = if stop.is_none() {
+        Some(exec.result.unwrap_or_else(|| "null".to_string()))
+    } else {
+        None
+    };
+    if let Some(recorder) = recorder {
+        let id = stop.as_ref().map(|d| d.id.clone());
+        let (kept, failed) = recorder.finish(
+            path,
+            id.as_deref(),
+            exec.steps,
+            exec.steps_over,
+            exec.memory_peak,
+            returned.as_deref(),
+        );
+        out.audit = kept;
+        if let (Some(diagnostic), None) = (failed, &stop) {
+            // The log could not take the call's last records: under
+            // `--strict` the call does not count as returned.
+            stop = Some(*diagnostic);
+        }
+    }
+    let Some(diag) = stop else {
+        let result = returned.unwrap_or_else(|| "null".to_string());
         if sig.returns_result && result.starts_with("{\"Err\":") {
             out.status = CallStatus::ReturnedErr;
         }
@@ -385,7 +589,17 @@ fn call_here(
 /// Only when the program checks; else its diagnostics.
 pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> entry::EntriesReport {
     on_compiler_stack(|| {
-        let compiled = compile_as(path, source, Mode::Tests, &options.imports, &|_| None);
+        let strict = options.strict.then_some(options);
+        let compiled = with_call_limit(options, || {
+            compile_as(
+                path,
+                source,
+                Mode::Tests,
+                &options.imports,
+                &|_| None,
+                strict,
+            )
+        });
         match compiled.result {
             Ok(_) => entry::EntriesReport {
                 ok: true,
@@ -449,11 +663,31 @@ pub fn test_source_with(
 /// `options.max_steps`, else `options.run.max_steps`, else
 /// [`DEFAULT_TEST_STEPS`].
 pub fn test_source_opts(path: &str, source: &str, options: &TestOptions) -> TestReport {
-    on_compiler_stack(|| test_source_here(path, source, options))
+    on_compiler_stack(|| with_call_limit(&options.run, || test_source_here(path, source, options)))
 }
 
 fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestReport {
-    let compiled = compile_as(path, source, Mode::Tests, &options.run.imports, &|_| None);
+    let strict_run;
+    let run_options = if options.run.strict {
+        // Under `--strict` (v0.79) a test keeps the test step limit and
+        // takes the strict memory and output limits.
+        strict_run = RunOptions {
+            max_steps: options.run.max_steps,
+            ..options.run.with_strict_defaults()
+        };
+        &strict_run
+    } else {
+        &options.run
+    };
+    let strict = run_options.strict.then_some(run_options);
+    let compiled = compile_as(
+        path,
+        source,
+        Mode::Tests,
+        &options.run.imports,
+        &|_| None,
+        strict,
+    );
     let map = compiled.map;
     let (program, types, checks, json) = match compiled.result {
         Ok(compiled) => compiled,
@@ -461,13 +695,15 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
     };
     // The declarations of the file are compared with the grant before any
     // test runs (v0.52), as for `run`.
-    let granted = match capabilities::grant(path, source, &compiled.declared, &options.run) {
+    let granted = match capabilities::grant(path, source, &compiled.declared, run_options) {
         Ok(narrowed) => narrowed,
         // It checked, and did not start (v0.54).
         Err(diagnostics) => return TestReport::not_started(diagnostics),
     };
     let run = RunOptions {
         stream: false,
+        // A test never writes an audit log.
+        audit: None,
         max_steps: Some(
             options
                 .max_steps
@@ -486,6 +722,7 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
             ok: run.output.diagnostics.is_empty(),
             name: run.name,
             stdout: run.output.stdout,
+            stdout_cut: run.output.stdout_cut,
             diagnostics: map.fix_all(run.output.diagnostics),
         })
         .collect();
@@ -688,6 +925,17 @@ pub fn format_source(path: &str, source: &str) -> Result<String, Report> {
 }
 
 fn format_source_here(path: &str, source: &str) -> Result<String, Report> {
+    // The source limit holds for the formatter too (limits).
+    if source.len() as u64 > sources::DEFAULT_SOURCE {
+        let d = sources::too_much_source(
+            path,
+            "",
+            Span::point(1, 1),
+            source.len() as u64,
+            sources::DEFAULT_SOURCE,
+        );
+        return Err(Report::failure("", vec![d]));
+    }
     let lexed = lex(path, source);
     if !lexed.diagnostics.is_empty() {
         return Err(Report::failure("", lexed.diagnostics));
@@ -696,7 +944,21 @@ fn format_source_here(path: &str, source: &str) -> Result<String, Report> {
     if !parsed.diagnostics.is_empty() {
         return Err(Report::failure("", parsed.diagnostics));
     }
-    Ok(format_program(&parsed.program, source, &lexed.comments))
+    pretty::format_program_capped(&parsed.program, source, &lexed.comments).ok_or_else(|| {
+        let d = Diagnostic::new(
+            path,
+            source,
+            diagnostics::ErrorId::TooDeep,
+            Span::point(1, 1),
+            format!(
+                "formatted, this file would be more than {} bytes, four times its {} bytes and 16 MiB besides: its blocks are nested too deep for their indentation",
+                pretty::max_formatted(source),
+                source.len()
+            ),
+            Some("Nest fewer blocks: move the inner ones into functions.".to_string()),
+        );
+        Report::failure("", vec![d])
+    })
 }
 
 /// Lex, parse, and run the type pass.
@@ -834,6 +1096,50 @@ struct Compilation {
     declared: capabilities::Declared,
     /// Its `@entry` functions (v0.78), when it checked.
     entries: Vec<entry::EntrySig>,
+    /// The review of a strict check (limits), for a program that checked.
+    review: Option<review::Review>,
+}
+
+thread_local! {
+    /// The source limit of the call being made without strict mode
+    /// (limits): the options' `max_source`, else
+    /// [`sources::DEFAULT_SOURCE`].
+    static SOURCE_LIMIT_OF_CALL: std::cell::Cell<u64> = const { std::cell::Cell::new(sources::DEFAULT_SOURCE) };
+}
+
+/// Run `work` with the source limit `options` asks for (limits).
+fn with_call_limit<R>(options: &RunOptions, work: impl FnOnce() -> R) -> R {
+    let limit = options.max_source.unwrap_or(sources::DEFAULT_SOURCE);
+    let before = SOURCE_LIMIT_OF_CALL.with(|cell| cell.replace(limit));
+    let out = work();
+    SOURCE_LIMIT_OF_CALL.with(|cell| cell.set(before));
+    out
+}
+
+/// The source limit of a load (limits), tested before anything is lexed:
+/// under strict mode 1 MiB unless `max_source` says otherwise, else
+/// 16 MiB unless the options of the call say otherwise.
+fn source_limit(strict: Option<&RunOptions>) -> u64 {
+    match strict {
+        Some(options) => options
+            .with_strict_defaults()
+            .max_source
+            .unwrap_or(DEFAULT_STRICT_SOURCE),
+        None => SOURCE_LIMIT_OF_CALL.with(std::cell::Cell::get),
+    }
+}
+
+/// [`sources::load_with`] under the source limit of the call (limits).
+fn load_limited(
+    path: &str,
+    source: &str,
+    imports: &Imports,
+    open: &dyn Fn(&std::path::Path) -> Option<String>,
+    strict: Option<&RunOptions>,
+) -> (Result<Program, Vec<Diagnostic>>, sources::SourceMap) {
+    sources::with_source_limit(source_limit(strict), || {
+        sources::load_with(path, source, imports, open)
+    })
 }
 
 /// Load the program and its imports (v0.20), read as `imports` says (v0.44)
@@ -847,14 +1153,16 @@ fn compile_as(
     mode: Mode,
     imports: &Imports,
     open: &dyn Fn(&std::path::Path) -> Option<String>,
+    strict: Option<&RunOptions>,
 ) -> Compilation {
-    let (loaded, map) = sources::load_with(path, source, imports, open);
-    compile_loaded(path, source, mode, loaded, map, Vec::new())
+    let (loaded, map) = load_limited(path, source, imports, open, strict);
+    compile_loaded(path, source, mode, loaded, map, Vec::new(), imports, strict)
 }
 
 /// [`compile_as`] for a program already loaded, with `extra`, the code
 /// the compiler writes for a call of an entry (v0.78), after the
 /// program's own items.
+#[allow(clippy::too_many_arguments)]
 fn compile_loaded(
     path: &str,
     source: &str,
@@ -862,12 +1170,15 @@ fn compile_loaded(
     loaded: Result<Program, Vec<Diagnostic>>,
     map: sources::SourceMap,
     extra: Vec<ast::Item>,
+    imports: &Imports,
+    strict: Option<&RunOptions>,
 ) -> Compilation {
     let done = |result: Compiled, map, declared| Compilation {
         result,
         map,
         declared,
         entries: Vec::new(),
+        review: None,
     };
     let program = match loaded {
         Ok(program) => program,
@@ -875,6 +1186,7 @@ fn compile_loaded(
     };
     let mut declared = capabilities::Declared::collect(&program);
     declared.attach(&map);
+    let loaded_program = strict.map(|_| program.clone());
     let mut program = prelude::with_prelude(program);
     program.items.extend(extra);
     let typed = match mode {
@@ -923,11 +1235,27 @@ fn compile_loaded(
     }
     // The capability check reads the rewritten program too: every body is
     // there once, and every call of a built-in is a plain call by name.
-    let undeclared = capabilities::check(path, source, &declared, &typed.program);
+    let undeclared = capabilities::check(path, source, &declared, &typed.program, strict.is_some());
     if !undeclared.is_empty() {
         let diagnostics = map.fix_all(undeclared);
         return done(Err(diagnostics), map, declared);
     }
+    let review = match (strict, loaded_program) {
+        (Some(options), Some(loaded)) => {
+            let files: Vec<String> = map.files().map(|(file, _, _)| file.to_string()).collect();
+            let files = audit::review_paths(path, &files, imports);
+            let listed = declared.listed(path, imports);
+            Some(review::review(
+                &loaded,
+                &typed.program,
+                &typed.types_by_span,
+                &files,
+                listed,
+                options,
+            ))
+        }
+        _ => None,
+    };
     Compilation {
         result: Ok((
             typed.lowered,
@@ -938,5 +1266,6 @@ fn compile_loaded(
         map,
         declared,
         entries: typed.entries,
+        review,
     }
 }

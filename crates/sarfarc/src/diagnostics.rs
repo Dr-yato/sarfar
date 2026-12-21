@@ -19,6 +19,27 @@ pub const MAX_DIAGNOSTICS: usize = 100;
 /// sized for it (see `lib.rs`).
 pub const MAX_NESTING: u32 = 1000;
 
+/// How long a name may be, in bytes (v0.79): a variable, function, type,
+/// field, or any other identifier. A longer one is `SFR-E0005`.
+pub const MAX_NAME_BYTES: usize = 255;
+
+/// How many parts the type of one expression may have (v0.79): each name,
+/// list, tuple, function, and type argument is one, so `(int, int)` has
+/// three. A larger type is `SFR-E0046`. Types are trees, and a type twice as
+/// big as the last one takes one line to write (`t1 := (t0, t0)`), so without
+/// a cap twenty lines would make the checker build a type of a million parts.
+/// A literal nested as deep as [`MAX_NESTING`] allows has a type of about
+/// twice that many parts, which fits.
+pub const MAX_TYPE_PARTS: usize = 4096;
+
+/// How many type parts the checker may hold for a whole program, its
+/// imports included (v0.79): the sum, over every expression, of the parts
+/// of its type. A program that passes it gets `SFR-E0046` once. An
+/// expression's type has one to three parts in most code, so this is
+/// several hundred thousand expressions; at the cap the checker holds
+/// about 200 MB (measured).
+pub const MAX_PROGRAM_TYPE_PARTS: usize = 1_000_000;
+
 /// Stable SARFAR error identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorId {
@@ -192,6 +213,13 @@ pub enum ErrorId {
     /// function, a `dyn` value, a type parameter, a map whose keys are
     /// not strings or dates, an `Option` directly inside an `Option`.
     JsonType,
+    /// The program's values passed the memory budget of the run (v0.79).
+    MemoryLimit,
+    /// The program's output passed the output cap of the run (v0.79).
+    OutputLimit,
+    /// The audit log of the run cannot go on (v0.79): it could not be
+    /// written, or under strict mode it reached its record cap.
+    AuditLog,
     /// An `@entry` mark that is not allowed (v0.78): on anything
     /// but a top-level function, on a generic function, with a `&mut`
     /// parameter, or twice.
@@ -309,6 +337,9 @@ impl ErrorId {
         ErrorId::RevealNotDeclared,
         ErrorId::MaskTooMuch,
         ErrorId::JsonType,
+        ErrorId::MemoryLimit,
+        ErrorId::OutputLimit,
+        ErrorId::AuditLog,
         ErrorId::EntryMark,
         ErrorId::NotAnEntry,
         ErrorId::EntryArguments,
@@ -417,6 +448,9 @@ impl ErrorId {
             ErrorId::RevealNotDeclared => "SFR-E0118",
             ErrorId::MaskTooMuch => "SFR-E0119",
             ErrorId::JsonType => "SFR-E0114",
+            ErrorId::MemoryLimit => "SFR-E0109",
+            ErrorId::OutputLimit => "SFR-E0110",
+            ErrorId::AuditLog => "SFR-E0111",
             ErrorId::EntryMark => "SFR-E0120",
             ErrorId::NotAnEntry => "SFR-E0121",
             ErrorId::EntryArguments => "SFR-E0122",
@@ -526,6 +560,9 @@ impl ErrorId {
             ErrorId::RevealNotDeclared => "sfr-e0118",
             ErrorId::MaskTooMuch => "sfr-e0119",
             ErrorId::JsonType => "sfr-e0114",
+            ErrorId::MemoryLimit => "sfr-e0109",
+            ErrorId::OutputLimit => "sfr-e0110",
+            ErrorId::AuditLog => "sfr-e0111",
             ErrorId::EntryMark => "sfr-e0120",
             ErrorId::NotAnEntry => "sfr-e0121",
             ErrorId::EntryArguments => "sfr-e0122",
@@ -630,6 +667,8 @@ impl ErrorId {
             ErrorId::SecretShown | ErrorId::MaskTooMuch => Category::Secret,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
+            ErrorId::MemoryLimit | ErrorId::OutputLimit => Category::Limit,
+            ErrorId::AuditLog => Category::Audit,
             ErrorId::EntryMark => Category::Structure,
             ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
         }
@@ -671,6 +710,10 @@ pub enum Category {
     /// Secret values (v0.76): one that would be shown or read, or a
     /// `mask` that would show too much of one.
     Secret,
+    /// The memory budget and the output cap of a run (v0.79).
+    Limit,
+    /// The audit log of a run (v0.79).
+    Audit,
     /// A call of an entry refused for what the caller passed (this
     /// version): a function that is not an entry, or arguments that are
     /// not what its parameters and its `requires` clauses accept.
@@ -683,21 +726,36 @@ pub struct Diagnostic {
     pub id: String,
     pub severity: Severity,
     pub category: Category,
+    /// Cut at [`MAX_TEXT_CHARS`] wherever it is built, rendered, or
+    /// written as JSON (v0.79), as are the types, the missing case, and
+    /// the fix.
+    #[serde(serialize_with = "bounded_text")]
     pub message: String,
     pub file: String,
     pub span: Span,
-    /// The source line containing `span.start` (without the trailing newline).
+    /// The source line containing `span.start` (without the trailing
+    /// newline). A line of more than [`SNIPPET_CHARS`] characters is
+    /// shown as that many around the place, with `…` where it was cut
+    /// (v0.79).
+    #[serde(serialize_with = "bounded_snippet")]
     pub snippet: String,
     /// Expected type, or a short expectation phrase. Null when this is not a type diagnostic.
+    #[serde(serialize_with = "bounded_option")]
     pub expected_type: Option<String>,
     /// Actual type, or a short description of the value that was found. Null when not applicable.
+    #[serde(serialize_with = "bounded_option")]
     pub actual_type: Option<String>,
     /// For `SFR-E0044` on a tuple (v0.64): one value no arm matches,
     /// written as a pattern, such as `(false, _)`. Human output shows it as
     /// `missing case:` in place of `actual type:`; `actual_type` still holds
     /// it, as in v0.37 to v0.63. Left out of the JSON otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "bounded_option"
+    )]
     pub missing_case: Option<String>,
+    #[serde(serialize_with = "bounded_option")]
     pub suggested_fix: Option<String>,
     /// Repository-relative documentation reference.
     pub docs: String,
@@ -716,23 +774,90 @@ impl Diagnostic {
             id: id.code().to_string(),
             severity: Severity::Error,
             category: id.category(),
-            message: message.into(),
+            message: cut_owned(message.into()),
             file: file.to_string(),
             span,
             snippet: snippet_line(source, span),
             expected_type: None,
             actual_type: None,
             missing_case: None,
-            suggested_fix,
+            suggested_fix: suggested_fix.map(cut_owned),
             docs: id.docs_ref(),
         }
     }
 
     pub fn with_types(mut self, expected: Option<String>, actual: Option<String>) -> Self {
-        self.expected_type = expected;
-        self.actual_type = actual;
+        self.expected_type = expected.map(cut_owned);
+        self.actual_type = actual.map(cut_owned);
         self
     }
+}
+
+/// How many characters a diagnostic's message, fix, types, or missing
+/// case may have (v0.79). A longer one is cut where the diagnostic is
+/// built, and again where it is rendered or written as JSON, so no
+/// diagnostic, built now or by code written later, can carry more:
+/// whatever value of the program it quotes, its text is bounded.
+pub const MAX_TEXT_CHARS: usize = 4096;
+
+/// How many characters of the source line a diagnostic shows (v0.79):
+/// 80 before the place it points at, the rest after.
+pub const SNIPPET_CHARS: usize = 240;
+const SNIPPET_BEFORE: usize = 80;
+
+/// `text`, or its first [`MAX_TEXT_CHARS`] characters and how long it was.
+pub fn cut_text(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(MAX_TEXT_CHARS) {
+        None => std::borrow::Cow::Borrowed(text),
+        Some((at, _)) => {
+            let total = text.chars().count();
+            std::borrow::Cow::Owned(format!("{}… [cut: {total} characters in all]", &text[..at]))
+        }
+    }
+}
+
+fn cut_owned(text: String) -> String {
+    match cut_text(&text) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(cut) => cut,
+    }
+}
+
+/// The part of a source line a diagnostic shows for a place at `column`,
+/// and how many characters of the line come before it.
+fn snippet_window(line: &str, column: u32) -> (std::borrow::Cow<'_, str>, usize) {
+    if line.chars().nth(SNIPPET_CHARS).is_none() {
+        return (std::borrow::Cow::Borrowed(line), 0);
+    }
+    let start = (column.max(1) as usize - 1).saturating_sub(SNIPPET_BEFORE);
+    let mut shown: String = line.chars().skip(start).take(SNIPPET_CHARS).collect();
+    if line.chars().nth(start + SNIPPET_CHARS).is_some() {
+        shown.push('…');
+    }
+    if start > 0 {
+        shown.insert(0, '…');
+    }
+    (std::borrow::Cow::Owned(shown), start)
+}
+
+fn bounded_text<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&cut_text(text))
+}
+
+fn bounded_option<S: serde::Serializer>(
+    text: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match text {
+        Some(text) => serializer.serialize_some(cut_text(text).as_ref()),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn bounded_snippet<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    // A snippet built by `snippet_line` is short already; one written
+    // some other way is cut like any text.
+    serializer.serialize_str(&cut_text(text))
 }
 
 /// Result of `check` or `run`. `stdout` is program output (empty for `check`).
@@ -751,6 +876,14 @@ pub struct Report {
     /// a package and the lock was not current. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Box<LockNote>>,
+    /// The audit records of a run that asked for them in the report
+    /// (v0.79, [`crate::AuditTo::Report`]). Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audit: Vec<crate::audit::AuditRecord>,
+    /// What a reviewer reads before running the program (v0.79): given by
+    /// a strict check of a program that checks. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Box<crate::review::Review>>,
 }
 
 impl Report {
@@ -761,6 +894,8 @@ impl Report {
             diagnostics: Vec::new(),
             capabilities: Vec::new(),
             lock: None,
+            audit: Vec::new(),
+            review: None,
         }
     }
 
@@ -771,6 +906,8 @@ impl Report {
             diagnostics,
             capabilities: Vec::new(),
             lock: None,
+            audit: Vec::new(),
+            review: None,
         }
     }
 
@@ -803,10 +940,10 @@ pub fn report_exit_code(report: &Report) -> i32 {
 /// empty when there is no such line. `\n`, `\r\n`, and a lone `\r` end
 /// lines (v0.47), as in the lexer.
 pub fn snippet_line(source: &str, span: Span) -> String {
-    LineIndex::new(source)
+    let line = LineIndex::new(source)
         .line(span.start.line)
-        .unwrap_or_default()
-        .to_string()
+        .unwrap_or_default();
+    snippet_window(line, span.start.column).0.into_owned()
 }
 
 /// Render diagnostics for a terminal. Program stdout is not included.
@@ -826,7 +963,7 @@ fn render_one(d: &Diagnostic) -> String {
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
-    let mut out = format!("{sev}[{}]: {}\n", d.id, d.message);
+    let mut out = format!("{sev}[{}]: {}\n", d.id, cut_text(&d.message));
     out.push_str(&format!(
         "  --> {}:{}:{}\n",
         d.file, d.span.start.line, d.span.start.column
@@ -836,18 +973,29 @@ fn render_one(d: &Diagnostic) -> String {
     let line_no = d.span.start.line.to_string();
     let blank = " ".repeat(line_no.len());
     if !d.snippet.is_empty() {
+        // A snippet `snippet_line` cut (v0.79) starts with `…` and the
+        // characters before the window are not shown: the carets move
+        // left by as many, and stop at the window's end.
+        let windowed =
+            d.snippet.starts_with('…') && d.span.start.column.max(1) as usize - 1 > SNIPPET_BEFORE;
+        let (snippet, skipped) = if windowed {
+            let skipped = d.span.start.column.max(1) as usize - 1 - SNIPPET_BEFORE;
+            (std::borrow::Cow::Borrowed(d.snippet.as_str()), skipped)
+        } else {
+            snippet_window(&d.snippet, d.span.start.column)
+        };
+        // The `…` before the window takes one column.
+        let marker = usize::from(skipped > 0);
+        let shown = snippet.chars().count();
         out.push_str(&format!("{blank} |\n"));
-        out.push_str(&format!("{line_no} | {}\n", d.snippet));
-        let start_col = d.span.start.column.max(1) as usize;
+        out.push_str(&format!("{line_no} | {snippet}\n"));
+        let start_col = d.span.start.column.max(1) as usize - skipped + marker;
         let mut len = if d.span.end.line > d.span.start.line {
-            d.snippet
-                .chars()
-                .count()
-                .saturating_sub(start_col - 1)
-                .max(1)
+            shown.saturating_sub(start_col - 1).max(1)
         } else {
             d.span.end.column.saturating_sub(d.span.start.column) as usize
         };
+        len = len.min(shown.saturating_sub(start_col - 1).max(1));
         if len == 0 {
             len = 1;
         }
@@ -857,17 +1005,20 @@ fn render_one(d: &Diagnostic) -> String {
     }
     out.push_str(&format!("{blank} |\n"));
     if let Some(expected) = &d.expected_type {
-        out.push_str(&format!("{blank} = expected type: {expected}\n"));
+        out.push_str(&format!(
+            "{blank} = expected type: {}\n",
+            cut_text(expected)
+        ));
     }
     // A missing case (v0.64) is not a type: it takes the place of
     // `actual type`, which holds the same text.
     if let Some(case) = &d.missing_case {
-        out.push_str(&format!("{blank} = missing case: {case}\n"));
+        out.push_str(&format!("{blank} = missing case: {}\n", cut_text(case)));
     } else if let Some(actual) = &d.actual_type {
-        out.push_str(&format!("{blank} = actual type: {actual}\n"));
+        out.push_str(&format!("{blank} = actual type: {}\n", cut_text(actual)));
     }
     if let Some(fix) = &d.suggested_fix {
-        out.push_str(&format!("{blank} = suggested fix: {fix}\n"));
+        out.push_str(&format!("{blank} = suggested fix: {}\n", cut_text(fix)));
     }
     out.push_str(&format!("{blank} = docs: {}\n", d.docs));
     out
@@ -906,7 +1057,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 104);
+        assert_eq!(seen.len(), 107);
     }
 
     #[test]

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::ast::{ImportDecl, Item, Program};
-use crate::diagnostics::{snippet_line, Diagnostic, ErrorId};
+use crate::diagnostics::{snippet_line, Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::lexer::lex_at;
 use crate::lines::lines;
 use crate::namespaces::{self, LoadedFile, Namespaces};
@@ -195,6 +195,54 @@ pub fn load(path: &str, source: &str) -> (Result<Program, Vec<Diagnostic>>, Sour
     load_with(path, source, &Imports::FileDir, &|_| None)
 }
 
+thread_local! {
+    /// The most bytes of source a load reads, the file given and its
+    /// imports together (limits): set by the caller for each load, see
+    /// [`with_source_limit`].
+    static SOURCE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(DEFAULT_SOURCE) };
+}
+
+/// The source a check, run, test, or format takes when nothing else is
+/// said (limits): 16 MiB, the program and its imports together. A strict
+/// one takes 1 MiB (`crate::DEFAULT_STRICT_SOURCE`).
+pub const DEFAULT_SOURCE: u64 = 16 << 20;
+
+fn source_limit() -> u64 {
+    SOURCE_LIMIT.with(std::cell::Cell::get)
+}
+
+/// Run `work` with `limit` as the source limit of the loads it makes.
+pub fn with_source_limit<R>(limit: u64, work: impl FnOnce() -> R) -> R {
+    let before = SOURCE_LIMIT.with(|cell| cell.replace(limit));
+    let out = work();
+    SOURCE_LIMIT.with(|cell| cell.set(before));
+    out
+}
+
+/// `SFR-E0046`: more source than the limit.
+pub(crate) fn too_much_source(
+    file: &str,
+    text: &str,
+    span: Span,
+    total: u64,
+    limit: u64,
+) -> Diagnostic {
+    Diagnostic::new(
+        file,
+        text,
+        ErrorId::TooDeep,
+        span,
+        format!(
+            "the program's source is more than {limit} bytes, its imports included ({total} bytes read or about to be)"
+        ),
+        Some(format!(
+            "Split the program, or raise the limit: `--max-source {}` (`\"max_source\": {}` under `sarfar mcp`).",
+            total.next_power_of_two(),
+            total.next_power_of_two()
+        )),
+    )
+}
+
 /// Like [`load`], with imports read as `imports` says (v0.44), and an
 /// imported file for which `open` has text (an editor's unsaved buffer,
 /// v0.43) read from there, not from disk. `open` gets the file's resolved
@@ -209,6 +257,18 @@ pub fn load_with(
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> (Result<Program, Vec<Diagnostic>>, SourceMap) {
     let how = imports;
+    // The source limit (limits) is tested before anything is lexed: the
+    // file given, then each import before it is read.
+    let limit = source_limit();
+    if source.len() as u64 > limit {
+        let map = SourceMap {
+            files: vec![(path.to_string(), String::new())],
+            namespaces: Namespaces::default(),
+            imports: Vec::new(),
+        };
+        let diagnostic = too_much_source(path, "", Span::point(1, 1), source.len() as u64, limit);
+        return (Err(vec![diagnostic]), map);
+    }
     let mut map = SourceMap {
         files: vec![(path.to_string(), source.to_string())],
         namespaces: Namespaces::default(),
@@ -282,6 +342,11 @@ pub fn load_with(
         };
         for item in parsed.program.items {
             match item {
+                // Past the cap on diagnostics (limits: 66,194 failed
+                // imports wrote 21 MB in 35 s), the rest are not read.
+                Item::Import(import) if diagnostics.len() >= MAX_DIAGNOSTICS => {
+                    imports.push((import, None));
+                }
                 Item::Import(import) => {
                     let importer = Importer {
                         dir: &dir,
@@ -331,6 +396,7 @@ pub fn load_with(
         map.namespaces = found;
         Ok(Program { items })
     } else {
+        diagnostics.truncate(MAX_DIAGNOSTICS);
         Err(map.fix_all(diagnostics))
     };
     (result, map)
@@ -534,6 +600,22 @@ fn queue(
             format!("a program can have at most {MAX_FILES} files"),
             "Combine some files.",
         ));
+    }
+    // Counted before the file is read (limits).
+    let held: u64 = map.files.iter().map(|(_, text)| text.len() as u64).sum();
+    let size = match &buffer {
+        Some(text) => text.len() as u64,
+        None => std::fs::metadata(&target).map_or(0, |m| m.len()),
+    };
+    let limit = source_limit();
+    if held.saturating_add(size) > limit {
+        return Err(Box::new(too_much_source(
+            importer.file,
+            importer.text,
+            import.span,
+            held.saturating_add(size),
+            limit,
+        )));
     }
     let text = match buffer {
         Some(text) => text,

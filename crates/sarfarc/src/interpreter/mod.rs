@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.78.
+//! Interpreter for SARFAR v0.79.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -24,6 +24,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::run_options::RunOptions;
 use crate::span::Span;
 
+mod budget;
 mod builtins;
 mod compile;
 mod dates;
@@ -37,6 +38,7 @@ mod memory;
 mod money;
 mod ops;
 mod ranges;
+mod record;
 mod secrets;
 mod sets;
 mod text;
@@ -45,8 +47,9 @@ mod value;
 use compile::{compile_block, compile_constants, compile_function, compile_invariants};
 use ops::{Clause, Loop, Op};
 use ranges::RangeVal;
+use record::Alloc;
 use value::{
-    debug_value, display_value, keys_weight, values_equal, weight, Closure, Fields, MapKey,
+    debug_short, display_short, keys_weight, values_equal, weight, Closure, Fields, MapKey,
     RefStep, Shape, Unequal, Value,
 };
 
@@ -75,8 +78,22 @@ pub struct ExecOutput {
     /// The JSON text of the result of a call of an entry (v0.78),
     /// when the call returned. `None` for every other run.
     pub result: Option<String>,
+    /// Interpreter steps taken (v0.79, for the audit log's totals).
+    pub steps: u64,
+    /// What the operation that met the step limit would have charged past
+    /// it (v0.79): `steps` never counts it, so it is never above the
+    /// limit. Zero when the run did not stop at the limit.
+    pub steps_over: u64,
+    /// For a test whose output was cut for its report (limits): how many
+    /// bytes it printed in all.
+    pub stdout_cut: Option<u64>,
+    /// The largest count of the program's values measured (v0.79): see
+    /// `budget`. Zero when nothing was counted.
+    pub memory_peak: u64,
 }
 
+/// Run `main` of a checked and lowered program (the library entry point,
+/// without an audit log).
 pub fn execute(
     file: &str,
     source: &str,
@@ -85,6 +102,21 @@ pub fn execute(
     checks: &crate::currency::CurrencyChecks,
     json: &crate::json::Codecs,
     options: &RunOptions,
+) -> ExecOutput {
+    execute_audited(file, source, program, types, checks, json, options, None)
+}
+
+/// [`execute`], writing the run's events to `audit` when it is given (v0.79).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_audited(
+    file: &str,
+    source: &str,
+    program: &Program,
+    types: &HashMap<Span, Type>,
+    checks: &crate::currency::CurrencyChecks,
+    json: &crate::json::Codecs,
+    options: &RunOptions,
+    audit: Option<&mut crate::audit::Recorder>,
 ) -> ExecOutput {
     let prepared = Prepared::new(program, types, checks, json);
     let Some(main_index) = prepared.main else {
@@ -97,15 +129,20 @@ pub fn execute(
                 "interpreter started without a main block",
             )],
             result: None,
+            steps: 0,
+            steps_over: 0,
+            stdout_cut: None,
+            memory_peak: 0,
         };
     };
-    prepared.run(file, source, main_index, options)
+    prepared.run(file, source, main_index, options, audit, false)
 }
 
 /// Run a call of an `@entry` function (v0.78): the code the
 /// compiler wrote for it is the last `test` block of `program`, after the
 /// program's own. The constants are computed first, as for `main`.
-pub fn execute_entry(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_entry(
     file: &str,
     source: &str,
     program: &Program,
@@ -113,6 +150,7 @@ pub fn execute_entry(
     checks: &crate::currency::CurrencyChecks,
     json: &crate::json::Codecs,
     options: &RunOptions,
+    audit: Option<&mut crate::audit::Recorder>,
 ) -> ExecOutput {
     let prepared = Prepared::new(program, types, checks, json);
     let Some((_, index)) = prepared.tests.last() else {
@@ -125,10 +163,18 @@ pub fn execute_entry(
                 "a call of an entry has no code to run",
             )],
             result: None,
+            steps: 0,
+            steps_over: 0,
+            stdout_cut: None,
+            memory_peak: 0,
         };
     };
-    prepared.run(file, source, *index, options)
+    prepared.run(file, source, *index, options, audit, false)
 }
+/// The most of what one test printed that its report keeps (limits).
+pub const MAX_TEST_OUTPUT: usize = 64 << 10;
+/// The most of what all the tests of a run printed that the report keeps.
+pub const MAX_TESTS_OUTPUT: usize = 4 << 20;
 
 /// One `test` block's run (v0.24).
 #[derive(Debug)]
@@ -156,14 +202,32 @@ pub fn execute_tests(
     let mut runs = Vec::new();
     let mut filtered_out = 0;
     let mut skipped = 0;
+    let mut kept = 0usize;
     for (name, index) in &prepared.tests {
         match select(name) {
             None => filtered_out += 1,
             Some(false) => skipped += 1,
-            Some(true) => runs.push(TestRun {
-                name: name.clone(),
-                output: prepared.run(file, source, *index, options),
-            }),
+            Some(true) => {
+                let mut output = prepared.run(file, source, *index, options, None, true);
+                // What a test printed is kept for its report only up to a
+                // cap, and all the tests' together up to another (limits:
+                // 330 tests of 8 MiB each held 2.6 GB until the report).
+                let room = MAX_TESTS_OUTPUT.saturating_sub(kept).min(MAX_TEST_OUTPUT);
+                if output.stdout.len() > room {
+                    output.stdout_cut = Some(output.stdout.len() as u64);
+                    let mut end = room;
+                    while !output.stdout.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    output.stdout.truncate(end);
+                    output.stdout.shrink_to_fit();
+                }
+                kept += output.stdout.len();
+                runs.push(TestRun {
+                    name: name.clone(),
+                    output,
+                })
+            }
         }
     }
     (runs, filtered_out, skipped)
@@ -173,6 +237,10 @@ pub fn execute_tests(
 struct Prepared {
     funcs: Vec<CompiledFn>,
     names: HashMap<String, usize>,
+    /// Each declared function as a value (v0.79): one closure shared by
+    /// every copy, name and all, so a function value is as small as the
+    /// memory count says.
+    func_values: HashMap<String, Rc<Closure>>,
     shapes: HashMap<String, Rc<Shape>>,
     main: Option<usize>,
     /// Each `test` block's name and the index of its compiled body.
@@ -338,12 +406,7 @@ impl Prepared {
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
                 let owner = owners.get(&name).cloned().unwrap_or_default();
-                let shape = Rc::new(Shape {
-                    name: name.clone(),
-                    fields,
-                    display,
-                    owner,
-                });
+                let shape = Rc::new(Shape::new(name.clone(), fields, display, owner));
                 (name, shape)
             })
             .collect();
@@ -353,6 +416,18 @@ impl Prepared {
                 names.insert(func.name.clone(), index);
             }
         }
+        let func_values = names
+            .iter()
+            .map(|(name, &func)| {
+                let closure = Closure {
+                    counted: std::cell::Cell::new(0),
+                    func,
+                    captured: Vec::new(),
+                    name: Some(name.clone()),
+                };
+                (name.clone(), Rc::new(closure))
+            })
+            .collect();
         let lambda_base = funcs.len();
         funcs.extend(lambdas.into_inner());
         compiled.extend(consts.iter().map(|decl| decl.init.span()));
@@ -376,6 +451,7 @@ impl Prepared {
             unchecked,
             funcs,
             names,
+            func_values,
             shapes,
             main,
             tests,
@@ -386,7 +462,18 @@ impl Prepared {
     }
 
     /// Run the compiled body at `entry` in a fresh interpreter.
-    fn run(&self, file: &str, source: &str, entry: usize, options: &RunOptions) -> ExecOutput {
+    /// `in_test` says whose advice a stop gives (v0.79): `sarfar test`'s
+    /// or `sarfar run`'s.
+    fn run<'a>(
+        &'a self,
+        file: &'a str,
+        source: &'a str,
+        entry: usize,
+        options: &'a RunOptions,
+        audit: Option<&'a mut crate::audit::Recorder>,
+        in_test: bool,
+    ) -> ExecOutput {
+        let audited = audit.is_some();
         if let Some(span) = self.unchecked {
             return ExecOutput {
                 stdout: String::new(),
@@ -397,6 +484,10 @@ impl Prepared {
                     "a currency check was not compiled, so the program was not run",
                 )],
                 result: None,
+                steps: 0,
+                steps_over: 0,
+                stdout_cut: None,
+                memory_peak: 0,
             };
         }
         let mut vm = Vm {
@@ -404,6 +495,7 @@ impl Prepared {
             source,
             funcs: &self.funcs,
             names: &self.names,
+            func_values: &self.func_values,
             shapes: &self.shapes,
             lambda_base: self.lambda_base,
             steps: 0,
@@ -418,6 +510,9 @@ impl Prepared {
                 kind: FrameKind::Code,
             }],
             scopes: Vec::new(),
+            bound: HashMap::new(),
+            tuple_shapes: HashMap::new(),
+            globals: 0,
             stack: Vec::new(),
             stdout: String::new(),
             limit: recursion_limit(),
@@ -426,15 +521,26 @@ impl Prepared {
             checking: Vec::new(),
             returned: None,
             parsed: Vec::new(),
+            in_test,
+            budget: budget::Budget::new(options.max_memory, audited),
+            output_used: 0,
+            max_output: options.max_output.unwrap_or(u64::MAX),
+            guarded: crate::audit::guarded_path(options),
+            audit,
         };
         // The constants are computed first, into an outermost scope that
         // stays for the whole run (v0.36).
         if let Some(init) = self.constants {
-            vm.scopes.push(HashMap::new());
+            vm.push_scope();
+            vm.globals = 1;
             vm.frames[0].func = init;
             if let Err(diag) = vm.run() {
                 let diag = vm.in_contract(*diag);
                 return ExecOutput {
+                    steps: vm.steps.min(vm.max_steps),
+                    steps_over: vm.steps.saturating_sub(vm.max_steps),
+                    stdout_cut: None,
+                    memory_peak: vm.peak(),
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
                     result: None,
@@ -454,11 +560,18 @@ impl Prepared {
             // does not use up the test's steps.
             vm.steps = 0;
         }
-        match vm.run() {
+        let result = vm.run();
+        let (steps, memory_peak) = (vm.steps.min(vm.max_steps), vm.peak());
+        let steps_over = vm.steps.saturating_sub(vm.max_steps);
+        match result {
             Ok(()) => ExecOutput {
                 stdout: vm.stdout,
                 diagnostics: Vec::new(),
                 result: vm.io.result,
+                steps,
+                steps_over,
+                stdout_cut: None,
+                memory_peak,
             },
             Err(diag) => {
                 let diag = vm.in_contract(*diag);
@@ -466,6 +579,10 @@ impl Prepared {
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
                     result: None,
+                    steps,
+                    steps_over,
+                    stdout_cut: None,
+                    memory_peak,
                 }
             }
         }
@@ -509,6 +626,7 @@ struct Vm<'a> {
     source: &'a str,
     funcs: &'a [CompiledFn],
     names: &'a HashMap<String, usize>,
+    func_values: &'a HashMap<String, Rc<Closure>>,
     shapes: &'a HashMap<String, Rc<Shape>>,
     /// Index in `funcs` of the first closure body (v0.25).
     lambda_base: usize,
@@ -520,6 +638,17 @@ struct Vm<'a> {
     max_steps: u64,
     frames: Vec<Frame>,
     scopes: Vec<HashMap<String, Slot>>,
+    /// For each name bound in a live scope, the scopes that bind it,
+    /// innermost last (v0.79): a name is found without looking through
+    /// every scope of every frame, so reading a constant costs the same
+    /// at any depth of recursion.
+    bound: HashMap<String, Vec<usize>>,
+    /// The shape of a tuple of each size made so far (v0.79): every
+    /// tuple of a size shares one.
+    tuple_shapes: HashMap<usize, Rc<Shape>>,
+    /// How many scopes at the bottom are the constants' (v0.79): one when
+    /// the program has constants. Every frame sees them.
+    globals: usize,
     stack: Vec<Value>,
     stdout: String,
     limit: u32,
@@ -536,10 +665,28 @@ struct Vm<'a> {
     /// from (v0.77), the innermost last: between the two, the default
     /// values the document needs are computed.
     parsed: Vec<json::Parsed>,
+    /// Running a test (v0.79): a stop gives `sarfar test`'s advice.
+    in_test: bool,
+    /// The memory budget (v0.79).
+    budget: budget::Budget,
+    /// Bytes of output so far, and the cap on them (v0.79; `u64::MAX`
+    /// without one).
+    output_used: u64,
+    max_output: u64,
+    /// The audit log (v0.79), and its file, which the program may never
+    /// read or write.
+    audit: Option<&'a mut crate::audit::Recorder>,
+    guarded: Option<std::path::PathBuf>,
 }
 
-impl Vm<'_> {
+impl<'a> Vm<'a> {
     fn run(&mut self) -> Rt<()> {
+        // The memory count starts from what is there: the first frame and
+        // scope, and what the constants left (v0.79).
+        if self.budget.on {
+            let (now, _) = self.measure();
+            self.budget.measured(now);
+        }
         loop {
             let frame_idx = self.frames.len() - 1;
             let func = self.frames[frame_idx].func;
@@ -551,54 +698,154 @@ impl Vm<'_> {
                 let span = Span::point(1, 1);
                 return Err(self.internal(span, "function finished without returning"));
             }
-            let op = self.funcs[func].code[ip].clone();
+            // The op is read where it is, never copied (v0.79): copying a
+            // literal of eight megabytes on every run of it was work no
+            // step paid for.
+            let funcs: &'a [CompiledFn] = self.funcs;
+            let op: &'a Op = &funcs[func].code[ip];
             self.frames[frame_idx].ip = ip + 1;
-            self.step(op)?;
+            if self.budget.on {
+                let alloc = Alloc::of(op);
+                let (frames, scopes) = (self.frames.len(), self.scopes.len());
+                self.step(op)?;
+                self.account(alloc, frames, scopes, func, ip)?;
+            } else {
+                self.step(op)?;
+            }
             self.steps += 1;
-            if self.steps > self.max_steps {
+            // Checked after every op (v0.79): once `N` steps are spent no
+            // further op runs, loop or not. A program that ends at the
+            // `N`th step ends.
+            if self.steps >= self.max_steps && !self.finished() {
                 self.check_steps(frame_idx, ip)?;
             }
         }
     }
 
+    /// Where the running code stopped at the step limit, when the op that
+    /// spent the last step neither jumped back nor called (v0.79): inside a
+    /// loop of its function, the loop; else inside a call, the call; else
+    /// the op itself, in straight-line code.
+    fn stopped_here(&self) -> Box<Diagnostic> {
+        let Some(frame) = self.frames.last() else {
+            return self.step_diag(None, false);
+        };
+        let code = &self.funcs[frame.func].code;
+        let at = frame.ip.saturating_sub(1);
+        // The innermost loop around `at`: of the jumps back from `at` or
+        // after it to `at` or before it, the one that jumps furthest in.
+        let back = code
+            .iter()
+            .enumerate()
+            .skip(at)
+            .filter_map(|(j, op)| match op {
+                Op::Jump(target)
+                | Op::ForNext { body: target }
+                | Op::RepeatNext { body: target, .. }
+                    if *target <= at =>
+                {
+                    Some((j, *target))
+                }
+                _ => None,
+            })
+            .max_by_key(|&(_, target)| target);
+        if let Some((j, target)) = back {
+            let span = code
+                .get(j)
+                .and_then(Op::span)
+                .or_else(|| code.get(target..)?.iter().find_map(Op::span));
+            return self.step_diag(span, true);
+        }
+        if self.frames.len() > 1 {
+            return self.step_diag(frame.call_span, true);
+        }
+        // The op, or the nearest one before it with a place, or else the
+        // first after it (the literal its values are for).
+        let span = code
+            .get(..=at.min(code.len().saturating_sub(1)))
+            .and_then(|code| code.iter().rev().find_map(Op::span))
+            .or_else(|| code.get(at..)?.iter().find_map(Op::span));
+        self.step_diag(span, false)
+    }
+
+    /// Charge `n` steps for work about to be done, and stop first if
+    /// they pass the limit (v0.79): a built-in that will touch a million
+    /// values costs a million steps before it touches them.
+    pub(super) fn pre_charge(&mut self, n: u64) -> Rt<()> {
+        if !self.limited() || n == 0 {
+            return Ok(());
+        }
+        self.steps = self.steps.saturating_add(n);
+        if self.steps > self.max_steps {
+            return Err(self.stopped_here());
+        }
+        Ok(())
+    }
+
     /// The step limit (v0.40). Every op is a step, in the program, the
     /// prelude, and closures alike, and copies and built-ins add their
-    /// size (see [`weight`]). Once the limit is passed, the next op
-    /// that jumps back or calls a function stops the run: endless work has
-    /// to do one or the other, and straight-line code ends on its own.
-    /// `frame_idx` and `ip` are where the op that just ran was.
+    /// size (see [`weight`]). Since v0.79 the op that passes the limit
+    /// stops the run, wherever it is: straight-line code with heavy
+    /// built-ins is bounded too, not only loops and calls. `frame_idx` and
+    /// `ip` are where the op that just ran was.
+    fn finished(&self) -> bool {
+        self.frames.len() == 1 && self.frames[0].ip >= self.funcs[self.frames[0].func].code.len()
+    }
+
     fn check_steps(&self, frame_idx: usize, ip: usize) -> Rt<()> {
         let called = self.frames.len() > frame_idx + 1;
         let went_back = self.frames.len() == frame_idx + 1 && self.frames[frame_idx].ip <= ip;
-        if !called && !went_back {
-            return Ok(());
-        }
-        let span = if called {
+        if called {
             // The call that was just made.
-            self.frames.last().and_then(|frame| frame.call_span)
-        } else {
+            let span = self.frames.last().and_then(|frame| frame.call_span);
+            return Err(self.step_diag(span, true));
+        }
+        if went_back {
             // The loop: the op that jumped back, or the first op with a
             // span where it jumped to, which is the loop's condition or the
             // start of its body.
-            // The frame may now run other code than the op that just ran:
-            // a `return` hands over to the function's `ensures` (v0.74).
             let frame = &self.frames[frame_idx];
             let code = &self.funcs[frame.func].code;
-            code.get(ip)
+            let span = code
+                .get(ip)
                 .and_then(Op::span)
-                .or_else(|| code.get(frame.ip..)?.iter().find_map(Op::span))
-        };
+                .or_else(|| code.get(frame.ip..)?.iter().find_map(Op::span));
+            return Err(self.step_diag(span, true));
+        }
+        Err(self.stopped_here())
+    }
+
+    /// `SFR-E0064` at `span`; `looped` when a loop jumped back or a call
+    /// was made.
+    fn step_diag(&self, span: Option<Span>, looped: bool) -> Box<Diagnostic> {
         // Inside the prelude, point at the program's own call.
         let at = self.user_span(span.unwrap_or(Span::point(1, 1)));
-        Err(self.diag(
+        // `sarfar run --max-steps` (v0.79) names its own flag; a test and
+        // `sarfar mcp` keep the advice of v0.44.
+        let fix = if self.in_test || self.io.interface() == crate::Interface::Mcp {
+            format!("Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is {}), or for `sarfar mcp` the `max_steps` argument (the default is {}).", crate::DEFAULT_TEST_STEPS, crate::DEFAULT_MCP_STEPS)
+        } else {
+            format!(
+                "Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar {} --max-steps {}` doubles it.",
+                self.io.command(),
+                self.max_steps.saturating_mul(2))
+        };
+        self.diag(
             ErrorId::StepLimit,
             at,
-            format!(
-                "stopped after {} interpreter steps; this loop or call may never end",
-                self.max_steps
-            ),
-            Some(format!("Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar test --timeout-steps N` (the default for a test is {}), or for `sarfar mcp` the `max_steps` argument (the default is {}).", crate::DEFAULT_TEST_STEPS, crate::DEFAULT_MCP_STEPS)),
-        ))
+            if looped {
+                format!(
+                    "stopped after {} interpreter steps; this loop or call may never end",
+                    self.max_steps
+                )
+            } else {
+                format!(
+                    "stopped after {} interpreter steps, the limit, in the middle of this work",
+                    self.max_steps
+                )
+            },
+            Some(fix),
+        )
     }
 
     /// Whether a step limit is set. Only then is the work of copies and
@@ -614,33 +861,64 @@ impl Vm<'_> {
         }
     }
 
-    /// Count a copy of `value`: see [`weight`] (v0.40).
+    /// Count a copy of `value`: see [`weight`] (v0.40). It is also an
+    /// allocation for the memory budget (v0.79).
     fn charge(&mut self, value: &Value) {
         if self.limited() {
             self.steps = self.steps.saturating_add(weight(value));
         }
+        if self.budget.on {
+            self.budget.add(budget::size(value).0);
+        }
     }
 
-    fn step(&mut self, op: Op) -> Rt<()> {
-        match op {
+    fn step(&mut self, op: &'a Op) -> Rt<()> {
+        match *op {
             Op::Int(n) => self.stack.push(Value::Int(n)),
             Op::Float(x) => self.stack.push(Value::Float(x)),
             Op::Decimal(d) => self.stack.push(Value::Decimal(d)),
             Op::Bool(b) => self.stack.push(Value::Bool(b)),
-            Op::Str(text) => self.stack.push(Value::Str(text)),
-            Op::Load { name, span, take } => {
-                let value = self.lookup(&name, span, take)?;
+            Op::Str(ref text) => {
+                // A literal is a new copy of its text each time it runs:
+                // under a step limit it costs a step per 1,024 bytes, as
+                // any copy does (v0.79).
+                let value = Value::Str(text.clone());
+                self.charge_steps(weight(&value));
                 self.stack.push(value);
             }
-            Op::Bind { name, mutable } => {
+            Op::Load {
+                ref name,
+                span,
+                take,
+            } => {
+                let value = self.lookup(name, span, take)?;
+                self.stack.push(value);
+            }
+            Op::Bind { ref name, mutable } => {
                 let value = self.pop(Span::point(1, 1))?;
-                self.bind(&name, value, mutable);
+                self.bind(name, value, mutable);
             }
             Op::Builtin { which, argc, span } => {
+                // What a built-in may build from little is counted before
+                // it is built (v0.79), in steps and in memory; so is what
+                // it reads through a loan.
+                let mut sized = false;
+                if self.limited() || self.budget.limited() {
+                    self.pre_charge(self.loan_weight(which, argc))?;
+                    self.pre_charge(self.text_read_weight(which, argc))?;
+                    if let Some((bytes, steps)) = self.result_size(which, argc) {
+                        sized = true;
+                        self.pre_charge(steps)?;
+                        if self.budget.limited() {
+                            self.reserve(bytes, which.name(), span)?;
+                        }
+                    }
+                }
                 self.builtin(which, argc, span)?;
                 // Under a step limit, what a built-in builds counts too
                 // (v0.40); what it moves out of an array or map does not.
                 if self.limited()
+                    && !sized
                     && !matches!(
                         which,
                         Builtin::Pop | Builtin::MapRemove | Builtin::MapInsert
@@ -650,8 +928,12 @@ impl Vm<'_> {
                     self.charge_steps(extra);
                 }
             }
-            Op::Json { which, codec, span } => self.json(which, &codec, span)?,
-            Op::JsonParse { codec, span } => self.json_parse(&codec, span)?,
+            Op::Json {
+                which,
+                ref codec,
+                span,
+            } => self.json(which, codec, span)?,
+            Op::JsonParse { ref codec, span } => self.json_parse(codec, span)?,
             Op::JsonNeeds { index, target } => {
                 if !self.json_needs(index) {
                     self.set_ip(target);
@@ -661,7 +943,7 @@ impl Vm<'_> {
                 let value = self.pop(Span::point(1, 1))?;
                 self.json_default(index, value);
             }
-            Op::CheckCurrency { check, span } => self.check_currency(&check, span)?,
+            Op::CheckCurrency { ref check, span } => self.check_currency(check, span)?,
             Op::AssertCurrency { code, each, span } => self.assert_currency(code, each, span)?,
             Op::Deref { span } => match self.pop(span)? {
                 Value::Ref { scope, name, path } => {
@@ -673,27 +955,35 @@ impl Vm<'_> {
                 }
                 other => self.stack.push(other),
             },
-            Op::Borrow { name, path, span } => {
-                let indexes = self.pop_indexes(&path, span)?;
-                let Some(scope) = self.find_slot(&name) else {
+            Op::Borrow {
+                ref name,
+                ref path,
+                span,
+            } => {
+                let indexes = self.pop_indexes(path, span)?;
+                let Some(scope) = self.find_slot(name) else {
                     return Err(self.internal(span, &format!("borrow of unknown name `{name}`")));
                 };
                 // Lending a loan passes on the original owner.
-                let (scope, owner, mut resolved) = self.owner(scope, &name);
-                self.resolve_path(scope, &owner, &mut resolved, &path, &indexes, span)?;
+                let (scope, owner, mut resolved) = self.owner(scope, name);
+                self.resolve_path(scope, &owner, &mut resolved, path, &indexes, span)?;
                 self.stack.push(Value::Ref {
                     scope,
                     name: owner,
                     path: resolved,
                 });
             }
-            Op::ReadPlace { name, path, span } => {
-                let indexes = self.pop_indexes(&path, span)?;
-                let Some(scope) = self.find_slot(&name) else {
+            Op::ReadPlace {
+                ref name,
+                ref path,
+                span,
+            } => {
+                let indexes = self.pop_indexes(path, span)?;
+                let Some(scope) = self.find_slot(name) else {
                     return Err(self.internal(span, &format!("read of unknown name `{name}`")));
                 };
-                let (scope, owner, mut resolved) = self.owner(scope, &name);
-                self.resolve_path(scope, &owner, &mut resolved, &path, &indexes, span)?;
+                let (scope, owner, mut resolved) = self.owner(scope, name);
+                self.resolve_path(scope, &owner, &mut resolved, path, &indexes, span)?;
                 let value = self
                     .value_at(scope, &owner, &resolved)
                     .cloned()
@@ -701,43 +991,47 @@ impl Vm<'_> {
                 self.charge(&value);
                 self.stack.push(value);
             }
-            Op::Assign { name, span } => {
+            Op::Assign { ref name, span } => {
                 let value = self.pop(span)?;
-                self.assign(&name, value, span)?;
+                self.assign(name, value, span)?;
             }
-            Op::PlaceAssign { name, path, span } => {
+            Op::PlaceAssign {
+                ref name,
+                ref path,
+                span,
+            } => {
                 let value = self.pop(span)?;
-                let indexes = self.pop_indexes(&path, span)?;
+                let indexes = self.pop_indexes(path, span)?;
                 let (scope, owner, resolved, own) =
-                    self.place_assign(&name, &path, &indexes, value, span)?;
+                    self.place_assign(name, path, &indexes, value, span)?;
                 // The invariants of every struct the place is inside (v0.74).
                 if !self.invariants.is_empty() {
-                    self.check_assigned(&name, scope, &owner, &resolved, own, span)?;
+                    self.check_assigned(name, scope, &owner, &resolved, own, span)?;
                 }
             }
-            Op::Field { name, span } => match self.pop(span)? {
+            Op::Field { ref name, span } => match self.pop(span)? {
                 Value::Struct { shape, mut fields } => {
-                    let i = self.field_slot(&shape, &name, span)?;
+                    let i = self.field_slot(&shape, name, span)?;
                     self.stack.push(fields.swap_remove(i));
                 }
                 // `r.start`, `r.end`, `r.step` (v0.58).
-                Value::Range(range) => match range.field(&name) {
+                Value::Range(range) => match range.field(name) {
                     Some(n) => self.stack.push(Value::Int(n)),
                     None => return Err(self.internal(span, "unknown field of a range")),
                 },
                 _ => return Err(self.internal(span, "field of a non-struct")),
             },
-            Op::IsVariant { key, span } => match self.pop(span)? {
-                Value::Struct { shape, .. } => self.stack.push(Value::Bool(shape.name == key)),
+            Op::IsVariant { ref key, span } => match self.pop(span)? {
+                Value::Struct { shape, .. } => self.stack.push(Value::Bool(shape.name == *key)),
                 _ => return Err(self.internal(span, "matched a value that is not an enum")),
             },
             Op::MakeStruct {
-                name,
-                fields,
+                ref name,
+                ref fields,
                 base,
                 span,
             } => {
-                let Some(shape) = self.shapes.get(&name).cloned() else {
+                let Some(shape) = self.shapes.get(name).cloned() else {
                     return Err(self.internal(span, &format!("unknown struct `{name}`")));
                 };
                 // `..base` (v0.41): every field starts as the base's.
@@ -770,7 +1064,7 @@ impl Vm<'_> {
                 };
                 // A struct with invariants (v0.74) is handed to the code
                 // that checks them, which hands it back.
-                match self.invariants.get(&name) {
+                match self.invariants.get(name) {
                     Some(invariant) => self.check_built(invariant, built, span)?,
                     None => self.stack.push(built),
                 }
@@ -800,12 +1094,33 @@ impl Vm<'_> {
             Op::Binary { op, span } => {
                 let right = self.pop(span)?;
                 let left = self.pop(span)?;
-                self.stack.push(self.binary(op, left, right, span)?);
+                // `int / int` drops its remainder: the audit log records
+                // each division that had one (v0.79).
+                let dropped = match (&left, &right) {
+                    (Value::Int(l), Value::Int(r))
+                        if op == BinOp::Div && *r != 0 && self.audited() =>
+                    {
+                        (l.checked_rem(*r).is_some_and(|rem| rem != 0)).then_some((*l, *r))
+                    }
+                    _ => None,
+                };
+                let result = self.binary(op, left, right, span)?;
+                if let (Some((l, r)), Value::Int(q)) = (dropped, &result) {
+                    let exact = crate::exact::Ratio::from_int(i128::from(l))
+                        .div(&crate::exact::Ratio::from_int(i128::from(r)));
+                    let rounded = crate::exact::Ratio::from_int(i128::from(*q));
+                    self.record_lossy(span, "/", "Down", exact, rounded, q.to_string())?;
+                }
+                self.stack.push(result);
             }
-            Op::DecimalArith { op, span, operands } => {
+            Op::DecimalArith {
+                op,
+                span,
+                ref operands,
+            } => {
                 let right = self.pop_decimal(span)?;
                 let left = self.pop_decimal(span)?;
-                let result = self.exact_decimal_arith(op, left, right, &operands, span)?;
+                let result = self.exact_decimal_arith(op, left, right, operands, span)?;
                 self.stack.push(Value::Decimal(result));
             }
             Op::Jump(target) => self.set_ip(target),
@@ -856,12 +1171,7 @@ impl Vm<'_> {
                     items.push(self.pop(Span::point(1, 1))?);
                 }
                 items.reverse();
-                let shape = Rc::new(Shape {
-                    name: String::new(),
-                    fields: (0..count).map(|i| i.to_string()).collect(),
-                    display: String::new(),
-                    owner: String::new(),
-                });
+                let shape = self.tuple_shape(count);
                 self.stack.push(Value::Struct {
                     shape,
                     fields: Fields(items),
@@ -884,11 +1194,11 @@ impl Vm<'_> {
                 }
                 _ => return Err(self.internal(span, "took apart a value that is not a tuple")),
             },
-            Op::Unfields { names, span } => match self.pop(span)? {
+            Op::Unfields { ref names, span } => match self.pop(span)? {
                 Value::Struct { shape, mut fields } => {
                     // Each field is taken once: a name appears once per
                     // pattern.
-                    for name in &names {
+                    for name in names {
                         let i = self.field_slot(&shape, name, span)?;
                         let value = std::mem::replace(&mut fields[i], Value::Bool(false));
                         self.stack.push(value);
@@ -918,9 +1228,9 @@ impl Vm<'_> {
             }
             Op::Echo { span } => {
                 let value = self.pop(span)?;
-                let mut line = self.shown(&value, "`echo`", span)?;
+                let mut line = self.shown_text(&value, "echo", true, span)?;
                 line.push('\n');
-                self.write_out(&line);
+                self.write_out(&line, "echo", span)?;
             }
             Op::Concat { span } => {
                 let right = self.pop(span)?;
@@ -933,18 +1243,29 @@ impl Vm<'_> {
                     _ => return Err(self.internal(span, "concatenated non-strings")),
                 }
             }
-            Op::Stringify { span } => {
+            Op::Stringify { output, span } => {
                 let value = self.pop(span)?;
-                let text = self.shown(&value, "interpolation", span)?;
+                let text = self.shown_text(&value, "the text of an interpolation", false, span)?;
+                if !output {
+                    self.float_text(&value, "interpolation", &text, span)?;
+                }
                 self.stack.push(Value::Str(text));
             }
-            Op::Call { name, argc, span } => self.call(&name, argc, span)?,
-            Op::CallDyn { method, argc, span } => self.call_dyn(&method, argc, span)?,
+            Op::Call {
+                ref name,
+                argc,
+                span,
+            } => self.call(name, argc, span)?,
+            Op::CallDyn {
+                ref method,
+                argc,
+                span,
+            } => self.call_dyn(method, argc, span)?,
             Op::Return { span } => self.ret(span)?,
             Op::Try { in_main, span } => self.try_op(in_main, span)?,
-            Op::Enter => self.scopes.push(HashMap::new()),
+            Op::Enter => self.push_scope(),
             Op::Exit => {
-                self.scopes.pop();
+                self.pop_scope();
             }
             Op::PopLoop => {
                 self.frames.last_mut().expect("frame").loops.pop();
@@ -985,7 +1306,7 @@ impl Vm<'_> {
                 }
             }
             Op::ForRange {
-                name,
+                ref name,
                 inclusive,
                 after,
                 span,
@@ -1010,7 +1331,7 @@ impl Vm<'_> {
                             current: start,
                             last,
                             step: 1,
-                            name,
+                            name: name.clone(),
                         }),
                 }
             }
@@ -1022,8 +1343,8 @@ impl Vm<'_> {
                     .push(Value::Range(RangeVal::new(start, end, inclusive)));
             }
             Op::For {
-                name,
-                index: index_name,
+                ref name,
+                index: ref index_name,
                 after,
                 span,
             } => match self.pop(span)? {
@@ -1036,14 +1357,18 @@ impl Vm<'_> {
                         Some(Value::Array(items)) => (items.len(), None),
                         // `for key, value in &mut m` (v0.51): the body cannot
                         // name the map, so the keys taken here stay its keys.
-                        Some(Value::Map(map)) => {
-                            (map.len(), Some(map.keys().cloned().collect::<Vec<_>>()))
-                        }
+                        Some(Value::Map(map)) => (
+                            map.len(),
+                            Some(map.keys().cloned().map(Rc::new).collect::<Vec<_>>()),
+                        ),
                         _ => return Err(self.internal(span, "for loop loan was not an array")),
                     };
-                    // Copying the keys counts, as copying a set does (v0.40).
+                    // Copying the keys counts, as copying a set does (v0.40),
+                    // and they take memory (v0.79).
                     if let Some(keys) = &keys {
-                        self.charge_steps(keys_weight(keys.iter()));
+                        self.charge_steps(keys_weight(keys.iter().map(|key| &**key)));
+                        let made: u64 = keys.iter().map(|key| budget::key_size(key)).sum();
+                        self.budget.add(made);
                     }
                     if len == 0 {
                         self.set_ip(after);
@@ -1058,8 +1383,8 @@ impl Vm<'_> {
                                 path,
                                 len,
                                 index: 0,
-                                name,
-                                index_name,
+                                name: name.clone(),
+                                index_name: index_name.clone(),
                                 keys,
                             });
                     }
@@ -1075,8 +1400,8 @@ impl Vm<'_> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name,
-                                index_name,
+                                name: name.clone(),
+                                index_name: index_name.clone(),
                                 keys: None,
                             });
                     }
@@ -1088,11 +1413,20 @@ impl Vm<'_> {
                         self.set_ip(after);
                     } else {
                         let (items, keys) = if index_name.is_some() {
-                            let keys = map.keys().map(MapKey::to_value).collect();
+                            let keys: Vec<Value> = map.keys().map(MapKey::to_value).collect();
                             (map.into_values().collect(), Some(keys))
                         } else {
                             (map.keys().map(MapKey::to_value).collect(), None)
                         };
+                        // The keys are new values (v0.79).
+                        if self.budget.on {
+                            let made: u64 = keys
+                                .iter()
+                                .flatten()
+                                .map(|key: &Value| budget::size(key).0)
+                                .sum();
+                            self.budget.add(made);
+                        }
                         self.frames
                             .last_mut()
                             .expect("frame")
@@ -1100,8 +1434,8 @@ impl Vm<'_> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name,
-                                index_name,
+                                name: name.clone(),
+                                index_name: index_name.clone(),
                                 keys,
                             });
                     }
@@ -1119,8 +1453,8 @@ impl Vm<'_> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name,
-                                index_name,
+                                name: name.clone(),
+                                index_name: index_name.clone(),
                                 keys: None,
                             });
                     }
@@ -1137,7 +1471,7 @@ impl Vm<'_> {
                             current: range.start,
                             last,
                             step: range.step,
-                            name,
+                            name: name.clone(),
                         }),
                 },
                 _ => return Err(self.internal(span, "for loop value was not an array")),
@@ -1213,7 +1547,7 @@ impl Vm<'_> {
                             // first name gets as a copy (v0.51).
                             let position = match keys {
                                 Some(keys) => {
-                                    path.push(RefStep::Key(keys[*index].clone()));
+                                    path.push(RefStep::Key(Rc::clone(&keys[*index])));
                                     keys[*index].to_value()
                                 }
                                 None => {
@@ -1244,16 +1578,12 @@ impl Vm<'_> {
                 }
                 self.bind(&name, item, false);
             }
-            Op::Assert { eq, text, span } => self.assert(eq, &text, span)?,
-            Op::FuncRef { name, span } => {
-                let Some(&func) = self.names.get(&name) else {
+            Op::Assert { eq, ref text, span } => self.assert(eq, text, span)?,
+            Op::FuncRef { ref name, span } => {
+                let Some(closure) = self.func_values.get(name) else {
                     return Err(self.internal(span, "a function value names an unknown function"));
                 };
-                self.stack.push(Value::Func(Rc::new(Closure {
-                    func,
-                    captured: Vec::new(),
-                    name: Some(name),
-                })));
+                self.stack.push(Value::Func(Rc::clone(closure)));
             }
             Op::MakeClosure { lambda, count } => {
                 let mut captured = Vec::with_capacity(count);
@@ -1262,6 +1592,7 @@ impl Vm<'_> {
                 }
                 captured.reverse();
                 self.stack.push(Value::Func(Rc::new(Closure {
+                    counted: std::cell::Cell::new(0),
                     func: self.lambda_base + lambda,
                     captured,
                     name: None,
@@ -1286,8 +1617,8 @@ impl Vm<'_> {
                 self.enter_function(closure.func, values, &label, span)?;
             }
             Op::Fail { span, message } => return Err(self.internal(span, message)),
-            Op::ContractBegin(clause) => self.checking.push(clause),
-            Op::ContractCheck(clause) => {
+            Op::ContractBegin(ref clause) => self.checking.push(Rc::clone(clause)),
+            Op::ContractCheck(ref clause) => {
                 let holds = self.pop_bool(clause.span)?;
                 self.checking.pop();
                 if !holds {
@@ -1298,24 +1629,29 @@ impl Vm<'_> {
                         self.frames.last().map(|frame| &frame.kind),
                         Some(FrameKind::Decoded(_))
                     ) {
-                        return self.decoded_broken(&clause);
+                        return self.decoded_broken(clause);
                     }
-                    return Err(self.contract_broken(&clause));
+                    let diag = self.contract_broken(clause);
+                    self.audit_contract_failed(clause, diag.span)?;
+                    return Err(diag);
+                }
+                if let Some(audit) = self.audit.as_mut() {
+                    audit.passed(clause.span, clause.kind.word(), &clause.owner, &clause.text);
                 }
             }
-            Op::Snapshot { name, into } => {
+            Op::Snapshot { ref name, ref into } => {
                 let at = Span::point(1, 1);
-                let Some(scope) = self.find_slot(&name) else {
+                let Some(scope) = self.find_slot(name) else {
                     return Err(self.internal(at, "a contract kept an unknown parameter"));
                 };
                 let Some(value) = self.scopes[scope]
-                    .get(&name)
+                    .get(name)
                     .and_then(|slot| slot.value.clone())
                 else {
                     return Err(self.internal(at, "a contract kept a moved parameter"));
                 };
                 self.charge(&value);
-                self.bind(&into, value, false);
+                self.bind(into, value, false);
             }
             Op::ContractDone { slot } => self.contract_done(slot)?,
         }
@@ -1397,7 +1733,7 @@ impl Vm<'_> {
             call_span: Some(span),
             kind: FrameKind::Code,
         });
-        self.scopes.push(HashMap::new());
+        self.push_scope();
         for (param, value) in params.into_iter().zip(args) {
             self.bind(&param, value, false);
         }
@@ -1437,7 +1773,7 @@ impl Vm<'_> {
                 }
                 // An `Err` says nothing a clause could check.
                 value if ensures.of_result => {
-                    self.scopes.truncate(frame.scope_base);
+                    self.truncate_scopes(frame.scope_base);
                     self.stack.truncate(frame.stack_base);
                     self.stack.push(value);
                     return Ok(());
@@ -1460,7 +1796,7 @@ impl Vm<'_> {
                 bound.push((name.clone(), kept));
             }
             let checker = ensures.checker;
-            self.scopes.truncate(frame.scope_base);
+            self.truncate_scopes(frame.scope_base);
             self.stack.truncate(frame.stack_base);
             self.frames.push(Frame {
                 func: checker,
@@ -1471,13 +1807,13 @@ impl Vm<'_> {
                 call_span: Some(span),
                 kind: FrameKind::Ensures(wrap),
             });
-            self.scopes.push(HashMap::new());
+            self.push_scope();
             for (name, value) in bound {
                 self.bind(&name, value, false);
             }
             return Ok(());
         }
-        self.scopes.truncate(frame.scope_base);
+        self.truncate_scopes(frame.scope_base);
         self.stack.truncate(frame.stack_base);
         self.stack.push(value);
         Ok(())
@@ -1556,7 +1892,7 @@ impl Vm<'_> {
             call_span: Some(span),
             kind,
         });
-        self.scopes.push(HashMap::new());
+        self.push_scope();
         Ok(())
     }
 
@@ -1604,7 +1940,7 @@ impl Vm<'_> {
             .get_mut(frame.scope_base)
             .and_then(|scope| scope.get_mut(slot))
             .and_then(|found| found.value.take());
-        self.scopes.truncate(frame.scope_base);
+        self.truncate_scopes(frame.scope_base);
         self.stack.truncate(frame.stack_base);
         let Some(value) = value else {
             return Err(self.internal(at, "a contract lost the value it checked"));
@@ -1677,7 +2013,7 @@ impl Vm<'_> {
         let mut values = Vec::new();
         for name in &clause.names {
             if let Ok(value) = self.lookup(name, clause.span, false) {
-                values.push(format!("{name} = {}", shorten(debug_value(&value))));
+                values.push(format!("{name} = {}", debug_short(&value)));
             }
         }
         let shown = if values.is_empty() {
@@ -1752,7 +2088,7 @@ impl Vm<'_> {
             }
             "Option.None" | "Result.Err" if in_main => {
                 let message = match fields.first() {
-                    Some(error) => format!("unhandled error: {}", display_value(error)),
+                    Some(error) => format!("unhandled error: {}", display_short(error)),
                     None => "unhandled `None`".to_string(),
                 };
                 Err(self.diag(
@@ -1780,8 +2116,8 @@ impl Vm<'_> {
             } else {
                 Some(format!(
                     "assertion failed: `{text}` (left: {}, right: {})",
-                    debug_value(&left),
-                    debug_value(&right)
+                    debug_short(&left),
+                    debug_short(&right)
                 ))
             }
         } else if self.pop_bool(span)? {
@@ -2008,17 +2344,6 @@ impl Vm<'_> {
             suggestion,
         ))
     }
-}
-
-/// A value as a broken contract shows it: whole when short, else its start.
-fn shorten(text: String) -> String {
-    const MOST: usize = 240;
-    if text.chars().count() <= MOST {
-        return text;
-    }
-    let mut cut: String = text.chars().take(MOST).collect();
-    cut.push_str("...");
-    cut
 }
 
 fn internal(file: &str, source: &str, span: Span, message: &str) -> Diagnostic {

@@ -760,9 +760,10 @@ fn a_file_that_cannot_be_read_is_reported_and_exits_3() {
 
 #[test]
 fn constants_are_computed_before_the_test_and_do_not_use_its_steps() {
-    // Computing BIG takes more steps than the test may; the test itself
-    // takes far fewer. Constants cannot loop or call, so they always end,
-    // and the count for the test starts once they are done.
+    // Computing BIG takes more steps than the test does; together they
+    // take more than the limit. Since v0.79 constants are held to the
+    // limit too, as all straight-line code is; the count for the test
+    // starts again once they are done.
     let src = format!(
         "\
 const BIG := {}
@@ -778,8 +779,10 @@ test \"small\" {{
 ",
         numbers(300)
     );
-    let report = test_source_opts("t.sfr", &src, &limited(200));
+    let report = test_source_opts("t.sfr", &src, &limited(350));
     assert!(report.ok, "{:?}", report.tests);
+    let report = test_source_opts("t.sfr", &src, &limited(200));
+    assert_eq!(report.tests[0].diagnostics[0].id, "SFR-E0064");
 }
 
 #[test]
@@ -1078,7 +1081,9 @@ test \"a few of each\" {
     assert_eq(one, 1)
 }
 ";
-    let report = test_source_opts("t.sfr", src, &limited(100_000));
+    // "a few of each" takes about 100,080 steps: since v0.79 straight-line
+    // code is held to the limit too, so the limit is above that.
+    let report = test_source_opts("t.sfr", src, &limited(200_000));
     for name in [
         "matches forever",
         "loops over pairs forever",

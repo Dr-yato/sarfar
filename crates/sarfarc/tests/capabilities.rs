@@ -92,15 +92,21 @@ fn the_formatter_writes_declarations_canonically_and_keeps_comments() {
 fn malformed_declarations_are_syntax_errors() {
     for (source, needle) in [
         ("@deny(read)\n", "`@allow"),
-        ("@allow(net)\n", "`read`, `write`, `env`, or `reveal`"),
+        (
+            "@allow(net)\n",
+            "`read`, `write`, `env`, `args`, `stdin`, or `reveal`",
+        ),
         (
             "@allow(filesystem.read)\n",
-            "`read`, `write`, `env`, or `reveal`",
+            "`read`, `write`, `env`, `args`, `stdin`, or `reveal`",
         ),
         ("@allow(read, write)\n", "one capability"),
         ("@allow(read: data)\n", "plain string"),
         ("@allow(read: \"a{1}\")\n", "plain string"),
-        ("@allow()\n", "`read`, `write`, `env`, or `reveal`"),
+        (
+            "@allow()\n",
+            "`read`, `write`, `env`, `args`, `stdin`, or `reveal`",
+        ),
         ("@allow(read\n", "`)`"),
         ("@allow\n", "`(`"),
         ("main {\n    @allow(read)\n    echo(1)\n}\n", "top level"),
@@ -779,7 +785,7 @@ fn completion_offers_allow_and_its_capabilities() {
     assert_eq!(labels("@\n", 1, 2), ["allow"]);
     assert_eq!(
         labels("@allow(\n\nmain {\n    echo(1)\n}\n", 1, 8),
-        ["read", "write", "env", "reveal"]
+        ["read", "write", "env", "args", "stdin", "reveal"]
     );
     assert_eq!(labels("@allow(wr\n", 1, 10), ["write"]);
 }

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use crate::ast::*;
-use crate::diagnostics::ErrorId;
+use crate::diagnostics::{ErrorId, MAX_TYPE_PARTS};
 use crate::span::Span;
 
 /// Inferred type arguments, by parameter name.
@@ -744,8 +744,71 @@ fn with_holes(ty: &Type, subst: &Subst) -> Type {
     substitute(ty, &holes)
 }
 
-/// Replace every parameter that `subst` knows. Others stay `Param`.
+thread_local! {
+    /// Set when a substitution was refused because its result would have
+    /// more than [`MAX_TYPE_PARTS`] parts (v0.79). The checker reports it
+    /// as `SFR-E0046` at the expression being checked, or at the end, so
+    /// the `Error` a refused substitution gives never passes silently.
+    pub(super) static TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many parts `ty` would have with what `subst` knows put in, counted
+/// up to `most + 1` and no further (v0.79).
+fn substituted_parts(ty: &Type, subst: &Subst, most: usize) -> usize {
+    let mut count = 0;
+    let mut stack = vec![ty];
+    while let Some(ty) = stack.pop() {
+        if count > most {
+            return count;
+        }
+        match ty {
+            Type::Param(name) => match subst.get(name) {
+                Some(known) => count += known.parts_up_to(most - count),
+                None => count += 1,
+            },
+            Type::Array(inner) | Type::Ref(inner) | Type::RefMut(inner) | Type::Set(inner) => {
+                count += 1;
+                stack.push(inner);
+            }
+            Type::Map(key, value) => {
+                count += 1;
+                stack.push(key);
+                stack.push(value);
+            }
+            Type::Named(_, args)
+            | Type::Struct(_, args)
+            | Type::Enum(_, args)
+            | Type::Tuple(args) => {
+                count += 1;
+                stack.extend(args.iter());
+            }
+            Type::Fn(params, ret) => {
+                count += 1;
+                stack.extend(params.iter());
+                stack.push(ret);
+            }
+            _ => count += 1,
+        }
+    }
+    count
+}
+
+/// Replace every parameter that `subst` knows. Others stay `Param`. A
+/// result of more than [`MAX_TYPE_PARTS`] parts is not built (v0.79): it
+/// is `Error`, and [`TOO_LARGE`] says why.
 pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
+    if subst.is_empty() {
+        return ty.clone();
+    }
+    if substituted_parts(ty, subst, MAX_TYPE_PARTS) > MAX_TYPE_PARTS {
+        TOO_LARGE.with(|flag| flag.set(true));
+        return Type::Error;
+    }
+    substitute_within(ty, subst)
+}
+
+fn substitute_within(ty: &Type, subst: &Subst) -> Type {
+    let substitute = substitute_within;
     match ty {
         Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
         Type::Array(inner) => Type::Array(Box::new(substitute(inner, subst))),
@@ -778,6 +841,13 @@ pub(super) fn substitute(ty: &Type, subst: &Subst) -> Type {
 /// pattern is a parameter being inferred. `Error` matches anything.
 pub(super) fn unify(pattern: &Type, actual: &Type, subst: &mut Subst) -> bool {
     match (pattern, actual) {
+        // A parameter met only by an `Error` (v0.79) is known to be one,
+        // so a use whose argument was already reported is not reported
+        // again as a parameter that cannot be inferred.
+        (Type::Param(name), Type::Error) => {
+            subst.entry(name.clone()).or_insert(Type::Error);
+            true
+        }
         (_, Type::Error) | (Type::Error, _) => true,
         (Type::Param(name), _) => match subst.get(name) {
             Some(known) => known == actual || *known == Type::Error,
@@ -821,6 +891,13 @@ fn unify_but_currencies(pattern: &Type, actual: &Type, subst: &mut Subst) -> boo
                 .all(|(p, a)| unify_but_currencies(p, a, subst))
     };
     match (pattern, actual) {
+        // A parameter met only by an `Error` (v0.79) is known to be one,
+        // so a use whose argument was already reported is not reported
+        // again as a parameter that cannot be inferred.
+        (Type::Param(name), Type::Error) => {
+            subst.entry(name.clone()).or_insert(Type::Error);
+            true
+        }
         (_, Type::Error) | (Type::Error, _) => true,
         (Type::Param(name), _) => match subst.get(name) {
             Some(known) => {

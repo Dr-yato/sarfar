@@ -1,0 +1,1385 @@
+//! The audit log of a run (v0.79): one JSON record per money-relevant
+//! event, in order, written by the interpreter, never by the program.
+//! `docs/audit.md` is the schema. Records carry no time and no value of
+//! the environment, so the same program and inputs give the same bytes.
+//!
+//! [`summarize`] reads a log back and adds up its roundings: per rule, per
+//! currency, and the largest single difference, all exactly.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::exact::{Ratio, Scaled, Sum};
+use crate::run_options::{AuditOptions, AuditTo, Imports, RunOptions};
+use crate::sources::{file_index, local_line};
+use crate::span::Span;
+
+impl AuditRecord {
+    /// The record's place in the log, from 1.
+    pub fn seq(&self) -> u64 {
+        match self {
+            AuditRecord::Header { seq, .. }
+            | AuditRecord::Rounding { seq, .. }
+            | AuditRecord::Conversion { seq, .. }
+            | AuditRecord::Split { seq, .. }
+            | AuditRecord::Allocate { seq, .. }
+            | AuditRecord::Capability { seq, .. }
+            | AuditRecord::Secret { seq, .. }
+            | AuditRecord::ContractFailed { seq, .. }
+            | AuditRecord::ContractPassed { seq, .. }
+            | AuditRecord::Truncated { seq, .. }
+            | AuditRecord::End { seq, .. } => *seq,
+        }
+    }
+}
+
+/// One line of the log. `seq` counts the records of the log from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "record", rename_all = "snake_case")]
+pub enum AuditRecord {
+    /// The first record: the SARFAR version, the SHA-256 of each source
+    /// file of the program, and the limits of the run.
+    Header {
+        seq: u64,
+        sarfar: String,
+        files: Vec<SourceHash>,
+        limits: AuditLimits,
+        strict: bool,
+        /// For a call of an `@entry` function (`sarfar call`, `sarfar_call`):
+        /// the function and the length and SHA-256 of the arguments'
+        /// text, never the arguments, which may hold secrets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CallHeader>,
+    },
+    /// A value rounded once: `exact` is the unrounded value, `result` the
+    /// rounded one, `difference` is `result - exact`. `named` is false for
+    /// the older forms that round without a `Rounding` argument
+    /// (`round_to(d, places)`, `to_fixed(d, places)`, `to_int(d)`), whose
+    /// fixed rule `rule` names. `currency` is the result's, `null` for a
+    /// `decimal`, an `int`, or a text.
+    Rounding {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        builtin: String,
+        rule: String,
+        named: bool,
+        currency: Option<String>,
+        exact: String,
+        result: String,
+        difference: String,
+        /// Set when `exact` is a text of the program's cut short (v0.79).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exact_cut: Option<Cut>,
+    },
+    /// `convert` or `convert_div`: an amount in `from` turned into `to` at
+    /// `rate`, rounded once as for [`AuditRecord::Rounding`].
+    Conversion {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        builtin: String,
+        rule: String,
+        from: String,
+        to: String,
+        amount: String,
+        rate: String,
+        exact: String,
+        result: String,
+        difference: String,
+    },
+    /// `split(m, n, leftover)`: the amount, the parts, and where the
+    /// left-over minor units went.
+    Split {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        currency: String,
+        amount: String,
+        parts: i64,
+        rule: String,
+        result: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_cut: Option<ListCut>,
+    },
+    /// `allocate(m, weights)`: by the largest-remainder method.
+    Allocate {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        currency: String,
+        amount: String,
+        weights: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weights_cut: Option<ListCut>,
+        rule: String,
+        result: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_cut: Option<ListCut>,
+    },
+    /// A use of a capability: `read`, `write`, `env`, `args`, or
+    /// `stdin`, with the path as the program wrote it or the variable's
+    /// name (never its value), and whether the run allowed it.
+    Capability {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        kind: String,
+        target: Option<String>,
+        /// Set when `target` was cut short (v0.79): its length in bytes
+        /// and the SHA-256 of the whole. A field of its own, so no text
+        /// of the program can look like a cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_cut: Option<Cut>,
+        allowed: bool,
+    },
+    /// A call of `reveal` or `mask` (secret values): where a secret was
+    /// taken out of its `secret[T]`, or a part of it shown. Never the
+    /// value, nor any part of it.
+    Secret {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        builtin: String,
+    },
+    /// A contract clause that did not hold, which stopped the program.
+    ContractFailed {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        kind: String,
+        owner: String,
+        clause: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clause_cut: Option<Cut>,
+        clause_file: String,
+        clause_line: u32,
+    },
+    /// How many times a clause held, one record per clause that was
+    /// checked, after the events, in the order of the source.
+    ContractPassed {
+        seq: u64,
+        kind: String,
+        owner: String,
+        clause: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clause_cut: Option<Cut>,
+        file: String,
+        line: u32,
+        passed: u64,
+    },
+    /// A cap on event records was reached: later events are counted in
+    /// the `end` record's `dropped`, not written. `reason` is `records`
+    /// or `bytes` (v0.79), the cap that was reached.
+    Truncated {
+        seq: u64,
+        reason: String,
+        max_records: u64,
+        max_bytes: u64,
+    },
+    /// The last record: how the run ended and its totals. `records` is
+    /// the number of records in the log, this one included.
+    End {
+        seq: u64,
+        status: String,
+        diagnostic: Option<String>,
+        /// Steps taken, never more than the step limit (v0.79).
+        steps: u64,
+        /// What the operation that met the step limit would have charged
+        /// past it; 0 when the run did not stop there (v0.79).
+        #[serde(default)]
+        steps_over: u64,
+        memory_peak: u64,
+        records: u64,
+        dropped: u64,
+        /// For a call that returned: the length and SHA-256 of the result's
+        /// JSON text, never the result itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<TextHash>,
+    },
+}
+
+/// What the header of a call's log records about the call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallHeader {
+    pub function: String,
+    pub arguments: TextHash,
+}
+
+/// The length in bytes and the SHA-256 of a text, without the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextHash {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+impl TextHash {
+    pub fn of(text: &str) -> TextHash {
+        TextHash {
+            bytes: text.len() as u64,
+            sha256: crate::package::sha256_hex(text.as_bytes()),
+        }
+    }
+}
+
+/// A source file of the program and the SHA-256 of its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceHash {
+    pub file: String,
+    pub sha256: String,
+}
+
+/// The limits of a run, as the header records them; `null` for none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLimits {
+    pub max_steps: Option<u64>,
+    pub max_memory: Option<u64>,
+    pub max_output: Option<u64>,
+    pub max_records: u64,
+    pub max_bytes: u64,
+}
+
+/// The longest text of the program's own a record holds whole (v0.79):
+/// a longer one keeps its first bytes, and the record says in a field of
+/// its own ([`Cut`]) how long the whole was and its SHA-256, so a log
+/// stays small and a reader can still tell two values apart and check one
+/// they hold.
+pub const RECORD_TEXT: usize = 256;
+
+/// The most entries a list in a record holds whole (v0.79): a longer one
+/// keeps its first ones, and a [`ListCut`] beside it counts them all and
+/// gives the SHA-256 of all of them, one per line.
+pub const RECORD_LIST: usize = 64;
+
+/// How a text in a record was cut (v0.79): its whole length in bytes and
+/// the SHA-256 of the whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cut {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// How a list in a record was cut (v0.79): how many entries it had and
+/// the SHA-256 of all of them, joined by line breaks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListCut {
+    pub entries: u64,
+    pub sha256: String,
+}
+
+/// `text` as a record holds it: see [`RECORD_TEXT`].
+pub fn cut_text(text: String) -> (String, Option<Cut>) {
+    if text.len() <= RECORD_TEXT {
+        return (text, None);
+    }
+    let mut end = RECORD_TEXT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = Cut {
+        bytes: text.len() as u64,
+        sha256: crate::package::sha256_hex(text.as_bytes()),
+    };
+    (text[..end].to_string(), Some(cut))
+}
+
+/// `items` as a record holds them: see [`RECORD_LIST`].
+pub fn cut_list(items: Vec<String>) -> (Vec<String>, Option<ListCut>) {
+    if items.len() <= RECORD_LIST {
+        return (items, None);
+    }
+    let cut = ListCut {
+        entries: items.len() as u64,
+        sha256: crate::package::sha256_hex(items.join("\n").as_bytes()),
+    };
+    (items.into_iter().take(RECORD_LIST).collect(), Some(cut))
+}
+
+/// The bytes the record of `event` will hash because they are cut: the
+/// interpreter charges a step per 16 of them (v0.79), so writing the log
+/// costs steps in proportion to its work.
+pub(crate) fn hashed_bytes(event: &Event) -> u64 {
+    let list = |items: &[String]| -> u64 {
+        if items.len() <= RECORD_LIST {
+            0
+        } else {
+            items.iter().map(|i| i.len() as u64 + 1).sum()
+        }
+    };
+    match event {
+        Event::Capability {
+            target: Some(target),
+            ..
+        } if target.len() > RECORD_TEXT => target.len() as u64,
+        Event::Unmeasured { input, .. } if input.len() > RECORD_TEXT => input.len() as u64,
+        Event::Split { result, .. } => list(result),
+        Event::Allocate {
+            weights, result, ..
+        } => list(weights) + list(result),
+        _ => 0,
+    }
+}
+
+/// An event as the interpreter reports it, before it gets its place.
+pub(crate) enum Event {
+    Rounding {
+        builtin: &'static str,
+        rule: &'static str,
+        named: bool,
+        currency: Option<&'static str>,
+        exact: Ratio,
+        result: Ratio,
+        /// The result as `echo` writes its number: `3.80`, not `3.8`.
+        shown: String,
+    },
+    /// A rounding whose exact value is a text too long to work out
+    /// (`parse_float` of more than 1,024 bytes): its `difference` is
+    /// `unknown` (v0.79).
+    Unmeasured {
+        builtin: &'static str,
+        rule: &'static str,
+        input: String,
+        shown: String,
+    },
+    Conversion {
+        builtin: &'static str,
+        rule: &'static str,
+        from: &'static str,
+        to: &'static str,
+        amount: String,
+        rate: String,
+        exact: Ratio,
+        result: Ratio,
+        shown: String,
+    },
+    Split {
+        currency: &'static str,
+        amount: String,
+        parts: i64,
+        rule: &'static str,
+        result: Vec<String>,
+    },
+    Allocate {
+        currency: &'static str,
+        amount: String,
+        weights: Vec<String>,
+        result: Vec<String>,
+    },
+    Capability {
+        kind: &'static str,
+        target: Option<String>,
+        allowed: bool,
+    },
+    ContractFailed {
+        kind: &'static str,
+        owner: String,
+        clause: String,
+        clause_span: Span,
+    },
+    /// `reveal` or `mask` (secret values).
+    Secret { builtin: &'static str },
+}
+
+/// Why recording stopped the program.
+pub(crate) enum Refused {
+    /// The log could not be written.
+    Write(String),
+    /// Under strict mode, a cap was reached: of records, or (`true`) of
+    /// bytes, and its value.
+    Full { bytes: bool, cap: u64 },
+}
+
+enum Sink {
+    /// The file and how many bytes it holds.
+    File(std::fs::File, u64),
+    Report(Vec<AuditRecord>),
+}
+
+/// Writes the log of one run.
+pub(crate) struct Recorder {
+    sink: Sink,
+    /// The program's files in load order, as diagnostics name them.
+    files: Vec<String>,
+    max_records: u64,
+    max_bytes: u64,
+    strict: bool,
+    seq: u64,
+    events: u64,
+    /// Bytes of the event records written.
+    bytes: u64,
+    dropped: u64,
+    /// Clauses that held, by the clause's span: kind, owner, text, count.
+    passed: Vec<(Span, &'static str, String, String, u64)>,
+    /// Where each clause's entry in `passed` is (v0.79): counting a pass
+    /// costs the same however many clauses the program has.
+    passed_at: std::collections::HashMap<Span, usize>,
+}
+
+impl Recorder {
+    /// Open the log and write its header, before the program starts. A
+    /// log that cannot be written is `SFR-E0024`, and nothing runs.
+    pub(crate) fn start(
+        path: &str,
+        audit: &AuditOptions,
+        options: &RunOptions,
+        files: &[(String, String)],
+        function: Option<&str>,
+    ) -> Result<Recorder, Box<Diagnostic>> {
+        let sink = match &audit.to {
+            AuditTo::Report => Sink::Report(Vec::new()),
+            AuditTo::File(file) => {
+                // A link is refused, not followed (v0.79): the log never
+                // overwrites the file a link points to. (A link made
+                // between this check and the open is not caught.)
+                if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(Box::new(cannot_write(path, file, "it is a symbolic link")));
+                }
+                // Never one of the program's own files (limits: `--audit
+                // prog.sfr prog.sfr` replaced the program with its log).
+                if let Ok(log) = crate::paths::canonicalize(file) {
+                    let source = files.iter().any(|(source, _)| {
+                        crate::paths::canonicalize(std::path::Path::new(source))
+                            .is_ok_and(|real| real == log)
+                    });
+                    if source {
+                        return Err(Box::new(cannot_write(
+                            path,
+                            file,
+                            "it is a source file of the program",
+                        )));
+                    }
+                }
+                match std::fs::File::create(file) {
+                    Ok(handle) => Sink::File(handle, 0),
+                    Err(err) => return Err(Box::new(cannot_write(path, file, &err.to_string()))),
+                }
+            }
+        };
+        let shown = shown_files(path, files, &options.imports);
+        let mut recorder = Recorder {
+            sink,
+            files: shown.clone(),
+            max_records: audit.max_records,
+            max_bytes: audit.max_bytes,
+            strict: options.strict,
+            seq: 0,
+            events: 0,
+            bytes: 0,
+            dropped: 0,
+            passed: Vec::new(),
+            passed_at: std::collections::HashMap::new(),
+        };
+        let hashes = files
+            .iter()
+            .zip(shown)
+            .map(|((_, text), file)| SourceHash {
+                file,
+                sha256: crate::package::sha256_hex(text.as_bytes()),
+            })
+            .collect();
+        let header = AuditRecord::Header {
+            seq: recorder.next_seq(),
+            sarfar: crate::VERSION.to_string(),
+            files: hashes,
+            limits: AuditLimits {
+                max_steps: options.max_steps,
+                max_memory: options.max_memory,
+                max_output: options.max_output,
+                max_records: audit.max_records,
+                max_bytes: audit.max_bytes,
+            },
+            strict: options.strict,
+            call: function.map(|function| CallHeader {
+                function: function.to_string(),
+                arguments: TextHash::of(options.entry_arguments.as_deref().unwrap_or("")),
+            }),
+        };
+        if let Err(err) = recorder.write(header) {
+            let AuditTo::File(file) = &audit.to else {
+                unreachable!("a report cannot fail to take a record")
+            };
+            return Err(Box::new(cannot_write(path, file, &err)));
+        }
+        Ok(recorder)
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    fn write(&mut self, record: AuditRecord) -> Result<(), String> {
+        let line = line_of(&record)?;
+        self.write_line(record, &line)
+    }
+
+    fn write_line(&mut self, record: AuditRecord, line: &str) -> Result<(), String> {
+        match &mut self.sink {
+            Sink::Report(records) => {
+                records.push(record);
+                Ok(())
+            }
+            Sink::File(file, len) => {
+                // One write per record, so a run that is killed leaves
+                // whole records behind. A write that fails part way is
+                // cut back off (v0.79): the log never ends in half a line
+                // that the process could remove.
+                match file.write_all(line.as_bytes()) {
+                    Ok(()) => {
+                        *len += line.len() as u64;
+                        Ok(())
+                    }
+                    Err(err) => {
+                        let _ = file.set_len(*len);
+                        Err(err.to_string())
+                    }
+                }
+            }
+        }
+    }
+
+    /// The file and line of a span of the loaded program.
+    fn place(&self, span: Span) -> (String, u32) {
+        let line = span.start.line;
+        let file = file_index(line)
+            .and_then(|i| self.files.get(i))
+            .cloned()
+            .unwrap_or_else(|| "<prelude>".to_string());
+        (file, local_line(line))
+    }
+
+    /// Record `event`, which happened at `span` in `function`.
+    pub(crate) fn event(
+        &mut self,
+        span: Span,
+        function: &str,
+        event: Event,
+    ) -> Result<(), Refused> {
+        if self.dropped > 0 || self.events >= self.max_records {
+            return self.full(false);
+        }
+        let (file, line) = self.place(span);
+        let (function, function_cut) = cut_text(function.to_string());
+        let seq = self.seq + 1;
+        let record = match event {
+            Event::Rounding {
+                builtin,
+                rule,
+                named,
+                currency,
+                exact,
+                result,
+                shown,
+            } => AuditRecord::Rounding {
+                seq,
+                file,
+                line,
+                function,
+                function_cut,
+                builtin: builtin.to_string(),
+                rule: rule.to_string(),
+                named,
+                currency: currency.map(str::to_string),
+                difference: result.sub(&exact).to_text(),
+                exact: exact.to_text(),
+                result: shown,
+                exact_cut: None,
+            },
+            Event::Unmeasured {
+                builtin,
+                rule,
+                input,
+                shown,
+            } => {
+                let (exact, exact_cut) = cut_text(input);
+                AuditRecord::Rounding {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    builtin: builtin.to_string(),
+                    rule: rule.to_string(),
+                    named: false,
+                    currency: None,
+                    exact,
+                    exact_cut,
+                    result: shown,
+                    difference: "unknown".to_string(),
+                }
+            }
+            Event::Conversion {
+                builtin,
+                rule,
+                from,
+                to,
+                amount,
+                rate,
+                exact,
+                result,
+                shown,
+            } => AuditRecord::Conversion {
+                seq,
+                file,
+                line,
+                function,
+                function_cut,
+                builtin: builtin.to_string(),
+                rule: rule.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                amount,
+                rate,
+                difference: result.sub(&exact).to_text(),
+                exact: exact.to_text(),
+                result: shown,
+            },
+            Event::Split {
+                currency,
+                amount,
+                parts,
+                rule,
+                result,
+            } => {
+                let (result, result_cut) = cut_list(result);
+                AuditRecord::Split {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    currency: currency.to_string(),
+                    amount,
+                    parts,
+                    rule: rule.to_string(),
+                    result,
+                    result_cut,
+                }
+            }
+            Event::Allocate {
+                currency,
+                amount,
+                weights,
+                result,
+            } => {
+                let (weights, weights_cut) = cut_list(weights);
+                let (result, result_cut) = cut_list(result);
+                AuditRecord::Allocate {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    currency: currency.to_string(),
+                    amount,
+                    weights,
+                    weights_cut,
+                    rule: "largest remainder".to_string(),
+                    result,
+                    result_cut,
+                }
+            }
+            Event::Capability {
+                kind,
+                target,
+                allowed,
+            } => {
+                let (target, target_cut) = match target.map(cut_text) {
+                    Some((target, cut)) => (Some(target), cut),
+                    None => (None, None),
+                };
+                AuditRecord::Capability {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    kind: kind.to_string(),
+                    target,
+                    target_cut,
+                    allowed,
+                }
+            }
+            Event::Secret { builtin } => AuditRecord::Secret {
+                seq,
+                file,
+                line,
+                function,
+                function_cut,
+                builtin: builtin.to_string(),
+            },
+            Event::ContractFailed {
+                kind,
+                owner,
+                clause,
+                clause_span,
+            } => {
+                let (clause_file, clause_line) = self.place(clause_span);
+                let (clause, clause_cut) = cut_text(clause);
+                AuditRecord::ContractFailed {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    kind: kind.to_string(),
+                    owner,
+                    clause,
+                    clause_cut,
+                    clause_file,
+                    clause_line,
+                }
+            }
+        };
+        let line = line_of(&record).map_err(Refused::Write)?;
+        if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
+            return self.full(true);
+        }
+        self.write_line(record, &line).map_err(Refused::Write)?;
+        self.seq = seq;
+        self.events += 1;
+        self.bytes += line.len() as u64;
+        Ok(())
+    }
+
+    /// A cap was reached: the event is dropped and counted, after one
+    /// `truncated` record. Under strict mode the program stops too
+    /// (`SFR-E0111`); the record and the count say what was lost
+    /// whichever way the run goes on (v0.79).
+    fn full(&mut self, bytes: bool) -> Result<(), Refused> {
+        if self.dropped == 0 {
+            let record = AuditRecord::Truncated {
+                seq: self.next_seq(),
+                reason: if bytes { "bytes" } else { "records" }.to_string(),
+                max_records: self.max_records,
+                max_bytes: self.max_bytes,
+            };
+            self.write(record).map_err(Refused::Write)?;
+        }
+        self.dropped += 1;
+        if self.strict {
+            let cap = if bytes {
+                self.max_bytes
+            } else {
+                self.max_records
+            };
+            return Err(Refused::Full { bytes, cap });
+        }
+        Ok(())
+    }
+
+    /// A clause held once more.
+    pub(crate) fn passed(&mut self, span: Span, kind: &'static str, owner: &str, text: &str) {
+        match self.passed_at.get(&span) {
+            Some(&at) => self.passed[at].4 += 1,
+            None => {
+                self.passed_at.insert(span, self.passed.len());
+                self.passed
+                    .push((span, kind, owner.to_string(), text.to_string(), 1));
+            }
+        }
+    }
+
+    /// Write the pass counts and the `end` record, and hand back the
+    /// records of a log kept for the report. A failure to write is the
+    /// diagnostic to report. The pass counts are event records like any
+    /// other (v0.79): they count against both caps, and past one they are
+    /// dropped and counted, after a `truncated` record; under strict mode
+    /// that is `SFR-E0111`, since the log is not whole. `steps_over` is
+    /// what the operation that met the step limit would have charged past
+    /// it.
+    pub(crate) fn finish(
+        mut self,
+        path: &str,
+        diagnostic: Option<&str>,
+        steps: u64,
+        steps_over: u64,
+        memory_peak: u64,
+        result: Option<&str>,
+    ) -> (Vec<AuditRecord>, Option<Box<Diagnostic>>) {
+        let returned = result;
+        let mut passed = std::mem::take(&mut self.passed);
+        passed.sort_by_key(|p| (p.0.start.line, p.0.start.column));
+        let mut result = Ok(());
+        let mut full = None;
+        for (span, kind, owner, clause, count) in passed {
+            let (file, line) = self.place(span);
+            let (clause, clause_cut) = cut_text(clause);
+            let record = AuditRecord::ContractPassed {
+                seq: self.seq + 1,
+                kind: kind.to_string(),
+                owner,
+                clause,
+                clause_cut,
+                file,
+                line,
+                passed: count,
+            };
+            match self.take(record) {
+                Ok(()) => {}
+                Err(Refused::Write(err)) => result = result.and(Err(err)),
+                Err(Refused::Full { bytes, cap }) => {
+                    full.get_or_insert((bytes, cap));
+                }
+            }
+        }
+        let seq = self.next_seq();
+        let end = AuditRecord::End {
+            seq,
+            status: if diagnostic.is_some() {
+                "stopped"
+            } else {
+                "finished"
+            }
+            .to_string(),
+            diagnostic: diagnostic.map(str::to_string),
+            steps,
+            steps_over,
+            memory_peak,
+            records: seq,
+            dropped: self.dropped,
+            result: returned.map(TextHash::of),
+        };
+        result = result.and(self.write(end));
+        // The records written so far are handed back whatever happens
+        // (limits: a strict run that stopped at a cap returned none of
+        // them over MCP).
+        let records = match &mut self.sink {
+            Sink::Report(records) => std::mem::take(records),
+            Sink::File(..) => Vec::new(),
+        };
+        if let Err(err) = result {
+            return (records, Some(Box::new(Diagnostic::new(
+                path,
+                "",
+                ErrorId::AuditLog,
+                Span::point(1, 1),
+                format!("the audit log could not be finished: {err}"),
+                Some("Write the log where there is room and the process may write: `--audit FILE` with another FILE.".to_string()),
+            ))));
+        }
+        // A run the cap already stopped says so once.
+        if diagnostic == Some(ErrorId::AuditLog.code()) {
+            full = None;
+        }
+        if let Some((bytes, cap)) = full {
+            let (what, flag) = if bytes {
+                (
+                    format!("{cap} bytes of event records"),
+                    format!("--audit-max-bytes {}", cap.saturating_mul(2)),
+                )
+            } else {
+                (
+                    format!("{cap} event records"),
+                    format!("--audit-max-records {}", cap.saturating_mul(2)),
+                )
+            };
+            return (
+                records,
+                Some(Box::new(Diagnostic::new(
+                    path,
+                    "",
+                    ErrorId::AuditLog,
+                    Span::point(1, 1),
+                    format!("the audit log reached its cap of {what} while writing how often each contract clause held, so it is not whole"),
+                    Some(format!("Raise the cap: `{flag}`.")),
+                ))),
+            );
+        }
+        (records, None)
+    }
+
+    /// Write an event record within the caps, as [`Recorder::event`]
+    /// does; past one, a `truncated` record and a count instead.
+    fn take(&mut self, record: AuditRecord) -> Result<(), Refused> {
+        // After a `truncated` record nothing more is written but `end`
+        // (limits: a pass count that fitted was written after it).
+        if self.dropped > 0 {
+            return self.full(false);
+        }
+        if self.events >= self.max_records {
+            return self.full(false);
+        }
+        let line = line_of(&record).map_err(Refused::Write)?;
+        if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
+            return self.full(true);
+        }
+        self.write_line(record, &line).map_err(Refused::Write)?;
+        self.seq += 1;
+        self.events += 1;
+        self.bytes += line.len() as u64;
+        Ok(())
+    }
+}
+
+fn line_of(record: &AuditRecord) -> Result<String, String> {
+    let mut line = serde_json::to_string(record).map_err(|e| e.to_string())?;
+    line.push('\n');
+    Ok(line)
+}
+
+/// The program's files as the log names them (v0.79): relative to the
+/// directory of the file that was run (for `sarfar mcp`, the `root`
+/// imports come from), the file run itself by its name alone, so a log
+/// shows no path of the host above the program. A file outside that
+/// directory is named with `..`. `path` is the file run as diagnostics
+/// name it.
+fn shown_files(path: &str, files: &[(String, String)], imports: &Imports) -> Vec<String> {
+    let names: Vec<String> = files.iter().map(|(file, _)| file.clone()).collect();
+    shown_paths(path, &names, imports)
+}
+
+/// The program's files as the review shows them (limits): the file run
+/// as it was named, each imported file by its path relative to that
+/// file's directory, as named too, never by its host path.
+pub(crate) fn review_paths(path: &str, files: &[String], imports: &Imports) -> Vec<String> {
+    let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+    shown_paths(path, files, imports)
+        .into_iter()
+        .enumerate()
+        .map(|(i, shown)| match (i, imports) {
+            (0, _) => path.to_string(),
+            (_, Imports::Under(_)) => shown,
+            _ => dir.join(&shown).to_string_lossy().replace('\\', "/"),
+        })
+        .collect()
+}
+
+fn shown_paths(path: &str, files: &[String], imports: &Imports) -> Vec<String> {
+    let real = |p: &Path| crate::paths::canonicalize(p).ok();
+    let base = match imports {
+        Imports::Under(root) => real(root),
+        _ => real(Path::new(path)).and_then(|main| main.parent().map(Path::to_path_buf)),
+    };
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            let name = || {
+                Path::new(file)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.clone())
+            };
+            if i == 0 {
+                return name();
+            }
+            match (&base, real(Path::new(file))) {
+                (Some(base), Some(real)) => relative(base, &real).unwrap_or_else(name),
+                _ => name(),
+            }
+        })
+        .collect()
+}
+
+/// `path` relative to the directory `base`, both resolved, with `/`.
+fn relative(base: &Path, path: &Path) -> Option<String> {
+    let base: Vec<_> = base.components().collect();
+    let path: Vec<_> = path.components().collect();
+    let common = base.iter().zip(&path).take_while(|(a, b)| a == b).count();
+    // Not even a root in common (another drive): no relative path.
+    if common == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); base.len() - common];
+    parts.extend(
+        path[common..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    Some(parts.join("/"))
+}
+
+fn cannot_write(path: &str, file: &Path, detail: &str) -> Diagnostic {
+    Diagnostic::new(
+        path,
+        "",
+        ErrorId::Io,
+        Span::point(1, 1),
+        format!(
+            "cannot write the audit log `{}`: {detail}, so the program did not start",
+            file.display()
+        ),
+        Some("Name a file in a directory that exists and that you may write: `--audit FILE`. A run that asks for a log never runs without one.".to_string()),
+    )
+}
+
+/// The resolved path of a run's audit log file, which the program may
+/// never read or write.
+pub(crate) fn guarded_path(options: &RunOptions) -> Option<PathBuf> {
+    match &options.audit {
+        Some(AuditOptions {
+            to: AuditTo::File(file),
+            ..
+        }) => file.canonicalize().ok(),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- summary
+
+/// What `sarfar audit summarize` reports about a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// Lines of the log.
+    pub records: u64,
+    /// Roundings and conversions.
+    pub roundings: u64,
+    pub conversions: u64,
+    pub splits: u64,
+    pub allocations: u64,
+    pub capabilities: u64,
+    pub contract_failures: u64,
+    /// Per rule, in name order.
+    pub by_rule: Vec<RuleTotal>,
+    /// Per currency, in code order, then `null` for roundings of a
+    /// `decimal`, an `int`, or a text.
+    pub by_currency: Vec<CurrencyTotal>,
+    /// The rounding with the largest difference by size, the first of
+    /// equal ones.
+    pub largest: Option<Largest>,
+    /// From the `end` record: `finished` or `stopped`, or `incomplete`
+    /// when the log has no `end` record.
+    pub status: String,
+    pub diagnostic: Option<String>,
+    /// Event records the cap left out.
+    pub dropped: u64,
+    /// Roundings whose difference is `unknown` (v0.79): counted, not in
+    /// the sums.
+    pub unmeasured: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleTotal {
+    pub rule: String,
+    pub roundings: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrencyTotal {
+    pub currency: Option<String>,
+    pub roundings: u64,
+    /// The sum of `result - exact` over its roundings.
+    pub sum_of_differences: String,
+    /// The sum of their sizes, `|result - exact|`.
+    pub sum_of_sizes: String,
+    /// Whether both sums are exact. A difference whose decimal does not
+    /// end (`1/3`) is added cut toward zero at 40 places, and makes this
+    /// `false`: each sum is then within `roundings` times 10^-40 of the
+    /// exact one (v0.79).
+    pub exact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Largest {
+    pub difference: String,
+    pub currency: Option<String>,
+    pub file: String,
+    pub line: u32,
+    pub function: String,
+    pub builtin: String,
+    pub rule: String,
+}
+
+/// Read a log, one JSON record per line, and add up its roundings. A line
+/// that is not a record is an error naming its line.
+pub fn summarize(text: &str) -> Result<Summary, String> {
+    let mut summary = Summary {
+        records: 0,
+        roundings: 0,
+        conversions: 0,
+        splits: 0,
+        allocations: 0,
+        capabilities: 0,
+        contract_failures: 0,
+        by_rule: Vec::new(),
+        by_currency: Vec::new(),
+        largest: None,
+        status: "incomplete".to_string(),
+        diagnostic: None,
+        dropped: 0,
+        unmeasured: 0,
+    };
+    let mut sums: Vec<(Option<String>, u64, Sum, Sum)> = Vec::new();
+    let mut largest: Option<(Scaled, Largest)> = None;
+    let mut ended = false;
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: AuditRecord = serde_json::from_str(line)
+            .map_err(|err| format!("line {}: not an audit record: {err}", index + 1))?;
+        // The log's shape (limits): a header first, records numbered one
+        // after another, nothing after `end`. A log edited out of that
+        // shape is refused, never summed.
+        let malformed = |why: &str| format!("line {}: the log is malformed: {why}", index + 1);
+        if ended {
+            return Err(malformed("a record follows the `end` record"));
+        }
+        match (&record, summary.records) {
+            (AuditRecord::Header { .. }, 0) => {}
+            (_, 0) => return Err(malformed("the first record is not the `header`")),
+            (AuditRecord::Header { .. }, _) => return Err(malformed("a second `header`")),
+            _ => {}
+        }
+        if record.seq() != summary.records + 1 {
+            return Err(malformed(&format!(
+                "`seq` is {}, where {} follows the record before: a record was removed, added, or moved",
+                record.seq(),
+                summary.records + 1
+            )));
+        }
+        ended = matches!(record, AuditRecord::End { .. });
+        summary.records += 1;
+        let number = |text: &str| {
+            Scaled::parse(text).ok_or_else(|| {
+                // A hand-edited number can be any length: quote its start.
+                let shown: String = text.chars().take(64).collect();
+                let more = if shown.len() < text.len() {
+                    format!("… ({} bytes)", text.len())
+                } else {
+                    String::new()
+                };
+                format!("line {}: `{shown}{more}` is not a number", index + 1)
+            })
+        };
+        let rounding = match record {
+            AuditRecord::Rounding {
+                file,
+                line,
+                function,
+                builtin,
+                rule,
+                currency,
+                difference,
+                ..
+            } => Some((file, line, function, builtin, rule, currency, difference)),
+            AuditRecord::Conversion {
+                file,
+                line,
+                function,
+                builtin,
+                rule,
+                to,
+                difference,
+                ..
+            } => {
+                summary.conversions += 1;
+                Some((file, line, function, builtin, rule, Some(to), difference))
+            }
+            AuditRecord::Split { .. } => {
+                summary.splits += 1;
+                None
+            }
+            AuditRecord::Allocate { .. } => {
+                summary.allocations += 1;
+                None
+            }
+            AuditRecord::Capability { .. } => {
+                summary.capabilities += 1;
+                None
+            }
+            AuditRecord::ContractFailed { .. } => {
+                summary.contract_failures += 1;
+                None
+            }
+            AuditRecord::End {
+                status,
+                diagnostic,
+                dropped,
+                ..
+            } => {
+                summary.status = status;
+                summary.diagnostic = diagnostic;
+                summary.dropped = dropped;
+                None
+            }
+            AuditRecord::Header { .. }
+            | AuditRecord::Secret { .. }
+            | AuditRecord::ContractPassed { .. }
+            | AuditRecord::Truncated { .. } => None,
+        };
+        let Some((file, line, function, builtin, rule, currency, difference)) = rounding else {
+            continue;
+        };
+        summary.roundings += 1;
+        match summary.by_rule.iter_mut().find(|r| r.rule == rule) {
+            Some(total) => total.roundings += 1,
+            None => summary.by_rule.push(RuleTotal {
+                rule: rule.clone(),
+                roundings: 1,
+            }),
+        }
+        if difference == "unknown" {
+            summary.unmeasured += 1;
+            // Counted with its currency's roundings, not added (limits).
+            match sums.iter_mut().find(|s| s.0 == currency) {
+                Some(entry) => entry.1 += 1,
+                None => sums.push((currency.clone(), 1, Sum::new(), Sum::new())),
+            }
+            continue;
+        }
+        let difference_text = difference;
+        let difference = number(&difference_text)?;
+        let size = difference.abs();
+        match sums.iter_mut().find(|s| s.0 == currency) {
+            Some(entry) => {
+                entry.1 += 1;
+                entry.2.add(&difference);
+                entry.3.add(&size);
+            }
+            None => {
+                let (mut sum, mut sizes) = (Sum::new(), Sum::new());
+                sum.add(&difference);
+                sizes.add(&size);
+                sums.push((currency.clone(), 1, sum, sizes));
+            }
+        }
+        let bigger = largest
+            .as_ref()
+            .is_none_or(|(best, _)| difference.cmp_abs(best).is_gt());
+        if bigger {
+            largest = Some((
+                difference.clone(),
+                Largest {
+                    difference: difference_text,
+                    currency,
+                    file,
+                    line,
+                    function,
+                    builtin,
+                    rule,
+                },
+            ));
+        }
+    }
+    summary.by_rule.sort_by(|a, b| a.rule.cmp(&b.rule));
+    sums.sort_by(|a, b| match (&a.0, &b.0) {
+        (Some(x), Some(y)) => x.cmp(y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    summary.by_currency = sums
+        .into_iter()
+        .map(|(currency, roundings, sum, sizes)| CurrencyTotal {
+            currency,
+            roundings,
+            exact: sum.exact() && sizes.exact(),
+            sum_of_differences: sum.to_text(),
+            sum_of_sizes: sizes.to_text(),
+        })
+        .collect();
+    summary.largest = largest.map(|(_, largest)| largest);
+    Ok(summary)
+}
+
+impl Summary {
+    /// The human view of the same struct.
+    pub fn render_human(&self) -> String {
+        let mut out = format!(
+            "{}: {} ({} of them {}), {}, {}, {}, {}\n",
+            plural(self.records, "record"),
+            plural(self.roundings, "rounding"),
+            self.conversions,
+            if self.conversions == 1 {
+                "a conversion"
+            } else {
+                "conversions"
+            },
+            plural(self.splits, "split"),
+            plural(self.allocations, "allocation"),
+            plural(self.capabilities, "capability use"),
+            plural(self.contract_failures, "contract failure")
+        );
+        out.push_str(&format!("status: {}", self.status));
+        if let Some(id) = &self.diagnostic {
+            out.push_str(&format!(" ({id})"));
+        }
+        out.push('\n');
+        if self.dropped > 0 {
+            out.push_str(&format!(
+                "INCOMPLETE: {} event records were dropped at the record cap\n",
+                self.dropped
+            ));
+        }
+        if self.unmeasured > 0 {
+            out.push_str(&format!(
+                "{} not in the sums: the exact value was too long to record\n",
+                plural(self.unmeasured, "rounding")
+            ));
+        }
+        if !self.by_rule.is_empty() {
+            out.push_str("roundings by rule:\n");
+            for rule in &self.by_rule {
+                out.push_str(&format!("  {}: {}\n", rule.rule, rule.roundings));
+            }
+        }
+        if !self.by_currency.is_empty() {
+            out.push_str("rounding differences by currency (result minus exact):\n");
+            for total in &self.by_currency {
+                let currency = total.currency.as_deref().unwrap_or("(no currency)");
+                out.push_str(&format!(
+                    "  {currency}: sum {} over {}; sum of sizes {}{}\n",
+                    total.sum_of_differences,
+                    plural(total.roundings, "rounding"),
+                    total.sum_of_sizes,
+                    if total.exact {
+                        ""
+                    } else {
+                        " (not exact: fractions cut at 40 places)"
+                    }
+                ));
+            }
+        }
+        if let Some(largest) = &self.largest {
+            out.push_str(&format!(
+                "largest single difference: {}{} at {}:{} in {} (`{}`, {})\n",
+                largest.difference,
+                largest
+                    .currency
+                    .as_deref()
+                    .map(|c| format!(" {c}"))
+                    .unwrap_or_default(),
+                largest.file,
+                largest.line,
+                largest.function,
+                largest.builtin,
+                largest.rule
+            ));
+        }
+        out
+    }
+}
+
+fn plural(n: u64, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
