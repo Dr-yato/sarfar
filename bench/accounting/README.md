@@ -26,6 +26,29 @@ This benchmark measures how safely an AI model writes money and accounting logic
 
 Results and the analysis are in `RESULTS.md`.
 
+## The fourth round (SARFAR 0.78, ERP tasks that read and write JSON)
+
+`RESULTS-ROUND4.md` reports it. Tasks t41 to t50 (suite `erp`) were written for it. They are called in a
+new way (`"mode": "json"` in meta.json): the function receives one JSON document and returns one.
+
+- SARFAR: the solution has one `@entry` function whose parameters are the fields of the document, and the
+  harness runs `sarfar call solution.sfr FUNCTION --args-file document.json`. Exit code 0 is a result, 4
+  the `Err` of a `Result` (a rejection), anything else a failure.
+- Python: `FUNCTION(text: str) -> str`; a `ValueError` is a rejection.
+- Amounts are written `{"amount": "12.50", "currency": "EUR"}`, other decimals as strings, dates as
+  `"YYYY-MM-DD"`. Results are compared as parsed JSON, amounts as exact decimals (`harness.same_json`).
+- A JSON task has no `io.py`; `gen.py` holds the documents, and the prompt shows the two public documents
+  after the ticket.
+
+    SARFAR_BIN=/path/to/sarfar-0.78 SARFAR_CARD=$PWD/cards/sarfar-0.78.md python3 -I harness.py run --reps 5 --tasks t41_accrual_reversal,... --out results/round4-1
+    SARFAR_BIN=/path/to/sarfar-0.78 python3 -I probe_bad_json.py results/round4-1
+    SARFAR_BIN=/path/to/sarfar-0.78 python3 -I check_card.py cards/sarfar-0.78.md
+    python3 -I cards/checks/python_json.py
+
+`probe_bad_json.py` runs every finished, fully correct program again on its first example with one thing
+wrong in the document (13 kinds; no model calls). `check_card.py` runs every code sample and every
+checked statement of a SARFAR card on the binary (`cards/checks/`).
+
 ## The third round (SARFAR 0.74, banking tasks)
 
 `RESULTS-ROUND3.md` reports it. Tasks t31 to t40 (suite `holdout2`) were written for it; the SARFAR arms
