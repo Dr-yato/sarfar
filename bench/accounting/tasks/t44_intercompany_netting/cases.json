@@ -1,0 +1,2794 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-1001",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-15",
+      "amount": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-1002",
+      "creditor": "FR20",
+      "debtor": "NL30",
+      "due_date": "2026-06-20",
+      "amount": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-1003",
+      "creditor": "NL30",
+      "debtor": "DE10",
+      "due_date": "2026-06-25",
+      "amount": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "40000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-20000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-20000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "40000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "NL30",
+      "payee": "GT00",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 3,
+    "paid_in": {
+     "amount": "40000.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "40000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "settlement_date": "2026-07-31",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-2001",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-07-10",
+      "amount": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-2002",
+      "creditor": "FR20",
+      "debtor": "DE10",
+      "due_date": "2026-08-15",
+      "amount": {
+       "amount": "4500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-2003",
+      "creditor": "FR20",
+      "debtor": "DE10",
+      "due_date": "2026-07-28",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-8500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 2,
+    "paid_in": {
+     "amount": "8500.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "8500.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "an item due on the settlement date is netted; one due the next day waits",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-1",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-30",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-2",
+      "creditor": "DE10",
+      "debtor": "NL30",
+      "due_date": "2026-07-01",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-8000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 1,
+    "paid_in": {
+     "amount": "8000.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "8000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an item paid in full outside the netting is not netted and not counted; a part-paid one nets its open part",
+   "rules": [
+    "R2",
+    "R9"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-3",
+      "creditor": "FR20",
+      "debtor": "DE10",
+      "due_date": "2026-06-05",
+      "amount": {
+       "amount": "7500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "7500.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-4",
+      "creditor": "FR20",
+      "debtor": "NL30",
+      "due_date": "2026-06-12",
+      "amount": {
+       "amount": "7500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "2499.99",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "5000.01",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "5000.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "5000.01",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-5000.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "FR20",
+      "amount": {
+       "amount": "5000.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "NL30",
+      "payee": "GT00",
+      "amount": {
+       "amount": "5000.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 1,
+    "paid_in": {
+     "amount": "5000.01",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "5000.01",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a credit note lowers what the debtor owes (tempting: add it as a payable of the creditor)",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-5",
+      "creditor": "NL30",
+      "debtor": "FR20",
+      "due_date": "2026-06-10",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-6",
+      "creditor": "NL30",
+      "debtor": "FR20",
+      "due_date": "2026-06-18",
+      "amount": {
+       "amount": "-2500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-17500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "NL30",
+      "amount": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 2,
+    "paid_in": {
+     "amount": "17500.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "17500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "credit notes larger than the invoices between two companies turn the direction of the payment",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-7",
+      "creditor": "DE10",
+      "debtor": "NL30",
+      "due_date": "2026-06-01",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-8",
+      "creditor": "DE10",
+      "debtor": "NL30",
+      "due_date": "2026-06-02",
+      "amount": {
+       "amount": "-1800.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "-800.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "-800.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "DE10",
+      "payee": "GT00",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "NL30",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 2,
+    "paid_in": {
+     "amount": "800.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "800.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an item in dispute is left out of the netting and the count",
+   "rules": [
+    "R4",
+    "R9"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-9",
+      "creditor": "FR20",
+      "debtor": "DE10",
+      "due_date": "2026-06-11",
+      "amount": {
+       "amount": "6400.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": true
+     },
+     {
+      "item_number": "IC-10",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-12",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 1,
+    "paid_in": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "900.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "items with a company outside the netting, on either side, are settled outside it",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-11",
+      "creditor": "DE10",
+      "debtor": "AT60",
+      "due_date": "2026-06-11",
+      "amount": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-12",
+      "creditor": "AT60",
+      "debtor": "FR20",
+      "due_date": "2026-06-12",
+      "amount": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-13",
+      "creditor": "NL30",
+      "debtor": "DE10",
+      "due_date": "2026-06-13",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-1200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "DE10",
+      "payee": "GT00",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "NL30",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 1,
+    "paid_in": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the netting centre's own fee invoice: the debtor pays the centre, and the centre makes no payment to itself",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-14",
+      "creditor": "GT00",
+      "debtor": "DE10",
+      "due_date": "2026-06-30",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-15",
+      "creditor": "GT00",
+      "debtor": "FR20",
+      "due_date": "2026-06-30",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-16",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-20",
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-1100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-1300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "DE10",
+      "payee": "GT00",
+      "amount": {
+       "amount": "1100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 3,
+    "paid_in": {
+     "amount": "2400.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a company whose receivables and payables cancel has a zero position and no payment; a company with no items is listed with zeros",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "IT40",
+      "name": "Delta Ricambi SpA"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-17",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-03",
+      "amount": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-18",
+      "creditor": "FR20",
+      "debtor": "NL30",
+      "due_date": "2026-06-04",
+      "amount": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "IT40",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-2750.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "NL30",
+      "payee": "GT00",
+      "amount": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 2,
+    "paid_in": {
+     "amount": "2750.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "2750.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "positions and payments in order of company code, payers and payees mixed, whatever the order of the participants",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     },
+     {
+      "company": "IT40",
+      "name": "Delta Ricambi SpA"
+     },
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "ES50",
+      "name": "Epsilon Servicios SL"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-19",
+      "creditor": "NL30",
+      "debtor": "ES50",
+      "due_date": "2026-06-08",
+      "amount": {
+       "amount": "3100.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-20",
+      "creditor": "IT40",
+      "debtor": "DE10",
+      "due_date": "2026-06-09",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-21",
+      "creditor": "FR20",
+      "debtor": "IT40",
+      "due_date": "2026-06-10",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-22",
+      "creditor": "DE10",
+      "debtor": "NL30",
+      "due_date": "2026-06-11",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "ES50",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "3100.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-3100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "IT40",
+      "receivables": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "3100.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "2100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "ES50",
+      "payee": "GT00",
+      "amount": {
+       "amount": "3100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "FR20",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "IT40",
+      "amount": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "NL30",
+      "amount": {
+       "amount": "2100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 4,
+    "paid_in": {
+     "amount": "3100.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "3100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "invoices both ways between two companies are netted to one payment",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-23",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-02",
+      "amount": {
+       "amount": "18450.75",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-24",
+      "creditor": "FR20",
+      "debtor": "DE10",
+      "due_date": "2026-06-16",
+      "amount": {
+       "amount": "19000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-25",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-29",
+      "amount": {
+       "amount": "320.10",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "18770.85",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "19000.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-229.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "19000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "18770.85",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "229.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "DE10",
+      "payee": "GT00",
+      "amount": {
+       "amount": "229.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "FR20",
+      "amount": {
+       "amount": "229.15",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 3,
+    "paid_in": {
+     "amount": "229.15",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "229.15",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "everything waits for next month: all positions zero, no payments, nothing netted",
+   "rules": [
+    "R1",
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-26",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-07-15",
+      "amount": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-27",
+      "creditor": "NL30",
+      "debtor": "DE10",
+      "due_date": "2026-07-02",
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [],
+    "netted_items": 0,
+    "paid_in": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "leap February: items due on 29 February 2028 are netted at the February settlement",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "settlement_date": "2028-02-29",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-28",
+      "creditor": "NL30",
+      "debtor": "FR20",
+      "due_date": "2028-02-29",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-29",
+      "creditor": "FR20",
+      "debtor": "NL30",
+      "due_date": "2028-03-01",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-640.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "640.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "NL30",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 1,
+    "paid_in": {
+     "amount": "640.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "640.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a company that owes only the centre pays it; the centre also owes one company: paid in and paid out differ",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-30",
+      "creditor": "GT00",
+      "debtor": "NL30",
+      "due_date": "2026-06-15",
+      "amount": {
+       "amount": "2200.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-31",
+      "creditor": "FR20",
+      "debtor": "GT00",
+      "due_date": "2026-06-16",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-32",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-17",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "2200.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "2200.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-2200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "FR20",
+      "amount": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "NL30",
+      "payee": "GT00",
+      "amount": {
+       "amount": "2200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 3,
+    "paid_in": {
+     "amount": "2200.00",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "700.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a month with every case: part payments, a credit note, a dispute, an outsider, a late item and the centre's fee",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "settlement_date": "2026-06-30",
+    "netting_centre": "GT00",
+    "participants": [
+     {
+      "company": "DE10",
+      "name": "Alpha Maschinenbau GmbH"
+     },
+     {
+      "company": "FR20",
+      "name": "Beta Composants SAS"
+     },
+     {
+      "company": "NL30",
+      "name": "Gamma Distributie BV"
+     },
+     {
+      "company": "IT40",
+      "name": "Delta Ricambi SpA"
+     },
+     {
+      "company": "ES50",
+      "name": "Epsilon Servicios SL"
+     },
+     {
+      "company": "GT00",
+      "name": "Group Treasury"
+     }
+    ],
+    "items": [
+     {
+      "item_number": "IC-40",
+      "creditor": "DE10",
+      "debtor": "FR20",
+      "due_date": "2026-06-05",
+      "amount": {
+       "amount": "45210.40",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-41",
+      "creditor": "FR20",
+      "debtor": "IT40",
+      "due_date": "2026-06-09",
+      "amount": {
+       "amount": "12800.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-42",
+      "creditor": "IT40",
+      "debtor": "DE10",
+      "due_date": "2026-06-12",
+      "amount": {
+       "amount": "-640.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-43",
+      "creditor": "IT40",
+      "debtor": "DE10",
+      "due_date": "2026-06-12",
+      "amount": {
+       "amount": "8320.55",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-44",
+      "creditor": "NL30",
+      "debtor": "ES50",
+      "due_date": "2026-06-30",
+      "amount": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-45",
+      "creditor": "ES50",
+      "debtor": "NL30",
+      "due_date": "2026-06-20",
+      "amount": {
+       "amount": "3999.90",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": true
+     },
+     {
+      "item_number": "IC-46",
+      "creditor": "ES50",
+      "debtor": "AT60",
+      "due_date": "2026-06-21",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-47",
+      "creditor": "NL30",
+      "debtor": "FR20",
+      "due_date": "2026-07-01",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-48",
+      "creditor": "GT00",
+      "debtor": "IT40",
+      "due_date": "2026-06-30",
+      "amount": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disputed": false
+     },
+     {
+      "item_number": "IC-49",
+      "creditor": "ES50",
+      "debtor": "FR20",
+      "due_date": "2026-06-25",
+      "amount": {
+       "amount": "4180.25",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "180.25",
+       "currency": "EUR"
+      },
+      "disputed": false
+     }
+    ]
+   },
+   "expected": {
+    "positions": [
+     {
+      "company": "DE10",
+      "receivables": {
+       "amount": "35210.40",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "7680.55",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "27529.85",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "ES50",
+      "receivables": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "FR20",
+      "receivables": {
+       "amount": "12800.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "39210.40",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-26410.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "GT00",
+      "receivables": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "IT40",
+      "receivables": {
+       "amount": "7680.55",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "14050.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "-6369.45",
+       "currency": "EUR"
+      }
+     },
+     {
+      "company": "NL30",
+      "receivables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payables": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "net": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "settlements": [
+     {
+      "payer": "GT00",
+      "payee": "DE10",
+      "amount": {
+       "amount": "27529.85",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "GT00",
+      "payee": "ES50",
+      "amount": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "FR20",
+      "payee": "GT00",
+      "amount": {
+       "amount": "26410.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "payer": "IT40",
+      "payee": "GT00",
+      "amount": {
+       "amount": "6369.45",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "netted_items": 6,
+    "paid_in": {
+     "amount": "32779.85",
+     "currency": "EUR"
+    },
+    "paid_out": {
+     "amount": "31529.85",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}

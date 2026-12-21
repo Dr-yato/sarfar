@@ -1,0 +1,2181 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70010",
+      "document_number": "5100231",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "5100240",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-29",
+      "discount_until": "2026-05-05",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "5100244",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-20",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "5100231",
+        "amount": {
+         "amount": "1200.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "1200.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "5100240",
+        "amount": {
+         "amount": "800.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "16.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "784.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "16.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "1984.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "1984.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "16.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "run_date": "2026-05-07",
+    "next_run_date": "2026-05-11",
+    "suppliers": [
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70020",
+      "document_number": "9100",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-08",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70020",
+      "document_number": "9105",
+      "amount": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-02",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "6620",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-06",
+      "discount_until": "2026-05-17",
+      "discount_pct": "3",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "account": "****3456",
+      "items": [
+       {
+        "document_number": "9100",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "9105",
+        "amount": {
+         "amount": "-50.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "-50.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "due on the next run date: it can still be paid on time then, so it waits; due the day before: paid now (boundary of the waiting rule)",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70010",
+      "document_number": "A-1",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-07",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "A-2",
+      "amount": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "A-2",
+        "amount": {
+         "amount": "310.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "310.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "310.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "310.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "discount ending on the next run date waits for it; one ending the day before is taken now (boundary of the waiting rule)",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70020",
+      "document_number": "B-1",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-03",
+      "discount_until": "2026-05-07",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70020",
+      "document_number": "B-2",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-03",
+      "discount_until": "2026-05-06",
+      "discount_pct": "2",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "account": "****3456",
+      "items": [
+       {
+        "document_number": "B-2",
+        "amount": {
+         "amount": "1000.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "20.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "980.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "980.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "980.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "20.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "discount ending on the run date itself is still taken",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70030",
+      "document_number": "C-1",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-25",
+      "discount_until": "2026-05-04",
+      "discount_pct": "3",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "account": "****2606",
+      "items": [
+       {
+        "document_number": "C-1",
+        "amount": {
+         "amount": "2500.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "75.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "2425.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "75.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "2425.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "2425.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "75.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a discount that ended yesterday is lost: the invoice is not due before the next run, so it waits (tempting: pay it now)",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70030",
+      "document_number": "C-2",
+      "amount": {
+       "amount": "780.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-31",
+      "discount_until": "2026-05-03",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "C-3",
+      "amount": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-05",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "account": "****2606",
+      "items": [
+       {
+        "document_number": "C-3",
+        "amount": {
+         "amount": "90.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "90.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "90.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "90.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an overdue invoice whose discount has passed is paid in full",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70040",
+      "document_number": "D-1",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-04-30",
+      "discount_until": "2026-04-16",
+      "discount_pct": "2",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "account": "****4300",
+      "items": [
+       {
+        "document_number": "D-1",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the discount is rounded per invoice: 2% of 100.25 = 2.005 -> 2.01, twice 4.02 (tempting: 2% of the payment, 4.01; banker's 2.00)",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70010",
+      "document_number": "E-1",
+      "amount": {
+       "amount": "100.25",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-30",
+      "discount_until": "2026-05-05",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "E-2",
+      "amount": {
+       "amount": "100.25",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-30",
+      "discount_until": "2026-05-06",
+      "discount_pct": "2",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "E-1",
+        "amount": {
+         "amount": "100.25",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "2.01",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "98.24",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "E-2",
+        "amount": {
+         "amount": "100.25",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "2.01",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "98.24",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "4.02",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "196.48",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "196.48",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "4.02",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a 1.5% discount on 1,234.50 is 18.5175 -> 18.52",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70050",
+      "document_number": "F-1",
+      "amount": {
+       "amount": "1234.50",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-01",
+      "discount_until": "2026-05-05",
+      "discount_pct": "1.5",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "account": "****6819",
+      "items": [
+       {
+        "document_number": "F-1",
+        "amount": {
+         "amount": "1234.50",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "18.52",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "1215.98",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "18.52",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "1215.98",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "1215.98",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "18.52",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a credit note not due for weeks is still netted against the invoice paid now",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70020",
+      "document_number": "G-1",
+      "amount": {
+       "amount": "420.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-05",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70020",
+      "document_number": "G-2",
+      "amount": {
+       "amount": "-120.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-15",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "account": "****3456",
+      "items": [
+       {
+        "document_number": "G-1",
+        "amount": {
+         "amount": "420.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "420.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "G-2",
+        "amount": {
+         "amount": "-120.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "-120.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "credit notes larger than the invoices due: no payment to that supplier, its items stay open; the other supplier is paid",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70040",
+      "document_number": "H-1",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-05",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70040",
+      "document_number": "H-2",
+      "amount": {
+       "amount": "-350.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-04-20",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "H-3",
+      "amount": {
+       "amount": "75.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "H-3",
+        "amount": {
+         "amount": "75.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "75.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "75.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "75.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a credit note that exactly cancels the invoice due: nothing to pay, so no payment of 0.00",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70030",
+      "document_number": "I-1",
+      "amount": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "I-2",
+      "amount": {
+       "amount": "-260.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-01",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [],
+    "total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a supplier with only invoices that wait and a credit note: the credit note is not paid out",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70050",
+      "document_number": "J-1",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-28",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70050",
+      "document_number": "J-2",
+      "amount": {
+       "amount": "-100.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-02",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [],
+    "total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a blocked invoice is not paid and a blocked credit note is not netted",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70010",
+      "document_number": "K-1",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-01",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": true
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "K-2",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-05",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "K-3",
+      "amount": {
+       "amount": "-80.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-01",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": true
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "K-4",
+      "amount": {
+       "amount": "-20.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-02",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "K-2",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "K-4",
+        "amount": {
+         "amount": "-20.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "-20.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "280.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "280.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "payments in order of supplier number; items keep the order of the open-item list, credit notes among them; accounts masked",
+   "rules": [
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70050",
+      "document_number": "L-1",
+      "amount": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-05",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "L-2",
+      "amount": {
+       "amount": "-15.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-04-28",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "L-3",
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-01",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "L-4",
+      "amount": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "L-5",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-20",
+      "discount_until": "2026-05-05",
+      "discount_pct": "2",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "L-3",
+        "amount": {
+         "amount": "60.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "60.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "account": "****2606",
+      "items": [
+       {
+        "document_number": "L-2",
+        "amount": {
+         "amount": "-15.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "-15.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "L-4",
+        "amount": {
+         "amount": "45.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "45.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "L-5",
+        "amount": {
+         "amount": "210.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "4.20",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "205.80",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "4.20",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "235.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "account": "****6819",
+      "items": [
+       {
+        "document_number": "L-1",
+        "amount": {
+         "amount": "120.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "120.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "415.80",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "4.20",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "nothing to pay in this run: no payments and totals of 0.00",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70010",
+      "document_number": "M-1",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-12",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70020",
+      "document_number": "M-2",
+      "amount": {
+       "amount": "-40.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-01",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [],
+    "total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a Thursday run before a long weekend (next run Tuesday): an invoice due on Monday is paid now, a discount ending on Monday is taken now",
+   "rules": [
+    "R1",
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "run_date": "2026-05-21",
+    "next_run_date": "2026-05-26",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70040",
+      "document_number": "N-1",
+      "amount": {
+       "amount": "333.33",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-25",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70040",
+      "document_number": "N-2",
+      "amount": {
+       "amount": "2045.75",
+       "currency": "EUR"
+      },
+      "due_date": "2026-06-20",
+      "discount_until": "2026-05-25",
+      "discount_pct": "3",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70040",
+      "document_number": "N-3",
+      "amount": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-26",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "account": "****4300",
+      "items": [
+       {
+        "document_number": "N-1",
+        "amount": {
+         "amount": "333.33",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "333.33",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "N-2",
+        "amount": {
+         "amount": "2045.75",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "61.37",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "1984.38",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "61.37",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "2317.71",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "2317.71",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "61.37",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a full run over four suppliers with discounts, credits, a block and waiting items",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "run_date": "2026-05-04",
+    "next_run_date": "2026-05-07",
+    "suppliers": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "iban": "DE89370400440532013000"
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "iban": "IT60X0542811101000000123456"
+     },
+     {
+      "supplier_id": "70030",
+      "name": "Bureau Lefevre SARL",
+      "iban": "FR1420041010050500013M02606"
+     },
+     {
+      "supplier_id": "70040",
+      "name": "Van Dijk Logistiek BV",
+      "iban": "NL91ABNA0417164300"
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "iban": "GB29NWBK60161331926819"
+     }
+    ],
+    "open_items": [
+     {
+      "supplier_id": "70020",
+      "document_number": "P-1",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-03",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "P-2",
+      "amount": {
+       "amount": "2210.45",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-31",
+      "discount_until": "2026-05-06",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70020",
+      "document_number": "P-3",
+      "amount": {
+       "amount": "-500.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-15",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70040",
+      "document_number": "P-4",
+      "amount": {
+       "amount": "99.99",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-04",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": true
+     },
+     {
+      "supplier_id": "70010",
+      "document_number": "P-5",
+      "amount": {
+       "amount": "460.10",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-31",
+      "discount_until": "2026-05-08",
+      "discount_pct": "2",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "P-6",
+      "amount": {
+       "amount": "75.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-06",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70030",
+      "document_number": "P-7",
+      "amount": {
+       "amount": "-90.00",
+       "currency": "EUR"
+      },
+      "due_date": "2026-04-30",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70050",
+      "document_number": "P-8",
+      "amount": {
+       "amount": "640.35",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-29",
+      "discount_until": "2026-05-01",
+      "discount_pct": "3",
+      "blocked": false
+     },
+     {
+      "supplier_id": "70050",
+      "document_number": "P-9",
+      "amount": {
+       "amount": "18.40",
+       "currency": "EUR"
+      },
+      "due_date": "2026-05-02",
+      "discount_until": null,
+      "discount_pct": "0",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "payments": [
+     {
+      "supplier_id": "70010",
+      "name": "Nordwerk GmbH",
+      "account": "****3000",
+      "items": [
+       {
+        "document_number": "P-2",
+        "amount": {
+         "amount": "2210.45",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "44.21",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "2166.24",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "44.21",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "2166.24",
+       "currency": "EUR"
+      }
+     },
+     {
+      "supplier_id": "70020",
+      "name": "Carta Uffici SRL",
+      "account": "****3456",
+      "items": [
+       {
+        "document_number": "P-1",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "document_number": "P-3",
+        "amount": {
+         "amount": "-500.00",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "-500.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "supplier_id": "70050",
+      "name": "Harbour Supplies Ltd",
+      "account": "****6819",
+      "items": [
+       {
+        "document_number": "P-9",
+        "amount": {
+         "amount": "18.40",
+         "currency": "EUR"
+        },
+        "discount": {
+         "amount": "0.00",
+         "currency": "EUR"
+        },
+        "paid": {
+         "amount": "18.40",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "discount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "amount": {
+       "amount": "18.40",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "3184.64",
+     "currency": "EUR"
+    },
+    "discount_taken": {
+     "amount": "44.21",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}

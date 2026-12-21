@@ -1,0 +1,2113 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "period_end": "2026-03-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500001",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "12.35",
+       "currency": "EUR"
+      },
+      "price_unit": 100,
+      "receipts": [
+       {
+        "received": "2026-03-10",
+        "quantity": 400
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-881",
+        "posted": "2026-03-20",
+        "quantity": 200,
+        "amount": {
+         "amount": "24.70",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4500002",
+      "line_no": 10,
+      "expense_account": "6300",
+      "price": {
+       "amount": "950.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-03-31",
+        "quantity": 3
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500001",
+      "line_no": 10,
+      "quantity": 200,
+      "amount": {
+       "amount": "24.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4500002",
+      "line_no": 10,
+      "quantity": 3,
+      "amount": {
+       "amount": "2850.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-03-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "24.70",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6300",
+       "side": "D",
+       "amount": {
+        "amount": "2850.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "2874.70",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-04-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "24.70",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6300",
+       "side": "C",
+       "amount": {
+        "amount": "2850.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "2874.70",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "period_end": "2026-06-30",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500107",
+      "line_no": 20,
+      "expense_account": "5400",
+      "price": {
+       "amount": "3.20",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-06-05",
+        "quantity": 100
+       },
+       {
+        "received": "2026-07-02",
+        "quantity": 40
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-77",
+        "posted": "2026-06-25",
+        "quantity": 60,
+        "amount": {
+         "amount": "192.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4500111",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "price_unit": 10,
+      "receipts": [
+       {
+        "received": "2026-06-15",
+        "quantity": 30
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-90",
+        "posted": "2026-06-30",
+        "quantity": 30,
+        "amount": {
+         "amount": "135.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500107",
+      "line_no": 20,
+      "quantity": 40,
+      "amount": {
+       "amount": "128.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-06-30",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "128.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "128.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-07-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "128.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "128.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "an invoice posted on 3 April for March goods is still accrued at the March close (tempting: count every invoice in the system)",
+   "rules": [
+    "R1",
+    "R4"
+   ],
+   "input": {
+    "period_end": "2026-03-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500210",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "18.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-03-28",
+        "quantity": 50
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-1201",
+        "posted": "2026-04-03",
+        "quantity": 50,
+        "amount": {
+         "amount": "900.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500210",
+      "line_no": 10,
+      "quantity": 50,
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-03-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "900.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "900.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-04-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "900.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "900.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "receipt and invoice dated exactly on the last day count; a receipt dated the next day does not",
+   "rules": [
+    "R1",
+    "R4"
+   ],
+   "input": {
+    "period_end": "2026-09-30",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500300",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-09-30",
+        "quantity": 80
+       },
+       {
+        "received": "2026-10-01",
+        "quantity": 20
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-30",
+        "posted": "2026-09-30",
+        "quantity": 30,
+        "amount": {
+         "amount": "75.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4500301",
+      "line_no": 20,
+      "expense_account": "6300",
+      "price": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-10-01",
+        "quantity": 2
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500300",
+      "line_no": 10,
+      "quantity": 50,
+      "amount": {
+       "amount": "125.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-09-30",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "125.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "125.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-10-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "125.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "125.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "a final invoice for less than was received ends the accrual for the line (tempting: accrue the 15 pieces still uninvoiced)",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "period_end": "2026-05-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500410",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-05-04",
+        "quantity": 100
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-411",
+        "posted": "2026-05-15",
+        "quantity": 60,
+        "amount": {
+         "amount": "2400.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       },
+       {
+        "invoice_number": "INV-415",
+        "posted": "2026-05-29",
+        "quantity": 25,
+        "amount": {
+         "amount": "1000.00",
+         "currency": "EUR"
+        },
+        "final_invoice": true
+       }
+      ]
+     },
+     {
+      "po_number": "4500411",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "9.90",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-05-20",
+        "quantity": 10
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500411",
+      "line_no": 10,
+      "quantity": 10,
+      "amount": {
+       "amount": "99.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-05-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "99.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "99.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-06-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "99.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "99.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "a final invoice posted after the period end does not count yet: the line is accrued as usual",
+   "rules": [
+    "R1",
+    "R5"
+   ],
+   "input": {
+    "period_end": "2026-05-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500420",
+      "line_no": 10,
+      "expense_account": "6200",
+      "price": {
+       "amount": "75.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-05-12",
+        "quantity": 8
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-501",
+        "posted": "2026-05-20",
+        "quantity": 5,
+        "amount": {
+         "amount": "375.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       },
+       {
+        "invoice_number": "INV-502",
+        "posted": "2026-06-02",
+        "quantity": 2,
+        "amount": {
+         "amount": "150.00",
+         "currency": "EUR"
+        },
+        "final_invoice": true
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500420",
+      "line_no": 10,
+      "quantity": 3,
+      "amount": {
+       "amount": "225.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-05-31",
+     "lines": [
+      {
+       "account": "6200",
+       "side": "D",
+       "amount": {
+        "amount": "225.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "225.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-06-01",
+     "lines": [
+      {
+       "account": "6200",
+       "side": "C",
+       "amount": {
+        "amount": "225.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "225.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "a line invoiced ahead of delivery gives nothing and does not reduce another line on the same account (tempting: net per account)",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "period_end": "2026-04-30",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500500",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-04-02",
+        "quantity": 20
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-600",
+        "posted": "2026-04-10",
+        "quantity": 50,
+        "amount": {
+         "amount": "500.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4500501",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-04-22",
+        "quantity": 12
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500501",
+      "line_no": 10,
+      "quantity": 12,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-04-30",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-05-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "a return to the supplier is a negative receipt and lowers the quantity to accrue",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "period_end": "2026-07-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500600",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "6.40",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-07-03",
+        "quantity": 500
+       },
+       {
+        "received": "2026-07-10",
+        "quantity": -120
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-700",
+        "posted": "2026-07-15",
+        "quantity": 300,
+        "amount": {
+         "amount": "1920.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500600",
+      "line_no": 10,
+      "quantity": 80,
+      "amount": {
+       "amount": "512.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-07-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "512.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "512.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-08-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "512.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "512.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "a credit note for 30 pieces is a negative invoice and raises the quantity to accrue again",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "period_end": "2026-07-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500610",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "6.40",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-07-03",
+        "quantity": 200
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-701",
+        "posted": "2026-07-08",
+        "quantity": 200,
+        "amount": {
+         "amount": "1280.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       },
+       {
+        "invoice_number": "CN-702",
+        "posted": "2026-07-21",
+        "quantity": -30,
+        "amount": {
+         "amount": "-192.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500610",
+      "line_no": 10,
+      "quantity": 30,
+      "amount": {
+       "amount": "192.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-07-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "192.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "192.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-08-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "192.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "192.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "price 12.35 per 100: 50 uninvoiced pieces are worth 6.175 -> 6.18, valued on the difference (tempting: 12.35 - 6.18 = 6.17)",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_end": "2026-08-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500700",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "12.35",
+       "currency": "EUR"
+      },
+      "price_unit": 100,
+      "receipts": [
+       {
+        "received": "2026-08-11",
+        "quantity": 100
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-801",
+        "posted": "2026-08-25",
+        "quantity": 50,
+        "amount": {
+         "amount": "6.18",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500700",
+      "line_no": 10,
+      "quantity": 50,
+      "amount": {
+       "amount": "6.18",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-08-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "6.18",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "6.18",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-09-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "6.18",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "6.18",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "half a cent rounds up: 5 pieces at 8.45 per 10 = 4.225 -> 4.23 (banker's rounding gives 4.22)",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_end": "2026-08-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500710",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "8.45",
+       "currency": "EUR"
+      },
+      "price_unit": 10,
+      "receipts": [
+       {
+        "received": "2026-08-14",
+        "quantity": 5
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500710",
+      "line_no": 10,
+      "quantity": 5,
+      "amount": {
+       "amount": "4.23",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-08-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "4.23",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "4.23",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-09-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "4.23",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "4.23",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "two lines on one account each round on their own: 4.23 + 4.23 = 8.46 (tempting: round the account total, 8.45)",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "period_end": "2026-08-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500720",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "8.45",
+       "currency": "EUR"
+      },
+      "price_unit": 10,
+      "receipts": [
+       {
+        "received": "2026-08-14",
+        "quantity": 5
+       }
+      ],
+      "invoices": []
+     },
+     {
+      "po_number": "4500721",
+      "line_no": 30,
+      "expense_account": "5400",
+      "price": {
+       "amount": "8.45",
+       "currency": "EUR"
+      },
+      "price_unit": 10,
+      "receipts": [
+       {
+        "received": "2026-08-19",
+        "quantity": 7
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-90",
+        "posted": "2026-08-30",
+        "quantity": 2,
+        "amount": {
+         "amount": "1.69",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500720",
+      "line_no": 10,
+      "quantity": 5,
+      "amount": {
+       "amount": "4.23",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4500721",
+      "line_no": 30,
+      "quantity": 5,
+      "amount": {
+       "amount": "4.23",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-08-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "8.46",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "8.46",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-09-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "8.46",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "8.46",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "an invoice at a higher price than the order: the open quantity is still valued at the order price",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_end": "2026-10-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4500800",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "14.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-10-06",
+        "quantity": 40
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-1001",
+        "posted": "2026-10-20",
+        "quantity": 25,
+        "amount": {
+         "amount": "375.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500800",
+      "line_no": 10,
+      "quantity": 15,
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-10-31",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "210.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "210.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-11-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "210.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "210.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "expense accounts come in order of account number, whatever the order of the lines; the accrual account comes last",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "period_end": "2026-11-30",
+    "accrual_account": "1790",
+    "po_lines": [
+     {
+      "po_number": "4500900",
+      "line_no": 10,
+      "expense_account": "6800",
+      "price": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-11-03",
+        "quantity": 1
+       }
+      ],
+      "invoices": []
+     },
+     {
+      "po_number": "4500901",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "1.10",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-11-04",
+        "quantity": 90
+       }
+      ],
+      "invoices": []
+     },
+     {
+      "po_number": "4500902",
+      "line_no": 20,
+      "expense_account": "6300",
+      "price": {
+       "amount": "850.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-11-25",
+        "quantity": 2
+       }
+      ],
+      "invoices": []
+     },
+     {
+      "po_number": "4500903",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "4.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-11-26",
+        "quantity": 10
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4500900",
+      "line_no": 10,
+      "quantity": 1,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4500901",
+      "line_no": 10,
+      "quantity": 90,
+      "amount": {
+       "amount": "99.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4500902",
+      "line_no": 20,
+      "quantity": 2,
+      "amount": {
+       "amount": "1700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4500903",
+      "line_no": 10,
+      "quantity": 10,
+      "amount": {
+       "amount": "40.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-11-30",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "139.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6300",
+       "side": "D",
+       "amount": {
+        "amount": "1700.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6800",
+       "side": "D",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "1790",
+       "side": "C",
+       "amount": {
+        "amount": "2139.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-12-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "139.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6300",
+       "side": "C",
+       "amount": {
+        "amount": "1700.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6800",
+       "side": "C",
+       "amount": {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "1790",
+       "side": "D",
+       "amount": {
+        "amount": "2139.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "year end: the accrual is dated 31 December and the reversal 1 January of the next year",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "period_end": "2026-12-31",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4501000",
+      "line_no": 10,
+      "expense_account": "6300",
+      "price": {
+       "amount": "1100.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-12-18",
+        "quantity": 3
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-1203",
+        "posted": "2026-12-22",
+        "quantity": 1,
+        "amount": {
+         "amount": "1100.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4501000",
+      "line_no": 10,
+      "quantity": 2,
+      "amount": {
+       "amount": "2200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-12-31",
+     "lines": [
+      {
+       "account": "6300",
+       "side": "D",
+       "amount": {
+        "amount": "2200.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "2200.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2027-01-01",
+     "lines": [
+      {
+       "account": "6300",
+       "side": "C",
+       "amount": {
+        "amount": "2200.00",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "2200.00",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "leap February: period end 2028-02-29, reversal 2028-03-01",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "period_end": "2028-02-29",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4501100",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "3.33",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2028-02-29",
+        "quantity": 9
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4501100",
+      "line_no": 10,
+      "quantity": 9,
+      "amount": {
+       "amount": "29.97",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2028-02-29",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "29.97",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "29.97",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2028-03-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "29.97",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "29.97",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "why": "nothing to accrue anywhere: no accrued lines and both entries without lines, still dated",
+   "rules": [
+    "R3",
+    "R9"
+   ],
+   "input": {
+    "period_end": "2026-06-30",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4501200",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-06-03",
+        "quantity": 10
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-1",
+        "posted": "2026-06-10",
+        "quantity": 10,
+        "amount": {
+         "amount": "200.00",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4501201",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-07-01",
+        "quantity": 10
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [],
+    "accrual": {
+     "posting_date": "2026-06-30",
+     "lines": []
+    },
+    "reversal": {
+     "posting_date": "2026-07-01",
+     "lines": []
+    }
+   }
+  },
+  {
+   "why": "a fuller close: returns, a credit note, a final invoice, a later invoice and a price unit, over three accounts",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "period_end": "2026-09-30",
+    "accrual_account": "2190",
+    "po_lines": [
+     {
+      "po_number": "4501300",
+      "line_no": 10,
+      "expense_account": "5400",
+      "price": {
+       "amount": "12.35",
+       "currency": "EUR"
+      },
+      "price_unit": 100,
+      "receipts": [
+       {
+        "received": "2026-09-02",
+        "quantity": 1000
+       },
+       {
+        "received": "2026-09-09",
+        "quantity": -150
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-2001",
+        "posted": "2026-09-12",
+        "quantity": 500,
+        "amount": {
+         "amount": "61.75",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4501300",
+      "line_no": 20,
+      "expense_account": "5400",
+      "price": {
+       "amount": "7.15",
+       "currency": "EUR"
+      },
+      "price_unit": 100,
+      "receipts": [
+       {
+        "received": "2026-09-15",
+        "quantity": 330
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-2002",
+        "posted": "2026-10-02",
+        "quantity": 330,
+        "amount": {
+         "amount": "23.60",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4501301",
+      "line_no": 10,
+      "expense_account": "6300",
+      "price": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-09-30",
+        "quantity": 4
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-2003",
+        "posted": "2026-09-30",
+        "quantity": 3,
+        "amount": {
+         "amount": "1920.00",
+         "currency": "EUR"
+        },
+        "final_invoice": true
+       }
+      ]
+     },
+     {
+      "po_number": "4501302",
+      "line_no": 10,
+      "expense_account": "6100",
+      "price": {
+       "amount": "49.99",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-09-19",
+        "quantity": 6
+       }
+      ],
+      "invoices": [
+       {
+        "invoice_number": "INV-2004",
+        "posted": "2026-09-22",
+        "quantity": 6,
+        "amount": {
+         "amount": "299.94",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       },
+       {
+        "invoice_number": "CN-2005",
+        "posted": "2026-09-28",
+        "quantity": -2,
+        "amount": {
+         "amount": "-99.98",
+         "currency": "EUR"
+        },
+        "final_invoice": false
+       }
+      ]
+     },
+     {
+      "po_number": "4501303",
+      "line_no": 10,
+      "expense_account": "6100",
+      "price": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "price_unit": 1,
+      "receipts": [
+       {
+        "received": "2026-10-01",
+        "quantity": 5
+       }
+      ],
+      "invoices": []
+     }
+    ]
+   },
+   "expected": {
+    "accrued": [
+     {
+      "po_number": "4501300",
+      "line_no": 10,
+      "quantity": 350,
+      "amount": {
+       "amount": "43.23",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4501300",
+      "line_no": 20,
+      "quantity": 330,
+      "amount": {
+       "amount": "23.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "po_number": "4501302",
+      "line_no": 10,
+      "quantity": 2,
+      "amount": {
+       "amount": "99.98",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "accrual": {
+     "posting_date": "2026-09-30",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "D",
+       "amount": {
+        "amount": "66.83",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6100",
+       "side": "D",
+       "amount": {
+        "amount": "99.98",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "C",
+       "amount": {
+        "amount": "166.81",
+        "currency": "EUR"
+       }
+      }
+     ]
+    },
+    "reversal": {
+     "posting_date": "2026-10-01",
+     "lines": [
+      {
+       "account": "5400",
+       "side": "C",
+       "amount": {
+        "amount": "66.83",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "6100",
+       "side": "C",
+       "amount": {
+        "amount": "99.98",
+        "currency": "EUR"
+       }
+      },
+      {
+       "account": "2190",
+       "side": "D",
+       "amount": {
+        "amount": "166.81",
+        "currency": "EUR"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

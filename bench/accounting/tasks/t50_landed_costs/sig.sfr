@@ -1,0 +1,36 @@
+struct ReceiptLine {
+    item: string,
+    quantity: int,                // pieces, above zero
+    unit_price: money[EUR],       // purchase price; 0.00 for a free sample
+    weight_kg: decimal            // gross weight of the whole line
+    invariant quantity > 0
+}
+
+struct Charge {
+    kind: string,                 // "freight", "insurance", "customs_duty" or "handling"
+    reference: string,            // the invoice or credit note
+    amount: money[EUR]            // negative for a credit note
+}
+
+struct LandedLine {
+    item: string,
+    quantity: int,
+    goods_value: money[EUR],
+    charges: money[EUR],          // its shares of all charges together
+    landed_cost: money[EUR],
+    unit_cost: decimal            // four decimal places
+}
+
+struct LandedCosts {
+    receipt_number: string,
+    storage: money[EUR],
+    lines: [LandedLine],          // in the order of the receipt
+    total_charges: money[EUR],
+    total_landed_cost: money[EUR]
+}
+
+// The fields of the goods receipt are the parameters.
+@entry
+landed_costs(receipt_number: string, arrival_date: date, pickup_date: date, free_days: int, storage_fee_per_day: money[EUR], items: [ReceiptLine], charges: [Charge]) -> Result[LandedCosts, string] {
+    // your code
+}

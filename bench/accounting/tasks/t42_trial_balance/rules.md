@@ -1,0 +1,12 @@
+# t42 rules (never shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Only entries with status `posted` and a posting date from the first to the last day of the period, both included, count. | Ticket ("Only posted entries dated in the period count", "its first and last day both belong to it") | No |
+| R2 | Parked entries are ignored completely: not checked, not in the figures, not counted. | Ticket ("parked entries, which are drafts that someone is still working on" after "Only posted entries ... count") | Mild: a reader could think every entry in the extract is checked. The ticket says the check is for "every posted entry of the period". No test has an unbalanced entry outside the period. |
+| R3 | Every counted entry must have all its lines in one currency, and the signed debits must equal the signed credits in it. Any failure rejects the whole trial balance, even if the currency totals of the period agree. | Ticket ("every posted entry of the period must be in one single currency, and its debits must equal its credits in that currency") | No |
+| R4 | A red-storno line (negative amount) stays on its own side and reduces that side's turnover; debits and credits of an account are gross sums over the lines, not netted. | Ticket ("stays on the side of the original line ... reduces that side's turnover") | No |
+| R5 | One row per account and currency: opening, debits, credits, closing = opening + debits − credits; signed (debit positive). Rows in order of account number, then currency code. | Ticket | No |
+| R6 | A row is left out only when its opening balance is zero and it has no posting in the period. A row with postings stays even when it closes at zero; a row with an opening balance and no postings stays, with zero turnover. | Ticket ("Leave out an account whose opening balance is zero and which has no postings in the period; an account that had postings stays in") | No |
+| R7 | Totals: one line per currency that has at least one row, in order of currency code, with the sum of debits and of credits of its rows; a currency that only has opening balances gets 0 and 0. | Ticket ("for each currency in the trial balance") | No: "each currency in the trial balance" is every currency that has a row. Many tests contain such a currency (USD with opening balances only), so a solver who drops it fails many tests. |
+| R8 | `posted_entries` counts the posted entries of the period only. | Ticket ("the number of entries posted in the period") | No |

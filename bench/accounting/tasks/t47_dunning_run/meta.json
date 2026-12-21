@@ -1,0 +1,1 @@
+{"suite": "erp", "mode": "json", "function": "dunning_run", "secret_fields": ["tax_id"]}

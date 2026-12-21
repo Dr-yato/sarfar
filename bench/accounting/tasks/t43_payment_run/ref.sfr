@@ -1,0 +1,119 @@
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+// Whether an invoice must go into this run, and the discount it gets.
+struct Decision {
+    pay_now: bool,
+    discount: money[EUR]
+}
+
+decide(it: &OpenItem, run_date: date, next_run_date: date) -> Decision {
+    zero := money(0d, "EUR")
+    match it.discount_until {
+        Some(value) {
+            if value >= run_date {
+                // the discount is still open today: wait unless it ends before the next run
+                if value < next_run_date {
+                    return Decision(pay_now: true, discount: prorate(it.amount, it.discount_pct, 100d, Rounding.HalfUp))
+                }
+                return Decision(pay_now: false, discount: zero)
+            }
+        }
+        None { }
+    }
+    return Decision(pay_now: it.due_date < next_run_date, discount: zero)
+}
+
+// The fields of the payment run request are the parameters. `iban` is a secret: never write it out in full.
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    zero := money(0d, "EUR")
+    mut ids: [string] := []
+    mut chosen: [OpenItem] := []
+    mut discounts: [money[EUR]] := []
+    for it in &open_items {
+        if it.blocked {
+            continue
+        }
+        if sign(it.amount) < 0 {
+            chosen.push(clone(it))
+            discounts.push(zero)
+        } else {
+            d := decide(it, run_date, next_run_date)
+            if !d.pay_now {
+                continue
+            }
+            chosen.push(clone(it))
+            discounts.push(d.discount)
+        }
+        if !contains(ids, it.supplier_id) {
+            ids.push(it.supplier_id)
+        }
+    }
+    sort(&mut ids)
+    mut payments: [Payment] := []
+    mut total := zero
+    mut taken := zero
+    for sid in &ids {
+        mut items: [PaidItem] := []
+        mut amount := zero
+        mut disc := zero
+        for i, c in &chosen {
+            if c.supplier_id == sid {
+                paid := c.amount - discounts[i]
+                items.push(PaidItem(document_number: c.document_number, amount: c.amount, discount: discounts[i], paid: paid))
+                amount = amount + paid
+                disc = disc + discounts[i]
+            }
+        }
+        if sign(amount) <= 0 {
+            continue
+        }
+        for s in &suppliers {
+            if s.supplier_id == sid {
+                payments.push(Payment(supplier_id: sid, name: s.name, account: mask(s.iban, 4), items: items,
+                                      discount: disc, amount: amount))
+                break
+            }
+        }
+        total = total + amount
+        taken = taken + disc
+    }
+    return PaymentProposal(payments: payments, total: total, discount_taken: taken)
+}

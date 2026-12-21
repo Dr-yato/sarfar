@@ -1,0 +1,2677 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 3,
+      "square_metres": "80",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 4,
+      "square_metres": "50",
+      "pcs": 6
+     },
+     {
+      "code": "PROD",
+      "headcount": 20,
+      "square_metres": "600",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 8,
+      "square_metres": "120",
+      "pcs": 10
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-03-15",
+      "amount": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "posting_date": "2026-03-20",
+      "amount": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "posting_date": "2026-03-20",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-03",
+    "allocations": [
+     {
+      "sender": "CANTEEN",
+      "receiver": "IT",
+      "amount": {
+       "amount": "875.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "4375.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "1750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "3678.57",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "9196.43",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "875.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "12875.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "8053.57",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "58053.57",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "10946.43",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "30946.43",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "run_id": "2026-04",
+    "period_from": "2026-04-01",
+    "period_to": "2026-04-30",
+    "cost_centres": [
+     {
+      "code": "BUILDINGS",
+      "headcount": 1,
+      "square_metres": "20",
+      "pcs": 1
+     },
+     {
+      "code": "WORKSHOP",
+      "headcount": 6,
+      "square_metres": "150.5",
+      "pcs": 2
+     },
+     {
+      "code": "OFFICE",
+      "headcount": 5,
+      "square_metres": "49.5",
+      "pcs": 5
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "BUILDINGS",
+      "key": "square_metres"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2026-04-01",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2026-04-30",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-04",
+    "allocations": [
+     {
+      "sender": "BUILDINGS",
+      "receiver": "WORKSHOP",
+      "amount": {
+       "amount": "1806.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "OFFICE",
+      "amount": {
+       "amount": "594.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "BUILDINGS",
+      "own_costs": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "WORKSHOP",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1806.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1806.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "OFFICE",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "594.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "594.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "three equal keys: 1,000.00 gives 333.33 three times; the missing cent goes to the first of the tied largest, not the last",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2026-05",
+    "period_from": "2026-05-01",
+    "period_to": "2026-05-31",
+    "cost_centres": [
+     {
+      "code": "BUILDINGS",
+      "headcount": 0,
+      "square_metres": "40",
+      "pcs": 0
+     },
+     {
+      "code": "LAB",
+      "headcount": 3,
+      "square_metres": "100",
+      "pcs": 2
+     },
+     {
+      "code": "STORE",
+      "headcount": 2,
+      "square_metres": "100",
+      "pcs": 1
+     },
+     {
+      "code": "ADMIN",
+      "headcount": 4,
+      "square_metres": "100",
+      "pcs": 5
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "BUILDINGS",
+      "key": "square_metres"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2026-05-31",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-05",
+    "allocations": [
+     {
+      "sender": "BUILDINGS",
+      "receiver": "LAB",
+      "amount": {
+       "amount": "333.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "STORE",
+      "amount": {
+       "amount": "333.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "333.33",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "BUILDINGS",
+      "own_costs": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "LAB",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "333.34",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "333.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "STORE",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "333.33",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "333.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ADMIN",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "333.33",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "333.33",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "the rounding difference goes to the receiver with the largest key, here the second one: 535.71, 1,607.15, 357.14 (largest remainder would differ)",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2026-06",
+    "period_from": "2026-06-01",
+    "period_to": "2026-06-30",
+    "cost_centres": [
+     {
+      "code": "IT",
+      "headcount": 2,
+      "square_metres": "30",
+      "pcs": 0
+     },
+     {
+      "code": "PROD",
+      "headcount": 10,
+      "square_metres": "400",
+      "pcs": 3
+     },
+     {
+      "code": "SALES",
+      "headcount": 6,
+      "square_metres": "90",
+      "pcs": 9
+     },
+     {
+      "code": "ADMIN",
+      "headcount": 3,
+      "square_metres": "60",
+      "pcs": 2
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-06-10",
+      "amount": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-06-25",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-06",
+    "allocations": [
+     {
+      "sender": "IT",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "535.71",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "1607.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "357.14",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "535.71",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "535.71",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1607.15",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1607.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ADMIN",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "357.14",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "357.14",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "an exact half cent rounds up: 2,345.65 / 2 = 1,172.825 -> 1,172.83 twice, one cent too much taken back from the first (banker's rounding gives 1,172.82 + 1,172.83 the other way round)",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2026-07",
+    "period_from": "2026-07-01",
+    "period_to": "2026-07-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 2,
+      "square_metres": "60",
+      "pcs": 0
+     },
+     {
+      "code": "PLANT-A",
+      "headcount": 5,
+      "square_metres": "300",
+      "pcs": 1
+     },
+     {
+      "code": "PLANT-B",
+      "headcount": 5,
+      "square_metres": "280",
+      "pcs": 1
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-07-31",
+      "amount": {
+       "amount": "2345.65",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-07",
+    "allocations": [
+     {
+      "sender": "CANTEEN",
+      "receiver": "PLANT-A",
+      "amount": {
+       "amount": "1172.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PLANT-B",
+      "amount": {
+       "amount": "1172.83",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "2345.65",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "2345.65",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PLANT-A",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1172.82",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1172.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PLANT-B",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1172.83",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1172.83",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "postings of the day before and the day after the period are left out; the first and the last day count",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 3,
+      "square_metres": "80",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 4,
+      "square_metres": "50",
+      "pcs": 6
+     },
+     {
+      "code": "PROD",
+      "headcount": 20,
+      "square_metres": "600",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 8,
+      "square_metres": "120",
+      "pcs": 10
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-02-28",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-01",
+      "amount": {
+       "amount": "3200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "4200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-04-01",
+      "amount": {
+       "amount": "999.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "posting_date": "2026-04-01",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-03",
+    "allocations": [
+     {
+      "sender": "CANTEEN",
+      "receiver": "IT",
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "1314.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "3285.71",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "3200.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "3200.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "4200.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "4600.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "3314.29",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "18314.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "4085.71",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "4085.71",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "a receiver with none of the key gets no allocation line but is still in the cost centre list",
+   "rules": [
+    "R4",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "IT",
+      "headcount": 5,
+      "square_metres": "60",
+      "pcs": 0
+     },
+     {
+      "code": "WAREHOUSE",
+      "headcount": 7,
+      "square_metres": "900",
+      "pcs": 0
+     },
+     {
+      "code": "PROD",
+      "headcount": 25,
+      "square_metres": "700",
+      "pcs": 6
+     },
+     {
+      "code": "SALES",
+      "headcount": 9,
+      "square_metres": "140",
+      "pcs": 11
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-03-05",
+      "amount": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "WAREHOUSE",
+      "posting_date": "2026-03-05",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "posting_date": "2026-03-05",
+      "amount": {
+       "amount": "41000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-03",
+    "allocations": [
+     {
+      "sender": "IT",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "5500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "WAREHOUSE",
+      "own_costs": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "41000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "44000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "5500.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "5500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "the steps run in the order of the run, not the cost centre list: IT first, so the canteen receives IT costs and passes them on",
+   "rules": [
+    "R2",
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 3,
+      "square_metres": "80",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 4,
+      "square_metres": "50",
+      "pcs": 6
+     },
+     {
+      "code": "PROD",
+      "headcount": 20,
+      "square_metres": "600",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 8,
+      "square_metres": "120",
+      "pcs": 10
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-03-15",
+      "amount": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "posting_date": "2026-03-20",
+      "amount": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "posting_date": "2026-03-20",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-03",
+    "allocations": [
+     {
+      "sender": "IT",
+      "receiver": "CANTEEN",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "3200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "5571.43",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "2228.57",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "7800.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "8771.43",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "58771.43",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "10228.57",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "30228.57",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "the canteen's income exceeds its costs: a negative amount is passed on, shares rounded half away from zero and the difference on the largest key",
+   "rules": [
+    "R1",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2026-08",
+    "period_from": "2026-08-01",
+    "period_to": "2026-08-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 2,
+      "square_metres": "120",
+      "pcs": 1
+     },
+     {
+      "code": "PROD",
+      "headcount": 9,
+      "square_metres": "800",
+      "pcs": 3
+     },
+     {
+      "code": "LOGISTICS",
+      "headcount": 2,
+      "square_metres": "650",
+      "pcs": 1
+     },
+     {
+      "code": "ADMIN",
+      "headcount": 3,
+      "square_metres": "200",
+      "pcs": 4
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-08-31",
+      "amount": {
+       "amount": "6200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-08-31",
+      "amount": {
+       "amount": "-7200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "posting_date": "2026-08-15",
+      "amount": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-08",
+    "allocations": [
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD",
+      "amount": {
+       "amount": "-642.85",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "LOGISTICS",
+      "amount": {
+       "amount": "-142.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "-214.29",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD",
+      "own_costs": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "-642.85",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "29357.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "LOGISTICS",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "-142.86",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "-142.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ADMIN",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "-214.29",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "-214.29",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "a posting for a cost centre that is not in the list rejects the run",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 3,
+      "square_metres": "80",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 4,
+      "square_metres": "50",
+      "pcs": 6
+     },
+     {
+      "code": "PROD",
+      "headcount": 20,
+      "square_metres": "600",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 8,
+      "square_metres": "120",
+      "pcs": 10
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "MARKETING",
+      "posting_date": "2026-03-12",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a step for a cost centre that is not in the list rejects the run",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 3,
+      "square_metres": "80",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 4,
+      "square_metres": "50",
+      "pcs": 6
+     },
+     {
+      "code": "PROD",
+      "headcount": 20,
+      "square_metres": "600",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 8,
+      "square_metres": "120",
+      "pcs": 10
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "FLEET",
+      "key": "headcount"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "IT comes after the canteen and nobody left has a PC: reject (the canteen has one but is done)",
+   "rules": [
+    "R3",
+    "R11"
+   ],
+   "input": {
+    "run_id": "2026-03",
+    "period_from": "2026-03-01",
+    "period_to": "2026-03-31",
+    "cost_centres": [
+     {
+      "code": "CANTEEN",
+      "headcount": 2,
+      "square_metres": "50",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 3,
+      "square_metres": "40",
+      "pcs": 4
+     },
+     {
+      "code": "YARD",
+      "headcount": 6,
+      "square_metres": "2000",
+      "pcs": 0
+     },
+     {
+      "code": "FORKLIFTS",
+      "headcount": 4,
+      "square_metres": "300",
+      "pcs": 0
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-03-31",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a service cost centre without own postings passes on what it received; its own key does not count in its own step",
+   "rules": [
+    "R2",
+    "R3",
+    "R5",
+    "R9"
+   ],
+   "input": {
+    "run_id": "2026-09",
+    "period_from": "2026-09-01",
+    "period_to": "2026-09-30",
+    "cost_centres": [
+     {
+      "code": "BUILDINGS",
+      "headcount": 0,
+      "square_metres": "0",
+      "pcs": 0
+     },
+     {
+      "code": "IT",
+      "headcount": 3,
+      "square_metres": "45",
+      "pcs": 9
+     },
+     {
+      "code": "ASSEMBLY",
+      "headcount": 14,
+      "square_metres": "820",
+      "pcs": 3
+     },
+     {
+      "code": "DESIGN",
+      "headcount": 6,
+      "square_metres": "130",
+      "pcs": 8
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "BUILDINGS",
+      "key": "square_metres"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2026-09-30",
+      "amount": {
+       "amount": "4995.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ASSEMBLY",
+      "posting_date": "2026-09-30",
+      "amount": {
+       "amount": "22000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-09",
+    "allocations": [
+     {
+      "sender": "BUILDINGS",
+      "receiver": "IT",
+      "amount": {
+       "amount": "225.90",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "ASSEMBLY",
+      "amount": {
+       "amount": "4116.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "DESIGN",
+      "amount": {
+       "amount": "652.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "ASSEMBLY",
+      "amount": {
+       "amount": "61.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "DESIGN",
+      "amount": {
+       "amount": "164.29",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "BUILDINGS",
+      "own_costs": {
+       "amount": "4995.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "4995.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "225.90",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "225.90",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ASSEMBLY",
+      "own_costs": {
+       "amount": "22000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "4178.10",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "26178.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "DESIGN",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "816.90",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "816.90",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "corrections inside the period reduce the cost passed on; shares of 1,234.55 over 3, 3 and 1",
+   "rules": [
+    "R1",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2026-10",
+    "period_from": "2026-10-01",
+    "period_to": "2026-10-31",
+    "cost_centres": [
+     {
+      "code": "IT",
+      "headcount": 1,
+      "square_metres": "20",
+      "pcs": 2
+     },
+     {
+      "code": "SHOP-1",
+      "headcount": 4,
+      "square_metres": "110",
+      "pcs": 3
+     },
+     {
+      "code": "SHOP-2",
+      "headcount": 4,
+      "square_metres": "95",
+      "pcs": 3
+     },
+     {
+      "code": "HQ",
+      "headcount": 3,
+      "square_metres": "60",
+      "pcs": 1
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-10-02",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-10-20",
+      "amount": {
+       "amount": "-265.45",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SHOP-1",
+      "posting_date": "2026-10-31",
+      "amount": {
+       "amount": "9000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-10",
+    "allocations": [
+     {
+      "sender": "IT",
+      "receiver": "SHOP-1",
+      "amount": {
+       "amount": "529.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SHOP-2",
+      "amount": {
+       "amount": "529.09",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "HQ",
+      "amount": {
+       "amount": "176.36",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "1234.55",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "1234.55",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SHOP-1",
+      "own_costs": {
+       "amount": "9000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "529.10",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "9529.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SHOP-2",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "529.09",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "529.09",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "HQ",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "176.36",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "176.36",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "three steps: received shares are rounded before the next step, so every step passes on whole cents and the final costs add up to all postings",
+   "rules": [
+    "R2",
+    "R3",
+    "R6",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "run_id": "2026-11",
+    "period_from": "2026-11-01",
+    "period_to": "2026-11-30",
+    "cost_centres": [
+     {
+      "code": "BUILDINGS",
+      "headcount": 1,
+      "square_metres": "35",
+      "pcs": 1
+     },
+     {
+      "code": "CANTEEN",
+      "headcount": 4,
+      "square_metres": "210",
+      "pcs": 1
+     },
+     {
+      "code": "IT",
+      "headcount": 5,
+      "square_metres": "65",
+      "pcs": 7
+     },
+     {
+      "code": "PROD-1",
+      "headcount": 31,
+      "square_metres": "1450.5",
+      "pcs": 6
+     },
+     {
+      "code": "PROD-2",
+      "headcount": 17,
+      "square_metres": "980.25",
+      "pcs": 4
+     },
+     {
+      "code": "SALES",
+      "headcount": 11,
+      "square_metres": "260",
+      "pcs": 13
+     },
+     {
+      "code": "ADMIN",
+      "headcount": 7,
+      "square_metres": "190",
+      "pcs": 9
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "BUILDINGS",
+      "key": "square_metres"
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "key": "headcount"
+     },
+     {
+      "cost_centre": "IT",
+      "key": "pcs"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "18733.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "9411.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "posting_date": "2026-11-03",
+      "amount": {
+       "amount": "-1250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "14999.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD-1",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "88000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD-2",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "61000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "35000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ADMIN",
+      "posting_date": "2026-11-30",
+      "amount": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "posting_date": "2026-12-01",
+      "amount": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2026-11",
+    "allocations": [
+     {
+      "sender": "BUILDINGS",
+      "receiver": "CANTEEN",
+      "amount": {
+       "amount": "1246.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "IT",
+      "amount": {
+       "amount": "385.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "PROD-1",
+      "amount": {
+       "amount": "8610.53",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "PROD-2",
+      "amount": {
+       "amount": "5819.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "1543.43",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "1127.89",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "IT",
+      "amount": {
+       "amount": "662.52",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD-1",
+      "amount": {
+       "amount": "4107.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "PROD-2",
+      "amount": {
+       "amount": "2252.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "1457.53",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "CANTEEN",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "927.52",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "PROD-1",
+      "amount": {
+       "amount": "3009.07",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "PROD-2",
+      "amount": {
+       "amount": "2006.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "SALES",
+      "amount": {
+       "amount": "6519.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "IT",
+      "receiver": "ADMIN",
+      "amount": {
+       "amount": "4513.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "BUILDINGS",
+      "own_costs": {
+       "amount": "18733.33",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "18733.33",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "CANTEEN",
+      "own_costs": {
+       "amount": "8161.11",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1246.61",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "9407.72",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "IT",
+      "own_costs": {
+       "amount": "14999.99",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1048.38",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "16048.37",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD-1",
+      "own_costs": {
+       "amount": "88000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "15727.20",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "103727.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "PROD-2",
+      "own_costs": {
+       "amount": "61000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "10077.61",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "71077.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "SALES",
+      "own_costs": {
+       "amount": "35000.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "9520.61",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "44520.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "ADMIN",
+      "own_costs": {
+       "amount": "17500.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "6569.01",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "24069.01",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "why": "a run for February of a leap year: 29 February counts, 1 March does not, and buildings are allocated by fractional square metres",
+   "rules": [
+    "R1",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "run_id": "2028-02",
+    "period_from": "2028-02-01",
+    "period_to": "2028-02-29",
+    "cost_centres": [
+     {
+      "code": "BUILDINGS",
+      "headcount": 0,
+      "square_metres": "12.5",
+      "pcs": 0
+     },
+     {
+      "code": "LAB",
+      "headcount": 4,
+      "square_metres": "87.25",
+      "pcs": 3
+     },
+     {
+      "code": "OFFICE",
+      "headcount": 6,
+      "square_metres": "61.75",
+      "pcs": 6
+     }
+    ],
+    "senders": [
+     {
+      "cost_centre": "BUILDINGS",
+      "key": "square_metres"
+     }
+    ],
+    "postings": [
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2028-02-29",
+      "amount": {
+       "amount": "3000.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "BUILDINGS",
+      "posting_date": "2028-03-01",
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "run_id": "2028-02",
+    "allocations": [
+     {
+      "sender": "BUILDINGS",
+      "receiver": "LAB",
+      "amount": {
+       "amount": "1756.72",
+       "currency": "EUR"
+      }
+     },
+     {
+      "sender": "BUILDINGS",
+      "receiver": "OFFICE",
+      "amount": {
+       "amount": "1243.29",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cost_centres": [
+     {
+      "cost_centre": "BUILDINGS",
+      "own_costs": {
+       "amount": "3000.01",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "3000.01",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "LAB",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1756.72",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1756.72",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_centre": "OFFICE",
+      "own_costs": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "received": {
+       "amount": "1243.29",
+       "currency": "EUR"
+      },
+      "passed_on": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "final_cost": {
+       "amount": "1243.29",
+       "currency": "EUR"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

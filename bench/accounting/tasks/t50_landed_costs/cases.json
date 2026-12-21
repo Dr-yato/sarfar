@@ -1,0 +1,1895 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "receipt_number": "GR-26-0412",
+    "arrival_date": "2026-04-06",
+    "pickup_date": "2026-04-08",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "45.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "LAMP-01",
+      "quantity": 200,
+      "unit_price": {
+       "amount": "12.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "400"
+     },
+     {
+      "item": "SHADE-07",
+      "quantity": 500,
+      "unit_price": {
+       "amount": "3.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "100"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-88123",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "insurance",
+      "reference": "INS-2604",
+      "amount": {
+       "amount": "39.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "customs_duty",
+      "reference": "ATB-551",
+      "amount": {
+       "amount": "195.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0412",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "LAMP-01",
+      "quantity": 200,
+      "goods_value": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "944.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "3344.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "16.7200"
+     },
+     {
+      "item": "SHADE-07",
+      "quantity": 500,
+      "goods_value": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "290.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1790.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "3.5800"
+     }
+    ],
+    "total_charges": {
+     "amount": "1234.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "5134.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "receipt_number": "GR-26-0533",
+    "arrival_date": "2026-05-11",
+    "pickup_date": "2026-05-20",
+    "free_days": 7,
+    "storage_fee_per_day": {
+     "amount": "60.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "CHAIR-3",
+      "quantity": 30,
+      "unit_price": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "300"
+     },
+     {
+      "item": "TABLE-9",
+      "quantity": 10,
+      "unit_price": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "500"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-90211",
+      "amount": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "handling",
+      "reference": "HD-117",
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0533",
+    "storage": {
+     "amount": "180.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "CHAIR-3",
+      "quantity": 30,
+      "goods_value": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "352.50",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1552.50",
+       "currency": "EUR"
+      },
+      "unit_cost": "51.7500"
+     },
+     {
+      "item": "TABLE-9",
+      "quantity": 10,
+      "goods_value": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "507.50",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1407.50",
+       "currency": "EUR"
+      },
+      "unit_cost": "140.7500"
+     }
+    ],
+    "total_charges": {
+     "amount": "860.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "2960.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "200.00 over three equal weights: 66.66 each after the cut, the two missing cents go to the first two lines (rounding each share gives 66.67 three times)",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0601",
+    "arrival_date": "2026-06-01",
+    "pickup_date": "2026-06-02",
+    "free_days": 3,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "BOWL-S",
+      "quantity": 100,
+      "unit_price": {
+       "amount": "1.50",
+       "currency": "EUR"
+      },
+      "weight_kg": "120"
+     },
+     {
+      "item": "BOWL-M",
+      "quantity": 100,
+      "unit_price": {
+       "amount": "2.10",
+       "currency": "EUR"
+      },
+      "weight_kg": "120"
+     },
+     {
+      "item": "BOWL-L",
+      "quantity": 100,
+      "unit_price": {
+       "amount": "2.80",
+       "currency": "EUR"
+      },
+      "weight_kg": "120"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-1",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0601",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "BOWL-S",
+      "quantity": 100,
+      "goods_value": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "66.67",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "216.67",
+       "currency": "EUR"
+      },
+      "unit_cost": "2.1667"
+     },
+     {
+      "item": "BOWL-M",
+      "quantity": 100,
+      "goods_value": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "66.67",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "276.67",
+       "currency": "EUR"
+      },
+      "unit_cost": "2.7667"
+     },
+     {
+      "item": "BOWL-L",
+      "quantity": 100,
+      "goods_value": {
+       "amount": "280.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "66.66",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "346.66",
+       "currency": "EUR"
+      },
+      "unit_cost": "3.4666"
+     }
+    ],
+    "total_charges": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "840.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the missing cents go to the biggest cuts, ties to the line higher up: 142.86, 642.86, 214.28 (rounding each share and fixing the difference gives 642.85 and 214.29)",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0602",
+    "arrival_date": "2026-06-03",
+    "pickup_date": "2026-06-05",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "PUMP-A",
+      "quantity": 4,
+      "unit_price": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "200"
+     },
+     {
+      "item": "PUMP-B",
+      "quantity": 9,
+      "unit_price": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "900"
+     },
+     {
+      "item": "HOSE-10",
+      "quantity": 60,
+      "unit_price": {
+       "amount": "12.40",
+       "currency": "EUR"
+      },
+      "weight_kg": "300"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-2",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0602",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "PUMP-A",
+      "quantity": 4,
+      "goods_value": {
+       "amount": "1240.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "142.86",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1382.86",
+       "currency": "EUR"
+      },
+      "unit_cost": "345.7150"
+     },
+     {
+      "item": "PUMP-B",
+      "quantity": 9,
+      "goods_value": {
+       "amount": "4050.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "642.86",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "4692.86",
+       "currency": "EUR"
+      },
+      "unit_cost": "521.4289"
+     },
+     {
+      "item": "HOSE-10",
+      "quantity": 60,
+      "goods_value": {
+       "amount": "744.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "214.28",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "958.28",
+       "currency": "EUR"
+      },
+      "unit_cost": "15.9713"
+     }
+    ],
+    "total_charges": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "7034.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two freight invoices are added up and spread once; spread one by one the cents land elsewhere",
+   "rules": [
+    "R2",
+    "R5"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0603",
+    "arrival_date": "2026-06-08",
+    "pickup_date": "2026-06-09",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "VASE-1",
+      "quantity": 40,
+      "unit_price": {
+       "amount": "8.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "70"
+     },
+     {
+      "item": "VASE-2",
+      "quantity": 25,
+      "unit_price": {
+       "amount": "14.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "70"
+     },
+     {
+      "item": "VASE-3",
+      "quantity": 10,
+      "unit_price": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "70"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "SEA-771",
+      "amount": {
+       "amount": "700.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "freight",
+      "reference": "TRK-118",
+      "amount": {
+       "amount": "250.01",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0603",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "VASE-1",
+      "quantity": 40,
+      "goods_value": {
+       "amount": "320.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "316.68",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "636.68",
+       "currency": "EUR"
+      },
+      "unit_cost": "15.9170"
+     },
+     {
+      "item": "VASE-2",
+      "quantity": 25,
+      "goods_value": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "316.67",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "666.67",
+       "currency": "EUR"
+      },
+      "unit_cost": "26.6668"
+     },
+     {
+      "item": "VASE-3",
+      "quantity": 10,
+      "goods_value": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "316.67",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "616.67",
+       "currency": "EUR"
+      },
+      "unit_cost": "61.6670"
+     }
+    ],
+    "total_charges": {
+     "amount": "950.02",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "1920.02",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a forwarder's credit note lowers the freight before it is spread",
+   "rules": [
+    "R2",
+    "R1"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0604",
+    "arrival_date": "2026-06-10",
+    "pickup_date": "2026-06-12",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "DESK-1",
+      "quantity": 12,
+      "unit_price": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "540"
+     },
+     {
+      "item": "DESK-2",
+      "quantity": 8,
+      "unit_price": {
+       "amount": "160.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "460"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-3",
+      "amount": {
+       "amount": "1450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "freight",
+      "reference": "FW-3-CN",
+      "amount": {
+       "amount": "-235.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "insurance",
+      "reference": "INS-3",
+      "amount": {
+       "amount": "28.80",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0604",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "DESK-1",
+      "quantity": 12,
+      "goods_value": {
+       "amount": "1440.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "671.08",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2111.08",
+       "currency": "EUR"
+      },
+      "unit_cost": "175.9233"
+     },
+     {
+      "item": "DESK-2",
+      "quantity": 8,
+      "goods_value": {
+       "amount": "1280.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "572.22",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1852.22",
+       "currency": "EUR"
+      },
+      "unit_cost": "231.5275"
+     }
+    ],
+    "total_charges": {
+     "amount": "1243.30",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "3963.30",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "storage: arrived the 3rd, picked up the 9th, 7 days at the terminal with 7 free days: nothing to pay (counting one day too few or too many changes it)",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0705",
+    "arrival_date": "2026-07-03",
+    "pickup_date": "2026-07-09",
+    "free_days": 7,
+    "storage_fee_per_day": {
+     "amount": "85.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "TILE-W",
+      "quantity": 300,
+      "unit_price": {
+       "amount": "4.20",
+       "currency": "EUR"
+      },
+      "weight_kg": "1800"
+     },
+     {
+      "item": "TILE-G",
+      "quantity": 200,
+      "unit_price": {
+       "amount": "5.10",
+       "currency": "EUR"
+      },
+      "weight_kg": "1200"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-4",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0705",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "TILE-W",
+      "quantity": 300,
+      "goods_value": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "540.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "6.0000"
+     },
+     {
+      "item": "TILE-G",
+      "quantity": 200,
+      "goods_value": {
+       "amount": "1020.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "360.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1380.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "6.9000"
+     }
+    ],
+    "total_charges": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "3180.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "storage: 8 days at the terminal with 7 free days: one day charged, spread by weight",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0706",
+    "arrival_date": "2026-07-03",
+    "pickup_date": "2026-07-10",
+    "free_days": 7,
+    "storage_fee_per_day": {
+     "amount": "85.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "TILE-W",
+      "quantity": 300,
+      "unit_price": {
+       "amount": "4.20",
+       "currency": "EUR"
+      },
+      "weight_kg": "1800"
+     },
+     {
+      "item": "TILE-G",
+      "quantity": 200,
+      "unit_price": {
+       "amount": "5.10",
+       "currency": "EUR"
+      },
+      "weight_kg": "1200"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-4",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0706",
+    "storage": {
+     "amount": "85.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "TILE-W",
+      "quantity": 300,
+      "goods_value": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "591.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1851.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "6.1700"
+     },
+     {
+      "item": "TILE-G",
+      "quantity": 200,
+      "goods_value": {
+       "amount": "1020.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "394.00",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1414.00",
+       "currency": "EUR"
+      },
+      "unit_cost": "7.0700"
+     }
+    ],
+    "total_charges": {
+     "amount": "985.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "3265.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "storage over the end of February in a leap year: 27 Feb to 2 Mar 2028 is 5 days, 3 free, 2 charged",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "receipt_number": "GR-28-0301",
+    "arrival_date": "2028-02-27",
+    "pickup_date": "2028-03-02",
+    "free_days": 3,
+    "storage_fee_per_day": {
+     "amount": "72.50",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "RUG-1",
+      "quantity": 15,
+      "unit_price": {
+       "amount": "89.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "210"
+     },
+     {
+      "item": "RUG-2",
+      "quantity": 25,
+      "unit_price": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "190"
+     },
+     {
+      "item": "RUG-3",
+      "quantity": 5,
+      "unit_price": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "95.5"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-5",
+      "amount": {
+       "amount": "780.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "customs_duty",
+      "reference": "ATB-6",
+      "amount": {
+       "amount": "214.20",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-28-0301",
+    "storage": {
+     "amount": "145.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "RUG-1",
+      "quantity": 15,
+      "goods_value": {
+       "amount": "1335.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "468.08",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1803.08",
+       "currency": "EUR"
+      },
+      "unit_cost": "120.2053"
+     },
+     {
+      "item": "RUG-2",
+      "quantity": 25,
+      "goods_value": {
+       "amount": "1125.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "418.78",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1543.78",
+       "currency": "EUR"
+      },
+      "unit_cost": "61.7512"
+     },
+     {
+      "item": "RUG-3",
+      "quantity": 5,
+      "goods_value": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "252.34",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1552.34",
+       "currency": "EUR"
+      },
+      "unit_cost": "310.4680"
+     }
+    ],
+    "total_charges": {
+     "amount": "1139.20",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "4899.20",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a free sample has no value: no insurance or duty, but freight and handling by weight and quantity",
+   "rules": [
+    "R1",
+    "R7"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0807",
+    "arrival_date": "2026-08-04",
+    "pickup_date": "2026-08-05",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "KETTLE-1",
+      "quantity": 120,
+      "unit_price": {
+       "amount": "18.50",
+       "currency": "EUR"
+      },
+      "weight_kg": "360"
+     },
+     {
+      "item": "KETTLE-SAMPLE",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "6"
+     },
+     {
+      "item": "TOASTER-2",
+      "quantity": 80,
+      "unit_price": {
+       "amount": "24.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "320"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-6",
+      "amount": {
+       "amount": "686.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "insurance",
+      "reference": "INS-6",
+      "amount": {
+       "amount": "64.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "customs_duty",
+      "reference": "ATB-7",
+      "amount": {
+       "amount": "189.36",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "handling",
+      "reference": "HD-6",
+      "amount": {
+       "amount": "40.40",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0807",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "KETTLE-1",
+      "quantity": 120,
+      "goods_value": {
+       "amount": "2220.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "520.29",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2740.29",
+       "currency": "EUR"
+      },
+      "unit_cost": "22.8358"
+     },
+     {
+      "item": "KETTLE-SAMPLE",
+      "quantity": 2,
+      "goods_value": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "6.40",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "6.40",
+       "currency": "EUR"
+      },
+      "unit_cost": "3.2000"
+     },
+     {
+      "item": "TOASTER-2",
+      "quantity": 80,
+      "goods_value": {
+       "amount": "1920.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "453.87",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2373.87",
+       "currency": "EUR"
+      },
+      "unit_cost": "29.6734"
+     }
+    ],
+    "total_charges": {
+     "amount": "980.56",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "5120.56",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "unit cost to four places, half rounded up: 1,234.57 / 40 = 30.86425 -> 30.8643 (banker's gives 30.8642)",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0808",
+    "arrival_date": "2026-08-10",
+    "pickup_date": "2026-08-11",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "FAN-40",
+      "quantity": 40,
+      "unit_price": {
+       "amount": "26.85",
+       "currency": "EUR"
+      },
+      "weight_kg": "320"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-7",
+      "amount": {
+       "amount": "160.57",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0808",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "FAN-40",
+      "quantity": 40,
+      "goods_value": {
+       "amount": "1074.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "160.57",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1234.57",
+       "currency": "EUR"
+      },
+      "unit_cost": "30.8643"
+     }
+    ],
+    "total_charges": {
+     "amount": "160.57",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "1234.57",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the unit cost comes from the landed cost in cents: 9.83 / 3 = 3.2767 (from the exact share of handling it would be 3.2757)",
+   "rules": [
+    "R5",
+    "R8"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0809",
+    "arrival_date": "2026-08-12",
+    "pickup_date": "2026-08-13",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "CUP-3",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "2.99",
+       "currency": "EUR"
+      },
+      "weight_kg": "1.5"
+     },
+     {
+      "item": "PLATE-9",
+      "quantity": 4,
+      "unit_price": {
+       "amount": "4.10",
+       "currency": "EUR"
+      },
+      "weight_kg": "3.5"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "handling",
+      "reference": "HD-8",
+      "amount": {
+       "amount": "2.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0809",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "CUP-3",
+      "quantity": 3,
+      "goods_value": {
+       "amount": "8.97",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "0.86",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "9.83",
+       "currency": "EUR"
+      },
+      "unit_cost": "3.2767"
+     },
+     {
+      "item": "PLATE-9",
+      "quantity": 4,
+      "goods_value": {
+       "amount": "16.40",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "1.14",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "17.54",
+       "currency": "EUR"
+      },
+      "unit_cost": "4.3850"
+     }
+    ],
+    "total_charges": {
+     "amount": "2.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "27.37",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a charge of a kind the receipt does not know (a bank fee) rejects the receipt",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0910",
+    "arrival_date": "2026-09-01",
+    "pickup_date": "2026-09-02",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "BAG-1",
+      "quantity": 50,
+      "unit_price": {
+       "amount": "11.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "60"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-9",
+      "amount": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "bank_fee",
+      "reference": "LC-12",
+      "amount": {
+       "amount": "35.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "duty and insurance follow the value, handling the quantity: a light expensive line takes most of the duty and little freight",
+   "rules": [
+    "R1",
+    "R5"
+   ],
+   "input": {
+    "receipt_number": "GR-26-0911",
+    "arrival_date": "2026-09-07",
+    "pickup_date": "2026-09-08",
+    "free_days": 5,
+    "storage_fee_per_day": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "WATCH-5",
+      "quantity": 20,
+      "unit_price": {
+       "amount": "149.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "4"
+     },
+     {
+      "item": "CLOCK-2",
+      "quantity": 60,
+      "unit_price": {
+       "amount": "21.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "96"
+     },
+     {
+      "item": "STRAP-1",
+      "quantity": 300,
+      "unit_price": {
+       "amount": "1.10",
+       "currency": "EUR"
+      },
+      "weight_kg": "15"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-10",
+      "amount": {
+       "amount": "230.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "insurance",
+      "reference": "INS-10",
+      "amount": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "customs_duty",
+      "reference": "ATB-10",
+      "amount": {
+       "amount": "401.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "handling",
+      "reference": "HD-10",
+      "amount": {
+       "amount": "76.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-0911",
+    "storage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "WATCH-5",
+      "quantity": 20,
+      "goods_value": {
+       "amount": "2980.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "295.29",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "3275.29",
+       "currency": "EUR"
+      },
+      "unit_cost": "163.7645"
+     },
+     {
+      "item": "CLOCK-2",
+      "quantity": 60,
+      "goods_value": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "323.78",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1583.78",
+       "currency": "EUR"
+      },
+      "unit_cost": "26.3963"
+     },
+     {
+      "item": "STRAP-1",
+      "quantity": 300,
+      "goods_value": {
+       "amount": "330.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "121.37",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "451.37",
+       "currency": "EUR"
+      },
+      "unit_cost": "1.5046"
+     }
+    ],
+    "total_charges": {
+     "amount": "740.44",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "5310.44",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "picked up on the day of arrival is one day at the terminal; with no free days it is charged",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "receipt_number": "GR-26-1012",
+    "arrival_date": "2026-10-12",
+    "pickup_date": "2026-10-12",
+    "free_days": 0,
+    "storage_fee_per_day": {
+     "amount": "95.00",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "BIKE-1",
+      "quantity": 6,
+      "unit_price": {
+       "amount": "380.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "96"
+     },
+     {
+      "item": "HELMET-2",
+      "quantity": 40,
+      "unit_price": {
+       "amount": "22.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "30"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "FW-11",
+      "amount": {
+       "amount": "410.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-1012",
+    "storage": {
+     "amount": "95.00",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "BIKE-1",
+      "quantity": 6,
+      "goods_value": {
+       "amount": "2280.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "384.76",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2664.76",
+       "currency": "EUR"
+      },
+      "unit_cost": "444.1267"
+     },
+     {
+      "item": "HELMET-2",
+      "quantity": 40,
+      "goods_value": {
+       "amount": "880.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "120.24",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "1000.24",
+       "currency": "EUR"
+      },
+      "unit_cost": "25.0060"
+     }
+    ],
+    "total_charges": {
+     "amount": "505.00",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "3665.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a full container: six lines, two freight invoices and a credit, storage, insurance, duty and handling, every cent on a line",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R5",
+    "R6",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "receipt_number": "GR-26-1120",
+    "arrival_date": "2026-11-02",
+    "pickup_date": "2026-11-13",
+    "free_days": 7,
+    "storage_fee_per_day": {
+     "amount": "67.33",
+     "currency": "EUR"
+    },
+    "items": [
+     {
+      "item": "SOFA-2",
+      "quantity": 14,
+      "unit_price": {
+       "amount": "389.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "980"
+     },
+     {
+      "item": "SOFA-3",
+      "quantity": 9,
+      "unit_price": {
+       "amount": "529.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "855"
+     },
+     {
+      "item": "ARMCH-1",
+      "quantity": 22,
+      "unit_price": {
+       "amount": "179.00",
+       "currency": "EUR"
+      },
+      "weight_kg": "770.5"
+     },
+     {
+      "item": "TABLE-C",
+      "quantity": 18,
+      "unit_price": {
+       "amount": "99.90",
+       "currency": "EUR"
+      },
+      "weight_kg": "414"
+     },
+     {
+      "item": "CUSHION",
+      "quantity": 250,
+      "unit_price": {
+       "amount": "6.45",
+       "currency": "EUR"
+      },
+      "weight_kg": "137.5"
+     },
+     {
+      "item": "LAMP-F",
+      "quantity": 31,
+      "unit_price": {
+       "amount": "54.20",
+       "currency": "EUR"
+      },
+      "weight_kg": "201.25"
+     }
+    ],
+    "charges": [
+     {
+      "kind": "freight",
+      "reference": "SEA-9001",
+      "amount": {
+       "amount": "3480.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "freight",
+      "reference": "TRK-2211",
+      "amount": {
+       "amount": "612.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "freight",
+      "reference": "SEA-9001-CN",
+      "amount": {
+       "amount": "-120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "insurance",
+      "reference": "INS-1120",
+      "amount": {
+       "amount": "91.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "customs_duty",
+      "reference": "ATB-1120",
+      "amount": {
+       "amount": "1083.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "handling",
+      "reference": "HD-1120",
+      "amount": {
+       "amount": "171.20",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "receipt_number": "GR-26-1120",
+    "storage": {
+     "amount": "336.65",
+     "currency": "EUR"
+    },
+    "lines": [
+     {
+      "item": "SOFA-2",
+      "quantity": 14,
+      "goods_value": {
+       "amount": "5446.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "1596.97",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "7042.97",
+       "currency": "EUR"
+      },
+      "unit_cost": "503.0693"
+     },
+     {
+      "item": "SOFA-3",
+      "quantity": 9,
+      "goods_value": {
+       "amount": "4761.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "1392.28",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "6153.28",
+       "currency": "EUR"
+      },
+      "unit_cost": "683.6978"
+     },
+     {
+      "item": "ARMCH-1",
+      "quantity": 22,
+      "goods_value": {
+       "amount": "3938.00",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "1240.07",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "5178.07",
+       "currency": "EUR"
+      },
+      "unit_cost": "235.3668"
+     },
+     {
+      "item": "TABLE-C",
+      "quantity": 18,
+      "goods_value": {
+       "amount": "1798.20",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "649.97",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2448.17",
+       "currency": "EUR"
+      },
+      "unit_cost": "136.0094"
+     },
+     {
+      "item": "CUSHION",
+      "quantity": 250,
+      "goods_value": {
+       "amount": "1612.50",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "399.31",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2011.81",
+       "currency": "EUR"
+      },
+      "unit_cost": "8.0472"
+     },
+     {
+      "item": "LAMP-F",
+      "quantity": 31,
+      "goods_value": {
+       "amount": "1680.20",
+       "currency": "EUR"
+      },
+      "charges": {
+       "amount": "376.26",
+       "currency": "EUR"
+      },
+      "landed_cost": {
+       "amount": "2056.46",
+       "currency": "EUR"
+      },
+      "unit_cost": "66.3374"
+     }
+    ],
+    "total_charges": {
+     "amount": "5654.86",
+     "currency": "EUR"
+    },
+    "total_landed_cost": {
+     "amount": "24890.76",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}
