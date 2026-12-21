@@ -1,0 +1,153 @@
+struct Movement {
+    doc: string,                  // the document number
+    kind: string,                 // "receipt", "issue" or "invoice"
+    posted: date,                 // the posting date
+    quantity: int,                // units; for an invoice, the units of its receipt
+    amount: Option[money[EUR]],   // receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Option[string]       // invoice: the document number of its receipt; otherwise none
+    invariant quantity > 0
+}
+
+struct StockLine {
+    doc: string,
+    stock_change: money[EUR],         // what the movement changed in the stock value; negative for an issue
+    price_difference: money[EUR],     // what it put on the price difference account
+    quantity: int,                    // units in stock after the movement
+    value: money[EUR],                // stock value after the movement
+    average_price: Option[money[EUR]] // value / units after the movement; none when no units are left
+}
+
+struct StockValuation {
+    material: string,
+    lines: [StockLine],               // one per movement, by posting date, same date in the order of the document
+    issued: money[EUR],               // the value of all issues, positive
+    price_differences: money[EUR],    // the total put on the price difference account
+    closing_quantity: int,
+    closing_value: money[EUR]
+}
+
+// The fields of the document are the parameters.
+@entry
+value_stock(material: string, opening_quantity: int, opening_value: money[EUR], movements: [Movement]) -> Result[StockValuation, string] {
+    n := len(movements)
+    zero: money[EUR] := money(0d, "EUR")
+    mut used: [bool] := []
+    for i in 0..n {
+        used.push(false)
+    }
+    mut qty: int := opening_quantity
+    mut val: money[EUR] := opening_value
+    mut issued: money[EUR] := money(0d, "EUR")
+    mut pdtotal: money[EUR] := money(0d, "EUR")
+    mut lines: [StockLine] := []
+    mut rqty: Map[string, int] := {}
+    mut rval: Map[string, money[EUR]] := {}
+
+    for step in 0..n {
+        mut best := -1
+        for j in 0..n {
+            if !used[j] {
+                if best < 0 {
+                    best = j
+                } else if movements[j].posted < movements[best].posted {
+                    best = j
+                }
+            }
+        }
+        used[best] = true
+        t := &movements[best]
+        kind := t.kind
+        doc := t.doc
+        q := t.quantity
+        mut amt: money[EUR] := zero
+        mut has_amt := false
+        match t.amount {
+            Some(value) {
+                amt = value
+                has_amt = true
+            }
+            None { }
+        }
+        mut rid := ""
+        mut has_rid := false
+        match t.receipt {
+            Some(value) {
+                rid = value
+                has_rid = true
+            }
+            None { }
+        }
+        mut change: money[EUR] := zero
+        mut pd: money[EUR] := zero
+
+        if kind == "receipt" {
+            if !has_amt {
+                return Result.Err(error: "receipt {doc} has no amount")
+            }
+            change = amt
+            qty = qty + q
+            val = val + amt
+            rqty.insert(doc, q)
+            rval.insert(doc, amt)
+        } else if kind == "issue" {
+            if q > qty {
+                return Result.Err(error: "issue {doc} exceeds stock")
+            }
+            out := prorate(val, q, qty, Rounding.HalfUp)
+            change = zero - out
+            val = val - out
+            qty = qty - q
+            issued = issued + out
+        } else if kind == "invoice" {
+            if !has_amt {
+                return Result.Err(error: "invoice {doc} has no amount")
+            }
+            if !has_rid {
+                return Result.Err(error: "invoice {doc} has no receipt")
+            }
+            mut rq := 0
+            mut found := false
+            match rqty.get(rid) {
+                Some(value) {
+                    rq = value
+                    found = true
+                }
+                None { }
+            }
+            if !found {
+                return Result.Err(error: "invoice {doc}: receipt not found")
+            }
+            mut rv: money[EUR] := zero
+            match rval.get(rid) {
+                Some(value) {
+                    rv = value
+                }
+                None { }
+            }
+            diff := amt - rv
+            mut to_stock: money[EUR] := zero
+            if qty >= rq {
+                to_stock = diff
+            } else if qty == 0 {
+                to_stock = zero
+            } else {
+                to_stock = prorate(diff, qty, rq, Rounding.HalfUp)
+            }
+            pd = diff - to_stock
+            change = to_stock
+            val = val + to_stock
+            pdtotal = pdtotal + pd
+            rval.insert(rid, amt)
+        } else {
+            return Result.Err(error: "unknown kind for {doc}")
+        }
+
+        mut avg: Option[money[EUR]] := Option.None
+        if qty > 0 {
+            avg = Option.Some(value: div(val, qty, Rounding.HalfUp))
+        }
+        lines.push(StockLine(doc: doc, stock_change: change, price_difference: pd, quantity: qty, value: val, average_price: avg))
+    }
+
+    return Result.Ok(value: StockValuation(material: material, lines: lines, issued: issued, price_differences: pdtotal, closing_quantity: qty, closing_value: val))
+}

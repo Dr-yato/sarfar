@@ -1,0 +1,147 @@
+struct CostCentre {
+    code: string,
+    headcount: int,
+    square_metres: decimal,
+    pcs: int                      // number of PCs
+}
+
+struct Sender {
+    cost_centre: string,          // a service cost centre
+    key: string                   // "headcount", "square_metres" or "pcs"
+}
+
+struct CostPosting {
+    cost_centre: string,
+    posting_date: date,
+    amount: money[EUR]            // negative for credits and corrections
+}
+
+struct AllocationLine {
+    sender: string,
+    receiver: string,
+    amount: money[EUR]
+}
+
+struct CostCentreResult {
+    cost_centre: string,
+    own_costs: money[EUR],
+    received: money[EUR],
+    passed_on: money[EUR],
+    final_cost: money[EUR]
+}
+
+struct AllocationRun {
+    run_id: string,
+    allocations: [AllocationLine],        // step by step; within a step in the order of the cost centre list
+    cost_centres: [CostCentreResult]      // every cost centre, in the order of the list
+}
+
+cc_index(cs: &[CostCentre], code: string) -> int {
+    for i in 0..len(cs) {
+        if cs[i].code == code {
+            return i
+        }
+    }
+    return -1
+}
+
+figure(c: &CostCentre, key: string) -> decimal {
+    if key == "headcount" {
+        return to_decimal(c.headcount)
+    } else if key == "square_metres" {
+        return c.square_metres
+    } else if key == "pcs" {
+        return to_decimal(c.pcs)
+    }
+    return 0d
+}
+
+// The fields of the allocation run document are the parameters. `senders` are the steps, in order.
+@entry
+allocate_costs(run_id: string, period_from: date, period_to: date, cost_centres: [CostCentre], senders: [Sender], postings: [CostPosting]) -> Result[AllocationRun, string] {
+    n := len(cost_centres)
+    mut own: [money[EUR]] := []
+    mut received: [money[EUR]] := []
+    mut passed: [money[EUR]] := []
+    mut done: [bool] := []
+    for i in 0..n {
+        push(&mut own, money(0d, "EUR"))
+        push(&mut received, money(0d, "EUR"))
+        push(&mut passed, money(0d, "EUR"))
+        push(&mut done, false)
+    }
+    for p in &postings {
+        idx := cc_index(cost_centres, p.cost_centre)
+        if idx < 0 {
+            return Result.Err(error: "unknown cost centre in posting")
+        }
+        if p.posting_date >= period_from && p.posting_date <= period_to {
+            own[idx] = own[idx] + p.amount
+        }
+    }
+    mut lines: [AllocationLine] := []
+    for st in &senders {
+        s := cc_index(cost_centres, st.cost_centre)
+        if s < 0 {
+            return Result.Err(error: "unknown cost centre in step")
+        }
+        if done[s] {
+            return Result.Err(error: "cost centre appears twice in steps")
+        }
+        if st.key != "headcount" && st.key != "square_metres" && st.key != "pcs" {
+            return Result.Err(error: "unknown key")
+        }
+        amount: money[EUR] := own[s] + received[s]
+        done[s] = true
+        mut total := 0d
+        mut best := -1
+        mut bestfig := 0d
+        for i in 0..n {
+            if !done[i] {
+                f := figure(&cost_centres[i], st.key)
+                if f > 0d {
+                    total = total + f
+                    if best < 0 || f > bestfig {
+                        best = i
+                        bestfig = f
+                    }
+                }
+            }
+        }
+        if best < 0 {
+            return Result.Err(error: "no receiver for " + st.cost_centre)
+        }
+        mut shares: [money[EUR]] := []
+        for i in 0..n {
+            push(&mut shares, money(0d, "EUR"))
+        }
+        mut assigned: money[EUR] := money(0d, "EUR")
+        for i in 0..n {
+            if !done[i] {
+                f := figure(&cost_centres[i], st.key)
+                if f > 0d {
+                    sh := prorate(amount, f, total, Rounding.HalfUp)
+                    shares[i] = sh
+                    assigned = assigned + sh
+                }
+            }
+        }
+        shares[best] = shares[best] + (amount - assigned)
+        for i in 0..n {
+            if !done[i] {
+                f := figure(&cost_centres[i], st.key)
+                if f > 0d {
+                    push(&mut lines, AllocationLine(sender: st.cost_centre, receiver: cost_centres[i].code, amount: shares[i]))
+                    received[i] = received[i] + shares[i]
+                }
+            }
+        }
+        passed[s] = amount
+    }
+    mut results: [CostCentreResult] := []
+    for i in 0..n {
+        fin: money[EUR] := own[i] + received[i] - passed[i]
+        push(&mut results, CostCentreResult(cost_centre: cost_centres[i].code, own_costs: own[i], received: received[i], passed_on: passed[i], final_cost: fin))
+    }
+    return Result.Ok(value: AllocationRun(run_id: run_id, allocations: lines, cost_centres: results))
+}

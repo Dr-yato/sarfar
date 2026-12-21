@@ -1,0 +1,115 @@
+struct Movement {
+    doc: string,                  // the document number
+    kind: string,                 // "receipt", "issue" or "invoice"
+    posted: date,                 // the posting date
+    quantity: int,                // units; for an invoice, the units of its receipt
+    amount: Option[money[EUR]],   // receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Option[string]       // invoice: the document number of its receipt; otherwise none
+    invariant quantity > 0
+}
+
+struct StockLine {
+    doc: string,
+    stock_change: money[EUR],         // what the movement changed in the stock value; negative for an issue
+    price_difference: money[EUR],     // what it put on the price difference account
+    quantity: int,                    // units in stock after the movement
+    value: money[EUR],                // stock value after the movement
+    average_price: Option[money[EUR]] // value / units after the movement; none when no units are left
+}
+
+struct StockValuation {
+    material: string,
+    lines: [StockLine],               // one per movement, by posting date, same date in the order of the document
+    issued: money[EUR],               // the value of all issues, positive
+    price_differences: money[EUR],    // the total put on the price difference account
+    closing_quantity: int,
+    closing_value: money[EUR]
+}
+
+// The fields of the document are the parameters.
+@entry
+value_stock(material: string, opening_quantity: int, opening_value: money[EUR], movements: [Movement]) -> Result[StockValuation, string] {
+    mut ms := movements
+    sort_by(&mut ms, fn(a: Movement, b: Movement) -> bool { a.posted < b.posted })
+    zero: money[EUR] := money(0d, "EUR")
+    mut qty := opening_quantity
+    mut value: money[EUR] := opening_value
+    mut lines: [StockLine] := []
+    mut rq: Map[string, int] := {}
+    mut rv: Map[string, money[EUR]] := {}
+    mut issued: money[EUR] := zero
+    mut pdt: money[EUR] := zero
+    for m in &ms {
+        mut change: money[EUR] := zero
+        mut pd: money[EUR] := zero
+        if m.kind == "receipt" {
+            if rq.has(m.doc) {
+                return Result.Err(error: "duplicate receipt {m.doc}")
+            }
+            match m.amount {
+                Some(a) {
+                    change = a
+                    rq.insert(m.doc, m.quantity)
+                    rv.insert(m.doc, a)
+                    qty = qty + m.quantity
+                }
+                None {
+                    return Result.Err(error: "receipt {m.doc} has no amount")
+                }
+            }
+        } else if m.kind == "issue" {
+            if m.quantity > qty {
+                return Result.Err(error: "issue {m.doc} exceeds stock")
+            }
+            out := prorate(value, m.quantity, qty, Rounding.HalfUp)
+            change = zero - out
+            issued = issued + out
+            qty = qty - m.quantity
+        } else if m.kind == "invoice" {
+            match m.amount {
+                Some(a) {
+                    match m.receipt {
+                        Some(r) {
+                            match rv.get(r) {
+                                Some(rvalue) {
+                                    match rq.get(r) {
+                                        Some(rquantity) {
+                                            diff := a - rvalue
+                                            if qty >= rquantity {
+                                                change = diff
+                                            } else if qty == 0 {
+                                                pd = diff
+                                            } else {
+                                                change = prorate(diff, qty, rquantity, Rounding.HalfUp)
+                                                pd = diff - change
+                                            }
+                                        }
+                                        None {
+                                            return Result.Err(error: "unknown receipt for {m.doc}")
+                                        }
+                                    }
+                                }
+                                None {
+                                    return Result.Err(error: "unknown receipt for {m.doc}")
+                                }
+                            }
+                        }
+                        None {
+                            return Result.Err(error: "invoice {m.doc} names no receipt")
+                        }
+                    }
+                }
+                None {
+                    return Result.Err(error: "invoice {m.doc} has no amount")
+                }
+            }
+        } else {
+            return Result.Err(error: "unknown kind for {m.doc}")
+        }
+        value = value + change
+        pdt = pdt + pd
+        avg: Option[money[EUR]] := if qty > 0 { Option.Some(value: prorate(value, 1, qty, Rounding.HalfUp)) } else { Option.None }
+        lines.push(StockLine(doc: m.doc, stock_change: change, price_difference: pd, quantity: qty, value: value, average_price: avg))
+    }
+    return Result.Ok(value: StockValuation(material: material, lines: lines, issued: issued, price_differences: pdt, closing_quantity: qty, closing_value: value))
+}

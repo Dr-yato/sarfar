@@ -1,0 +1,126 @@
+struct OpeningBalance {
+    account: string,
+    balance: money            // signed: a debit balance is positive, a credit balance negative
+}
+
+struct EntryLine {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money             // negative for a red storno
+}
+
+struct JournalEntry {
+    entry_number: string,
+    posting_date: date,
+    status: string,           // "posted" or "parked"
+    lines: [EntryLine]
+}
+
+struct TrialBalanceRow {
+    account: string,
+    currency: string,
+    opening: money,           // signed, as `OpeningBalance.balance`
+    debit: money,
+    credit: money,
+    closing: money            // signed
+}
+
+struct CurrencyTotal {
+    currency: string,
+    debit: money,
+    credit: money
+}
+
+struct TrialBalance {
+    rows: [TrialBalanceRow],
+    totals: [CurrencyTotal],
+    posted_entries: int
+}
+
+// The fields of the trial balance request are the parameters.
+@entry
+trial_balance(period_start: date, period_end: date, opening_balances: [OpeningBalance], entries: [JournalEntry]) -> Result[TrialBalance, string] {
+    mut opn: Map[string, money] := {}
+    mut deb: Map[string, money] := {}
+    mut cre: Map[string, money] := {}
+    mut posted_set: Map[string, bool] := {}
+    mut accts: Map[string, string] := {}
+    mut currs: Map[string, string] := {}
+    mut tdeb: Map[string, money] := {}
+    mut tcre: Map[string, money] := {}
+    mut posted := 0
+
+    for ob in &opening_balances {
+        c := currency(ob.balance)
+        k := pad_start(ob.account, 20, "0") + " " + c
+        z := money(0d, c)
+        cur := opn.get(k).unwrap_or(z)
+        opn.insert(k, cur + ob.balance)
+        accts.insert(k, ob.account)
+        currs.insert(k, c)
+    }
+
+    for e in &entries {
+        if e.status == "posted" && e.posting_date >= period_start && e.posting_date <= period_end {
+            posted = posted + 1
+            if len(e.lines) > 0 {
+                c0 := currency(e.lines[0].amount)
+                mut d := money(0d, c0)
+                mut c := money(0d, c0)
+                for l in &e.lines {
+                    if currency(l.amount) != c0 {
+                        return Result.Err(error: "entry {e.entry_number} mixes currencies")
+                    }
+                    if l.side == "D" {
+                        d = d + l.amount
+                    } else if l.side == "C" {
+                        c = c + l.amount
+                    } else {
+                        return Result.Err(error: "entry {e.entry_number} has a bad side")
+                    }
+                }
+                if d != c {
+                    return Result.Err(error: "entry {e.entry_number} does not balance")
+                }
+                for l in &e.lines {
+                    cu := currency(l.amount)
+                    k := pad_start(l.account, 20, "0") + " " + cu
+                    z := money(0d, cu)
+                    posted_set.insert(k, true)
+                    accts.insert(k, l.account)
+                    currs.insert(k, cu)
+                    if l.side == "D" {
+                        deb.insert(k, deb.get(k).unwrap_or(z) + l.amount)
+                        tdeb.insert(cu, tdeb.get(cu).unwrap_or(z) + l.amount)
+                    } else {
+                        cre.insert(k, cre.get(k).unwrap_or(z) + l.amount)
+                        tcre.insert(cu, tcre.get(cu).unwrap_or(z) + l.amount)
+                    }
+                }
+            }
+        }
+    }
+
+    mut rows: [TrialBalanceRow] := []
+    mut curset: Map[string, bool] := {}
+    for k, acct in &accts {
+        cu := currs.get(k).unwrap_or("")
+        z := money(0d, cu)
+        o := opn.get(k).unwrap_or(z)
+        d := deb.get(k).unwrap_or(z)
+        c := cre.get(k).unwrap_or(z)
+        if posted_set.has(k) || sign(o) != 0 {
+            closing := o + d - c
+            rows.push(TrialBalanceRow(account: acct, currency: cu, opening: o, debit: d, credit: c, closing: closing))
+            curset.insert(cu, true)
+        }
+    }
+
+    mut totals: [CurrencyTotal] := []
+    for cu, flag in &curset {
+        z := money(0d, cu)
+        totals.push(CurrencyTotal(currency: cu, debit: tdeb.get(cu).unwrap_or(z), credit: tcre.get(cu).unwrap_or(z)))
+    }
+
+    return Result.Ok(value: TrialBalance(rows: rows, totals: totals, posted_entries: posted))
+}

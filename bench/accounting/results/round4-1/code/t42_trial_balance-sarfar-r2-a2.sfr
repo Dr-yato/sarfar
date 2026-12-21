@@ -1,0 +1,171 @@
+struct OpeningBalance {
+    account: string,
+    balance: money            // signed: a debit balance is positive, a credit balance negative
+}
+
+struct EntryLine {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money             // negative for a red storno
+}
+
+struct JournalEntry {
+    entry_number: string,
+    posting_date: date,
+    status: string,           // "posted" or "parked"
+    lines: [EntryLine]
+}
+
+struct TrialBalanceRow {
+    account: string,
+    currency: string,
+    opening: money,           // signed, as `OpeningBalance.balance`
+    debit: money,
+    credit: money,
+    closing: money            // signed
+}
+
+struct CurrencyTotal {
+    currency: string,
+    debit: money,
+    credit: money
+}
+
+struct TrialBalance {
+    rows: [TrialBalanceRow],
+    totals: [CurrencyTotal],
+    posted_entries: int
+}
+
+row_first(a: TrialBalanceRow, b: TrialBalanceRow) -> bool {
+    if a.account != b.account {
+        if len(a.account) != len(b.account) {
+            return len(a.account) < len(b.account)
+        }
+        return a.account < b.account
+    }
+    return a.currency < b.currency
+}
+
+@entry
+trial_balance(period_start: date, period_end: date, opening_balances: [OpeningBalance], entries: [JournalEntry]) -> Result[TrialBalance, string] {
+    mut posted_count := 0
+    for e in &entries {
+        if e.status == "posted" && e.posting_date >= period_start && e.posting_date <= period_end {
+            posted_count = posted_count + 1
+            if len(e.lines) > 0 {
+                cur := currency(e.lines[0].amount)
+                mut d: money := money(0d, cur)
+                mut c: money := money(0d, cur)
+                for l in &e.lines {
+                    if currency(l.amount) != cur {
+                        return Result.Err(error: "entry {e.entry_number} mixes currencies")
+                    }
+                    if l.side == "D" {
+                        d = d + l.amount
+                    } else if l.side == "C" {
+                        c = c + l.amount
+                    } else {
+                        return Result.Err(error: "entry {e.entry_number} has an invalid side")
+                    }
+                }
+                if d != c {
+                    return Result.Err(error: "entry {e.entry_number} does not balance")
+                }
+            }
+        }
+    }
+
+    mut rows: [TrialBalanceRow] := []
+    mut idx: Map[string, int] := {}
+    mut posted: Map[string, bool] := {}
+
+    for ob in &opening_balances {
+        cur := currency(ob.balance)
+        key := ob.account + "|" + cur
+        mut i := 0
+        mut found := false
+        match idx.get(key) {
+            Some(value) {
+                i = value
+                found = true
+            }
+            None { }
+        }
+        if !found {
+            z := money(0d, cur)
+            push(&mut rows, TrialBalanceRow(account: ob.account, currency: cur, opening: z, debit: z, credit: z, closing: z))
+            i = len(rows) - 1
+            idx.insert(key, i)
+        }
+        rows[i].opening = rows[i].opening + ob.balance
+    }
+
+    for e in &entries {
+        if e.status == "posted" && e.posting_date >= period_start && e.posting_date <= period_end {
+            for l in &e.lines {
+                cur := currency(l.amount)
+                key := l.account + "|" + cur
+                mut i := 0
+                mut found := false
+                match idx.get(key) {
+                    Some(value) {
+                        i = value
+                        found = true
+                    }
+                    None { }
+                }
+                if !found {
+                    z := money(0d, cur)
+                    push(&mut rows, TrialBalanceRow(account: l.account, currency: cur, opening: z, debit: z, credit: z, closing: z))
+                    i = len(rows) - 1
+                    idx.insert(key, i)
+                }
+                posted.insert(key, true)
+                if l.side == "D" {
+                    rows[i].debit = rows[i].debit + l.amount
+                } else {
+                    rows[i].credit = rows[i].credit + l.amount
+                }
+            }
+        }
+    }
+
+    mut kept: [TrialBalanceRow] := []
+    for r in &rows {
+        if sign(r.opening) != 0 || posted.has(r.account + "|" + r.currency) {
+            closing: money := r.opening + r.debit - r.credit
+            push(&mut kept, TrialBalanceRow(account: r.account, currency: r.currency, opening: r.opening, debit: r.debit, credit: r.credit, closing: closing))
+        }
+    }
+    sort_by(&mut kept, fn(a: TrialBalanceRow, b: TrialBalanceRow) -> bool { row_first(a, b) })
+
+    mut td: Map[string, money] := {}
+    mut tc: Map[string, money] := {}
+    for r in &kept {
+        mut curd: money := money(0d, r.currency)
+        mut curc: money := money(0d, r.currency)
+        match td.get(r.currency) {
+            Some(value) { curd = value }
+            None { }
+        }
+        match tc.get(r.currency) {
+            Some(value) { curc = value }
+            None { }
+        }
+        td.insert(r.currency, curd + r.debit)
+        tc.insert(r.currency, curc + r.credit)
+    }
+
+    mut totals: [CurrencyTotal] := []
+    for k, v in &td {
+        mut cr: money := money(0d, k)
+        match tc.get(k) {
+            Some(value) { cr = value }
+            None { }
+        }
+        push(&mut totals, CurrencyTotal(currency: k, debit: v, credit: cr))
+    }
+
+    return Result.Ok(value: TrialBalance(rows: kept, totals: totals, posted_entries: posted_count))
+}

@@ -1,0 +1,110 @@
+struct Movement {
+    doc: string,                  // the document number
+    kind: string,                 // "receipt", "issue" or "invoice"
+    posted: date,                 // the posting date
+    quantity: int,                // units; for an invoice, the units of its receipt
+    amount: Option[money[EUR]],   // receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Option[string]       // invoice: the document number of its receipt; otherwise none
+    invariant quantity > 0
+}
+
+struct StockLine {
+    doc: string,
+    stock_change: money[EUR],         // what the movement changed in the stock value; negative for an issue
+    price_difference: money[EUR],     // what it put on the price difference account
+    quantity: int,                    // units in stock after the movement
+    value: money[EUR],                // stock value after the movement
+    average_price: Option[money[EUR]] // value / units after the movement; none when no units are left
+}
+
+struct StockValuation {
+    material: string,
+    lines: [StockLine],               // one per movement, by posting date, same date in the order of the document
+    issued: money[EUR],               // the value of all issues, positive
+    price_differences: money[EUR],    // the total put on the price difference account
+    closing_quantity: int,
+    closing_value: money[EUR]
+}
+
+get_amount(m: &Movement) -> Result[money[EUR], string] {
+    return match m.amount {
+        Some(value) { Result.Ok(value: value) }
+        None { Result.Err(error: "movement {m.doc} has no amount") }
+    }
+}
+
+get_receipt(m: &Movement) -> Result[string, string] {
+    return match m.receipt {
+        Some(value) { Result.Ok(value: value) }
+        None { Result.Err(error: "movement {m.doc} has no receipt") }
+    }
+}
+
+lookup_value(rv: &Map[string, money[EUR]], k: string) -> Result[money[EUR], string] {
+    return match rv.get(k) {
+        Some(value) { Result.Ok(value: value) }
+        None { Result.Err(error: "unknown receipt {k}") }
+    }
+}
+
+lookup_qty(rq: &Map[string, int], k: string) -> Result[int, string] {
+    return match rq.get(k) {
+        Some(value) { Result.Ok(value: value) }
+        None { Result.Err(error: "unknown receipt {k}") }
+    }
+}
+
+@entry
+value_stock(material: string, opening_quantity: int, opening_value: money[EUR], movements: [Movement]) -> Result[StockValuation, string] {
+    mut ms := movements
+    sort_by(&mut ms, fn(a: Movement, b: Movement) -> bool { a.posted < b.posted })
+    mut qty := opening_quantity
+    mut value: money[EUR] := opening_value
+    mut issued: money[EUR] := money(0d, "EUR")
+    mut pdtotal: money[EUR] := money(0d, "EUR")
+    mut rv: Map[string, money[EUR]] := {}
+    mut rq: Map[string, int] := {}
+    mut lines: [StockLine] := []
+    for m in &ms {
+        mut change: money[EUR] := money(0d, "EUR")
+        mut pd: money[EUR] := money(0d, "EUR")
+        if m.kind == "receipt" {
+            amt := get_amount(m)?
+            change = amt
+            qty = qty + m.quantity
+            value = value + amt
+            rv.insert(m.doc, amt)
+            rq.insert(m.doc, m.quantity)
+        } else if m.kind == "issue" {
+            if m.quantity > qty {
+                return Result.Err(error: "issue {m.doc} exceeds stock")
+            }
+            out := prorate(value, m.quantity, qty, Rounding.HalfUp)
+            change = money(0d, "EUR") - out
+            value = value - out
+            qty = qty - m.quantity
+            issued = issued + out
+        } else if m.kind == "invoice" {
+            amt := get_amount(m)?
+            rid := get_receipt(m)?
+            rval := lookup_value(&rv, rid)?
+            rqty := lookup_qty(&rq, rid)?
+            diff := amt - rval
+            mut part: money[EUR] := money(0d, "EUR")
+            if qty >= rqty {
+                part = diff
+            } else if qty > 0 {
+                part = prorate(diff, qty, rqty, Rounding.HalfUp)
+            }
+            change = part
+            pd = diff - part
+            value = value + part
+            pdtotal = pdtotal + pd
+        } else {
+            return Result.Err(error: "unknown kind {m.kind}")
+        }
+        avg: Option[money[EUR]] := if qty > 0 { Option.Some(value: div(value, qty, Rounding.HalfUp)) } else { Option.None }
+        lines.push(StockLine(doc: m.doc, stock_change: change, price_difference: pd, quantity: qty, value: value, average_price: avg))
+    }
+    return Result.Ok(value: StockValuation(material: material, lines: lines, issued: issued, price_differences: pdtotal, closing_quantity: qty, closing_value: value))
+}

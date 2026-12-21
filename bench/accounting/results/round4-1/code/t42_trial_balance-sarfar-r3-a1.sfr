@@ -1,0 +1,126 @@
+struct OpeningBalance {
+    account: string,
+    balance: money            // signed: a debit balance is positive, a credit balance negative
+}
+
+struct EntryLine {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money             // negative for a red storno
+}
+
+struct JournalEntry {
+    entry_number: string,
+    posting_date: date,
+    status: string,           // "posted" or "parked"
+    lines: [EntryLine]
+}
+
+struct TrialBalanceRow {
+    account: string,
+    currency: string,
+    opening: money,           // signed, as `OpeningBalance.balance`
+    debit: money,
+    credit: money,
+    closing: money            // signed
+}
+
+struct CurrencyTotal {
+    currency: string,
+    debit: money,
+    credit: money
+}
+
+struct TrialBalance {
+    rows: [TrialBalanceRow],
+    totals: [CurrencyTotal],
+    posted_entries: int
+}
+
+// The fields of the trial balance request are the parameters.
+@entry
+trial_balance(period_start: date, period_end: date, opening_balances: [OpeningBalance], entries: [JournalEntry]) -> Result[TrialBalance, string] {
+    mut opening: Map[string, money] := {}
+    mut debit: Map[string, money] := {}
+    mut credit: Map[string, money] := {}
+    mut posted: Map[string, bool] := {}
+    mut tdebit: Map[string, money] := {}
+    mut tcredit: Map[string, money] := {}
+    mut count := 0
+
+    for ob in &opening_balances {
+        cur := currency(ob.balance)
+        key := ob.account + " " + cur
+        zero := money(0d, cur)
+        prev := opening.get(key).unwrap_or(zero)
+        opening.insert(key, prev + ob.balance)
+        if !posted.has(key) {
+            posted.insert(key, false)
+        }
+    }
+
+    for e in &entries {
+        if e.status != "posted" || e.posting_date < period_start || e.posting_date > period_end {
+            continue
+        }
+        count = count + 1
+        if len(e.lines) > 0 {
+            ecur := currency(e.lines[0].amount)
+            mut d := money(0d, ecur)
+            mut c := money(0d, ecur)
+            for l in &e.lines {
+                if currency(l.amount) != ecur {
+                    return Result.Err(error: "entry {e.entry_number} mixes currencies")
+                }
+                if l.side == "D" {
+                    d = d + l.amount
+                } else if l.side == "C" {
+                    c = c + l.amount
+                } else {
+                    return Result.Err(error: "entry {e.entry_number} has an invalid side")
+                }
+            }
+            if d != c {
+                return Result.Err(error: "entry {e.entry_number} does not balance")
+            }
+            zero := money(0d, ecur)
+            for l in &e.lines {
+                key := l.account + " " + ecur
+                if l.side == "D" {
+                    debit.insert(key, debit.get(key).unwrap_or(zero) + l.amount)
+                    tdebit.insert(ecur, tdebit.get(ecur).unwrap_or(zero) + l.amount)
+                } else {
+                    credit.insert(key, credit.get(key).unwrap_or(zero) + l.amount)
+                    tcredit.insert(ecur, tcredit.get(ecur).unwrap_or(zero) + l.amount)
+                }
+                posted.insert(key, true)
+            }
+        }
+    }
+
+    mut rows: [TrialBalanceRow] := []
+    mut curs: Map[string, bool] := {}
+    for k in posted.keys() {
+        parts := split(k, " ")
+        account := parts[0]
+        cur := parts[1]
+        zero := money(0d, cur)
+        o := opening.get(k).unwrap_or(zero)
+        dd := debit.get(k).unwrap_or(zero)
+        cc := credit.get(k).unwrap_or(zero)
+        was_posted := posted.get(k).unwrap_or(false)
+        if was_posted || sign(o) != 0 {
+            closing := o + dd - cc
+            rows.push(TrialBalanceRow(account: account, currency: cur, opening: o, debit: dd, credit: cc, closing: closing))
+            curs.insert(cur, true)
+        }
+    }
+
+    mut totals: [CurrencyTotal] := []
+    for cur in curs.keys() {
+        zero := money(0d, cur)
+        totals.push(CurrencyTotal(currency: cur, debit: tdebit.get(cur).unwrap_or(zero), credit: tcredit.get(cur).unwrap_or(zero)))
+    }
+
+    return Result.Ok(value: TrialBalance(rows: rows, totals: totals, posted_entries: count))
+}

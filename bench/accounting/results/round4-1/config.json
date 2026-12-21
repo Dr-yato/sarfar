@@ -1,0 +1,24 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t41_accrual_reversal",
+  "t42_trial_balance",
+  "t43_payment_run",
+  "t44_intercompany_netting",
+  "t45_moving_average",
+  "t46_po_budget_check",
+  "t47_dunning_run",
+  "t48_tax_codes",
+  "t49_cost_allocation",
+  "t50_landed_costs"
+ ],
+ "langs": [
+  "sarfar",
+  "python"
+ ],
+ "sarfar_card": "sarfar-0.78.md",
+ "sarfar": "sarfar 0.78.0",
+ "python": "3.12.3"
+}

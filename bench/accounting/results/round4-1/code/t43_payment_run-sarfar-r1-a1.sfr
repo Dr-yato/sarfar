@@ -1,0 +1,127 @@
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+struct SKey {
+    key: int,
+    idx: int
+}
+
+id_key(s: string) -> int {
+    match parse_int(s) {
+        Ok(value) { return value }
+        Err(error) { return 0 }
+    }
+}
+
+has_discount(it: &OpenItem) -> bool {
+    return it.discount_pct > 0d && it.discount_until.is_some()
+}
+
+discount_last_day(it: &OpenItem) -> date {
+    return clone(it.discount_until).unwrap_or(date(1900, 1, 1))
+}
+
+// true when the invoice can still be paid on time in the next run
+waits(it: &OpenItem, run_date: date, next_run_date: date) -> bool {
+    if next_run_date > it.due_date {
+        return false
+    }
+    if has_discount(it) {
+        until := discount_last_day(it)
+        if until >= run_date && next_run_date > until {
+            return false
+        }
+    }
+    return true
+}
+
+discount_for(it: &OpenItem, run_date: date) -> money[EUR] {
+    if it.amount.sign() > 0 && has_discount(it) {
+        until := discount_last_day(it)
+        if until >= run_date {
+            return mul(it.amount, it.discount_pct / 100d, Rounding.HalfUp)
+        }
+    }
+    return money(0d, "EUR")
+}
+
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    mut keys: [SKey] := []
+    for i, s in &suppliers {
+        push(&mut keys, SKey(key: id_key(s.supplier_id), idx: i))
+    }
+    sort_by(&mut keys, fn(a: SKey, b: SKey) -> bool { a.key < b.key })
+
+    mut payments: [Payment] := []
+    mut grand: money[EUR] := money(0d, "EUR")
+    mut grand_disc: money[EUR] := money(0d, "EUR")
+
+    for k in &keys {
+        s := &suppliers[k.idx]
+        mut items: [PaidItem] := []
+        mut total: money[EUR] := money(0d, "EUR")
+        mut disc: money[EUR] := money(0d, "EUR")
+        for it in &open_items {
+            if it.supplier_id == s.supplier_id && !it.blocked {
+                mut include := true
+                mut d: money[EUR] := money(0d, "EUR")
+                if it.amount.sign() >= 0 {
+                    if waits(it, run_date, next_run_date) {
+                        include = false
+                    } else {
+                        d = discount_for(it, run_date)
+                    }
+                }
+                if include {
+                    p: money[EUR] := it.amount - d
+                    total = total + p
+                    disc = disc + d
+                    push(&mut items, PaidItem(document_number: it.document_number, amount: it.amount, discount: d, paid: p))
+                }
+            }
+        }
+        if total.sign() > 0 {
+            grand = grand + total
+            grand_disc = grand_disc + disc
+            push(&mut payments, Payment(supplier_id: s.supplier_id, name: s.name, account: mask(s.iban, 4), items: items, discount: disc, amount: total))
+        }
+    }
+    return PaymentProposal(payments: payments, total: grand, discount_taken: grand_disc)
+}

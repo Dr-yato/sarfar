@@ -1,0 +1,111 @@
+struct Receipt {
+    received: date,
+    quantity: int             // negative for a return to the supplier
+}
+
+struct SupplierInvoice {
+    invoice_number: string,
+    posted: date,
+    quantity: int,            // negative for a credit note
+    amount: money[EUR],       // as invoiced
+    final_invoice: bool       // the supplier will bill nothing more for this line
+}
+
+struct PoLine {
+    po_number: string,
+    line_no: int,
+    expense_account: string,
+    price: money[EUR],        // the order price for `price_unit` units
+    price_unit: int,          // above zero
+    receipts: [Receipt],
+    invoices: [SupplierInvoice]
+    invariant price_unit > 0
+}
+
+struct AccruedLine {
+    po_number: string,
+    line_no: int,
+    quantity: int,
+    amount: money[EUR]
+}
+
+struct Posting {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money[EUR]
+}
+
+struct JournalEntry {
+    posting_date: date,
+    lines: [Posting]
+}
+
+struct AccrualRun {
+    accrued: [AccruedLine],   // in the order of `po_lines`
+    accrual: JournalEntry,
+    reversal: JournalEntry
+}
+
+// The fields of the accrual request are the parameters.
+@entry
+accrue_uninvoiced(period_end: date, accrual_account: string, po_lines: [PoLine]) -> AccrualRun {
+    zero: money[EUR] := money(0d, "EUR")
+    mut accrued: [AccruedLine] := []
+    mut by_acct: Map[string, money[EUR]] := {}
+    mut total: money[EUR] := money(0d, "EUR")
+
+    for l in &po_lines {
+        mut received := 0
+        for r in &l.receipts {
+            if r.received <= period_end {
+                received = received + r.quantity
+            }
+        }
+        mut invoiced := 0
+        mut is_final := false
+        for inv in &l.invoices {
+            if inv.posted <= period_end {
+                invoiced = invoiced + inv.quantity
+                if inv.final_invoice {
+                    is_final = true
+                }
+            }
+        }
+        qty := received - invoiced
+        if !is_final && qty > 0 {
+            amt: money[EUR] := prorate(l.price, qty, l.price_unit, Rounding.HalfUp)
+            accrued.push(AccruedLine(po_number: l.po_number, line_no: l.line_no, quantity: qty, amount: amt))
+            acct := l.expense_account
+            cur: money[EUR] := by_acct.get(acct).unwrap_or(zero)
+            by_acct.insert(acct, cur + amt)
+            total = total + amt
+        }
+    }
+
+    mut keys := by_acct.keys()
+    sort_by(&mut keys, fn(a: string, b: string) -> bool {
+        if len(a) != len(b) {
+            len(a) < len(b)
+        } else {
+            a < b
+        }
+    })
+
+    mut acc_lines: [Posting] := []
+    mut rev_lines: [Posting] := []
+    if len(accrued) > 0 {
+        for k in &keys {
+            v: money[EUR] := by_acct.get(k).unwrap_or(zero)
+            acc_lines.push(Posting(account: k, side: "D", amount: v))
+            rev_lines.push(Posting(account: k, side: "C", amount: v))
+        }
+        acc_lines.push(Posting(account: accrual_account, side: "C", amount: total))
+        rev_lines.push(Posting(account: accrual_account, side: "D", amount: total))
+    }
+
+    return AccrualRun(
+        accrued: accrued,
+        accrual: JournalEntry(posting_date: period_end, lines: acc_lines),
+        reversal: JournalEntry(posting_date: add_days(period_end, 1), lines: rev_lines)
+    )
+}

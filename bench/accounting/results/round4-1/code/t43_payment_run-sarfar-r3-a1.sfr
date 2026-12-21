@@ -1,0 +1,114 @@
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+discount_open_on(it: &OpenItem, day: date) -> bool {
+    mut r := false
+    match it.discount_until {
+        Some(value) {
+            if value >= day && it.discount_pct > 0d {
+                r = true
+            }
+        }
+        None { }
+    }
+    return r
+}
+
+can_wait(it: &OpenItem, run: date, next: date) -> bool {
+    mut r := next <= it.due_date
+    match it.discount_until {
+        Some(value) {
+            if value >= run && it.discount_pct > 0d {
+                r = r && next <= value
+            }
+        }
+        None { }
+    }
+    return r
+}
+
+// The fields of the payment run request are the parameters. `iban` is a secret: never write it out in full.
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    zero: money[EUR] := money(0d, "EUR")
+    mut ids: [string] := []
+    for s in &suppliers {
+        ids.push(s.supplier_id)
+    }
+    sort_by(&mut ids, fn(a: string, b: string) -> bool { if len(a) != len(b) { len(a) < len(b) } else { a < b } })
+
+    mut payments: [Payment] := []
+    mut total: money[EUR] := money(0d, "EUR")
+    mut disc_all: money[EUR] := money(0d, "EUR")
+
+    for id in &ids {
+        for s in &suppliers {
+            if s.supplier_id == id {
+                mut items: [PaidItem] := []
+                mut pay_total: money[EUR] := money(0d, "EUR")
+                mut disc_total: money[EUR] := money(0d, "EUR")
+                for it in &open_items {
+                    if it.supplier_id == s.supplier_id && !it.blocked {
+                        if sign(it.amount) < 0 {
+                            items.push(PaidItem(document_number: it.document_number, amount: it.amount, discount: zero, paid: it.amount))
+                            pay_total = pay_total + it.amount
+                        } else {
+                            if !can_wait(it, run_date, next_run_date) {
+                                mut disc: money[EUR] := money(0d, "EUR")
+                                if discount_open_on(it, run_date) {
+                                    disc = mul(it.amount, it.discount_pct / 100d, Rounding.HalfUp)
+                                }
+                                paid := it.amount - disc
+                                items.push(PaidItem(document_number: it.document_number, amount: it.amount, discount: disc, paid: paid))
+                                pay_total = pay_total + paid
+                                disc_total = disc_total + disc
+                            }
+                        }
+                    }
+                }
+                if sign(pay_total) > 0 {
+                    payments.push(Payment(supplier_id: s.supplier_id, name: s.name, account: mask(s.iban, 4), items: items, discount: disc_total, amount: pay_total))
+                    total = total + pay_total
+                    disc_all = disc_all + disc_total
+                }
+            }
+        }
+    }
+    return PaymentProposal(payments: payments, total: total, discount_taken: disc_all)
+}

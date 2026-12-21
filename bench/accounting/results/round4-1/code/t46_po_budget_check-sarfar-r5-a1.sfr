@@ -1,0 +1,87 @@
+struct OrderLine {
+    line: int,                    // the line number
+    cost_center: string,
+    account_group: string,
+    delivery_date: date,
+    quantity: int,                // above zero
+    unit_price: money[EUR],
+    discount_pct: decimal         // percent, 0 to 100
+    invariant quantity > 0
+    invariant discount_pct >= 0d && discount_pct <= 100d
+}
+
+struct Budget {
+    cost_center: string,
+    account_group: string,
+    year: int,
+    budget: money[EUR],           // the budget of the year
+    spent: money[EUR],            // actual costs already posted
+    committed: money[EUR]         // committed by other open orders
+}
+
+struct LineCheck {
+    line: int,
+    amount: money[EUR],
+    available: Option[money[EUR]], // available before this line; none when there is no budget
+    status: string                 // "ok", "tolerance", "over" or "no budget"
+}
+
+struct BudgetCheck {
+    po_number: string,
+    lines: [LineCheck],            // in the order of the document
+    total: money[EUR],
+    status: string                 // "released", "approval" or "blocked"
+}
+
+// The fields of the document are the parameters.
+@entry
+check_po_budget(po_number: string, order_date: date, tolerance_pct: decimal, lines: [OrderLine], budgets: [Budget]) -> BudgetCheck {
+    mut used: [money[EUR]] := []
+    for b in &budgets {
+        push(&mut used, money(0d, "EUR"))
+    }
+    mut checks: [LineCheck] := []
+    mut total: money[EUR] := money(0d, "EUR")
+    mut any_tol := false
+    mut any_bad := false
+
+    for l in &lines {
+        gross: money[EUR] := l.unit_price * l.quantity
+        amount: money[EUR] := prorate(gross, 100d - l.discount_pct, 100d, Rounding.HalfUp)
+        total = total + amount
+
+        y := year(l.delivery_date)
+        mut idx := -1
+        for i in 0..len(budgets) {
+            bb := &budgets[i]
+            if idx < 0 && bb.cost_center == l.cost_center && bb.account_group == l.account_group && bb.year == y {
+                idx = i
+            }
+        }
+
+        if idx < 0 {
+            any_bad = true
+            checks.push(LineCheck(line: l.line, amount: amount, available: Option.None, status: "no budget"))
+        } else {
+            b := &budgets[idx]
+            avail: money[EUR] := b.budget - b.spent - b.committed - used[idx]
+            mut status := "ok"
+            if amount > avail {
+                over: money[EUR] := amount - avail
+                tol: money[EUR] := prorate(b.budget, tolerance_pct, 100d, Rounding.HalfUp)
+                if over <= tol {
+                    status = "tolerance"
+                    any_tol = true
+                } else {
+                    status = "over"
+                    any_bad = true
+                }
+            }
+            used[idx] = used[idx] + amount
+            checks.push(LineCheck(line: l.line, amount: amount, available: Option.Some(value: avail), status: status))
+        }
+    }
+
+    order_status := if any_bad { "blocked" } else if any_tol { "approval" } else { "released" }
+    return BudgetCheck(po_number: po_number, lines: checks, total: total, status: order_status)
+}
