@@ -19,8 +19,11 @@ for r in runs:
         code = (d / "code" / f"{r['task']}-sarfar-r{r['rep']}-a{a['n']}.sfr").read_text()
         w = Path(tempfile.mkdtemp())
         (w / "solution.sfr").write_text(code)
-        (w / "main.sfr").write_text(h.sfr_driver(r["task"], t["cases"]["public"][0]["input"]))
-        out = subprocess.run([h.SARFAR, "check", "main.sfr"], cwd=w, capture_output=True, text=True).stderr
+        if h.is_json(r["task"]):      # a JSON task has no test program: the solution file is checked as it is
+            out = subprocess.run([h.SARFAR, "check", "solution.sfr"], cwd=w, capture_output=True, text=True).stderr
+        else:
+            (w / "main.sfr").write_text(h.sfr_driver(r["task"], t["cases"]["public"][0]["input"]))
+            out = subprocess.run([h.SARFAR, "check", "main.sfr"], cwd=w, capture_output=True, text=True).stderr
         lines = code.splitlines()
         seen = set()
         for m in re.finditer(r"error\[SFR-(E\d{4})\]: ([^\n]*)\n\s*--> [^\n]*?(\w+\.sfr):(\d+):(\d+)", out):
