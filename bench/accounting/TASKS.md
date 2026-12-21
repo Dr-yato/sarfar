@@ -4793,6 +4793,1894 @@ def cash_reports(deposits: list[CashDeposit], threshold: Decimal, window_days: i
 | 15 | no deposit and no combination reaches the threshold: no reports | R2 | `{"threshold":"15000.00","window":7,"deposits":[["D1","sam","2025-12-29","7000.00"],["D2","tom","2025-12-30","14999.99"],["D3","sam","2026-01-05","7999.99"]]}` |  |
 | 16 | a busy month for two customers, threshold 15,000.00 and a 5-day window | R1, R3, R4, R5, R6, R7, R10 | `{"threshold":"15000.00","window":5,"deposits":[["D1","uma","2025-07-28","6000.00"],["D2","vic","2025-07-29","9000.00"],["D3","uma","2025-07-30","5000.00"],["D4","uma","2025-08-01","4500.00"],["D5","vic","2025-08-02","15000.00"],["D6","vic","2025-08-02","6000.00"],["D7","uma","2025-08-02","4000.00"],["D8","vic","2025-08-05","9000.00"],["D9","uma","2025-08-06","6000.00"]]}` | LINKED uma 2025-08-01 15500.00 D1,D3,D4; SINGLE vic 2025-08-02 15000.00 D5; LINKED vic 2025-08-02 15000.00 D2,D6 |
 
+# ERP suite: one JSON document in, one JSON document out (fourth round)
+
+---
+
+## t41_accrual_reversal
+
+## Ticket GL-212: Month-end accruals for goods and services received but not yet invoiced
+
+**From:** Financial Close, Accounts Payable
+
+At every month end we accrue for what our suppliers have delivered but not invoiced yet, so that the cost lands in the month in which we received the goods or the service. On the first day of the next period the accrual is reversed, and the supplier's invoice is booked as usual when it comes. Today a clerk builds both entries by hand from a purchase-order report. Please have the system build them.
+
+You get the last day of the period, our accrual account for goods and services received but not invoiced, and the open purchase-order lines. Each line has its order price, its expense account, its goods receipts (for services, the accepted service entries in hours or days) and the supplier invoices matched to it so far.
+
+- What counts is what was received and invoiced up to and including the last day of the period. Receipts and invoices dated later belong to the next period, even when they are already in the system on the day we run the close.
+- A return to the supplier is a receipt with a negative quantity, and a credit note is an invoice with a negative quantity.
+- We accrue the quantity received less the quantity invoiced. When a line has been invoiced for as much as was received, or more, there is nothing to accrue for it; Purchasing follows up invoices ahead of delivery on its own.
+- When an invoice of the period is marked as the supplier's final invoice for the line, the supplier will bill nothing more for it, and we accrue nothing more for that line.
+- We value the quantity to accrue at the order price, never at the prices on the invoices. The order price is for the line's price unit (for example 12.35 per 100 pieces). Round each line's accrual commercially to the cent.
+
+The accrual entry is dated the last day of the period. It debits each expense account with the accruals of its lines, one line per account in order of account number, and then credits the accrual account with the total. The reversal entry is dated the first day of the next period and has the same lines in the same order, with debit and credit swapped. All amounts are in EUR.
+
+Also list every purchase-order line we accrue for, with the quantity and the amount, in the order of the report. Lines with nothing to accrue are not listed. When there is nothing to accrue at all, both entries have no lines.
+
+### Examples
+Example 1. Period ending 2026-03-31, accrual account 2190.
+- PO 4500001 line 10, expense account 5400, 12.35 per 100 pieces. Received 400 on 2026-03-10; invoice INV-881 of 2026-03-20 for 200 pieces.
+- PO 4500002 line 10, expense account 6300, 950.00 per day. Service entry for 3 days accepted on 2026-03-31; no invoice yet.
+
+Result: 4500001/10, 200 pieces, 24.70; 4500002/10, 3 days, 2,850.00. Accrual entry on 2026-03-31: 5400 debit 24.70, 6300 debit 2,850.00, 2190 credit 2,874.70. Reversal entry on 2026-04-01: 5400 credit 24.70, 6300 credit 2,850.00, 2190 debit 2,874.70.
+
+Example 2. Period ending 2026-06-30, accrual account 2190.
+- PO 4500107 line 20, expense account 5400, 3.20 per piece. Received 100 on 2026-06-05 and 40 on 2026-07-02; invoice INV-77 of 2026-06-25 for 60 pieces.
+- PO 4500111 line 10, expense account 5400, 45.00 per 10 pieces. Received 30 on 2026-06-15; invoice INV-90 of 2026-06-30 for 30 pieces.
+
+Result: 4500107/20, 40 pieces, 128.00 (the receipt of 2 July belongs to July); nothing for 4500111/10, which is fully invoiced. Accrual entry on 2026-06-30: 5400 debit 128.00, 2190 credit 128.00. Reversal entry on 2026-07-01: 5400 credit 128.00, 2190 debit 128.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Receipt {
+    received: date,
+    quantity: int             // negative for a return to the supplier
+}
+
+struct SupplierInvoice {
+    invoice_number: string,
+    posted: date,
+    quantity: int,            // negative for a credit note
+    amount: money[EUR],       // as invoiced
+    final_invoice: bool       // the supplier will bill nothing more for this line
+}
+
+struct PoLine {
+    po_number: string,
+    line_no: int,
+    expense_account: string,
+    price: money[EUR],        // the order price for `price_unit` units
+    price_unit: int,          // above zero
+    receipts: [Receipt],
+    invoices: [SupplierInvoice]
+    invariant price_unit > 0
+}
+
+struct AccruedLine {
+    po_number: string,
+    line_no: int,
+    quantity: int,
+    amount: money[EUR]
+}
+
+struct Posting {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money[EUR]
+}
+
+struct JournalEntry {
+    posting_date: date,
+    lines: [Posting]
+}
+
+struct AccrualRun {
+    accrued: [AccruedLine],   // in the order of `po_lines`
+    accrual: JournalEntry,
+    reversal: JournalEntry
+}
+
+// The fields of the accrual request are the parameters.
+@entry
+accrue_uninvoiced(period_end: date, accrual_account: string, po_lines: [PoLine]) -> AccrualRun {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+
+
+@dataclass
+class Receipt:
+    received: date
+    quantity: int            # negative for a return to the supplier
+
+
+@dataclass
+class SupplierInvoice:
+    invoice_number: str
+    posted: date
+    quantity: int            # negative for a credit note
+    amount: Decimal          # EUR, as invoiced
+    final_invoice: bool      # the supplier will bill nothing more for this line
+
+
+@dataclass
+class PoLine:
+    po_number: str
+    line_no: int
+    expense_account: str
+    price: Decimal           # EUR, the order price for `price_unit` units
+    price_unit: int          # above zero
+    receipts: list[Receipt]
+    invoices: list[SupplierInvoice]
+
+    def __post_init__(self):
+        if self.price_unit <= 0:
+            raise ValueError("the price unit must be above zero")
+
+
+@dataclass
+class AccrualRequest:        # the document that comes in
+    period_end: date
+    accrual_account: str
+    po_lines: list[PoLine]
+
+
+@dataclass
+class AccruedLine:
+    po_number: str
+    line_no: int
+    quantity: int
+    amount: Decimal          # EUR
+
+
+@dataclass
+class Posting:
+    account: str
+    side: str                # "D" for debit, "C" for credit
+    amount: Decimal          # EUR
+
+
+@dataclass
+class JournalEntry:
+    posting_date: date
+    lines: list[Posting]
+
+
+@dataclass
+class AccrualRun:            # the document to return
+    accrued: list[AccruedLine]   # in the order of `po_lines`
+    accrual: JournalEntry
+    reversal: JournalEntry
+
+
+def accrue_uninvoiced(text: str) -> str:
+    """`text` is one JSON document with the fields of `AccrualRequest`. Return one JSON document with the
+    fields of `AccrualRun`."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Only receipts and invoices dated on or before the period end count; later ones are ignored, including a final invoice. | Ticket ("up to and including the last day of the period ... dated later belong to the next period") | No |
+| R2 | Received quantity and invoiced quantity are signed sums: a return lowers the received quantity, a credit note lowers the invoiced quantity. | Ticket ("a return ... negative quantity, a credit note ... negative quantity") | No |
+| R3 | Quantity to accrue = received − invoiced; zero or less means nothing is accrued and the line is not listed; it never offsets another line. | Ticket ("as much as was received, or more, there is nothing to accrue") | No |
+| R4 | An invoice posted after the period end does not reduce the accrual (the cost belongs to the period of receipt). | Ticket (R1 wording, "even when they are already in the system") | No |
+| R5 | A final invoice posted in the period stops the accrual for its line, whatever is still uninvoiced. | Ticket ("an invoice of the period is marked as the supplier's final invoice ... accrue nothing more") | No |
+| R6 | Line value = quantity to accrue × order price / price unit, rounded half away from zero to the cent once per line, on the difference (not received value − invoiced value). Invoice amounts are not used. | Ticket ("value the quantity to accrue at the order price, never at the prices on the invoices", "Round each line's accrual commercially to the cent") | Mild: commercial rounding is half away from zero. |
+| R7 | Accrual entry: one debit per expense account, the sum of its rounded lines, accounts in ascending order; then one credit on the accrual account for the total. | Ticket | No |
+| R8 | Accrual dated the period end; reversal dated the next calendar day, same lines in the same order, sides swapped. | Ticket ("first day of the next period") | No |
+| R9 | Nothing to accrue: `accrued` is empty and both entries keep their dates with no lines. | Ticket ("both entries have no lines") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | an invoice posted on 3 April for March goods is still accrued at the March close (tempting: count every invoice in the system) | R1, R4 | `{"period_end":"2026-03-31","accrual_account":"2190","po_lines":[{"po_number":"4500210","line_no":10,"expense_account":"5400","price":{"amount":"18.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-03-28","quantity":50}],"invoices":[{"invoice_number":"INV-1201","posted":"2026-04-03","quantity":50,"amount":{"amount":"900.00","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500210","line_no":10,"quantity":50,"amount":{"amount":"900.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-03-31","lines":[{"account":"5400","side":"D","amount":{"amount":"900.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"900.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-04-01","lines":[{"account":"5400","side":"C","amount":{"amount":"900.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"900.00","currency":"EUR"}}]}}` |
+| 2 | receipt and invoice dated exactly on the last day count; a receipt dated the next day does not | R1, R4 | `{"period_end":"2026-09-30","accrual_account":"2190","po_lines":[{"po_number":"4500300","line_no":10,"expense_account":"5400","price":{"amount":"2.50","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-09-30","quantity":80},{"received":"2026-10-01","quantity":20}],"invoices":[{"invoice_number":"INV-30","posted":"2026-09-30","quantity":30,"amount":{"amount":"75.00","currency":"EUR"},"final_invoice":false}]},{"po_number":"4500301","line_no":20,"expense_account":"6300","price":{"amount":"120.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-10-01","quantity":2}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4500300","line_no":10,"quantity":50,"amount":{"amount":"125.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-09-30","lines":[{"account":"5400","side":"D","amount":{"amount":"125.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"125.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-10-01","lines":[{"account":"5400","side":"C","amount":{"amount":"125.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"125.00","currency":"EUR"}}]}}` |
+| 3 | a final invoice for less than was received ends the accrual for the line (tempting: accrue the 15 pieces still uninvoiced) | R5 | `{"period_end":"2026-05-31","accrual_account":"2190","po_lines":[{"po_number":"4500410","line_no":10,"expense_account":"5400","price":{"amount":"40.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-05-04","quantity":100}],"invoices":[{"invoice_number":"INV-411","posted":"2026-05-15","quantity":60,"amount":{"amount":"2400.00","currency":"EUR"},"final_invoice":false},{"invoice_number":"INV-415","posted":"2026-05-29","quantity":25,"amount":{"amount":"1000.00","currency":"EUR"},"final_invoice":true}]},{"po_number":"4500411","line_no":10,"expense_account":"5400","price":{"amount":"9.90","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-05-20","quantity":10}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4500411","line_no":10,"quantity":10,"amount":{"amount":"99.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-05-31","lines":[{"account":"5400","side":"D","amount":{"amount":"99.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"99.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-06-01","lines":[{"account":"5400","side":"C","amount":{"amount":"99.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"99.00","currency":"EUR"}}]}}` |
+| 4 | a final invoice posted after the period end does not count yet: the line is accrued as usual | R1, R5 | `{"period_end":"2026-05-31","accrual_account":"2190","po_lines":[{"po_number":"4500420","line_no":10,"expense_account":"6200","price":{"amount":"75.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-05-12","quantity":8}],"invoices":[{"invoice_number":"INV-501","posted":"2026-05-20","quantity":5,"amount":{"amount":"375.00","currency":"EUR"},"final_invoice":false},{"invoice_number":"INV-502","posted":"2026-06-02","quantity":2,"amount":{"amount":"150.00","currency":"EUR"},"final_invoice":true}]}]}` | `{"accrued":[{"po_number":"4500420","line_no":10,"quantity":3,"amount":{"amount":"225.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-05-31","lines":[{"account":"6200","side":"D","amount":{"amount":"225.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"225.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-06-01","lines":[{"account":"6200","side":"C","amount":{"amount":"225.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"225.00","currency":"EUR"}}]}}` |
+| 5 | a line invoiced ahead of delivery gives nothing and does not reduce another line on the same account (tempting: net per account) | R3, R7 | `{"period_end":"2026-04-30","accrual_account":"2190","po_lines":[{"po_number":"4500500","line_no":10,"expense_account":"5400","price":{"amount":"10.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-04-02","quantity":20}],"invoices":[{"invoice_number":"INV-600","posted":"2026-04-10","quantity":50,"amount":{"amount":"500.00","currency":"EUR"},"final_invoice":false}]},{"po_number":"4500501","line_no":10,"expense_account":"5400","price":{"amount":"25.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-04-22","quantity":12}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4500501","line_no":10,"quantity":12,"amount":{"amount":"300.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-04-30","lines":[{"account":"5400","side":"D","amount":{"amount":"300.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"300.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-05-01","lines":[{"account":"5400","side":"C","amount":{"amount":"300.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"300.00","currency":"EUR"}}]}}` |
+| 6 | a return to the supplier is a negative receipt and lowers the quantity to accrue | R2, R3 | `{"period_end":"2026-07-31","accrual_account":"2190","po_lines":[{"po_number":"4500600","line_no":10,"expense_account":"5400","price":{"amount":"6.40","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-07-03","quantity":500},{"received":"2026-07-10","quantity":-120}],"invoices":[{"invoice_number":"INV-700","posted":"2026-07-15","quantity":300,"amount":{"amount":"1920.00","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500600","line_no":10,"quantity":80,"amount":{"amount":"512.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-07-31","lines":[{"account":"5400","side":"D","amount":{"amount":"512.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"512.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-08-01","lines":[{"account":"5400","side":"C","amount":{"amount":"512.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"512.00","currency":"EUR"}}]}}` |
+| 7 | a credit note for 30 pieces is a negative invoice and raises the quantity to accrue again | R2, R3 | `{"period_end":"2026-07-31","accrual_account":"2190","po_lines":[{"po_number":"4500610","line_no":10,"expense_account":"5400","price":{"amount":"6.40","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-07-03","quantity":200}],"invoices":[{"invoice_number":"INV-701","posted":"2026-07-08","quantity":200,"amount":{"amount":"1280.00","currency":"EUR"},"final_invoice":false},{"invoice_number":"CN-702","posted":"2026-07-21","quantity":-30,"amount":{"amount":"-192.00","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500610","line_no":10,"quantity":30,"amount":{"amount":"192.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-07-31","lines":[{"account":"5400","side":"D","amount":{"amount":"192.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"192.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-08-01","lines":[{"account":"5400","side":"C","amount":{"amount":"192.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"192.00","currency":"EUR"}}]}}` |
+| 8 | price 12.35 per 100: 50 uninvoiced pieces are worth 6.175 -> 6.18, valued on the difference (tempting: 12.35 - 6.18 = 6.17) | R6 | `{"period_end":"2026-08-31","accrual_account":"2190","po_lines":[{"po_number":"4500700","line_no":10,"expense_account":"5400","price":{"amount":"12.35","currency":"EUR"},"price_unit":100,"receipts":[{"received":"2026-08-11","quantity":100}],"invoices":[{"invoice_number":"INV-801","posted":"2026-08-25","quantity":50,"amount":{"amount":"6.18","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500700","line_no":10,"quantity":50,"amount":{"amount":"6.18","currency":"EUR"}}],"accrual":{"posting_date":"2026-08-31","lines":[{"account":"5400","side":"D","amount":{"amount":"6.18","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"6.18","currency":"EUR"}}]},"reversal":{"posting_date":"2026-09-01","lines":[{"account":"5400","side":"C","amount":{"amount":"6.18","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"6.18","currency":"EUR"}}]}}` |
+| 9 | half a cent rounds up: 5 pieces at 8.45 per 10 = 4.225 -> 4.23 (banker's rounding gives 4.22) | R6 | `{"period_end":"2026-08-31","accrual_account":"2190","po_lines":[{"po_number":"4500710","line_no":10,"expense_account":"5400","price":{"amount":"8.45","currency":"EUR"},"price_unit":10,"receipts":[{"received":"2026-08-14","quantity":5}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4500710","line_no":10,"quantity":5,"amount":{"amount":"4.23","currency":"EUR"}}],"accrual":{"posting_date":"2026-08-31","lines":[{"account":"5400","side":"D","amount":{"amount":"4.23","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"4.23","currency":"EUR"}}]},"reversal":{"posting_date":"2026-09-01","lines":[{"account":"5400","side":"C","amount":{"amount":"4.23","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"4.23","currency":"EUR"}}]}}` |
+| 10 | two lines on one account each round on their own: 4.23 + 4.23 = 8.46 (tempting: round the account total, 8.45) | R6, R7 | `{"period_end":"2026-08-31","accrual_account":"2190","po_lines":[{"po_number":"4500720","line_no":10,"expense_account":"5400","price":{"amount":"8.45","currency":"EUR"},"price_unit":10,"receipts":[{"received":"2026-08-14","quantity":5}],"invoices":[]},{"po_number":"4500721","line_no":30,"expense_account":"5400","price":{"amount":"8.45","currency":"EUR"},"price_unit":10,"receipts":[{"received":"2026-08-19","quantity":7}],"invoices":[{"invoice_number":"INV-90","posted":"2026-08-30","quantity":2,"amount":{"amount":"1.69","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500720","line_no":10,"quantity":5,"amount":{"amount":"4.23","currency":"EUR"}},{"po_number":"4500721","line_no":30,"quantity":5,"amount":{"amount":"4.23","currency":"EUR"}}],"accrual":{"posting_date":"2026-08-31","lines":[{"account":"5400","side":"D","amount":{"amount":"8.46","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"8.46","currency":"EUR"}}]},"reversal":{"posting_date":"2026-09-01","lines":[{"account":"5400","side":"C","amount":{"amount":"8.46","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"8.46","currency":"EUR"}}]}}` |
+| 11 | an invoice at a higher price than the order: the open quantity is still valued at the order price | R6 | `{"period_end":"2026-10-31","accrual_account":"2190","po_lines":[{"po_number":"4500800","line_no":10,"expense_account":"5400","price":{"amount":"14.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-10-06","quantity":40}],"invoices":[{"invoice_number":"INV-1001","posted":"2026-10-20","quantity":25,"amount":{"amount":"375.00","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4500800","line_no":10,"quantity":15,"amount":{"amount":"210.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-10-31","lines":[{"account":"5400","side":"D","amount":{"amount":"210.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"210.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-11-01","lines":[{"account":"5400","side":"C","amount":{"amount":"210.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"210.00","currency":"EUR"}}]}}` |
+| 12 | expense accounts come in order of account number, whatever the order of the lines; the accrual account comes last | R7 | `{"period_end":"2026-11-30","accrual_account":"1790","po_lines":[{"po_number":"4500900","line_no":10,"expense_account":"6800","price":{"amount":"300.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-11-03","quantity":1}],"invoices":[]},{"po_number":"4500901","line_no":10,"expense_account":"5400","price":{"amount":"1.10","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-11-04","quantity":90}],"invoices":[]},{"po_number":"4500902","line_no":20,"expense_account":"6300","price":{"amount":"850.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-11-25","quantity":2}],"invoices":[]},{"po_number":"4500903","line_no":10,"expense_account":"5400","price":{"amount":"4.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-11-26","quantity":10}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4500900","line_no":10,"quantity":1,"amount":{"amount":"300.00","currency":"EUR"}},{"po_number":"4500901","line_no":10,"quantity":90,"amount":{"amount":"99.00","currency":"EUR"}},{"po_number":"4500902","line_no":20,"quantity":2,"amount":{"amount":"1700.00","currency":"EUR"}},{"po_number":"4500903","line_no":10,"quantity":10,"amount":{"amount":"40.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-11-30","lines":[{"account":"5400","side":"D","amount":{"amount":"139.00","currency":"EUR"}},{"account":"6300","side":"D","amount":{"amount":"1700.00","currency":"EUR"}},{"account":"6800","side":"D","amount":{"amount":"300.00","currency":"EUR"}},{"account":"1790","side":"C","amount":{"amount":"2139.00","currency":"EUR"}}]},"reversal":{"posting_date":"2026-12-01","lines":[{"account":"5400","side":"C","amount":{"amount":"139.00","currency":"EUR"}},{"account":"6300","side":"C","amount":{"amount":"1700.00","currency":"EUR"}},{"account":"6800","side":"C","amount":{"amount":"300.00","currency":"EUR"}},{"account":"1790","side":"D","amount":{"amount":"2139.00","currency":"EUR"}}]}}` |
+| 13 | year end: the accrual is dated 31 December and the reversal 1 January of the next year | R8 | `{"period_end":"2026-12-31","accrual_account":"2190","po_lines":[{"po_number":"4501000","line_no":10,"expense_account":"6300","price":{"amount":"1100.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-12-18","quantity":3}],"invoices":[{"invoice_number":"INV-1203","posted":"2026-12-22","quantity":1,"amount":{"amount":"1100.00","currency":"EUR"},"final_invoice":false}]}]}` | `{"accrued":[{"po_number":"4501000","line_no":10,"quantity":2,"amount":{"amount":"2200.00","currency":"EUR"}}],"accrual":{"posting_date":"2026-12-31","lines":[{"account":"6300","side":"D","amount":{"amount":"2200.00","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"2200.00","currency":"EUR"}}]},"reversal":{"posting_date":"2027-01-01","lines":[{"account":"6300","side":"C","amount":{"amount":"2200.00","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"2200.00","currency":"EUR"}}]}}` |
+| 14 | leap February: period end 2028-02-29, reversal 2028-03-01 | R8 | `{"period_end":"2028-02-29","accrual_account":"2190","po_lines":[{"po_number":"4501100","line_no":10,"expense_account":"5400","price":{"amount":"3.33","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2028-02-29","quantity":9}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4501100","line_no":10,"quantity":9,"amount":{"amount":"29.97","currency":"EUR"}}],"accrual":{"posting_date":"2028-02-29","lines":[{"account":"5400","side":"D","amount":{"amount":"29.97","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"29.97","currency":"EUR"}}]},"reversal":{"posting_date":"2028-03-01","lines":[{"account":"5400","side":"C","amount":{"amount":"29.97","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"29.97","currency":"EUR"}}]}}` |
+| 15 | nothing to accrue anywhere: no accrued lines and both entries without lines, still dated | R3, R9 | `{"period_end":"2026-06-30","accrual_account":"2190","po_lines":[{"po_number":"4501200","line_no":10,"expense_account":"5400","price":{"amount":"20.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-06-03","quantity":10}],"invoices":[{"invoice_number":"INV-1","posted":"2026-06-10","quantity":10,"amount":{"amount":"200.00","currency":"EUR"},"final_invoice":false}]},{"po_number":"4501201","line_no":10,"expense_account":"5400","price":{"amount":"20.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-07-01","quantity":10}],"invoices":[]}]}` | `{"accrued":[],"accrual":{"posting_date":"2026-06-30","lines":[]},"reversal":{"posting_date":"2026-07-01","lines":[]}}` |
+| 16 | a fuller close: returns, a credit note, a final invoice, a later invoice and a price unit, over three accounts | R1, R2, R3, R5, R6, R7 | `{"period_end":"2026-09-30","accrual_account":"2190","po_lines":[{"po_number":"4501300","line_no":10,"expense_account":"5400","price":{"amount":"12.35","currency":"EUR"},"price_unit":100,"receipts":[{"received":"2026-09-02","quantity":1000},{"received":"2026-09-09","quantity":-150}],"invoices":[{"invoice_number":"INV-2001","posted":"2026-09-12","quantity":500,"amount":{"amount":"61.75","currency":"EUR"},"final_invoice":false}]},{"po_number":"4501300","line_no":20,"expense_account":"5400","price":{"amount":"7.15","currency":"EUR"},"price_unit":100,"receipts":[{"received":"2026-09-15","quantity":330}],"invoices":[{"invoice_number":"INV-2002","posted":"2026-10-02","quantity":330,"amount":{"amount":"23.60","currency":"EUR"},"final_invoice":false}]},{"po_number":"4501301","line_no":10,"expense_account":"6300","price":{"amount":"640.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-09-30","quantity":4}],"invoices":[{"invoice_number":"INV-2003","posted":"2026-09-30","quantity":3,"amount":{"amount":"1920.00","currency":"EUR"},"final_invoice":true}]},{"po_number":"4501302","line_no":10,"expense_account":"6100","price":{"amount":"49.99","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-09-19","quantity":6}],"invoices":[{"invoice_number":"INV-2004","posted":"2026-09-22","quantity":6,"amount":{"amount":"299.94","currency":"EUR"},"final_invoice":false},{"invoice_number":"CN-2005","posted":"2026-09-28","quantity":-2,"amount":{"amount":"-99.98","currency":"EUR"},"final_invoice":false}]},{"po_number":"4501303","line_no":10,"expense_account":"6100","price":{"amount":"15.00","currency":"EUR"},"price_unit":1,"receipts":[{"received":"2026-10-01","quantity":5}],"invoices":[]}]}` | `{"accrued":[{"po_number":"4501300","line_no":10,"quantity":350,"amount":{"amount":"43.23","currency":"EUR"}},{"po_number":"4501300","line_no":20,"quantity":330,"amount":{"amount":"23.60","currency":"EUR"}},{"po_number":"4501302","line_no":10,"quantity":2,"amount":{"amount":"99.98","currency":"EUR"}}],"accrual":{"posting_date":"2026-09-30","lines":[{"account":"5400","side":"D","amount":{"amount":"66.83","currency":"EUR"}},{"account":"6100","side":"D","amount":{"amount":"99.98","currency":"EUR"}},{"account":"2190","side":"C","amount":{"amount":"166.81","currency":"EUR"}}]},"reversal":{"posting_date":"2026-10-01","lines":[{"account":"5400","side":"C","amount":{"amount":"66.83","currency":"EUR"}},{"account":"6100","side":"C","amount":{"amount":"99.98","currency":"EUR"}},{"account":"2190","side":"D","amount":{"amount":"166.81","currency":"EUR"}}]}}` |
+
+---
+
+## t42_trial_balance
+
+## Ticket GL-305: Trial balance for the period close, in each currency
+
+**From:** Group Accounting, General Ledger
+
+Our treasury ledger is kept in the currency of each transaction. One account can hold euros, dollars and yen side by side, and nothing is converted in this ledger. For the period close we need its trial balance, currency by currency.
+
+You get the period (its first and last day both belong to it), the opening balances at the start of the period for each account and currency, and the journal entries of the ledger extract.
+
+- Only posted entries dated in the period count. The extract also holds entries dated just before or after the period, which belong to other closes (the opening balances already contain the earlier ones), and parked entries, which are drafts that someone is still working on.
+- Before we trust the figures, every posted entry of the period must be in one single currency, and its debits must equal its credits in that currency. If even one entry fails this, the extract is damaged: reject the trial balance so that it goes back to IT.
+- Corrections are sometimes posted as red storno: the correcting line stays on the side of the original line, with a negative amount. It reduces that side's turnover of the account instead of adding to the other side.
+- For each account and currency, give the opening balance, the debits and the credits of the period, and the closing balance, which is the opening balance plus the debits less the credits. Balances are signed: a debit balance is positive, a credit balance negative. Leave out an account whose opening balance is zero and which has no postings in the period; an account that had postings stays in, even when it closes at zero.
+- The rows are in order of account number, and the currencies of one account in alphabetical order of their code.
+- Then, for each currency in the trial balance, in alphabetical order of the code, the total debits and the total credits of the period, which must agree. Last, the number of entries posted in the period.
+
+### Examples
+Example 1. Period 2026-11-01 to 2026-11-30. Opening balances: 1200 EUR 10,000.00; 1210 USD 5,000.00; 3000 EUR -10,000.00; 3000 USD -5,000.00.
+- JE-1, posted 2026-11-05: debit 6000 EUR 1,500.00, credit 1200 EUR 1,500.00.
+- JE-2, posted 2026-11-20: debit 1210 USD 2,000.00, credit 8000 USD 2,000.00.
+
+Result (opening, debits, credits, closing):
+- 1200 EUR: 10,000.00; 0.00; 1,500.00; 8,500.00
+- 1210 USD: 5,000.00; 2,000.00; 0.00; 7,000.00
+- 3000 EUR: -10,000.00; 0.00; 0.00; -10,000.00
+- 3000 USD: -5,000.00; 0.00; 0.00; -5,000.00
+- 6000 EUR: 0.00; 1,500.00; 0.00; 1,500.00
+- 8000 USD: 0.00; 0.00; 2,000.00; -2,000.00
+
+Totals: EUR debits 1,500.00, credits 1,500.00; USD debits 2,000.00, credits 2,000.00. 2 entries posted.
+
+Example 2. Period 2026-11-01 to 2026-11-30. Opening balances: 1220 GBP 800.00; 3000 GBP -800.00.
+- JE-7, posted 2026-11-12: debit 6100 GBP 250.00, credit 1220 GBP 245.00.
+
+Result: rejected, because JE-7 does not balance.
+
+**SARFAR declarations**
+
+```sfr
+struct OpeningBalance {
+    account: string,
+    balance: money            // signed: a debit balance is positive, a credit balance negative
+}
+
+struct EntryLine {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money             // negative for a red storno
+}
+
+struct JournalEntry {
+    entry_number: string,
+    posting_date: date,
+    status: string,           // "posted" or "parked"
+    lines: [EntryLine]
+}
+
+struct TrialBalanceRow {
+    account: string,
+    currency: string,
+    opening: money,           // signed, as `OpeningBalance.balance`
+    debit: money,
+    credit: money,
+    closing: money            // signed
+}
+
+struct CurrencyTotal {
+    currency: string,
+    debit: money,
+    credit: money
+}
+
+struct TrialBalance {
+    rows: [TrialBalanceRow],
+    totals: [CurrencyTotal],
+    posted_entries: int
+}
+
+// The fields of the trial balance request are the parameters.
+@entry
+trial_balance(period_start: date, period_end: date, opening_balances: [OpeningBalance], entries: [JournalEntry]) -> Result[TrialBalance, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+# How the JSON documents write values:
+#   an amount of money (`Money` below) is an object {"amount": "12.50", "currency": "USD"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+
+
+@dataclass
+class Money:
+    amount: Decimal
+    currency: str            # ISO 4217 code
+
+
+@dataclass
+class OpeningBalance:
+    account: str
+    balance: Money           # signed: a debit balance is positive, a credit balance negative
+
+
+@dataclass
+class EntryLine:
+    account: str
+    side: str                # "D" for debit, "C" for credit
+    amount: Money            # negative for a red storno
+
+
+@dataclass
+class JournalEntry:
+    entry_number: str
+    posting_date: date
+    status: str              # "posted" or "parked"
+    lines: list[EntryLine]
+
+
+@dataclass
+class TrialBalanceRequest:   # the document that comes in
+    period_start: date
+    period_end: date
+    opening_balances: list[OpeningBalance]
+    entries: list[JournalEntry]
+
+
+@dataclass
+class TrialBalanceRow:
+    account: str
+    currency: str
+    opening: Money           # signed, as `OpeningBalance.balance`
+    debit: Money
+    credit: Money
+    closing: Money           # signed
+
+
+@dataclass
+class CurrencyTotal:
+    currency: str
+    debit: Money
+    credit: Money
+
+
+@dataclass
+class TrialBalance:          # the document to return
+    rows: list[TrialBalanceRow]
+    totals: list[CurrencyTotal]
+    posted_entries: int
+
+
+def trial_balance(text: str) -> str:
+    """`text` is one JSON document with the fields of `TrialBalanceRequest`. Return one JSON document with the
+    fields of `TrialBalance`. Raise ValueError to reject the trial balance."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Only entries with status `posted` and a posting date from the first to the last day of the period, both included, count. | Ticket ("Only posted entries dated in the period count", "its first and last day both belong to it") | No |
+| R2 | Parked entries are ignored completely: not checked, not in the figures, not counted. | Ticket ("parked entries, which are drafts that someone is still working on" after "Only posted entries ... count") | Mild: a reader could think every entry in the extract is checked. The ticket says the check is for "every posted entry of the period". No test has an unbalanced entry outside the period. |
+| R3 | Every counted entry must have all its lines in one currency, and the signed debits must equal the signed credits in it. Any failure rejects the whole trial balance, even if the currency totals of the period agree. | Ticket ("every posted entry of the period must be in one single currency, and its debits must equal its credits in that currency") | No |
+| R4 | A red-storno line (negative amount) stays on its own side and reduces that side's turnover; debits and credits of an account are gross sums over the lines, not netted. | Ticket ("stays on the side of the original line ... reduces that side's turnover") | No |
+| R5 | One row per account and currency: opening, debits, credits, closing = opening + debits − credits; signed (debit positive). Rows in order of account number, then currency code. | Ticket | No |
+| R6 | A row is left out only when its opening balance is zero and it has no posting in the period. A row with postings stays even when it closes at zero; a row with an opening balance and no postings stays, with zero turnover. | Ticket ("Leave out an account whose opening balance is zero and which has no postings in the period; an account that had postings stays in") | No |
+| R7 | Totals: one line per currency that has at least one row, in order of currency code, with the sum of debits and of credits of its rows; a currency that only has opening balances gets 0 and 0. | Ticket ("for each currency in the trial balance") | No: "each currency in the trial balance" is every currency that has a row. Many tests contain such a currency (USD with opening balances only), so a solver who drops it fails many tests. |
+| R8 | `posted_entries` counts the posted entries of the period only. | Ticket ("the number of entries posted in the period") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | a parked entry that does not balance is a draft: no rejection, and it is not in the figures or the count (sits on the reading that parked entries are not checked) ⚑ | R1, R2, R8 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-10","posting_date":"2026-11-03","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"120.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"120.00","currency":"EUR"}}]},{"entry_number":"JE-11","posting_date":"2026-11-04","status":"parked","lines":[{"account":"6000","side":"D","amount":{"amount":"999.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"99.00","currency":"EUR"}}]},{"entry_number":"JE-12","posting_date":"2026-11-06","status":"parked","lines":[{"account":"1210","side":"D","amount":{"amount":"40.00","currency":"USD"}},{"account":"8000","side":"C","amount":{"amount":"40.00","currency":"USD"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"120.00","currency":"EUR"},"closing":{"amount":"9880.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"120.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"120.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"120.00","currency":"EUR"},"credit":{"amount":"120.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":1}` |
+| 2 | entries of 31 October and 1 December are left out; those of 1 and 30 November are in | R1, R8 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-20","posting_date":"2026-10-31","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"11.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"11.00","currency":"EUR"}}]},{"entry_number":"JE-21","posting_date":"2026-11-01","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"22.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"22.00","currency":"EUR"}}]},{"entry_number":"JE-22","posting_date":"2026-11-30","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"33.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"33.00","currency":"EUR"}}]},{"entry_number":"JE-23","posting_date":"2026-12-01","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"44.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"44.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"55.00","currency":"EUR"},"closing":{"amount":"9945.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"55.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"55.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"55.00","currency":"EUR"},"credit":{"amount":"55.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":2}` |
+| 3 | red storno: a negative debit lowers the account's debits (tempting: add 200.00 to its credits) | R4, R5 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-30","posting_date":"2026-11-05","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"1500.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"1500.00","currency":"EUR"}}]},{"entry_number":"JE-31","posting_date":"2026-11-09","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"-200.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"-200.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"1300.00","currency":"EUR"},"closing":{"amount":"8700.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"1300.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"1300.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"1300.00","currency":"EUR"},"credit":{"amount":"1300.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":2}` |
+| 4 | a red storno line inside an entry: debits 500.00 and -200.00 balance a credit of 300.00 (tempting: compare sizes and reject) | R3, R4 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-35","posting_date":"2026-11-14","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"500.00","currency":"EUR"}},{"account":"6000","side":"D","amount":{"amount":"-200.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"300.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"300.00","currency":"EUR"},"closing":{"amount":"9700.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"300.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"300.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"300.00","currency":"EUR"},"credit":{"amount":"300.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":1}` |
+| 5 | one account in three currencies gives three rows, in order of currency code, and totals for each currency | R5, R6, R7 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1250","balance":{"amount":"100.00","currency":"USD"}},{"account":"1250","balance":{"amount":"50.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-50.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-100.00","currency":"USD"}}],"entries":[{"entry_number":"JE-40","posting_date":"2026-11-10","status":"posted","lines":[{"account":"1250","side":"D","amount":{"amount":"75.50","currency":"GBP"}},{"account":"8000","side":"C","amount":{"amount":"75.50","currency":"GBP"}}]},{"entry_number":"JE-41","posting_date":"2026-11-11","status":"posted","lines":[{"account":"1250","side":"D","amount":{"amount":"20.00","currency":"USD"}},{"account":"8000","side":"C","amount":{"amount":"20.00","currency":"USD"}}]}]}` | `{"rows":[{"account":"1250","currency":"EUR","opening":{"amount":"50.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"50.00","currency":"EUR"}},{"account":"1250","currency":"GBP","opening":{"amount":"0.00","currency":"GBP"},"debit":{"amount":"75.50","currency":"GBP"},"credit":{"amount":"0.00","currency":"GBP"},"closing":{"amount":"75.50","currency":"GBP"}},{"account":"1250","currency":"USD","opening":{"amount":"100.00","currency":"USD"},"debit":{"amount":"20.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"120.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-50.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-50.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-100.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-100.00","currency":"USD"}},{"account":"8000","currency":"GBP","opening":{"amount":"0.00","currency":"GBP"},"debit":{"amount":"0.00","currency":"GBP"},"credit":{"amount":"75.50","currency":"GBP"},"closing":{"amount":"-75.50","currency":"GBP"}},{"account":"8000","currency":"USD","opening":{"amount":"0.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"20.00","currency":"USD"},"closing":{"amount":"-20.00","currency":"USD"}}],"totals":[{"currency":"EUR","debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"}},{"currency":"GBP","debit":{"amount":"75.50","currency":"GBP"},"credit":{"amount":"75.50","currency":"GBP"}},{"currency":"USD","debit":{"amount":"20.00","currency":"USD"},"credit":{"amount":"20.00","currency":"USD"}}],"posted_entries":2}` |
+| 6 | yen have no decimals: an entry in JPY posts and gets its own rows and totals | R3, R5, R7 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1260","balance":{"amount":"250000","currency":"JPY"}},{"account":"3000","balance":{"amount":"-250000","currency":"JPY"}}],"entries":[{"entry_number":"JE-50","posting_date":"2026-11-18","status":"posted","lines":[{"account":"6300","side":"D","amount":{"amount":"18500","currency":"JPY"}},{"account":"1260","side":"C","amount":{"amount":"18500","currency":"JPY"}}]}]}` | `{"rows":[{"account":"1260","currency":"JPY","opening":{"amount":"250000","currency":"JPY"},"debit":{"amount":"0","currency":"JPY"},"credit":{"amount":"18500","currency":"JPY"},"closing":{"amount":"231500","currency":"JPY"}},{"account":"3000","currency":"JPY","opening":{"amount":"-250000","currency":"JPY"},"debit":{"amount":"0","currency":"JPY"},"credit":{"amount":"0","currency":"JPY"},"closing":{"amount":"-250000","currency":"JPY"}},{"account":"6300","currency":"JPY","opening":{"amount":"0","currency":"JPY"},"debit":{"amount":"18500","currency":"JPY"},"credit":{"amount":"0","currency":"JPY"},"closing":{"amount":"18500","currency":"JPY"}}],"totals":[{"currency":"JPY","debit":{"amount":"18500","currency":"JPY"},"credit":{"amount":"18500","currency":"JPY"}}],"posted_entries":1}` |
+| 7 | an entry with a USD debit and an EUR credit of the same figure is rejected: it does not balance in one currency | R3 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-60","posting_date":"2026-11-02","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"10.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"10.00","currency":"EUR"}}]},{"entry_number":"JE-61","posting_date":"2026-11-03","status":"posted","lines":[{"account":"1210","side":"D","amount":{"amount":"100.00","currency":"USD"}},{"account":"1200","side":"C","amount":{"amount":"100.00","currency":"EUR"}}]}]}` | error |
+| 8 | two entries a cent out in opposite directions: the currency totals agree, but each entry must balance: reject | R3 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-70","posting_date":"2026-11-02","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"80.01","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"80.00","currency":"EUR"}}]},{"entry_number":"JE-71","posting_date":"2026-11-03","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"19.99","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"20.00","currency":"EUR"}}]}]}` | error |
+| 9 | a posted entry that is one cent out on the last day of the period rejects the whole trial balance | R3, R1 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-75","posting_date":"2026-11-04","status":"posted","lines":[{"account":"1210","side":"D","amount":{"amount":"10.00","currency":"USD"}},{"account":"8000","side":"C","amount":{"amount":"10.00","currency":"USD"}}]},{"entry_number":"JE-76","posting_date":"2026-11-30","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"45.00","currency":"EUR"}},{"account":"6010","side":"D","amount":{"amount":"5.01","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"50.00","currency":"EUR"}}]}]}` | error |
+| 10 | a zero opening balance without postings is left out; an account that moved and closes at zero stays in (tempting: drop zero closings) | R6 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}},{"account":"1300","balance":{"amount":"0.00","currency":"EUR"}},{"account":"1400","balance":{"amount":"0.00","currency":"EUR"}}],"entries":[{"entry_number":"JE-80","posting_date":"2026-11-07","status":"posted","lines":[{"account":"1400","side":"D","amount":{"amount":"300.00","currency":"EUR"}},{"account":"8000","side":"C","amount":{"amount":"300.00","currency":"EUR"}}]},{"entry_number":"JE-81","posting_date":"2026-11-21","status":"posted","lines":[{"account":"1200","side":"D","amount":{"amount":"300.00","currency":"EUR"}},{"account":"1400","side":"C","amount":{"amount":"300.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"300.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"10300.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"1400","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"300.00","currency":"EUR"},"credit":{"amount":"300.00","currency":"EUR"},"closing":{"amount":"0.00","currency":"EUR"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"8000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"300.00","currency":"EUR"},"closing":{"amount":"-300.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"600.00","currency":"EUR"},"credit":{"amount":"600.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":2}` |
+| 11 | an account with an opening balance but no postings is listed with zero debits and credits; a currency with no postings has totals 0.00 | R6, R7 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"700.00","currency":"EUR"}},{"account":"1230","balance":{"amount":"1200.00","currency":"CHF"}},{"account":"3000","balance":{"amount":"-1200.00","currency":"CHF"}},{"account":"3000","balance":{"amount":"-700.00","currency":"EUR"}}],"entries":[{"entry_number":"JE-85","posting_date":"2026-11-16","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"65.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"65.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"700.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"65.00","currency":"EUR"},"closing":{"amount":"635.00","currency":"EUR"}},{"account":"1230","currency":"CHF","opening":{"amount":"1200.00","currency":"CHF"},"debit":{"amount":"0.00","currency":"CHF"},"credit":{"amount":"0.00","currency":"CHF"},"closing":{"amount":"1200.00","currency":"CHF"}},{"account":"3000","currency":"CHF","opening":{"amount":"-1200.00","currency":"CHF"},"debit":{"amount":"0.00","currency":"CHF"},"credit":{"amount":"0.00","currency":"CHF"},"closing":{"amount":"-1200.00","currency":"CHF"}},{"account":"3000","currency":"EUR","opening":{"amount":"-700.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-700.00","currency":"EUR"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"65.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"65.00","currency":"EUR"}}],"totals":[{"currency":"CHF","debit":{"amount":"0.00","currency":"CHF"},"credit":{"amount":"0.00","currency":"CHF"}},{"currency":"EUR","debit":{"amount":"65.00","currency":"EUR"},"credit":{"amount":"65.00","currency":"EUR"}}],"posted_entries":1}` |
+| 12 | debit and credit on the same account in one entry are both turnover, not netted | R4, R5 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"1200","balance":{"amount":"10000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"5000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-5000.00","currency":"USD"}}],"entries":[{"entry_number":"JE-90","posting_date":"2026-11-25","status":"posted","lines":[{"account":"1200","side":"D","amount":{"amount":"400.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"400.00","currency":"EUR"}}]},{"entry_number":"JE-91","posting_date":"2026-11-26","status":"posted","lines":[{"account":"1200","side":"D","amount":{"amount":"50.00","currency":"EUR"}},{"account":"6000","side":"C","amount":{"amount":"50.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"10000.00","currency":"EUR"},"debit":{"amount":"450.00","currency":"EUR"},"credit":{"amount":"400.00","currency":"EUR"},"closing":{"amount":"10050.00","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"5000.00","currency":"USD"}},{"account":"3000","currency":"EUR","opening":{"amount":"-10000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-10000.00","currency":"EUR"}},{"account":"3000","currency":"USD","opening":{"amount":"-5000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-5000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"50.00","currency":"EUR"},"closing":{"amount":"-50.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"450.00","currency":"EUR"},"credit":{"amount":"450.00","currency":"EUR"}},{"currency":"USD","debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"}}],"posted_entries":2}` |
+| 13 | rows come in order of account number, whatever the order of postings and openings; an overdrawn bank account turns to a credit balance | R5, R6 | `{"period_start":"2026-11-01","period_end":"2026-11-30","opening_balances":[{"account":"3000","balance":{"amount":"-1000.00","currency":"EUR"}},{"account":"1200","balance":{"amount":"1000.00","currency":"EUR"}}],"entries":[{"entry_number":"JE-95","posting_date":"2026-11-08","status":"posted","lines":[{"account":"9000","side":"D","amount":{"amount":"10.00","currency":"EUR"}},{"account":"0400","side":"C","amount":{"amount":"10.00","currency":"EUR"}}]},{"entry_number":"JE-96","posting_date":"2026-11-09","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"1250.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"1250.00","currency":"EUR"}}]}]}` | `{"rows":[{"account":"0400","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"10.00","currency":"EUR"},"closing":{"amount":"-10.00","currency":"EUR"}},{"account":"1200","currency":"EUR","opening":{"amount":"1000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"1250.00","currency":"EUR"},"closing":{"amount":"-250.00","currency":"EUR"}},{"account":"3000","currency":"EUR","opening":{"amount":"-1000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-1000.00","currency":"EUR"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"1250.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"1250.00","currency":"EUR"}},{"account":"9000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"10.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"10.00","currency":"EUR"}}],"totals":[{"currency":"EUR","debit":{"amount":"1260.00","currency":"EUR"},"credit":{"amount":"1260.00","currency":"EUR"}}],"posted_entries":2}` |
+| 14 | a quarter in three currencies with a red storno, parked and out-of-period entries; the count is only the posted entries of the quarter (its parked entry does not balance) ⚑ | R1, R2, R4, R5, R6, R7, R8 | `{"period_start":"2026-07-01","period_end":"2026-09-30","opening_balances":[{"account":"1200","balance":{"amount":"25000.00","currency":"EUR"}},{"account":"1210","balance":{"amount":"12000.00","currency":"USD"}},{"account":"1260","balance":{"amount":"900000","currency":"JPY"}},{"account":"3000","balance":{"amount":"-25000.00","currency":"EUR"}},{"account":"3000","balance":{"amount":"-12000.00","currency":"USD"}},{"account":"3000","balance":{"amount":"-900000","currency":"JPY"}}],"entries":[{"entry_number":"JE-100","posting_date":"2026-06-30","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"77.00","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"77.00","currency":"EUR"}}]},{"entry_number":"JE-101","posting_date":"2026-07-01","status":"posted","lines":[{"account":"6000","side":"D","amount":{"amount":"1234.56","currency":"EUR"}},{"account":"1576","side":"D","amount":{"amount":"234.57","currency":"EUR"}},{"account":"1200","side":"C","amount":{"amount":"1469.13","currency":"EUR"}}]},{"entry_number":"JE-102","posting_date":"2026-08-15","status":"posted","lines":[{"account":"1210","side":"D","amount":{"amount":"3300.00","currency":"USD"}},{"account":"8000","side":"C","amount":{"amount":"3300.00","currency":"USD"}}]},{"entry_number":"JE-103","posting_date":"2026-08-16","status":"posted","lines":[{"account":"8000","side":"C","amount":{"amount":"-300.00","currency":"USD"}},{"account":"1210","side":"D","amount":{"amount":"-300.00","currency":"USD"}}]},{"entry_number":"JE-104","posting_date":"2026-09-01","status":"posted","lines":[{"account":"6300","side":"D","amount":{"amount":"48000","currency":"JPY"}},{"account":"1260","side":"C","amount":{"amount":"48000","currency":"JPY"}}]},{"entry_number":"JE-105","posting_date":"2026-09-29","status":"parked","lines":[{"account":"6000","side":"D","amount":{"amount":"10.00","currency":"EUR"}}]},{"entry_number":"JE-106","posting_date":"2026-09-30","status":"posted","lines":[{"account":"1576","side":"C","amount":{"amount":"234.57","currency":"EUR"}},{"account":"1200","side":"D","amount":{"amount":"234.57","currency":"EUR"}}]},{"entry_number":"JE-107","posting_date":"2026-10-01","status":"posted","lines":[{"account":"6300","side":"D","amount":{"amount":"1000","currency":"JPY"}},{"account":"1260","side":"C","amount":{"amount":"1000","currency":"JPY"}}]}]}` | `{"rows":[{"account":"1200","currency":"EUR","opening":{"amount":"25000.00","currency":"EUR"},"debit":{"amount":"234.57","currency":"EUR"},"credit":{"amount":"1469.13","currency":"EUR"},"closing":{"amount":"23765.44","currency":"EUR"}},{"account":"1210","currency":"USD","opening":{"amount":"12000.00","currency":"USD"},"debit":{"amount":"3000.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"15000.00","currency":"USD"}},{"account":"1260","currency":"JPY","opening":{"amount":"900000","currency":"JPY"},"debit":{"amount":"0","currency":"JPY"},"credit":{"amount":"48000","currency":"JPY"},"closing":{"amount":"852000","currency":"JPY"}},{"account":"1576","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"234.57","currency":"EUR"},"credit":{"amount":"234.57","currency":"EUR"},"closing":{"amount":"0.00","currency":"EUR"}},{"account":"3000","currency":"EUR","opening":{"amount":"-25000.00","currency":"EUR"},"debit":{"amount":"0.00","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"-25000.00","currency":"EUR"}},{"account":"3000","currency":"JPY","opening":{"amount":"-900000","currency":"JPY"},"debit":{"amount":"0","currency":"JPY"},"credit":{"amount":"0","currency":"JPY"},"closing":{"amount":"-900000","currency":"JPY"}},{"account":"3000","currency":"USD","opening":{"amount":"-12000.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"0.00","currency":"USD"},"closing":{"amount":"-12000.00","currency":"USD"}},{"account":"6000","currency":"EUR","opening":{"amount":"0.00","currency":"EUR"},"debit":{"amount":"1234.56","currency":"EUR"},"credit":{"amount":"0.00","currency":"EUR"},"closing":{"amount":"1234.56","currency":"EUR"}},{"account":"6300","currency":"JPY","opening":{"amount":"0","currency":"JPY"},"debit":{"amount":"48000","currency":"JPY"},"credit":{"amount":"0","currency":"JPY"},"closing":{"amount":"48000","currency":"JPY"}},{"account":"8000","currency":"USD","opening":{"amount":"0.00","currency":"USD"},"debit":{"amount":"0.00","currency":"USD"},"credit":{"amount":"3000.00","currency":"USD"},"closing":{"amount":"-3000.00","currency":"USD"}}],"totals":[{"currency":"EUR","debit":{"amount":"1703.70","currency":"EUR"},"credit":{"amount":"1703.70","currency":"EUR"}},{"currency":"JPY","debit":{"amount":"48000","currency":"JPY"},"credit":{"amount":"48000","currency":"JPY"}},{"currency":"USD","debit":{"amount":"3000.00","currency":"USD"},"credit":{"amount":"3000.00","currency":"USD"}}],"posted_entries":5}` |
+
+---
+
+## t43_payment_run
+
+## Ticket AP-118: Proposal for the supplier payment run
+
+**From:** Accounts Payable
+
+We pay our suppliers in payment runs, normally on Mondays and Thursdays. Before each run the system should propose what to pay, so that the clerk only checks and releases it. You get the date of this run, the date of the next run, our suppliers with their bank accounts, and the open items.
+
+Our policy is to pay as late as we can without paying late and without losing a cash discount. An invoice waits for the next run when it can still be paid on time then: on or before its due date, and, as long as its discount is still open, on or before the last day of the discount. Otherwise it is paid in this run.
+
+- When an invoice is paid while its discount is still open on the run date, we take the discount: the invoice amount times the discount percentage, rounded commercially to the cent, for each invoice on its own.
+- A discount whose last day was before the run date is lost. The invoice is then paid in full, in the run before it falls due.
+- All open credit notes of a supplier go into the run, whatever their dates, at their full amount, and are set against the invoices we pay that supplier.
+- Items with a payment block are disputed: they are neither paid nor netted.
+- We make one payment per supplier. If what we would pay a supplier comes to zero or less, we make no payment to them this time, and all their items stay open for a later run.
+
+The proposal lists the payments in order of supplier number. Each payment shows the supplier number and name, the bank account, the items in it in the order of the open-item list (credit notes included), each with its open amount, the discount taken and the amount paid, and then the payment's total discount and amount. The bank account never appears in full on a proposal: show four stars and the last four characters of the IBAN. Last come the total of all payments and the total discount taken. All amounts are in EUR.
+
+### Examples
+Example 1. Run 2026-05-04, next run 2026-05-07. Supplier 70010 Nordwerk GmbH, IBAN DE89370400440532013000.
+- 5100231: 1,200.00, due 2026-05-06, no discount.
+- 5100240: 800.00, due 2026-05-29, 2% until 2026-05-05.
+- 5100244: 450.00, due 2026-05-20, no discount.
+
+Result: one payment to 70010, account ****3000: 5100231 1,200.00, no discount, paid 1,200.00 (it would be late on 7 May); 5100240 800.00, discount 16.00, paid 784.00 (the discount ends before 7 May). Payment 1,984.00 with discount 16.00. 5100244 waits. Total 1,984.00, discount taken 16.00.
+
+Example 2. Run 2026-05-07, next run 2026-05-11. Suppliers 70020 Carta Uffici SRL, IBAN IT60X0542811101000000123456, and 70030 Bureau Lefevre SARL, IBAN FR1420041010050500013M02606.
+- 70020, 9100: 300.00, due 2026-05-08, no discount.
+- 70020, 9105: credit note -50.00, due 2026-05-02.
+- 70030, 6620: 500.00, due 2026-06-06, 3% until 2026-05-17.
+
+Result: one payment to 70020, account ****3456: 9100 300.00, paid 300.00; 9105 -50.00, paid -50.00; payment 250.00, no discount. Invoice 6620 waits: its discount is still open on 11 May. Total 250.00, discount taken 0.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+// The fields of the payment run request are the parameters. `iban` is a secret: never write it out in full.
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+#   a value that may be absent (`Optional`) is null
+
+
+@dataclass
+class Supplier:
+    supplier_id: str
+    name: str
+    iban: str                # a secret: never write it out in full
+
+
+@dataclass
+class OpenItem:
+    supplier_id: str
+    document_number: str
+    amount: Decimal          # EUR; negative for a credit note
+    due_date: date
+    discount_until: Optional[date]   # last day of the cash discount; None when there is none
+    discount_pct: Decimal    # percent; 0 when there is no discount
+    blocked: bool            # payment block
+
+    def __post_init__(self):
+        if self.discount_pct < 0:
+            raise ValueError("the discount percentage must not be negative")
+
+
+@dataclass
+class PaymentRunRequest:     # the document that comes in
+    run_date: date
+    next_run_date: date
+    suppliers: list[Supplier]
+    open_items: list[OpenItem]
+
+
+@dataclass
+class PaidItem:
+    document_number: str
+    amount: Decimal          # EUR, the open amount
+    discount: Decimal        # EUR
+    paid: Decimal            # EUR
+
+
+@dataclass
+class Payment:
+    supplier_id: str
+    name: str
+    account: str             # the supplier's IBAN, masked: "****" and its last four characters
+    items: list[PaidItem]    # in the order of `open_items`
+    discount: Decimal        # EUR
+    amount: Decimal          # EUR
+
+
+@dataclass
+class PaymentProposal:       # the document to return
+    payments: list[Payment]  # in order of supplier number
+    total: Decimal           # EUR
+    discount_taken: Decimal  # EUR
+
+
+def propose_payments(text: str) -> str:
+    """`text` is one JSON document with the fields of `PaymentRunRequest`. Return one JSON document with the
+    fields of `PaymentProposal`. `iban` is a secret: never write it out in full."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | An invoice without an open discount is paid in this run when its due date is before the next run date; due on the next run date or later, it waits. Overdue invoices are paid. | Ticket ("waits for the next run when it can still be paid on time then: on or before its due date") | Mild: "on or before its due date" puts a due date equal to the next run date in the next run. Two tests sit on it. |
+| R2 | An invoice whose discount is open on the run date (last day ≥ run date) is paid now when the last day of the discount is before the next run date, and waits when it is on or after it. | Ticket ("as long as its discount is still open, on or before the last day of the discount") | Mild, as R1. |
+| R3 | A discount whose last day is before the run date is lost: the invoice follows R1 alone and is paid in full. | Ticket ("A discount whose last day was before the run date is lost ... paid in full, in the run before it falls due") | No |
+| R4 | Discount = invoice amount × percentage / 100, rounded half away from zero to the cent, per invoice; the payment's discount is the sum. | Ticket ("for each invoice on its own", "rounded commercially") | Mild: commercial rounding is half away from zero. |
+| R5 | Every unblocked credit note of a supplier goes into the run at full amount, whatever its due date, with discount 0, and is netted in that supplier's payment. | Ticket ("All open credit notes of a supplier go into the run, whatever their dates, at their full amount") | No |
+| R6 | A supplier whose net (invoices paid less discounts plus credit notes) is zero or less gets no payment and does not appear; nothing of theirs is listed and the totals leave them out. | Ticket ("comes to zero or less, we make no payment ... all their items stay open") | No |
+| R7 | Blocked items (invoices and credit notes) are ignored. | Ticket ("neither paid nor netted") | No |
+| R8 | Payments in ascending supplier number; items inside a payment in the order of the open-item list, credit notes included; totals over the payments made. | Ticket | No |
+| R9 | The account is "****" and the last four characters of the IBAN. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | due on the next run date: it can still be paid on time then, so it waits; due the day before: paid now (boundary of the waiting rule) ⚑ | R1 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70010","document_number":"A-1","amount":{"amount":"640.00","currency":"EUR"},"due_date":"2026-05-07","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70010","document_number":"A-2","amount":{"amount":"310.00","currency":"EUR"},"due_date":"2026-05-06","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"A-2","amount":{"amount":"310.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"310.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"310.00","currency":"EUR"}}],"total":{"amount":"310.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 2 | discount ending on the next run date waits for it; one ending the day before is taken now (boundary of the waiting rule) ⚑ | R2, R4 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70020","document_number":"B-1","amount":{"amount":"1000.00","currency":"EUR"},"due_date":"2026-06-03","discount_until":"2026-05-07","discount_pct":"2","blocked":false},{"supplier_id":"70020","document_number":"B-2","amount":{"amount":"1000.00","currency":"EUR"},"due_date":"2026-06-03","discount_until":"2026-05-06","discount_pct":"2","blocked":false}]}` | `{"payments":[{"supplier_id":"70020","name":"Carta Uffici SRL","account":"****3456","items":[{"document_number":"B-2","amount":{"amount":"1000.00","currency":"EUR"},"discount":{"amount":"20.00","currency":"EUR"},"paid":{"amount":"980.00","currency":"EUR"}}],"discount":{"amount":"20.00","currency":"EUR"},"amount":{"amount":"980.00","currency":"EUR"}}],"total":{"amount":"980.00","currency":"EUR"},"discount_taken":{"amount":"20.00","currency":"EUR"}}` |
+| 3 | discount ending on the run date itself is still taken | R2, R4 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70030","document_number":"C-1","amount":{"amount":"2500.00","currency":"EUR"},"due_date":"2026-05-25","discount_until":"2026-05-04","discount_pct":"3","blocked":false}]}` | `{"payments":[{"supplier_id":"70030","name":"Bureau Lefevre SARL","account":"****2606","items":[{"document_number":"C-1","amount":{"amount":"2500.00","currency":"EUR"},"discount":{"amount":"75.00","currency":"EUR"},"paid":{"amount":"2425.00","currency":"EUR"}}],"discount":{"amount":"75.00","currency":"EUR"},"amount":{"amount":"2425.00","currency":"EUR"}}],"total":{"amount":"2425.00","currency":"EUR"},"discount_taken":{"amount":"75.00","currency":"EUR"}}` |
+| 4 | a discount that ended yesterday is lost: the invoice is not due before the next run, so it waits (tempting: pay it now) | R3 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70030","document_number":"C-2","amount":{"amount":"780.00","currency":"EUR"},"due_date":"2026-05-31","discount_until":"2026-05-03","discount_pct":"2","blocked":false},{"supplier_id":"70030","document_number":"C-3","amount":{"amount":"90.00","currency":"EUR"},"due_date":"2026-05-05","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70030","name":"Bureau Lefevre SARL","account":"****2606","items":[{"document_number":"C-3","amount":{"amount":"90.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"90.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"90.00","currency":"EUR"}}],"total":{"amount":"90.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 5 | an overdue invoice whose discount has passed is paid in full | R1, R3 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70040","document_number":"D-1","amount":{"amount":"1500.00","currency":"EUR"},"due_date":"2026-04-30","discount_until":"2026-04-16","discount_pct":"2","blocked":false}]}` | `{"payments":[{"supplier_id":"70040","name":"Van Dijk Logistiek BV","account":"****4300","items":[{"document_number":"D-1","amount":{"amount":"1500.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"1500.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"1500.00","currency":"EUR"}}],"total":{"amount":"1500.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 6 | the discount is rounded per invoice: 2% of 100.25 = 2.005 -> 2.01, twice 4.02 (tempting: 2% of the payment, 4.01; banker's 2.00) | R4 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70010","document_number":"E-1","amount":{"amount":"100.25","currency":"EUR"},"due_date":"2026-05-30","discount_until":"2026-05-05","discount_pct":"2","blocked":false},{"supplier_id":"70010","document_number":"E-2","amount":{"amount":"100.25","currency":"EUR"},"due_date":"2026-05-30","discount_until":"2026-05-06","discount_pct":"2","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"E-1","amount":{"amount":"100.25","currency":"EUR"},"discount":{"amount":"2.01","currency":"EUR"},"paid":{"amount":"98.24","currency":"EUR"}},{"document_number":"E-2","amount":{"amount":"100.25","currency":"EUR"},"discount":{"amount":"2.01","currency":"EUR"},"paid":{"amount":"98.24","currency":"EUR"}}],"discount":{"amount":"4.02","currency":"EUR"},"amount":{"amount":"196.48","currency":"EUR"}}],"total":{"amount":"196.48","currency":"EUR"},"discount_taken":{"amount":"4.02","currency":"EUR"}}` |
+| 7 | a 1.5% discount on 1,234.50 is 18.5175 -> 18.52 | R4 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70050","document_number":"F-1","amount":{"amount":"1234.50","currency":"EUR"},"due_date":"2026-06-01","discount_until":"2026-05-05","discount_pct":"1.5","blocked":false}]}` | `{"payments":[{"supplier_id":"70050","name":"Harbour Supplies Ltd","account":"****6819","items":[{"document_number":"F-1","amount":{"amount":"1234.50","currency":"EUR"},"discount":{"amount":"18.52","currency":"EUR"},"paid":{"amount":"1215.98","currency":"EUR"}}],"discount":{"amount":"18.52","currency":"EUR"},"amount":{"amount":"1215.98","currency":"EUR"}}],"total":{"amount":"1215.98","currency":"EUR"},"discount_taken":{"amount":"18.52","currency":"EUR"}}` |
+| 8 | a credit note not due for weeks is still netted against the invoice paid now | R5 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70020","document_number":"G-1","amount":{"amount":"420.00","currency":"EUR"},"due_date":"2026-05-05","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70020","document_number":"G-2","amount":{"amount":"-120.00","currency":"EUR"},"due_date":"2026-06-15","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70020","name":"Carta Uffici SRL","account":"****3456","items":[{"document_number":"G-1","amount":{"amount":"420.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"420.00","currency":"EUR"}},{"document_number":"G-2","amount":{"amount":"-120.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"-120.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"300.00","currency":"EUR"}}],"total":{"amount":"300.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 9 | credit notes larger than the invoices due: no payment to that supplier, its items stay open; the other supplier is paid | R5, R6 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70040","document_number":"H-1","amount":{"amount":"200.00","currency":"EUR"},"due_date":"2026-05-05","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70040","document_number":"H-2","amount":{"amount":"-350.00","currency":"EUR"},"due_date":"2026-04-20","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70010","document_number":"H-3","amount":{"amount":"75.00","currency":"EUR"},"due_date":"2026-05-06","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"H-3","amount":{"amount":"75.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"75.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"75.00","currency":"EUR"}}],"total":{"amount":"75.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 10 | a credit note that exactly cancels the invoice due: nothing to pay, so no payment of 0.00 | R6 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70030","document_number":"I-1","amount":{"amount":"260.00","currency":"EUR"},"due_date":"2026-05-06","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70030","document_number":"I-2","amount":{"amount":"-260.00","currency":"EUR"},"due_date":"2026-05-01","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[],"total":{"amount":"0.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 11 | a supplier with only invoices that wait and a credit note: the credit note is not paid out | R5, R6 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70050","document_number":"J-1","amount":{"amount":"900.00","currency":"EUR"},"due_date":"2026-05-28","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70050","document_number":"J-2","amount":{"amount":"-100.00","currency":"EUR"},"due_date":"2026-05-02","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[],"total":{"amount":"0.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 12 | a blocked invoice is not paid and a blocked credit note is not netted | R7 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70010","document_number":"K-1","amount":{"amount":"500.00","currency":"EUR"},"due_date":"2026-05-01","discount_until":null,"discount_pct":"0","blocked":true},{"supplier_id":"70010","document_number":"K-2","amount":{"amount":"300.00","currency":"EUR"},"due_date":"2026-05-05","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70010","document_number":"K-3","amount":{"amount":"-80.00","currency":"EUR"},"due_date":"2026-05-01","discount_until":null,"discount_pct":"0","blocked":true},{"supplier_id":"70010","document_number":"K-4","amount":{"amount":"-20.00","currency":"EUR"},"due_date":"2026-05-02","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"K-2","amount":{"amount":"300.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"300.00","currency":"EUR"}},{"document_number":"K-4","amount":{"amount":"-20.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"-20.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"280.00","currency":"EUR"}}],"total":{"amount":"280.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 13 | payments in order of supplier number; items keep the order of the open-item list, credit notes among them; accounts masked | R8, R9 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"}],"open_items":[{"supplier_id":"70050","document_number":"L-1","amount":{"amount":"120.00","currency":"EUR"},"due_date":"2026-05-05","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70030","document_number":"L-2","amount":{"amount":"-15.00","currency":"EUR"},"due_date":"2026-04-28","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70010","document_number":"L-3","amount":{"amount":"60.00","currency":"EUR"},"due_date":"2026-05-01","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70030","document_number":"L-4","amount":{"amount":"45.00","currency":"EUR"},"due_date":"2026-05-06","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70030","document_number":"L-5","amount":{"amount":"210.00","currency":"EUR"},"due_date":"2026-05-20","discount_until":"2026-05-05","discount_pct":"2","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"L-3","amount":{"amount":"60.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"60.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"60.00","currency":"EUR"}},{"supplier_id":"70030","name":"Bureau Lefevre SARL","account":"****2606","items":[{"document_number":"L-2","amount":{"amount":"-15.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"-15.00","currency":"EUR"}},{"document_number":"L-4","amount":{"amount":"45.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"45.00","currency":"EUR"}},{"document_number":"L-5","amount":{"amount":"210.00","currency":"EUR"},"discount":{"amount":"4.20","currency":"EUR"},"paid":{"amount":"205.80","currency":"EUR"}}],"discount":{"amount":"4.20","currency":"EUR"},"amount":{"amount":"235.80","currency":"EUR"}},{"supplier_id":"70050","name":"Harbour Supplies Ltd","account":"****6819","items":[{"document_number":"L-1","amount":{"amount":"120.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"120.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"120.00","currency":"EUR"}}],"total":{"amount":"415.80","currency":"EUR"},"discount_taken":{"amount":"4.20","currency":"EUR"}}` |
+| 14 | nothing to pay in this run: no payments and totals of 0.00 | R1, R6 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70010","document_number":"M-1","amount":{"amount":"300.00","currency":"EUR"},"due_date":"2026-05-12","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70020","document_number":"M-2","amount":{"amount":"-40.00","currency":"EUR"},"due_date":"2026-05-01","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[],"total":{"amount":"0.00","currency":"EUR"},"discount_taken":{"amount":"0.00","currency":"EUR"}}` |
+| 15 | a Thursday run before a long weekend (next run Tuesday): an invoice due on Monday is paid now, a discount ending on Monday is taken now | R1, R2, R4 | `{"run_date":"2026-05-21","next_run_date":"2026-05-26","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70040","document_number":"N-1","amount":{"amount":"333.33","currency":"EUR"},"due_date":"2026-05-25","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70040","document_number":"N-2","amount":{"amount":"2045.75","currency":"EUR"},"due_date":"2026-06-20","discount_until":"2026-05-25","discount_pct":"3","blocked":false},{"supplier_id":"70040","document_number":"N-3","amount":{"amount":"150.00","currency":"EUR"},"due_date":"2026-05-26","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70040","name":"Van Dijk Logistiek BV","account":"****4300","items":[{"document_number":"N-1","amount":{"amount":"333.33","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"333.33","currency":"EUR"}},{"document_number":"N-2","amount":{"amount":"2045.75","currency":"EUR"},"discount":{"amount":"61.37","currency":"EUR"},"paid":{"amount":"1984.38","currency":"EUR"}}],"discount":{"amount":"61.37","currency":"EUR"},"amount":{"amount":"2317.71","currency":"EUR"}}],"total":{"amount":"2317.71","currency":"EUR"},"discount_taken":{"amount":"61.37","currency":"EUR"}}` |
+| 16 | a full run over four suppliers with discounts, credits, a block and waiting items | R1, R2, R3, R4, R5, R6, R7, R8 | `{"run_date":"2026-05-04","next_run_date":"2026-05-07","suppliers":[{"supplier_id":"70010","name":"Nordwerk GmbH","iban":"DE89370400440532013000"},{"supplier_id":"70020","name":"Carta Uffici SRL","iban":"IT60X0542811101000000123456"},{"supplier_id":"70030","name":"Bureau Lefevre SARL","iban":"FR1420041010050500013M02606"},{"supplier_id":"70040","name":"Van Dijk Logistiek BV","iban":"NL91ABNA0417164300"},{"supplier_id":"70050","name":"Harbour Supplies Ltd","iban":"GB29NWBK60161331926819"}],"open_items":[{"supplier_id":"70020","document_number":"P-1","amount":{"amount":"1500.00","currency":"EUR"},"due_date":"2026-05-03","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70010","document_number":"P-2","amount":{"amount":"2210.45","currency":"EUR"},"due_date":"2026-05-31","discount_until":"2026-05-06","discount_pct":"2","blocked":false},{"supplier_id":"70020","document_number":"P-3","amount":{"amount":"-500.00","currency":"EUR"},"due_date":"2026-05-15","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70040","document_number":"P-4","amount":{"amount":"99.99","currency":"EUR"},"due_date":"2026-05-04","discount_until":null,"discount_pct":"0","blocked":true},{"supplier_id":"70010","document_number":"P-5","amount":{"amount":"460.10","currency":"EUR"},"due_date":"2026-05-31","discount_until":"2026-05-08","discount_pct":"2","blocked":false},{"supplier_id":"70030","document_number":"P-6","amount":{"amount":"75.00","currency":"EUR"},"due_date":"2026-05-06","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70030","document_number":"P-7","amount":{"amount":"-90.00","currency":"EUR"},"due_date":"2026-04-30","discount_until":null,"discount_pct":"0","blocked":false},{"supplier_id":"70050","document_number":"P-8","amount":{"amount":"640.35","currency":"EUR"},"due_date":"2026-05-29","discount_until":"2026-05-01","discount_pct":"3","blocked":false},{"supplier_id":"70050","document_number":"P-9","amount":{"amount":"18.40","currency":"EUR"},"due_date":"2026-05-02","discount_until":null,"discount_pct":"0","blocked":false}]}` | `{"payments":[{"supplier_id":"70010","name":"Nordwerk GmbH","account":"****3000","items":[{"document_number":"P-2","amount":{"amount":"2210.45","currency":"EUR"},"discount":{"amount":"44.21","currency":"EUR"},"paid":{"amount":"2166.24","currency":"EUR"}}],"discount":{"amount":"44.21","currency":"EUR"},"amount":{"amount":"2166.24","currency":"EUR"}},{"supplier_id":"70020","name":"Carta Uffici SRL","account":"****3456","items":[{"document_number":"P-1","amount":{"amount":"1500.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"1500.00","currency":"EUR"}},{"document_number":"P-3","amount":{"amount":"-500.00","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"-500.00","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"1000.00","currency":"EUR"}},{"supplier_id":"70050","name":"Harbour Supplies Ltd","account":"****6819","items":[{"document_number":"P-9","amount":{"amount":"18.40","currency":"EUR"},"discount":{"amount":"0.00","currency":"EUR"},"paid":{"amount":"18.40","currency":"EUR"}}],"discount":{"amount":"0.00","currency":"EUR"},"amount":{"amount":"18.40","currency":"EUR"}}],"total":{"amount":"3184.64","currency":"EUR"},"discount_taken":{"amount":"44.21","currency":"EUR"}}` |
+
+---
+
+## t44_intercompany_netting
+
+## Ticket TR-77: Monthly intercompany netting through the netting centre
+
+**From:** Group Treasury
+
+Our group companies invoice each other all month for goods, services and fees. Instead of paying every one of these invoices separately, we settle them once a month through a netting: each company's receivables from the other companies are set against its payables to them, and only the difference moves. All settlements go through the netting centre, which is Group Treasury, itself a company of the group. A company that owes more than it is owed pays the difference to the netting centre, and the netting centre pays each company that is owed more than it owes. No company pays another company directly.
+
+You get the settlement date, the company code of the netting centre, the companies that take part, and the open intercompany items from our IC hub. Each item shows the company that issued it (the creditor), the company that owes it (the debtor), its due date, its amount, and what has already been paid on it outside the netting.
+
+- An item is netted when it is due on or before the settlement date. Items due later wait for next month's netting.
+- Only what is still open is netted: the amount less what has already been paid. An item that is already paid in full is not part of the netting.
+- A credit note is an item with a negative amount: it reduces what the debtor owes the creditor. A company's receivables are the open amounts of the netted items it issued, and its payables those of the netted items it owes, credit notes included, so either can come out below zero.
+- Items in dispute stay out of the netting until the dispute is settled.
+- Some group companies do not take part in the netting yet. An item with such a company on either side is settled the usual way, outside the netting.
+
+For each company that takes part, in order of company code, give its receivables and its payables in the netting and its net position, which is the receivables less the payables: positive means the company receives money. List every company that takes part, also one with nothing to net. Then the settlement payments, in order of the company code of the company that pays the netting centre or is paid by it, each with the payer, the payee and the amount. A company with a net position of zero makes no payment, and neither does the netting centre for its own position. Last, the number of items netted, the total paid in to the netting centre and the total it pays out. All amounts are in EUR.
+
+### Examples
+Example 1. Settlement date 2026-06-30, netting centre GT00. Taking part: DE10, FR20, NL30, GT00.
+- IC-1001: DE10 invoiced FR20 50,000.00, due 2026-06-15.
+- IC-1002: FR20 invoiced NL30 30,000.00, due 2026-06-20.
+- IC-1003: NL30 invoiced DE10 10,000.00, due 2026-06-25.
+
+Result. Positions (receivables, payables, net): DE10 50,000.00, 10,000.00, 40,000.00; FR20 30,000.00, 50,000.00, -20,000.00; GT00 0.00, 0.00, 0.00; NL30 10,000.00, 30,000.00, -20,000.00. Payments: GT00 pays DE10 40,000.00; FR20 pays GT00 20,000.00; NL30 pays GT00 20,000.00. 3 items netted; paid in 40,000.00, paid out 40,000.00.
+
+Example 2. Settlement date 2026-07-31, netting centre GT00. Taking part: DE10, FR20, GT00.
+- IC-2001: DE10 invoiced FR20 12,000.00, due 2026-07-10, of which 2,000.00 is already paid.
+- IC-2002: FR20 invoiced DE10 4,500.00, due 2026-08-15.
+- IC-2003: FR20 invoiced DE10 1,500.00, due 2026-07-28.
+
+Result. Positions: DE10 10,000.00, 1,500.00, 8,500.00; FR20 1,500.00, 10,000.00, -8,500.00; GT00 0.00, 0.00, 0.00. Payments: GT00 pays DE10 8,500.00; FR20 pays GT00 8,500.00. 2 items netted (IC-2002 waits for August); paid in 8,500.00, paid out 8,500.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Participant {
+    company: string,          // company code
+    name: string
+}
+
+struct IcItem {
+    item_number: string,
+    creditor: string,         // company code of the company that issued the item
+    debtor: string,           // company code of the company that owes it
+    due_date: date,
+    amount: money[EUR],       // negative for a credit note
+    paid: money[EUR],         // already paid outside the netting
+    disputed: bool
+}
+
+struct Position {
+    company: string,
+    receivables: money[EUR],
+    payables: money[EUR],
+    net: money[EUR]           // receivables less payables, positive when the company receives
+}
+
+struct Settlement {
+    payer: string,            // company code
+    payee: string,            // company code
+    amount: money[EUR]
+}
+
+struct NettingResult {
+    positions: [Position],      // in order of company code
+    settlements: [Settlement],  // in order of company code
+    netted_items: int,
+    paid_in: money[EUR],      // paid to the netting centre
+    paid_out: money[EUR]      // paid by the netting centre
+}
+
+// The fields of the netting request are the parameters.
+@entry
+net_intercompany(settlement_date: date, netting_centre: string, participants: [Participant], items: [IcItem]) -> NettingResult {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+
+
+@dataclass
+class Participant:
+    company: str             # company code
+    name: str
+
+
+@dataclass
+class IcItem:
+    item_number: str
+    creditor: str            # company code of the company that issued the item
+    debtor: str              # company code of the company that owes it
+    due_date: date
+    amount: Decimal          # EUR; negative for a credit note
+    paid: Decimal            # EUR, already paid outside the netting
+    disputed: bool
+
+
+@dataclass
+class NettingRequest:        # the document that comes in
+    settlement_date: date
+    netting_centre: str      # company code of the netting centre
+    participants: list[Participant]
+    items: list[IcItem]
+
+
+@dataclass
+class Position:
+    company: str
+    receivables: Decimal     # EUR
+    payables: Decimal        # EUR
+    net: Decimal             # EUR; receivables less payables, positive when the company receives
+
+
+@dataclass
+class Settlement:
+    payer: str               # company code
+    payee: str               # company code
+    amount: Decimal          # EUR
+
+
+@dataclass
+class NettingResult:         # the document to return
+    positions: list[Position]      # in order of company code
+    settlements: list[Settlement]  # in order of company code
+    netted_items: int
+    paid_in: Decimal         # EUR, paid to the netting centre
+    paid_out: Decimal        # EUR, paid by the netting centre
+
+
+def net_intercompany(text: str) -> str:
+    """`text` is one JSON document with the fields of `NettingRequest`. Return one JSON document with the
+    fields of `NettingResult`."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | An item is netted when its due date is on or before the settlement date; later items are ignored. | Ticket ("due on or before the settlement date") | No |
+| R2 | The netted amount is amount − paid; an item whose open amount is zero is ignored entirely (not in the figures, not counted). | Ticket ("the amount less what has already been paid", "already paid in full is not part of the netting") | No |
+| R3 | A credit note (negative amount) adds its negative open amount to the creditor's receivables and the debtor's payables; these can go below zero. | Ticket ("reduces what the debtor owes the creditor ... credit notes included, so either can come out below zero") | No (the second sentence was added so that the columns are settled, not only the net). |
+| R4 | Disputed items are ignored. | Ticket | No |
+| R5 | An item is netted only when both creditor and debtor take part; otherwise it is ignored. | Ticket ("such a company on either side") | No |
+| R6 | One position per participating company, in ascending company code, the centre and companies with nothing to net included: receivables, payables, net = receivables − payables. | Ticket ("List every company that takes part, also one with nothing to net") | No |
+| R7 | Settlements: a negative net pays −net to the centre; a positive net is paid by the centre; zero nets and the centre's own position give no payment. | Ticket | No |
+| R8 | Settlements are ordered by the code of the company that is not the centre, payers and payees mixed; paid in and paid out are the sums of the two directions, and differ when the centre has items of its own. | Ticket ("in order of the company code of the company that pays the netting centre or is paid by it") | No |
+| R9 | `netted_items` counts the items that pass R1, R2, R4 and R5. | Ticket ("the number of items netted") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | an item due on the settlement date is netted; one due the next day waits | R1, R6 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-1","creditor":"DE10","debtor":"FR20","due_date":"2026-06-30","amount":{"amount":"8000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-2","creditor":"DE10","debtor":"NL30","due_date":"2026-07-01","amount":{"amount":"3000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"8000.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"8000.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"8000.00","currency":"EUR"},"net":{"amount":"-8000.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"8000.00","currency":"EUR"}},{"payer":"FR20","payee":"GT00","amount":{"amount":"8000.00","currency":"EUR"}}],"netted_items":1,"paid_in":{"amount":"8000.00","currency":"EUR"},"paid_out":{"amount":"8000.00","currency":"EUR"}}` |
+| 2 | an item paid in full outside the netting is not netted and not counted; a part-paid one nets its open part | R2, R9 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-3","creditor":"FR20","debtor":"DE10","due_date":"2026-06-05","amount":{"amount":"7500.00","currency":"EUR"},"paid":{"amount":"7500.00","currency":"EUR"},"disputed":false},{"item_number":"IC-4","creditor":"FR20","debtor":"NL30","due_date":"2026-06-12","amount":{"amount":"7500.00","currency":"EUR"},"paid":{"amount":"2499.99","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"5000.01","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"5000.01","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"5000.01","currency":"EUR"},"net":{"amount":"-5000.01","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"FR20","amount":{"amount":"5000.01","currency":"EUR"}},{"payer":"NL30","payee":"GT00","amount":{"amount":"5000.01","currency":"EUR"}}],"netted_items":1,"paid_in":{"amount":"5000.01","currency":"EUR"},"paid_out":{"amount":"5000.01","currency":"EUR"}}` |
+| 3 | a credit note lowers what the debtor owes (tempting: add it as a payable of the creditor) | R3 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-5","creditor":"NL30","debtor":"FR20","due_date":"2026-06-10","amount":{"amount":"20000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-6","creditor":"NL30","debtor":"FR20","due_date":"2026-06-18","amount":{"amount":"-2500.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"17500.00","currency":"EUR"},"net":{"amount":"-17500.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"17500.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"17500.00","currency":"EUR"}}],"settlements":[{"payer":"FR20","payee":"GT00","amount":{"amount":"17500.00","currency":"EUR"}},{"payer":"GT00","payee":"NL30","amount":{"amount":"17500.00","currency":"EUR"}}],"netted_items":2,"paid_in":{"amount":"17500.00","currency":"EUR"},"paid_out":{"amount":"17500.00","currency":"EUR"}}` |
+| 4 | credit notes larger than the invoices between two companies turn the direction of the payment | R3, R7 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-7","creditor":"DE10","debtor":"NL30","due_date":"2026-06-01","amount":{"amount":"1000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-8","creditor":"DE10","debtor":"NL30","due_date":"2026-06-02","amount":{"amount":"-1800.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"-800.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"-800.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"-800.00","currency":"EUR"},"net":{"amount":"800.00","currency":"EUR"}}],"settlements":[{"payer":"DE10","payee":"GT00","amount":{"amount":"800.00","currency":"EUR"}},{"payer":"GT00","payee":"NL30","amount":{"amount":"800.00","currency":"EUR"}}],"netted_items":2,"paid_in":{"amount":"800.00","currency":"EUR"},"paid_out":{"amount":"800.00","currency":"EUR"}}` |
+| 5 | an item in dispute is left out of the netting and the count | R4, R9 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-9","creditor":"FR20","debtor":"DE10","due_date":"2026-06-11","amount":{"amount":"6400.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":true},{"item_number":"IC-10","creditor":"DE10","debtor":"FR20","due_date":"2026-06-12","amount":{"amount":"900.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"900.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"900.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"900.00","currency":"EUR"},"net":{"amount":"-900.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"900.00","currency":"EUR"}},{"payer":"FR20","payee":"GT00","amount":{"amount":"900.00","currency":"EUR"}}],"netted_items":1,"paid_in":{"amount":"900.00","currency":"EUR"},"paid_out":{"amount":"900.00","currency":"EUR"}}` |
+| 6 | items with a company outside the netting, on either side, are settled outside it | R5 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-11","creditor":"DE10","debtor":"AT60","due_date":"2026-06-11","amount":{"amount":"5000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-12","creditor":"AT60","debtor":"FR20","due_date":"2026-06-12","amount":{"amount":"4000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-13","creditor":"NL30","debtor":"DE10","due_date":"2026-06-13","amount":{"amount":"1200.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"1200.00","currency":"EUR"},"net":{"amount":"-1200.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"1200.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"1200.00","currency":"EUR"}}],"settlements":[{"payer":"DE10","payee":"GT00","amount":{"amount":"1200.00","currency":"EUR"}},{"payer":"GT00","payee":"NL30","amount":{"amount":"1200.00","currency":"EUR"}}],"netted_items":1,"paid_in":{"amount":"1200.00","currency":"EUR"},"paid_out":{"amount":"1200.00","currency":"EUR"}}` |
+| 7 | the netting centre's own fee invoice: the debtor pays the centre, and the centre makes no payment to itself | R6, R7, R8 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-14","creditor":"GT00","debtor":"DE10","due_date":"2026-06-30","amount":{"amount":"1500.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-15","creditor":"GT00","debtor":"FR20","due_date":"2026-06-30","amount":{"amount":"900.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-16","creditor":"DE10","debtor":"FR20","due_date":"2026-06-20","amount":{"amount":"400.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"400.00","currency":"EUR"},"payables":{"amount":"1500.00","currency":"EUR"},"net":{"amount":"-1100.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"1300.00","currency":"EUR"},"net":{"amount":"-1300.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"2400.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"2400.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[{"payer":"DE10","payee":"GT00","amount":{"amount":"1100.00","currency":"EUR"}},{"payer":"FR20","payee":"GT00","amount":{"amount":"1300.00","currency":"EUR"}}],"netted_items":3,"paid_in":{"amount":"2400.00","currency":"EUR"},"paid_out":{"amount":"0.00","currency":"EUR"}}` |
+| 8 | a company whose receivables and payables cancel has a zero position and no payment; a company with no items is listed with zeros | R6, R7 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"IT40","name":"Delta Ricambi SpA"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-17","creditor":"DE10","debtor":"FR20","due_date":"2026-06-03","amount":{"amount":"2750.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-18","creditor":"FR20","debtor":"NL30","due_date":"2026-06-04","amount":{"amount":"2750.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"2750.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"2750.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"2750.00","currency":"EUR"},"payables":{"amount":"2750.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"IT40","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"2750.00","currency":"EUR"},"net":{"amount":"-2750.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"2750.00","currency":"EUR"}},{"payer":"NL30","payee":"GT00","amount":{"amount":"2750.00","currency":"EUR"}}],"netted_items":2,"paid_in":{"amount":"2750.00","currency":"EUR"},"paid_out":{"amount":"2750.00","currency":"EUR"}}` |
+| 9 | positions and payments in order of company code, payers and payees mixed, whatever the order of the participants | R6, R8 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"},{"company":"IT40","name":"Delta Ricambi SpA"},{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"ES50","name":"Epsilon Servicios SL"},{"company":"FR20","name":"Beta Composants SAS"}],"items":[{"item_number":"IC-19","creditor":"NL30","debtor":"ES50","due_date":"2026-06-08","amount":{"amount":"3100.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-20","creditor":"IT40","debtor":"DE10","due_date":"2026-06-09","amount":{"amount":"800.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-21","creditor":"FR20","debtor":"IT40","due_date":"2026-06-10","amount":{"amount":"450.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-22","creditor":"DE10","debtor":"NL30","due_date":"2026-06-11","amount":{"amount":"1000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"1000.00","currency":"EUR"},"payables":{"amount":"800.00","currency":"EUR"},"net":{"amount":"200.00","currency":"EUR"}},{"company":"ES50","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"3100.00","currency":"EUR"},"net":{"amount":"-3100.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"450.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"450.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"IT40","receivables":{"amount":"800.00","currency":"EUR"},"payables":{"amount":"450.00","currency":"EUR"},"net":{"amount":"350.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"3100.00","currency":"EUR"},"payables":{"amount":"1000.00","currency":"EUR"},"net":{"amount":"2100.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"200.00","currency":"EUR"}},{"payer":"ES50","payee":"GT00","amount":{"amount":"3100.00","currency":"EUR"}},{"payer":"GT00","payee":"FR20","amount":{"amount":"450.00","currency":"EUR"}},{"payer":"GT00","payee":"IT40","amount":{"amount":"350.00","currency":"EUR"}},{"payer":"GT00","payee":"NL30","amount":{"amount":"2100.00","currency":"EUR"}}],"netted_items":4,"paid_in":{"amount":"3100.00","currency":"EUR"},"paid_out":{"amount":"3100.00","currency":"EUR"}}` |
+| 10 | invoices both ways between two companies are netted to one payment | R6, R7 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-23","creditor":"DE10","debtor":"FR20","due_date":"2026-06-02","amount":{"amount":"18450.75","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-24","creditor":"FR20","debtor":"DE10","due_date":"2026-06-16","amount":{"amount":"19000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-25","creditor":"DE10","debtor":"FR20","due_date":"2026-06-29","amount":{"amount":"320.10","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"18770.85","currency":"EUR"},"payables":{"amount":"19000.00","currency":"EUR"},"net":{"amount":"-229.15","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"19000.00","currency":"EUR"},"payables":{"amount":"18770.85","currency":"EUR"},"net":{"amount":"229.15","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[{"payer":"DE10","payee":"GT00","amount":{"amount":"229.15","currency":"EUR"}},{"payer":"GT00","payee":"FR20","amount":{"amount":"229.15","currency":"EUR"}}],"netted_items":3,"paid_in":{"amount":"229.15","currency":"EUR"},"paid_out":{"amount":"229.15","currency":"EUR"}}` |
+| 11 | everything waits for next month: all positions zero, no payments, nothing netted | R1, R6, R9 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-26","creditor":"DE10","debtor":"FR20","due_date":"2026-07-15","amount":{"amount":"5000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-27","creditor":"NL30","debtor":"DE10","due_date":"2026-07-02","amount":{"amount":"250.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[],"netted_items":0,"paid_in":{"amount":"0.00","currency":"EUR"},"paid_out":{"amount":"0.00","currency":"EUR"}}` |
+| 12 | leap February: items due on 29 February 2028 are netted at the February settlement | R1 | `{"settlement_date":"2028-02-29","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-28","creditor":"NL30","debtor":"FR20","due_date":"2028-02-29","amount":{"amount":"640.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-29","creditor":"FR20","debtor":"NL30","due_date":"2028-03-01","amount":{"amount":"640.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"640.00","currency":"EUR"},"net":{"amount":"-640.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"640.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"640.00","currency":"EUR"}}],"settlements":[{"payer":"FR20","payee":"GT00","amount":{"amount":"640.00","currency":"EUR"}},{"payer":"GT00","payee":"NL30","amount":{"amount":"640.00","currency":"EUR"}}],"netted_items":1,"paid_in":{"amount":"640.00","currency":"EUR"},"paid_out":{"amount":"640.00","currency":"EUR"}}` |
+| 13 | a company that owes only the centre pays it; the centre also owes one company: paid in and paid out differ | R6, R7, R8 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-30","creditor":"GT00","debtor":"NL30","due_date":"2026-06-15","amount":{"amount":"2200.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-31","creditor":"FR20","debtor":"GT00","due_date":"2026-06-16","amount":{"amount":"700.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-32","creditor":"DE10","debtor":"FR20","due_date":"2026-06-17","amount":{"amount":"100.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"100.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"100.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"700.00","currency":"EUR"},"payables":{"amount":"100.00","currency":"EUR"},"net":{"amount":"600.00","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"2200.00","currency":"EUR"},"payables":{"amount":"700.00","currency":"EUR"},"net":{"amount":"1500.00","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"2200.00","currency":"EUR"},"net":{"amount":"-2200.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"100.00","currency":"EUR"}},{"payer":"GT00","payee":"FR20","amount":{"amount":"600.00","currency":"EUR"}},{"payer":"NL30","payee":"GT00","amount":{"amount":"2200.00","currency":"EUR"}}],"netted_items":3,"paid_in":{"amount":"2200.00","currency":"EUR"},"paid_out":{"amount":"700.00","currency":"EUR"}}` |
+| 14 | a month with every case: part payments, a credit note, a dispute, an outsider, a late item and the centre's fee | R1, R2, R3, R4, R5, R6, R7, R8, R9 | `{"settlement_date":"2026-06-30","netting_centre":"GT00","participants":[{"company":"DE10","name":"Alpha Maschinenbau GmbH"},{"company":"FR20","name":"Beta Composants SAS"},{"company":"NL30","name":"Gamma Distributie BV"},{"company":"IT40","name":"Delta Ricambi SpA"},{"company":"ES50","name":"Epsilon Servicios SL"},{"company":"GT00","name":"Group Treasury"}],"items":[{"item_number":"IC-40","creditor":"DE10","debtor":"FR20","due_date":"2026-06-05","amount":{"amount":"45210.40","currency":"EUR"},"paid":{"amount":"10000.00","currency":"EUR"},"disputed":false},{"item_number":"IC-41","creditor":"FR20","debtor":"IT40","due_date":"2026-06-09","amount":{"amount":"12800.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-42","creditor":"IT40","debtor":"DE10","due_date":"2026-06-12","amount":{"amount":"-640.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-43","creditor":"IT40","debtor":"DE10","due_date":"2026-06-12","amount":{"amount":"8320.55","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-44","creditor":"NL30","debtor":"ES50","due_date":"2026-06-30","amount":{"amount":"15000.00","currency":"EUR"},"paid":{"amount":"15000.00","currency":"EUR"},"disputed":false},{"item_number":"IC-45","creditor":"ES50","debtor":"NL30","due_date":"2026-06-20","amount":{"amount":"3999.90","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":true},{"item_number":"IC-46","creditor":"ES50","debtor":"AT60","due_date":"2026-06-21","amount":{"amount":"7000.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-47","creditor":"NL30","debtor":"FR20","due_date":"2026-07-01","amount":{"amount":"2500.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-48","creditor":"GT00","debtor":"IT40","due_date":"2026-06-30","amount":{"amount":"1250.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"disputed":false},{"item_number":"IC-49","creditor":"ES50","debtor":"FR20","due_date":"2026-06-25","amount":{"amount":"4180.25","currency":"EUR"},"paid":{"amount":"180.25","currency":"EUR"},"disputed":false}]}` | `{"positions":[{"company":"DE10","receivables":{"amount":"35210.40","currency":"EUR"},"payables":{"amount":"7680.55","currency":"EUR"},"net":{"amount":"27529.85","currency":"EUR"}},{"company":"ES50","receivables":{"amount":"4000.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"4000.00","currency":"EUR"}},{"company":"FR20","receivables":{"amount":"12800.00","currency":"EUR"},"payables":{"amount":"39210.40","currency":"EUR"},"net":{"amount":"-26410.40","currency":"EUR"}},{"company":"GT00","receivables":{"amount":"1250.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"1250.00","currency":"EUR"}},{"company":"IT40","receivables":{"amount":"7680.55","currency":"EUR"},"payables":{"amount":"14050.00","currency":"EUR"},"net":{"amount":"-6369.45","currency":"EUR"}},{"company":"NL30","receivables":{"amount":"0.00","currency":"EUR"},"payables":{"amount":"0.00","currency":"EUR"},"net":{"amount":"0.00","currency":"EUR"}}],"settlements":[{"payer":"GT00","payee":"DE10","amount":{"amount":"27529.85","currency":"EUR"}},{"payer":"GT00","payee":"ES50","amount":{"amount":"4000.00","currency":"EUR"}},{"payer":"FR20","payee":"GT00","amount":{"amount":"26410.40","currency":"EUR"}},{"payer":"IT40","payee":"GT00","amount":{"amount":"6369.45","currency":"EUR"}}],"netted_items":6,"paid_in":{"amount":"32779.85","currency":"EUR"},"paid_out":{"amount":"31529.85","currency":"EUR"}}` |
+
+---
+
+## t45_moving_average
+
+## Ticket MM-45: Stock values at the moving average price
+
+**From:** Inventory Accounting
+
+Our raw materials are valued at the moving average price. The new warehouse interface sends us the stock movements of one material for a month, and we need the stock value it should have after each movement, so that we can compare it with what the ERP posted. The document gives the stock at the start of the month (units and value) and the movements.
+
+- **Goods receipts.** A receipt adds its units and its value at the purchase order price (the `amount` of the receipt) to the stock.
+- **Goods issues.** An issue takes units out at the average price of the moment: the stock value × units issued / units in stock, rounded commercially to the cent. Don't round the average price first. An issue for more units than we have in stock at that moment means the counts are wrong: reject the whole month.
+- **Invoices.** The supplier's invoice comes later and is always for the whole quantity of one receipt (`receipt` names it). When its amount differs from the receipt's value, the difference belongs to the units of that receipt. If we still hold at least as many units in stock as the receipt brought in, the whole difference goes to the stock. If we hold fewer, because part of the material has already been issued, only the share for the units in stock goes to the stock: the difference × units in stock / units received, rounded commercially to the cent. The rest of the difference goes to the price difference account. If the stock is empty, all of it goes there. An invoice changes the value, never the units.
+
+The warehouse sends the movements in the order they were entered, which is not always the order of posting: an invoice is sometimes entered a few days late with its real posting date. Work through the movements by posting date; movements with the same posting date keep the order of the document. Return one line per movement, in that order: its document number, what it changed in the stock value (an issue takes value out, so its change is negative), what it put on the price difference account (0.00 for receipts and issues), and the units, value and average price of the stock after it. The average price is the stock value / units, rounded commercially to the cent; when no units are left there is no average price (null).
+
+Then return the totals: the value of all issues (as a positive amount), the total put on the price difference account, and the closing units and value. All amounts are in EUR.
+
+### Examples
+Example 1. Material RM-100, opening stock 100 units worth 1,000.00. Receipt GR-1 on 2026-03-02: 50 units, 500.00. Issue GI-1 on 2026-03-09: 60 units. Invoice IV-1 for GR-1 on 2026-03-12: 550.00.
+After GR-1: change 500.00, 150 units, 1,500.00, average 10.00. After GI-1: 1,500.00 × 60 / 150 = 600.00 out, so change -600.00, 90 units, 900.00, average 10.00. IV-1 is 50.00 above the receipt; we still hold 90 units, at least the 50 received, so all 50.00 goes to the stock: change 50.00, price difference 0.00, 90 units, 950.00, average 10.56. Totals: issues 600.00, price differences 0.00, closing 90 units worth 950.00.
+
+Example 2. Material RM-200, opening stock 10 units worth 45.00. Issue GI-7 on 2026-04-01: 10 units. Receipt GR-8 on 2026-04-03: 20 units, 100.00. Issue GI-9 on 2026-04-06: 3 units.
+After GI-7: change -45.00, 0 units, 0.00, no average price. After GR-8: change 100.00, 20 units, 100.00, average 5.00. After GI-9: change -15.00, 17 units, 85.00, average 5.00. Totals: issues 60.00, price differences 0.00, closing 17 units worth 85.00.
+
+**SARFAR declarations**
+
+```sfr
+struct Movement {
+    doc: string,                  // the document number
+    kind: string,                 // "receipt", "issue" or "invoice"
+    posted: date,                 // the posting date
+    quantity: int,                // units; for an invoice, the units of its receipt
+    amount: Option[money[EUR]],   // receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Option[string]       // invoice: the document number of its receipt; otherwise none
+    invariant quantity > 0
+}
+
+struct StockLine {
+    doc: string,
+    stock_change: money[EUR],         // what the movement changed in the stock value; negative for an issue
+    price_difference: money[EUR],     // what it put on the price difference account
+    quantity: int,                    // units in stock after the movement
+    value: money[EUR],                // stock value after the movement
+    average_price: Option[money[EUR]] // value / units after the movement; none when no units are left
+}
+
+struct StockValuation {
+    material: string,
+    lines: [StockLine],               // one per movement, by posting date, same date in the order of the document
+    issued: money[EUR],               // the value of all issues, positive
+    price_differences: money[EUR],    // the total put on the price difference account
+    closing_quantity: int,
+    closing_value: money[EUR]
+}
+
+// The fields of the document are the parameters.
+@entry
+value_stock(material: string, opening_quantity: int, opening_value: money[EUR], movements: [Movement]) -> Result[StockValuation, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+#   a value that may be absent (`Optional`) is null
+
+
+@dataclass
+class Movement:
+    doc: str                         # the document number
+    kind: str                        # "receipt", "issue" or "invoice"
+    posted: date                     # the posting date
+    quantity: int                    # units; for an invoice, the units of its receipt
+    amount: Optional[Decimal]        # EUR; receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Optional[str]           # invoice: the document number of its receipt; otherwise none
+
+    def __post_init__(self):
+        if self.quantity <= 0:
+            raise ValueError("quantity must be above zero")
+
+
+@dataclass
+class StockMovements:                # the document that comes in
+    material: str
+    opening_quantity: int
+    opening_value: Decimal           # EUR
+    movements: list[Movement]
+
+
+@dataclass
+class StockLine:
+    doc: str
+    stock_change: Decimal            # EUR; what the movement changed in the stock value; negative for an issue
+    price_difference: Decimal        # EUR; what it put on the price difference account
+    quantity: int                    # units in stock after the movement
+    value: Decimal                   # EUR; stock value after the movement
+    average_price: Optional[Decimal] # EUR; value / units after the movement; none when no units are left
+
+
+@dataclass
+class StockValuation:                # the document to return
+    material: str
+    lines: list[StockLine]           # one per movement, by posting date, same date in the order of the document
+    issued: Decimal                  # EUR; the value of all issues, positive
+    price_differences: Decimal       # EUR; the total put on the price difference account
+    closing_quantity: int
+    closing_value: Decimal           # EUR
+
+
+def value_stock(text: str) -> str:
+    """`text` is one JSON document with the fields of `StockMovements`. Return one JSON document with the
+    fields of `StockValuation`. Raise ValueError to reject the month."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Movements are processed and listed by posting date; the same date keeps the order of the document (a stable sort). | Ticket ("Work through the movements by posting date; movements with the same posting date keep the order of the document") | No |
+| R2 | Every movement gets a line, also an invoice that changes nothing (0.00 and 0.00). | Ticket ("Return one line per movement") | No |
+| R3 | An issue's value = stock value × units issued / units in stock, rounded half away from zero to the cent once; the price is not rounded first. Issuing the last units takes exactly the rest of the value. | Ticket ("the stock value × units issued / units in stock, rounded commercially to the cent. Don't round the average price first") | No |
+| R4 | An invoice's difference = invoiced amount − the receipt's value. When the units in stock at that moment are at least the receipt's units, all of it goes to the stock. The comparison is with the whole stock of the material, not with what is left of that receipt. | Ticket ("If we still hold at least as many units in stock as the receipt brought in, the whole difference goes to the stock") and standard practice for moving average (no lots are tracked) | No |
+| R5 | When the stock holds fewer units than were received: stock share = difference × units in stock / units received, rounded half away from zero; the price difference account gets the difference less that share. An empty stock: all to the price difference account. | Ticket | No |
+| R6 | Differences can be negative (invoice below the receipt); the same rules hold with the sign, and rounding is away from zero. | Ticket, standard practice | Mild: commercial rounding of a negative half cent is away from zero. |
+| R7 | An issue of more units than are in stock at that moment (in posting order) rejects the whole document. Issuing exactly the stock is allowed. | Ticket ("more units than we have in stock at that moment ... reject the whole month") | No |
+| R8 | An invoice changes the value, never the units. | Ticket | No |
+| R9 | The average price after a movement = value / units rounded half away from zero to the cent; null when no units are left. | Ticket | No |
+| R10 | Commercial rounding is half away from zero (0.025 → 0.03, 12.625 → 12.63, -0.225 → -0.23). | Ticket ("rounded commercially") | Mild |
+| R11 | Totals: `issued` is the sum of issue values as a positive amount; `price_differences` the signed sum of what went to the price difference account; closing units and value are those after the last movement. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | issues at value x units / stock, not at a rounded price: 100.00 x 3/7 = 42.86 (14.29 x 3 = 42.87 leaves a cent behind) | R3, R10 | `{"material":"RM-301","opening_quantity":7,"opening_value":{"amount":"100.00","currency":"EUR"},"movements":[{"doc":"GI-1","kind":"issue","posted":"2026-05-04","quantity":3,"amount":null,"receipt":null},{"doc":"GI-2","kind":"issue","posted":"2026-05-11","quantity":4,"amount":null,"receipt":null}]}` | `{"material":"RM-301","lines":[{"doc":"GI-1","stock_change":{"amount":"-42.86","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":4,"value":{"amount":"57.14","currency":"EUR"},"average_price":{"amount":"14.29","currency":"EUR"}},{"doc":"GI-2","stock_change":{"amount":"-57.14","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":0,"value":{"amount":"0.00","currency":"EUR"},"average_price":null}],"issued":{"amount":"100.00","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":0,"closing_value":{"amount":"0.00","currency":"EUR"}}` |
+| 2 | invoice after 70 of 100 received units were issued: 30/100 of the 60.00 difference to stock (18.00), 42.00 to price differences | R4, R5 | `{"material":"RM-302","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-05-02","quantity":100,"amount":{"amount":"1000.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-05-05","quantity":70,"amount":null,"receipt":null},{"doc":"IV-1","kind":"invoice","posted":"2026-05-10","quantity":100,"amount":{"amount":"1060.00","currency":"EUR"},"receipt":"GR-1"}]}` | `{"material":"RM-302","lines":[{"doc":"GR-1","stock_change":{"amount":"1000.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":100,"value":{"amount":"1000.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-700.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":30,"value":{"amount":"300.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"IV-1","stock_change":{"amount":"18.00","currency":"EUR"},"price_difference":{"amount":"42.00","currency":"EUR"},"quantity":30,"value":{"amount":"318.00","currency":"EUR"},"average_price":{"amount":"10.60","currency":"EUR"}}],"issued":{"amount":"700.00","currency":"EUR"},"price_differences":{"amount":"42.00","currency":"EUR"},"closing_quantity":30,"closing_value":{"amount":"318.00","currency":"EUR"}}` |
+| 3 | a credit difference of -0.45 x 5/10 = -0.225 goes to stock as -0.23 (away from zero), the rest -0.22 to price differences | R5, R6, R10 | `{"material":"RM-303","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-5","kind":"receipt","posted":"2026-06-01","quantity":10,"amount":{"amount":"50.00","currency":"EUR"},"receipt":null},{"doc":"GI-5","kind":"issue","posted":"2026-06-02","quantity":5,"amount":null,"receipt":null},{"doc":"IV-5","kind":"invoice","posted":"2026-06-08","quantity":10,"amount":{"amount":"49.55","currency":"EUR"},"receipt":"GR-5"}]}` | `{"material":"RM-303","lines":[{"doc":"GR-5","stock_change":{"amount":"50.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":10,"value":{"amount":"50.00","currency":"EUR"},"average_price":{"amount":"5.00","currency":"EUR"}},{"doc":"GI-5","stock_change":{"amount":"-25.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":5,"value":{"amount":"25.00","currency":"EUR"},"average_price":{"amount":"5.00","currency":"EUR"}},{"doc":"IV-5","stock_change":{"amount":"-0.23","currency":"EUR"},"price_difference":{"amount":"-0.22","currency":"EUR"},"quantity":5,"value":{"amount":"24.77","currency":"EUR"},"average_price":{"amount":"4.95","currency":"EUR"}}],"issued":{"amount":"25.00","currency":"EUR"},"price_differences":{"amount":"-0.22","currency":"EUR"},"closing_quantity":5,"closing_value":{"amount":"24.77","currency":"EUR"}}` |
+| 4 | an invoice entered after an issue but posted before it is processed first: all 40.00 to stock, and the issue is valued at the new average | R1, R4, R3 | `{"material":"RM-304","opening_quantity":10,"opening_value":{"amount":"100.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-02","quantity":40,"amount":{"amount":"400.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-03-20","quantity":30,"amount":null,"receipt":null},{"doc":"IV-1","kind":"invoice","posted":"2026-03-10","quantity":40,"amount":{"amount":"440.00","currency":"EUR"},"receipt":"GR-1"}]}` | `{"material":"RM-304","lines":[{"doc":"GR-1","stock_change":{"amount":"400.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"500.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"IV-1","stock_change":{"amount":"40.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"540.00","currency":"EUR"},"average_price":{"amount":"10.80","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-324.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":20,"value":{"amount":"216.00","currency":"EUR"},"average_price":{"amount":"10.80","currency":"EUR"}}],"issued":{"amount":"324.00","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":20,"closing_value":{"amount":"216.00","currency":"EUR"}}` |
+| 5 | an issue of 16 units with 15 in stock rejects the month | R7 | `{"material":"RM-305","opening_quantity":5,"opening_value":{"amount":"50.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-03","quantity":10,"amount":{"amount":"100.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-03-05","quantity":16,"amount":null,"receipt":null}]}` | error |
+| 6 | by posting date the issue comes before the receipt that is listed first, so 8 units are issued from 5: reject | R1, R7 | `{"material":"RM-306","opening_quantity":5,"opening_value":{"amount":"50.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-10","quantity":20,"amount":{"amount":"200.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-03-04","quantity":8,"amount":null,"receipt":null}]}` | error |
+| 7 | the whole stock is issued (allowed, no average price); the invoice then finds an empty stock and all 12.50 goes to price differences | R3, R5, R8, R9 | `{"material":"RM-307","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-3","kind":"receipt","posted":"2026-07-02","quantity":25,"amount":{"amount":"250.00","currency":"EUR"},"receipt":null},{"doc":"GI-3","kind":"issue","posted":"2026-07-03","quantity":25,"amount":null,"receipt":null},{"doc":"IV-3","kind":"invoice","posted":"2026-07-09","quantity":25,"amount":{"amount":"262.50","currency":"EUR"},"receipt":"GR-3"}]}` | `{"material":"RM-307","lines":[{"doc":"GR-3","stock_change":{"amount":"250.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":25,"value":{"amount":"250.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"GI-3","stock_change":{"amount":"-250.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":0,"value":{"amount":"0.00","currency":"EUR"},"average_price":null},{"doc":"IV-3","stock_change":{"amount":"0.00","currency":"EUR"},"price_difference":{"amount":"12.50","currency":"EUR"},"quantity":0,"value":{"amount":"0.00","currency":"EUR"},"average_price":null}],"issued":{"amount":"250.00","currency":"EUR"},"price_differences":{"amount":"12.50","currency":"EUR"},"closing_quantity":0,"closing_value":{"amount":"0.00","currency":"EUR"}}` |
+| 8 | average 101.00 / 8 = 12.625 shows as 12.63, and an issue of one unit is 12.63 (half-even gives 12.62) | R3, R9, R10 | `{"material":"RM-308","opening_quantity":4,"opening_value":{"amount":"50.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-08-03","quantity":4,"amount":{"amount":"51.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-08-04","quantity":1,"amount":null,"receipt":null}]}` | `{"material":"RM-308","lines":[{"doc":"GR-1","stock_change":{"amount":"51.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":8,"value":{"amount":"101.00","currency":"EUR"},"average_price":{"amount":"12.63","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-12.63","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":7,"value":{"amount":"88.37","currency":"EUR"},"average_price":{"amount":"12.62","currency":"EUR"}}],"issued":{"amount":"12.63","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":7,"closing_value":{"amount":"88.37","currency":"EUR"}}` |
+| 9 | the receipt's own units were partly issued, but the stock (70) still holds at least the 50 received: the whole difference goes to stock | R4 | `{"material":"RM-309","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-02","quantity":50,"amount":{"amount":"500.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-03-04","quantity":40,"amount":null,"receipt":null},{"doc":"GR-2","kind":"receipt","posted":"2026-03-06","quantity":60,"amount":{"amount":"660.00","currency":"EUR"},"receipt":null},{"doc":"IV-1","kind":"invoice","posted":"2026-03-09","quantity":50,"amount":{"amount":"520.00","currency":"EUR"},"receipt":"GR-1"}]}` | `{"material":"RM-309","lines":[{"doc":"GR-1","stock_change":{"amount":"500.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"500.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-400.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":10,"value":{"amount":"100.00","currency":"EUR"},"average_price":{"amount":"10.00","currency":"EUR"}},{"doc":"GR-2","stock_change":{"amount":"660.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":70,"value":{"amount":"760.00","currency":"EUR"},"average_price":{"amount":"10.86","currency":"EUR"}},{"doc":"IV-1","stock_change":{"amount":"20.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":70,"value":{"amount":"780.00","currency":"EUR"},"average_price":{"amount":"11.14","currency":"EUR"}}],"issued":{"amount":"400.00","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":70,"closing_value":{"amount":"780.00","currency":"EUR"}}` |
+| 10 | same posting date keeps the order of the document (an issue before a receipt on one day, a receipt before an issue on another), after the earlier receipt listed last is moved first | R1, R2, R3 | `{"material":"RM-310","opening_quantity":10,"opening_value":{"amount":"100.00","currency":"EUR"},"movements":[{"doc":"GI-1","kind":"issue","posted":"2026-03-05","quantity":5,"amount":null,"receipt":null},{"doc":"GR-1","kind":"receipt","posted":"2026-03-05","quantity":10,"amount":{"amount":"150.00","currency":"EUR"},"receipt":null},{"doc":"GR-2","kind":"receipt","posted":"2026-03-08","quantity":10,"amount":{"amount":"120.00","currency":"EUR"},"receipt":null},{"doc":"GI-2","kind":"issue","posted":"2026-03-08","quantity":12,"amount":null,"receipt":null},{"doc":"GR-0","kind":"receipt","posted":"2026-03-01","quantity":5,"amount":{"amount":"40.00","currency":"EUR"},"receipt":null}]}` | `{"material":"RM-310","lines":[{"doc":"GR-0","stock_change":{"amount":"40.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":15,"value":{"amount":"140.00","currency":"EUR"},"average_price":{"amount":"9.33","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-46.67","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":10,"value":{"amount":"93.33","currency":"EUR"},"average_price":{"amount":"9.33","currency":"EUR"}},{"doc":"GR-1","stock_change":{"amount":"150.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":20,"value":{"amount":"243.33","currency":"EUR"},"average_price":{"amount":"12.17","currency":"EUR"}},{"doc":"GR-2","stock_change":{"amount":"120.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":30,"value":{"amount":"363.33","currency":"EUR"},"average_price":{"amount":"12.11","currency":"EUR"}},{"doc":"GI-2","stock_change":{"amount":"-145.33","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":18,"value":{"amount":"218.00","currency":"EUR"},"average_price":{"amount":"12.11","currency":"EUR"}}],"issued":{"amount":"192.00","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":18,"closing_value":{"amount":"218.00","currency":"EUR"}}` |
+| 11 | an invoice below the receipt value with the stock all there lowers the stock value by 15.00; the next issue uses the lower average | R4, R6 | `{"material":"RM-311","opening_quantity":20,"opening_value":{"amount":"200.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-02","quantity":30,"amount":{"amount":"330.00","currency":"EUR"},"receipt":null},{"doc":"IV-1","kind":"invoice","posted":"2026-03-05","quantity":30,"amount":{"amount":"315.00","currency":"EUR"},"receipt":"GR-1"},{"doc":"GI-1","kind":"issue","posted":"2026-03-07","quantity":25,"amount":null,"receipt":null}]}` | `{"material":"RM-311","lines":[{"doc":"GR-1","stock_change":{"amount":"330.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"530.00","currency":"EUR"},"average_price":{"amount":"10.60","currency":"EUR"}},{"doc":"IV-1","stock_change":{"amount":"-15.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"515.00","currency":"EUR"},"average_price":{"amount":"10.30","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-257.50","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":25,"value":{"amount":"257.50","currency":"EUR"},"average_price":{"amount":"10.30","currency":"EUR"}}],"issued":{"amount":"257.50","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":25,"closing_value":{"amount":"257.50","currency":"EUR"}}` |
+| 12 | two invoices with shares: -5.00 x 5/10 and 30.00 x 5/40; the price difference total keeps the signs (-2.50 + 26.25) | R5, R6, R11 | `{"material":"RM-312","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-1","kind":"receipt","posted":"2026-03-01","quantity":40,"amount":{"amount":"200.00","currency":"EUR"},"receipt":null},{"doc":"GR-2","kind":"receipt","posted":"2026-03-02","quantity":10,"amount":{"amount":"80.00","currency":"EUR"},"receipt":null},{"doc":"GI-1","kind":"issue","posted":"2026-03-03","quantity":45,"amount":null,"receipt":null},{"doc":"IV-2","kind":"invoice","posted":"2026-03-04","quantity":10,"amount":{"amount":"75.00","currency":"EUR"},"receipt":"GR-2"},{"doc":"IV-1","kind":"invoice","posted":"2026-03-05","quantity":40,"amount":{"amount":"230.00","currency":"EUR"},"receipt":"GR-1"}]}` | `{"material":"RM-312","lines":[{"doc":"GR-1","stock_change":{"amount":"200.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":40,"value":{"amount":"200.00","currency":"EUR"},"average_price":{"amount":"5.00","currency":"EUR"}},{"doc":"GR-2","stock_change":{"amount":"80.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"280.00","currency":"EUR"},"average_price":{"amount":"5.60","currency":"EUR"}},{"doc":"GI-1","stock_change":{"amount":"-252.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":5,"value":{"amount":"28.00","currency":"EUR"},"average_price":{"amount":"5.60","currency":"EUR"}},{"doc":"IV-2","stock_change":{"amount":"-2.50","currency":"EUR"},"price_difference":{"amount":"-2.50","currency":"EUR"},"quantity":5,"value":{"amount":"25.50","currency":"EUR"},"average_price":{"amount":"5.10","currency":"EUR"}},{"doc":"IV-1","stock_change":{"amount":"3.75","currency":"EUR"},"price_difference":{"amount":"26.25","currency":"EUR"},"quantity":5,"value":{"amount":"29.25","currency":"EUR"},"average_price":{"amount":"5.85","currency":"EUR"}}],"issued":{"amount":"252.00","currency":"EUR"},"price_differences":{"amount":"23.75","currency":"EUR"},"closing_quantity":5,"closing_value":{"amount":"29.25","currency":"EUR"}}` |
+| 13 | share of 0.20 x 1/8 = 0.025 goes to stock as 0.03 (half-even gives 0.02), 0.17 to price differences | R5, R10 | `{"material":"RM-313","opening_quantity":0,"opening_value":{"amount":"0.00","currency":"EUR"},"movements":[{"doc":"GR-9","kind":"receipt","posted":"2026-09-01","quantity":8,"amount":{"amount":"20.00","currency":"EUR"},"receipt":null},{"doc":"GI-9","kind":"issue","posted":"2026-09-02","quantity":7,"amount":null,"receipt":null},{"doc":"IV-9","kind":"invoice","posted":"2026-09-03","quantity":8,"amount":{"amount":"20.20","currency":"EUR"},"receipt":"GR-9"}]}` | `{"material":"RM-313","lines":[{"doc":"GR-9","stock_change":{"amount":"20.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":8,"value":{"amount":"20.00","currency":"EUR"},"average_price":{"amount":"2.50","currency":"EUR"}},{"doc":"GI-9","stock_change":{"amount":"-17.50","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":1,"value":{"amount":"2.50","currency":"EUR"},"average_price":{"amount":"2.50","currency":"EUR"}},{"doc":"IV-9","stock_change":{"amount":"0.03","currency":"EUR"},"price_difference":{"amount":"0.17","currency":"EUR"},"quantity":1,"value":{"amount":"2.53","currency":"EUR"},"average_price":{"amount":"2.53","currency":"EUR"}}],"issued":{"amount":"17.50","currency":"EUR"},"price_differences":{"amount":"0.17","currency":"EUR"},"closing_quantity":1,"closing_value":{"amount":"2.53","currency":"EUR"}}` |
+| 14 | an invoice equal to the receipt value changes nothing but is still listed with 0.00 | R2, R4 | `{"material":"RM-314","opening_quantity":3,"opening_value":{"amount":"31.50","currency":"EUR"},"movements":[{"doc":"GR-4","kind":"receipt","posted":"2026-10-01","quantity":6,"amount":{"amount":"60.00","currency":"EUR"},"receipt":null},{"doc":"IV-4","kind":"invoice","posted":"2026-10-15","quantity":6,"amount":{"amount":"60.00","currency":"EUR"},"receipt":"GR-4"}]}` | `{"material":"RM-314","lines":[{"doc":"GR-4","stock_change":{"amount":"60.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":9,"value":{"amount":"91.50","currency":"EUR"},"average_price":{"amount":"10.17","currency":"EUR"}},{"doc":"IV-4","stock_change":{"amount":"0.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":9,"value":{"amount":"91.50","currency":"EUR"},"average_price":{"amount":"10.17","currency":"EUR"}}],"issued":{"amount":"0.00","currency":"EUR"},"price_differences":{"amount":"0.00","currency":"EUR"},"closing_quantity":9,"closing_value":{"amount":"91.50","currency":"EUR"}}` |
+| 15 | a full month: a late invoice posted between two issues takes a 50/80 share, and later issues use the new average | R1, R3, R4, R5, R11 | `{"material":"RM-315","opening_quantity":120,"opening_value":{"amount":"1474.80","currency":"EUR"},"movements":[{"doc":"GR-11","kind":"receipt","posted":"2026-03-02","quantity":80,"amount":{"amount":"1000.00","currency":"EUR"},"receipt":null},{"doc":"GI-11","kind":"issue","posted":"2026-03-04","quantity":150,"amount":null,"receipt":null},{"doc":"GI-12","kind":"issue","posted":"2026-03-12","quantity":30,"amount":null,"receipt":null},{"doc":"GR-12","kind":"receipt","posted":"2026-03-20","quantity":100,"amount":{"amount":"1310.00","currency":"EUR"},"receipt":null},{"doc":"GI-13","kind":"issue","posted":"2026-03-25","quantity":33,"amount":null,"receipt":null},{"doc":"IV-11","kind":"invoice","posted":"2026-03-08","quantity":80,"amount":{"amount":"1036.00","currency":"EUR"},"receipt":"GR-11"}]}` | `{"material":"RM-315","lines":[{"doc":"GR-11","stock_change":{"amount":"1000.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":200,"value":{"amount":"2474.80","currency":"EUR"},"average_price":{"amount":"12.37","currency":"EUR"}},{"doc":"GI-11","stock_change":{"amount":"-1856.10","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":50,"value":{"amount":"618.70","currency":"EUR"},"average_price":{"amount":"12.37","currency":"EUR"}},{"doc":"IV-11","stock_change":{"amount":"22.50","currency":"EUR"},"price_difference":{"amount":"13.50","currency":"EUR"},"quantity":50,"value":{"amount":"641.20","currency":"EUR"},"average_price":{"amount":"12.82","currency":"EUR"}},{"doc":"GI-12","stock_change":{"amount":"-384.72","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":20,"value":{"amount":"256.48","currency":"EUR"},"average_price":{"amount":"12.82","currency":"EUR"}},{"doc":"GR-12","stock_change":{"amount":"1310.00","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":120,"value":{"amount":"1566.48","currency":"EUR"},"average_price":{"amount":"13.05","currency":"EUR"}},{"doc":"GI-13","stock_change":{"amount":"-430.78","currency":"EUR"},"price_difference":{"amount":"0.00","currency":"EUR"},"quantity":87,"value":{"amount":"1135.70","currency":"EUR"},"average_price":{"amount":"13.05","currency":"EUR"}}],"issued":{"amount":"2671.60","currency":"EUR"},"price_differences":{"amount":"13.50","currency":"EUR"},"closing_quantity":87,"closing_value":{"amount":"1135.70","currency":"EUR"}}` |
+
+---
+
+## t46_po_budget_check
+
+## Ticket CO-46: Budget check before a purchase order is released
+
+**From:** Controlling
+
+Before a purchase order is released, purchasing must check it against the budgets. Please build the check that the ERP calls with the order.
+
+Each line of the order is charged to a cost centre and an account group. Its amount is quantity × unit price less the line discount in percent, rounded commercially to the cent. The line uses the budget of that cost centre and account group for the year in which the goods are delivered (the line's delivery date), because that is when the cost falls. The document carries the budgets we have; a cost centre and account group can have a budget for one year and none for the next.
+
+What is still available on a budget is the budget less what has already been spent and less what other open orders have already committed. Lines of this order that are charged to the same budget use it up one after the other, in the order of the lines: a line is checked together with the lines before it on that budget, whatever their own status.
+
+- If the line still fits into the budget, its status is `ok`.
+- We accept going over a budget by up to the tolerance of the document, a percentage of that year's budget, rounded commercially to the cent. A line that goes over the budget but stays within the tolerance is `tolerance`: the order can go out once the cost centre manager has approved it.
+- A line that goes beyond the tolerance is `over`.
+- A line for which there is no budget is `no budget`.
+
+The order is `released` when every line is `ok`, `approval` when some line is `tolerance` and none is `over` or `no budget`, and `blocked` otherwise.
+
+Return, for each line in the order of the document, its line number, its amount, what was available on its budget before this line (after the earlier lines of this order on the same budget; it can be negative, and it is null when there is no budget), and its status. Then the total amount of the order and the order's status. All amounts are in EUR.
+
+### Examples
+Example 1. Order 4500001234 of 2026-03-10, tolerance 5%.
+- line 10: cost centre 4100, account group IT-HW, delivery 2026-04-15, 4 × 850.00, no discount: 3,400.00
+- line 20: cost centre 4100, account group OFFICE, delivery 2026-03-20, 10 × 12.50, 10% discount: 112.50
+
+Budgets for 2026: 4100 / IT-HW 20,000.00, spent 12,000.00, committed 3,000.00, so 5,000.00 available; 4100 / OFFICE 2,000.00, spent 1,800.00, committed 50.00, so 150.00 available.
+Result: line 10 3,400.00, available 5,000.00, `ok`; line 20 112.50, available 150.00, `ok`. Total 3,512.50, order `released`.
+
+Example 2. Order 4500001300 of 2026-05-04, tolerance 5%.
+- line 10: cost centre 5200, account group SERVICES, delivery 2026-06-30, 1 × 650.00, no discount: 650.00
+
+Budget for 2026: 5200 / SERVICES 10,000.00, spent 9,000.00, committed 600.00, so 400.00 available.
+Result: line 10 650.00, available 400.00, `tolerance` (the budget is exceeded by 250.00, within the 500.00 that 5% allows). Total 650.00, order `approval`.
+
+**SARFAR declarations**
+
+```sfr
+struct OrderLine {
+    line: int,                    // the line number
+    cost_center: string,
+    account_group: string,
+    delivery_date: date,
+    quantity: int,                // above zero
+    unit_price: money[EUR],
+    discount_pct: decimal         // percent, 0 to 100
+    invariant quantity > 0
+    invariant discount_pct >= 0d && discount_pct <= 100d
+}
+
+struct Budget {
+    cost_center: string,
+    account_group: string,
+    year: int,
+    budget: money[EUR],           // the budget of the year
+    spent: money[EUR],            // actual costs already posted
+    committed: money[EUR]         // committed by other open orders
+}
+
+struct LineCheck {
+    line: int,
+    amount: money[EUR],
+    available: Option[money[EUR]], // available before this line; none when there is no budget
+    status: string                 // "ok", "tolerance", "over" or "no budget"
+}
+
+struct BudgetCheck {
+    po_number: string,
+    lines: [LineCheck],            // in the order of the document
+    total: money[EUR],
+    status: string                 // "released", "approval" or "blocked"
+}
+
+// The fields of the document are the parameters.
+@entry
+check_po_budget(po_number: string, order_date: date, tolerance_pct: decimal, lines: [OrderLine], budgets: [Budget]) -> BudgetCheck {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+#   a value that may be absent (`Optional`) is null
+
+
+@dataclass
+class OrderLine:
+    line: int                        # the line number
+    cost_center: str
+    account_group: str
+    delivery_date: date
+    quantity: int                    # above zero
+    unit_price: Decimal              # EUR
+    discount_pct: Decimal            # percent, 0 to 100
+
+    def __post_init__(self):
+        if self.quantity <= 0:
+            raise ValueError("quantity must be above zero")
+        if not (0 <= self.discount_pct <= 100):
+            raise ValueError("discount_pct must be from 0 to 100")
+
+
+@dataclass
+class Budget:
+    cost_center: str
+    account_group: str
+    year: int
+    budget: Decimal                  # EUR; the budget of the year
+    spent: Decimal                   # EUR; actual costs already posted
+    committed: Decimal               # EUR; committed by other open orders
+
+
+@dataclass
+class PurchaseOrder:                 # the document that comes in
+    po_number: str
+    order_date: date
+    tolerance_pct: Decimal
+    lines: list[OrderLine]
+    budgets: list[Budget]
+
+
+@dataclass
+class LineCheck:
+    line: int
+    amount: Decimal                  # EUR
+    available: Optional[Decimal]     # EUR; available before this line; none when there is no budget
+    status: str                      # "ok", "tolerance", "over" or "no budget"
+
+
+@dataclass
+class BudgetCheck:                   # the document to return
+    po_number: str
+    lines: list[LineCheck]           # in the order of the document
+    total: Decimal                   # EUR
+    status: str                      # "released", "approval" or "blocked"
+
+
+def check_po_budget(text: str) -> str:
+    """`text` is one JSON document with the fields of `PurchaseOrder`. Return one JSON document with the
+    fields of `BudgetCheck`."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Line amount = quantity × unit price × (100 − discount) / 100, rounded half away from zero to the cent per line; the order total is the sum of the rounded lines. | Ticket ("rounded commercially to the cent") | No |
+| R2 | A line uses the budget of its cost centre, its account group and the calendar year of its delivery date (not of the order date). A budget is one combination of all three. | Ticket ("for the year in which the goods are delivered (the line's delivery date)") | No |
+| R3 | Available on a budget = budget − spent − committed; it can be negative. | Ticket | No |
+| R4 | `ok` when the line amount ≤ what is available before the line (exactly equal is ok). | Ticket ("still fits into the budget") | No |
+| R5 | Lines of this order on the same budget are taken one after the other in document order; a line's available is after all earlier lines on that budget, whatever their status (an `over` line uses the budget too). | Ticket ("use it up one after the other ... whatever their own status") | No |
+| R6 | Tolerance = budget of the year × tolerance % / 100, rounded half away from zero to the cent. `tolerance` when the line goes over what is available by at most the tolerance (exactly the tolerance included); beyond it `over`. | Ticket ("by up to the tolerance ..., a percentage of that year's budget, rounded commercially to the cent") | Mild: "up to" includes the limit. Two tests sit on the limit (exactly at it, one cent over). |
+| R7 | Order: `blocked` when any line is `over` or `no budget`; else `approval` when any line is `tolerance`; else `released`. | Ticket | No |
+| R8 | A tolerance of 0% means any amount over what is available is `over`. | Ticket | No |
+| R9 | Commercial rounding is half away from zero (250.025 → 250.03, 50.025 → 50.03). | Ticket ("rounded commercially") | Mild |
+| R10 | A line without a budget for its cost centre, group and year is `no budget`, with `available` null; it is still in the order total. | Ticket ("it is null when there is no budget") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | two lines on one budget: each fits alone (1,500 and 1,000 of 2,000), together the second is 500.00 over, beyond the 400.00 tolerance | R4, R5, R7 | `{"po_number":"4500002001","order_date":"2026-02-02","tolerance_pct":"5","lines":[{"line":10,"cost_center":"3000","account_group":"IT-SW","delivery_date":"2026-03-01","quantity":1,"unit_price":{"amount":"1500.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"3000","account_group":"IT-SW","delivery_date":"2026-03-15","quantity":1,"unit_price":{"amount":"1000.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"3000","account_group":"IT-SW","year":2026,"budget":{"amount":"8000.00","currency":"EUR"},"spent":{"amount":"5000.00","currency":"EUR"},"committed":{"amount":"1000.00","currency":"EUR"}}]}` | `{"po_number":"4500002001","lines":[{"line":10,"amount":{"amount":"1500.00","currency":"EUR"},"available":{"amount":"2000.00","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"1000.00","currency":"EUR"},"available":{"amount":"500.00","currency":"EUR"},"status":"over"}],"total":{"amount":"2500.00","currency":"EUR"},"status":"blocked"}` |
+| 2 | ordered in December 2026, delivered in January 2027: checked against the 2027 budget (2026 is used up) | R2, R4 | `{"po_number":"4500002002","order_date":"2026-12-10","tolerance_pct":"5","lines":[{"line":10,"cost_center":"6100","account_group":"MAINT","delivery_date":"2027-01-15","quantity":2,"unit_price":{"amount":"1200.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"6100","account_group":"MAINT","year":2026,"budget":{"amount":"5000.00","currency":"EUR"},"spent":{"amount":"5000.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}},{"cost_center":"6100","account_group":"MAINT","year":2027,"budget":{"amount":"6000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"1200.00","currency":"EUR"}}]}` | `{"po_number":"4500002002","lines":[{"line":10,"amount":{"amount":"2400.00","currency":"EUR"},"available":{"amount":"4800.00","currency":"EUR"},"status":"ok"}],"total":{"amount":"2400.00","currency":"EUR"},"status":"released"}` |
+| 3 | a line exactly at what is available is ok; with 0% tolerance a line one cent above it is over | R4, R6, R8 | `{"po_number":"4500002003","order_date":"2026-06-01","tolerance_pct":"0","lines":[{"line":10,"cost_center":"4100","account_group":"TRAVEL","delivery_date":"2026-06-20","quantity":1,"unit_price":{"amount":"740.25","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"4200","account_group":"TRAVEL","delivery_date":"2026-06-20","quantity":1,"unit_price":{"amount":"300.01","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"4100","account_group":"TRAVEL","year":2026,"budget":{"amount":"3000.00","currency":"EUR"},"spent":{"amount":"1759.75","currency":"EUR"},"committed":{"amount":"500.00","currency":"EUR"}},{"cost_center":"4200","account_group":"TRAVEL","year":2026,"budget":{"amount":"3000.00","currency":"EUR"},"spent":{"amount":"2700.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002003","lines":[{"line":10,"amount":{"amount":"740.25","currency":"EUR"},"available":{"amount":"740.25","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"300.01","currency":"EUR"},"available":{"amount":"300.00","currency":"EUR"},"status":"over"}],"total":{"amount":"1040.26","currency":"EUR"},"status":"blocked"}` |
+| 4 | over the budget by exactly the tolerance (500.00 of 5% x 10,000.00) is still tolerance: order needs approval ⚑ | R6, R8 | `{"po_number":"4500002004","order_date":"2026-07-07","tolerance_pct":"5","lines":[{"line":10,"cost_center":"5200","account_group":"SERVICES","delivery_date":"2026-08-31","quantity":1,"unit_price":{"amount":"800.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"5200","account_group":"SERVICES","year":2026,"budget":{"amount":"10000.00","currency":"EUR"},"spent":{"amount":"9200.00","currency":"EUR"},"committed":{"amount":"500.00","currency":"EUR"}}]}` | `{"po_number":"4500002004","lines":[{"line":10,"amount":{"amount":"800.00","currency":"EUR"},"available":{"amount":"300.00","currency":"EUR"},"status":"tolerance"}],"total":{"amount":"800.00","currency":"EUR"},"status":"approval"}` |
+| 5 | over the budget by one cent more than the tolerance is over: order blocked ⚑ | R6, R7, R8 | `{"po_number":"4500002005","order_date":"2026-07-07","tolerance_pct":"5","lines":[{"line":10,"cost_center":"5200","account_group":"SERVICES","delivery_date":"2026-08-31","quantity":1,"unit_price":{"amount":"800.01","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"5200","account_group":"SERVICES","year":2026,"budget":{"amount":"10000.00","currency":"EUR"},"spent":{"amount":"9200.00","currency":"EUR"},"committed":{"amount":"500.00","currency":"EUR"}}]}` | `{"po_number":"4500002005","lines":[{"line":10,"amount":{"amount":"800.01","currency":"EUR"},"available":{"amount":"300.00","currency":"EUR"},"status":"over"}],"total":{"amount":"800.01","currency":"EUR"},"status":"blocked"}` |
+| 6 | tolerance 2.5% of 10,001.00 = 250.025 rounds to 250.03, so a line 250.03 over the budget is still tolerance (half-even gives over) | R6, R9 | `{"po_number":"4500002006","order_date":"2026-04-01","tolerance_pct":"2.5","lines":[{"line":10,"cost_center":"7000","account_group":"LAB","delivery_date":"2026-04-30","quantity":1,"unit_price":{"amount":"250.03","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"7000","account_group":"LAB","year":2026,"budget":{"amount":"10001.00","currency":"EUR"},"spent":{"amount":"9001.00","currency":"EUR"},"committed":{"amount":"1000.00","currency":"EUR"}}]}` | `{"po_number":"4500002006","lines":[{"line":10,"amount":{"amount":"250.03","currency":"EUR"},"available":{"amount":"0.00","currency":"EUR"},"status":"tolerance"}],"total":{"amount":"250.03","currency":"EUR"},"status":"approval"}` |
+| 7 | no budget for the delivery year, and none for that account group: both lines no budget with null available; order blocked | R2, R7, R10 | `{"po_number":"4500002007","order_date":"2026-11-20","tolerance_pct":"5","lines":[{"line":10,"cost_center":"4100","account_group":"IT-HW","delivery_date":"2027-02-01","quantity":1,"unit_price":{"amount":"999.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"4100","account_group":"FURNITURE","delivery_date":"2026-12-01","quantity":2,"unit_price":{"amount":"150.00","currency":"EUR"},"discount_pct":"0"},{"line":30,"cost_center":"4100","account_group":"IT-HW","delivery_date":"2026-12-15","quantity":1,"unit_price":{"amount":"100.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"4100","account_group":"IT-HW","year":2026,"budget":{"amount":"20000.00","currency":"EUR"},"spent":{"amount":"15000.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002007","lines":[{"line":10,"amount":{"amount":"999.00","currency":"EUR"},"available":null,"status":"no budget"},{"line":20,"amount":{"amount":"300.00","currency":"EUR"},"available":null,"status":"no budget"},{"line":30,"amount":{"amount":"100.00","currency":"EUR"},"available":{"amount":"5000.00","currency":"EUR"},"status":"ok"}],"total":{"amount":"1399.00","currency":"EUR"},"status":"blocked"}` |
+| 8 | a line that is over still uses up the budget: the next small line on the same budget sees -1,000.00 available and is over too | R5, R7 | `{"po_number":"4500002008","order_date":"2026-09-09","tolerance_pct":"5","lines":[{"line":10,"cost_center":"8800","account_group":"EVENTS","delivery_date":"2026-10-01","quantity":1,"unit_price":{"amount":"5000.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"8800","account_group":"EVENTS","delivery_date":"2026-10-02","quantity":1,"unit_price":{"amount":"100.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"8800","account_group":"EVENTS","year":2026,"budget":{"amount":"4000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002008","lines":[{"line":10,"amount":{"amount":"5000.00","currency":"EUR"},"available":{"amount":"4000.00","currency":"EUR"},"status":"over"},{"line":20,"amount":{"amount":"100.00","currency":"EUR"},"available":{"amount":"-1000.00","currency":"EUR"},"status":"over"}],"total":{"amount":"5100.00","currency":"EUR"},"status":"blocked"}` |
+| 9 | line amount rounded per line: 3 x 33.35 less 50% = 50.025 -> 50.03, one cent above the 50.02 available with 0% tolerance (half-even gives 50.02, ok) | R1, R8, R9 | `{"po_number":"4500002009","order_date":"2026-01-12","tolerance_pct":"0","lines":[{"line":10,"cost_center":"2100","account_group":"TOOLS","delivery_date":"2026-01-30","quantity":3,"unit_price":{"amount":"33.35","currency":"EUR"},"discount_pct":"50"},{"line":20,"cost_center":"2200","account_group":"TOOLS","delivery_date":"2026-01-30","quantity":7,"unit_price":{"amount":"14.99","currency":"EUR"},"discount_pct":"12.5"}],"budgets":[{"cost_center":"2100","account_group":"TOOLS","year":2026,"budget":{"amount":"1000.00","currency":"EUR"},"spent":{"amount":"900.00","currency":"EUR"},"committed":{"amount":"49.98","currency":"EUR"}},{"cost_center":"2200","account_group":"TOOLS","year":2026,"budget":{"amount":"500.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002009","lines":[{"line":10,"amount":{"amount":"50.03","currency":"EUR"},"available":{"amount":"50.02","currency":"EUR"},"status":"over"},{"line":20,"amount":{"amount":"91.81","currency":"EUR"},"available":{"amount":"500.00","currency":"EUR"},"status":"ok"}],"total":{"amount":"141.84","currency":"EUR"},"status":"blocked"}` |
+| 10 | what other orders have committed counts: only 200.00 is available, so 300.00 is 100.00 over, beyond the 90.00 tolerance | R3, R6 | `{"po_number":"4500002010","order_date":"2026-03-03","tolerance_pct":"3","lines":[{"line":10,"cost_center":"3300","account_group":"MARKETING","delivery_date":"2026-03-31","quantity":3,"unit_price":{"amount":"100.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"3300","account_group":"MARKETING","year":2026,"budget":{"amount":"3000.00","currency":"EUR"},"spent":{"amount":"1000.00","currency":"EUR"},"committed":{"amount":"1800.00","currency":"EUR"}}]}` | `{"po_number":"4500002010","lines":[{"line":10,"amount":{"amount":"300.00","currency":"EUR"},"available":{"amount":"200.00","currency":"EUR"},"status":"over"}],"total":{"amount":"300.00","currency":"EUR"},"status":"blocked"}` |
+| 11 | a budget already overspent beyond its tolerance: available is negative and even a small line is over | R3, R6 | `{"po_number":"4500002011","order_date":"2026-05-05","tolerance_pct":"10","lines":[{"line":10,"cost_center":"9100","account_group":"CATERING","delivery_date":"2026-05-06","quantity":1,"unit_price":{"amount":"0.50","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"9100","account_group":"CATERING","year":2026,"budget":{"amount":"1000.00","currency":"EUR"},"spent":{"amount":"1200.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002011","lines":[{"line":10,"amount":{"amount":"0.50","currency":"EUR"},"available":{"amount":"-200.00","currency":"EUR"},"status":"over"}],"total":{"amount":"0.50","currency":"EUR"},"status":"blocked"}` |
+| 12 | a budget is one cost centre AND one account group: three lines on three budgets each fit, though they would not if pooled | R2, R4 | `{"po_number":"4500002012","order_date":"2026-08-08","tolerance_pct":"0","lines":[{"line":10,"cost_center":"4100","account_group":"IT-HW","delivery_date":"2026-09-01","quantity":1,"unit_price":{"amount":"900.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"4200","account_group":"IT-HW","delivery_date":"2026-09-01","quantity":1,"unit_price":{"amount":"900.00","currency":"EUR"},"discount_pct":"0"},{"line":30,"cost_center":"4100","account_group":"OFFICE","delivery_date":"2026-09-01","quantity":1,"unit_price":{"amount":"900.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"4100","account_group":"IT-HW","year":2026,"budget":{"amount":"1000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}},{"cost_center":"4200","account_group":"IT-HW","year":2026,"budget":{"amount":"1000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}},{"cost_center":"4100","account_group":"OFFICE","year":2026,"budget":{"amount":"1000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002012","lines":[{"line":10,"amount":{"amount":"900.00","currency":"EUR"},"available":{"amount":"1000.00","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"900.00","currency":"EUR"},"available":{"amount":"1000.00","currency":"EUR"},"status":"ok"},{"line":30,"amount":{"amount":"900.00","currency":"EUR"},"available":{"amount":"1000.00","currency":"EUR"},"status":"ok"}],"total":{"amount":"2700.00","currency":"EUR"},"status":"released"}` |
+| 13 | lines in two delivery years on one cost centre and group: only lines of the same year use each other's budget | R2, R5 | `{"po_number":"4500002013","order_date":"2026-11-02","tolerance_pct":"5","lines":[{"line":10,"cost_center":"6100","account_group":"MAINT","delivery_date":"2026-12-10","quantity":1,"unit_price":{"amount":"700.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"6100","account_group":"MAINT","delivery_date":"2027-01-10","quantity":1,"unit_price":{"amount":"700.00","currency":"EUR"},"discount_pct":"0"},{"line":30,"cost_center":"6100","account_group":"MAINT","delivery_date":"2026-12-20","quantity":1,"unit_price":{"amount":"350.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"6100","account_group":"MAINT","year":2026,"budget":{"amount":"2000.00","currency":"EUR"},"spent":{"amount":"800.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}},{"cost_center":"6100","account_group":"MAINT","year":2027,"budget":{"amount":"2000.00","currency":"EUR"},"spent":{"amount":"0.00","currency":"EUR"},"committed":{"amount":"0.00","currency":"EUR"}}]}` | `{"po_number":"4500002013","lines":[{"line":10,"amount":{"amount":"700.00","currency":"EUR"},"available":{"amount":"1200.00","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"700.00","currency":"EUR"},"available":{"amount":"2000.00","currency":"EUR"},"status":"ok"},{"line":30,"amount":{"amount":"350.00","currency":"EUR"},"available":{"amount":"500.00","currency":"EUR"},"status":"ok"}],"total":{"amount":"1750.00","currency":"EUR"},"status":"released"}` |
+| 14 | three lines walk one budget from ok to tolerance (7.5% = 150.00) to over | R5, R6, R7 | `{"po_number":"4500002014","order_date":"2026-10-10","tolerance_pct":"7.5","lines":[{"line":10,"cost_center":"5500","account_group":"FLEET","delivery_date":"2026-10-31","quantity":2,"unit_price":{"amount":"400.00","currency":"EUR"},"discount_pct":"0"},{"line":20,"cost_center":"5500","account_group":"FLEET","delivery_date":"2026-11-15","quantity":1,"unit_price":{"amount":"300.00","currency":"EUR"},"discount_pct":"0"},{"line":30,"cost_center":"5500","account_group":"FLEET","delivery_date":"2026-11-30","quantity":1,"unit_price":{"amount":"60.00","currency":"EUR"},"discount_pct":"0"}],"budgets":[{"cost_center":"5500","account_group":"FLEET","year":2026,"budget":{"amount":"2000.00","currency":"EUR"},"spent":{"amount":"750.00","currency":"EUR"},"committed":{"amount":"250.00","currency":"EUR"}}]}` | `{"po_number":"4500002014","lines":[{"line":10,"amount":{"amount":"800.00","currency":"EUR"},"available":{"amount":"1000.00","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"300.00","currency":"EUR"},"available":{"amount":"200.00","currency":"EUR"},"status":"tolerance"},{"line":30,"amount":{"amount":"60.00","currency":"EUR"},"available":{"amount":"-100.00","currency":"EUR"},"status":"over"}],"total":{"amount":"1160.00","currency":"EUR"},"status":"blocked"}` |
+| 15 | a larger order: ok, tolerance and ok lines on several budgets and a discount; no line over, so approval | R1, R4, R5, R6, R7 | `{"po_number":"4500002015","order_date":"2026-06-15","tolerance_pct":"4","lines":[{"line":10,"cost_center":"4100","account_group":"IT-HW","delivery_date":"2026-07-01","quantity":12,"unit_price":{"amount":"189.90","currency":"EUR"},"discount_pct":"3"},{"line":20,"cost_center":"4100","account_group":"OFFICE","delivery_date":"2026-06-30","quantity":40,"unit_price":{"amount":"4.79","currency":"EUR"},"discount_pct":"0"},{"line":30,"cost_center":"4100","account_group":"IT-HW","delivery_date":"2026-07-15","quantity":2,"unit_price":{"amount":"1249.00","currency":"EUR"},"discount_pct":"8"},{"line":40,"cost_center":"4300","account_group":"IT-HW","delivery_date":"2026-07-01","quantity":5,"unit_price":{"amount":"310.00","currency":"EUR"},"discount_pct":"0"},{"line":50,"cost_center":"4100","account_group":"OFFICE","delivery_date":"2026-07-02","quantity":1,"unit_price":{"amount":"24.95","currency":"EUR"},"discount_pct":"15"}],"budgets":[{"cost_center":"4100","account_group":"IT-HW","year":2026,"budget":{"amount":"12000.00","currency":"EUR"},"spent":{"amount":"6400.00","currency":"EUR"},"committed":{"amount":"1500.00","currency":"EUR"}},{"cost_center":"4100","account_group":"OFFICE","year":2026,"budget":{"amount":"3000.00","currency":"EUR"},"spent":{"amount":"2650.25","currency":"EUR"},"committed":{"amount":"120.00","currency":"EUR"}},{"cost_center":"4300","account_group":"IT-HW","year":2026,"budget":{"amount":"8000.00","currency":"EUR"},"spent":{"amount":"2000.00","currency":"EUR"},"committed":{"amount":"500.00","currency":"EUR"}}]}` | `{"po_number":"4500002015","lines":[{"line":10,"amount":{"amount":"2210.44","currency":"EUR"},"available":{"amount":"4100.00","currency":"EUR"},"status":"ok"},{"line":20,"amount":{"amount":"191.60","currency":"EUR"},"available":{"amount":"229.75","currency":"EUR"},"status":"ok"},{"line":30,"amount":{"amount":"2298.16","currency":"EUR"},"available":{"amount":"1889.56","currency":"EUR"},"status":"tolerance"},{"line":40,"amount":{"amount":"1550.00","currency":"EUR"},"available":{"amount":"5500.00","currency":"EUR"},"status":"ok"},{"line":50,"amount":{"amount":"21.21","currency":"EUR"},"available":{"amount":"38.15","currency":"EUR"},"status":"ok"}],"total":{"amount":"6271.41","currency":"EUR"},"status":"approval"}` |
+
+---
+
+## t47_dunning_run
+
+## Ticket AR-47: Dunning run for one customer
+
+**From:** Accounts Receivable
+
+We are moving our dunning to the new ERP. The ERP calls a rule for each customer with the customer's open items and our dunning procedure, and prints the dunning notice from what the rule returns. Please write that rule.
+
+The procedure has numbered levels, 1, 2, 3 and so on, in that order. Each level says from how many days overdue an item reaches it and what we charge for a notice of that level. An item is overdue by the calendar days from its due date to the date of the run.
+
+- An item reaches the highest level whose days it has reached. But an item goes up at most one level per run: an item that was never dunned can only get level 1, and an item last dunned at level 1 can get at most level 2, however long it has been overdue. An item that stays at the level of its last dunning is dunned again at that level.
+- An item that was dunned before is dunned again only when at least the procedure's interval in days has passed since its last dunning. Until then it is left off the notice.
+- Items with a dunning block are never dunned, and neither are items whose open amount (the amount less what has already been paid on it) is below the procedure's minimum. Fully paid items are not in the extract.
+- Items that have not reached level 1 are not dunned.
+
+The notice lists the items that are dunned in this run, oldest due date first; items with the same due date keep the order of the extract. For each: the document number, the due date, the days overdue, the open amount and its new level. The notice has the highest level of its items, and we charge the charge of that level once per notice. The notice shows the open total, the charge and the total to pay. When nothing is dunned there is no notice: return level 0, no items, and 0.00 for the amounts.
+
+The notice also shows the customer's tax id, but only as four stars and its last four characters. All amounts are in EUR.
+
+### Examples
+Example 1. Customer C-1001, tax id DE811234567, run on 2026-03-31. Levels: 1 from 10 days with no charge, 2 from 24 days with 5.00, 3 from 38 days with 15.00. Interval 14 days, minimum 10.00.
+- INV-2, due 2026-02-28, 240.00, 40.00 paid, last dunned at level 1 on 2026-03-10
+- INV-1, due 2026-03-10, 500.00, nothing paid, never dunned
+
+INV-2 is 31 days overdue: that is level 2, and 21 days have passed since its last dunning. INV-1 is 21 days overdue: level 1. Notice: tax id ****4567, level 2; INV-2, 31 days, 200.00, level 2; INV-1, 21 days, 500.00, level 1. Open total 700.00, charge 5.00, total 705.00.
+
+Example 2. Customer C-1002, tax id ATU63987412, run on 2026-04-15, same procedure.
+- INV-7, due 2026-03-01, 80.00, nothing paid, never dunned, dunning block
+- INV-8, due 2026-04-10, 120.00, nothing paid, never dunned
+
+INV-7 is blocked and INV-8 is only 5 days overdue. No notice: tax id ****7412, level 0, no items, open total 0.00, charge 0.00, total 0.00.
+
+**SARFAR declarations**
+
+```sfr
+struct DunningLevel {
+    level: int,                    // 1, 2, 3, ... in that order
+    days: int,                     // an item reaches the level from this many days overdue
+    charge: money[EUR]             // the charge for a notice of this level
+}
+
+struct OpenItem {
+    document: string,
+    due_date: date,
+    amount: money[EUR],
+    paid: money[EUR],              // already paid on the item
+    last_level: int,               // the level of its last dunning; 0 when never dunned
+    last_dunned: Option[date],     // the date of its last dunning; none when never dunned
+    blocked: bool                  // a dunning block
+    invariant sign(paid) >= 0 && paid < amount
+}
+
+struct DunnedItem {
+    document: string,
+    due_date: date,
+    days_overdue: int,
+    open: money[EUR],
+    level: int                     // its new level
+}
+
+struct DunningNotice {
+    customer: string,
+    tax_id: string,                // the customer's tax id, masked: "****" and its last four characters
+    level: int,                    // 0 when nothing is dunned
+    items: [DunnedItem],           // oldest due date first, same due date in the order of the extract
+    open_total: money[EUR],
+    charge: money[EUR],
+    total: money[EUR]
+}
+
+// The fields of the document are the parameters. `tax_id` is a secret: never write it out in full.
+@entry
+dunning_run(customer: string, tax_id: secret[string], run_date: date, interval_days: int, min_amount: money[EUR], levels: [DunningLevel], items: [OpenItem]) -> DunningNotice {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+#   true/false is `true`, `false`; a value that may be absent (`Optional`) is null
+
+
+@dataclass
+class DunningLevel:
+    level: int                       # 1, 2, 3, ... in that order
+    days: int                        # an item reaches the level from this many days overdue
+    charge: Decimal                  # EUR; the charge for a notice of this level
+
+
+@dataclass
+class OpenItem:
+    document: str
+    due_date: date
+    amount: Decimal                  # EUR
+    paid: Decimal                    # EUR; already paid on the item
+    last_level: int                  # the level of its last dunning; 0 when never dunned
+    last_dunned: Optional[date]      # the date of its last dunning; none when never dunned
+    blocked: bool                    # a dunning block
+
+    def __post_init__(self):
+        if not (self.paid >= 0 and self.paid < self.amount):
+            raise ValueError("paid must be from 0 to below the amount")
+
+
+@dataclass
+class DunningRun:                    # the document that comes in
+    customer: str
+    tax_id: str                      # a secret: never write it out in full
+    run_date: date
+    interval_days: int
+    min_amount: Decimal              # EUR
+    levels: list[DunningLevel]
+    items: list[OpenItem]
+
+
+@dataclass
+class DunnedItem:
+    document: str
+    due_date: date
+    days_overdue: int
+    open: Decimal                    # EUR
+    level: int                       # its new level
+
+
+@dataclass
+class DunningNotice:                 # the document to return
+    customer: str
+    tax_id: str                      # the customer's tax id, masked: "****" and its last four characters
+    level: int                       # 0 when nothing is dunned
+    items: list[DunnedItem]          # oldest due date first, same due date in the order of the extract
+    open_total: Decimal              # EUR
+    charge: Decimal                  # EUR
+    total: Decimal                   # EUR
+
+
+def dunning_run(text: str) -> str:
+    """`text` is one JSON document with the fields of `DunningRun`. Return one JSON document with the
+    fields of `DunningNotice`. `tax_id` is a secret: never write it out in full."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Days overdue = calendar days from the due date to the run date (run − due). | Ticket ("the calendar days from its due date to the date of the run") | No |
+| R2 | The level by days is the highest level whose `days` ≤ days overdue ("from N days": exactly N reaches it). Below level 1's days (including 0 days and items not yet due) the item is not dunned. | Ticket ("from how many days overdue an item reaches it", "Items that have not reached level 1 are not dunned") | No |
+| R3 | New level = min(level by days, last level + 1). An item that stays at its last level is dunned again at it; at the highest level it stays there. | Ticket ("goes up at most one level per run ... dunned again at that level") | No |
+| R4 | An item with a last dunning date is dunned only when run date − last dunned ≥ interval days (exactly the interval is enough); otherwise it is left off. | Ticket ("only when at least the procedure's interval in days has passed") | No |
+| R5 | Blocked items are never dunned and play no part in the notice (not its level, not its totals). | Ticket | No |
+| R6 | Open amount = amount − paid; an item whose open amount is below the minimum is not dunned; exactly the minimum is dunned. | Ticket ("whose open amount (the amount less what has already been paid on it) is below the procedure's minimum") | No |
+| R7 | Notice items: by due date, oldest first; same due date in the order of the extract (stable). | Ticket | No |
+| R8 | Notice level = highest new level of the items on it; the charge is that level's charge, once per notice. | Ticket ("we charge the charge of that level once per notice") | No |
+| R9 | Nothing dunned: level 0, no items, open total, charge and total 0.00. | Ticket | No |
+| R10 | Calendar days, so leap years count. | Standard practice | No |
+| R11 | The tax id is returned as `****` and its last four characters. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | an item never dunned and 45 days overdue only gets level 1 (not 3), so no charge | R3, R8 | `{"customer":"C-2001","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-10","due_date":"2026-03-31","amount":{"amount":"300.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2001","tax_id":"****4567","level":1,"items":[{"document":"INV-10","due_date":"2026-03-31","days_overdue":45,"open":{"amount":"300.00","currency":"EUR"},"level":1}],"open_total":{"amount":"300.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"300.00","currency":"EUR"}}` |
+| 2 | last dunned exactly 14 days ago: dunned again (and capped at level 2); 13 days ago: left off the notice | R3, R4 | `{"customer":"C-2002","tax_id":"FR40303265045","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-11","due_date":"2026-04-01","amount":{"amount":"410.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-05-01","blocked":false},{"document":"INV-12","due_date":"2026-04-01","amount":{"amount":"220.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-05-02","blocked":false}]}` | `{"customer":"C-2002","tax_id":"****5045","level":2,"items":[{"document":"INV-11","due_date":"2026-04-01","days_overdue":44,"open":{"amount":"410.00","currency":"EUR"},"level":2}],"open_total":{"amount":"410.00","currency":"EUR"},"charge":{"amount":"5.00","currency":"EUR"},"total":{"amount":"415.00","currency":"EUR"}}` |
+| 3 | the minimum applies to the open amount: 100.00 with 95.00 paid is left off, open exactly 10.00 is dunned, 9.99 is left off | R5, R6 | `{"customer":"C-2003","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-13","due_date":"2026-04-20","amount":{"amount":"100.00","currency":"EUR"},"paid":{"amount":"95.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-14","due_date":"2026-04-20","amount":{"amount":"30.00","currency":"EUR"},"paid":{"amount":"20.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-15","due_date":"2026-04-20","amount":{"amount":"9.99","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2003","tax_id":"****4567","level":1,"items":[{"document":"INV-14","due_date":"2026-04-20","days_overdue":25,"open":{"amount":"10.00","currency":"EUR"},"level":1}],"open_total":{"amount":"10.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"10.00","currency":"EUR"}}` |
+| 4 | levels 1, 2 and 2 on one notice: notice level 2 and its charge 5.00 once (not 10.00) | R3, R8 | `{"customer":"C-2004","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-16","due_date":"2026-04-01","amount":{"amount":"150.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-17","due_date":"2026-03-20","amount":{"amount":"275.50","currency":"EUR"},"paid":{"amount":"25.50","currency":"EUR"},"last_level":1,"last_dunned":"2026-04-20","blocked":false},{"document":"INV-18","due_date":"2026-04-10","amount":{"amount":"89.90","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-04-25","blocked":false}]}` | `{"customer":"C-2004","tax_id":"****4567","level":2,"items":[{"document":"INV-17","due_date":"2026-03-20","days_overdue":56,"open":{"amount":"250.00","currency":"EUR"},"level":2},{"document":"INV-16","due_date":"2026-04-01","days_overdue":44,"open":{"amount":"150.00","currency":"EUR"},"level":1},{"document":"INV-18","due_date":"2026-04-10","days_overdue":35,"open":{"amount":"89.90","currency":"EUR"},"level":2}],"open_total":{"amount":"489.90","currency":"EUR"},"charge":{"amount":"5.00","currency":"EUR"},"total":{"amount":"494.90","currency":"EUR"}}` |
+| 5 | oldest due date first; two items with the same due date keep the order of the extract (INV-22 before INV-21) | R7 | `{"customer":"C-2005","tax_id":"NL859300119B01","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-23","due_date":"2026-04-20","amount":{"amount":"60.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-22","due_date":"2026-04-05","amount":{"amount":"70.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-20","due_date":"2026-03-30","amount":{"amount":"80.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-21","due_date":"2026-04-05","amount":{"amount":"90.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2005","tax_id":"****9B01","level":1,"items":[{"document":"INV-20","due_date":"2026-03-30","days_overdue":46,"open":{"amount":"80.00","currency":"EUR"},"level":1},{"document":"INV-22","due_date":"2026-04-05","days_overdue":40,"open":{"amount":"70.00","currency":"EUR"},"level":1},{"document":"INV-21","due_date":"2026-04-05","days_overdue":40,"open":{"amount":"90.00","currency":"EUR"},"level":1},{"document":"INV-23","due_date":"2026-04-20","days_overdue":25,"open":{"amount":"60.00","currency":"EUR"},"level":1}],"open_total":{"amount":"300.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"300.00","currency":"EUR"}}` |
+| 6 | exactly 10 days overdue reaches level 1, 9 days does not | R2 | `{"customer":"C-2006","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-24","due_date":"2026-05-05","amount":{"amount":"500.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-25","due_date":"2026-05-06","amount":{"amount":"500.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2006","tax_id":"****4567","level":1,"items":[{"document":"INV-24","due_date":"2026-05-05","days_overdue":10,"open":{"amount":"500.00","currency":"EUR"},"level":1}],"open_total":{"amount":"500.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"500.00","currency":"EUR"}}` |
+| 7 | exactly 24 days reaches level 2; at 23 days an item last dunned at level 1 stays at 1 and is dunned again | R2, R3 | `{"customer":"C-2007","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-26","due_date":"2026-04-21","amount":{"amount":"640.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-04-30","blocked":false},{"document":"INV-27","due_date":"2026-04-22","amount":{"amount":"360.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-04-30","blocked":false}]}` | `{"customer":"C-2007","tax_id":"****4567","level":2,"items":[{"document":"INV-26","due_date":"2026-04-21","days_overdue":24,"open":{"amount":"640.00","currency":"EUR"},"level":2},{"document":"INV-27","due_date":"2026-04-22","days_overdue":23,"open":{"amount":"360.00","currency":"EUR"},"level":1}],"open_total":{"amount":"1000.00","currency":"EUR"},"charge":{"amount":"5.00","currency":"EUR"},"total":{"amount":"1005.00","currency":"EUR"}}` |
+| 8 | leap year: 2028-02-20 to 2028-03-01 is 10 days (level 1); 2028-02-21 is only 9 | R2, R10 | `{"customer":"C-2008","tax_id":"DE298765432","run_date":"2028-03-01","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-28","due_date":"2028-02-20","amount":{"amount":"199.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-29","due_date":"2028-02-21","amount":{"amount":"199.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2008","tax_id":"****5432","level":1,"items":[{"document":"INV-28","due_date":"2028-02-20","days_overdue":10,"open":{"amount":"199.00","currency":"EUR"},"level":1}],"open_total":{"amount":"199.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"199.00","currency":"EUR"}}` |
+| 9 | an item at the highest level stays at 3 and is dunned again after the interval; charge 15.00 | R3, R4, R8 | `{"customer":"C-2009","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-30","due_date":"2026-02-24","amount":{"amount":"1250.00","currency":"EUR"},"paid":{"amount":"250.00","currency":"EUR"},"last_level":3,"last_dunned":"2026-04-15","blocked":false}]}` | `{"customer":"C-2009","tax_id":"****4567","level":3,"items":[{"document":"INV-30","due_date":"2026-02-24","days_overdue":80,"open":{"amount":"1000.00","currency":"EUR"},"level":3}],"open_total":{"amount":"1000.00","currency":"EUR"},"charge":{"amount":"15.00","currency":"EUR"},"total":{"amount":"1015.00","currency":"EUR"}}` |
+| 10 | every item was dunned within the interval or is blocked: no notice, level 0 and 0.00 | R4, R5, R9 | `{"customer":"C-2010","tax_id":"ATU63987412","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-31","due_date":"2026-02-01","amount":{"amount":"400.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-05-08","blocked":false},{"document":"INV-32","due_date":"2026-01-15","amount":{"amount":"900.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-03-01","blocked":true}]}` | `{"customer":"C-2010","tax_id":"****7412","level":0,"items":[],"open_total":{"amount":"0.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"0.00","currency":"EUR"}}` |
+| 11 | a blocked item does not count for the notice level: the notice is level 1 without a charge | R5, R8 | `{"customer":"C-2011","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-33","due_date":"2026-01-15","amount":{"amount":"900.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-03-01","blocked":true},{"document":"INV-34","due_date":"2026-04-25","amount":{"amount":"45.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2011","tax_id":"****4567","level":1,"items":[{"document":"INV-34","due_date":"2026-04-25","days_overdue":20,"open":{"amount":"45.00","currency":"EUR"},"level":1}],"open_total":{"amount":"45.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"45.00","currency":"EUR"}}` |
+| 12 | an item due on the run date and one not yet due are not dunned; the one 12 days overdue is | R2, R9 | `{"customer":"C-2012","tax_id":"DE811234567","run_date":"2026-05-15","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-35","due_date":"2026-05-15","amount":{"amount":"700.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-36","due_date":"2026-05-30","amount":{"amount":"700.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-37","due_date":"2026-05-03","amount":{"amount":"70.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2012","tax_id":"****4567","level":1,"items":[{"document":"INV-37","due_date":"2026-05-03","days_overdue":12,"open":{"amount":"70.00","currency":"EUR"},"level":1}],"open_total":{"amount":"70.00","currency":"EUR"},"charge":{"amount":"0.00","currency":"EUR"},"total":{"amount":"70.00","currency":"EUR"}}` |
+| 13 | a procedure with four levels and other charges: the notice takes the charge of level 3 (25.00), the top item's level | R3, R8 | `{"customer":"C-2013","tax_id":"FR40303265045","run_date":"2026-05-15","interval_days":10,"min_amount":{"amount":"5.00","currency":"EUR"},"levels":[{"level":1,"days":7,"charge":{"amount":"2.50","currency":"EUR"}},{"level":2,"days":21,"charge":{"amount":"10.00","currency":"EUR"}},{"level":3,"days":42,"charge":{"amount":"25.00","currency":"EUR"}},{"level":4,"days":63,"charge":{"amount":"40.00","currency":"EUR"}}],"items":[{"document":"INV-38","due_date":"2026-02-02","amount":{"amount":"310.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-04-20","blocked":false},{"document":"INV-39","due_date":"2026-04-28","amount":{"amount":"95.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false}]}` | `{"customer":"C-2013","tax_id":"****5045","level":3,"items":[{"document":"INV-38","due_date":"2026-02-02","days_overdue":102,"open":{"amount":"310.00","currency":"EUR"},"level":3},{"document":"INV-39","due_date":"2026-04-28","days_overdue":17,"open":{"amount":"95.00","currency":"EUR"},"level":1}],"open_total":{"amount":"405.00","currency":"EUR"},"charge":{"amount":"25.00","currency":"EUR"},"total":{"amount":"430.00","currency":"EUR"}}` |
+| 14 | a full run: blocked, below the minimum, within the interval, capped and re-dunned items, out of due-date order | R2, R3, R4, R5, R6, R7, R8 | `{"customer":"C-2014","tax_id":"NL859300119B01","run_date":"2026-06-30","interval_days":14,"min_amount":{"amount":"10.00","currency":"EUR"},"levels":[{"level":1,"days":10,"charge":{"amount":"0.00","currency":"EUR"}},{"level":2,"days":24,"charge":{"amount":"5.00","currency":"EUR"}},{"level":3,"days":38,"charge":{"amount":"15.00","currency":"EUR"}}],"items":[{"document":"INV-40","due_date":"2026-06-15","amount":{"amount":"1200.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-41","due_date":"2026-04-30","amount":{"amount":"560.00","currency":"EUR"},"paid":{"amount":"60.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-06-10","blocked":false},{"document":"INV-42","due_date":"2026-05-20","amount":{"amount":"88.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":1,"last_dunned":"2026-06-20","blocked":false},{"document":"INV-43","due_date":"2026-03-31","amount":{"amount":"2300.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-05-31","blocked":false},{"document":"INV-44","due_date":"2026-05-31","amount":{"amount":"15.00","currency":"EUR"},"paid":{"amount":"6.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-45","due_date":"2026-04-30","amount":{"amount":"730.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":true},{"document":"INV-46","due_date":"2026-06-25","amount":{"amount":"40.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":0,"last_dunned":null,"blocked":false},{"document":"INV-47","due_date":"2026-04-30","amount":{"amount":"125.00","currency":"EUR"},"paid":{"amount":"0.00","currency":"EUR"},"last_level":2,"last_dunned":"2026-06-16","blocked":false}]}` | `{"customer":"C-2014","tax_id":"****9B01","level":3,"items":[{"document":"INV-43","due_date":"2026-03-31","days_overdue":91,"open":{"amount":"2300.00","currency":"EUR"},"level":3},{"document":"INV-41","due_date":"2026-04-30","days_overdue":61,"open":{"amount":"500.00","currency":"EUR"},"level":2},{"document":"INV-47","due_date":"2026-04-30","days_overdue":61,"open":{"amount":"125.00","currency":"EUR"},"level":3},{"document":"INV-40","due_date":"2026-06-15","days_overdue":15,"open":{"amount":"1200.00","currency":"EUR"},"level":1}],"open_total":{"amount":"4125.00","currency":"EUR"},"charge":{"amount":"15.00","currency":"EUR"},"total":{"amount":"4140.00","currency":"EUR"}}` |
+
+---
+
+## t48_tax_codes
+
+## Ticket AP-52: Tax of supplier invoices by tax code
+
+**From:** Accounts Payable
+
+When we key in a supplier invoice, every line gets a tax code. The invoice brings the extract of the tax code table that it needs, and the table says what each code stands for: its kind and its rate in percent. Please have the system work out the tax of the invoice and the tax summary we post, in the way the tax office expects.
+
+The kinds of code:
+
+- `standard` and `reduced`: the supplier charges us tax at the code's rate.
+- `exempt`: there is no tax.
+- `reverse_charge`: the supplier is in another EU country and charges no tax. We have to declare the tax ourselves, at the code's rate on the net amount, and we pay the supplier only the net amount.
+
+Rates change now and then (think of the temporary cut in the second half of 2020), so the table can hold several versions of one code. Each version is valid from its `valid_from` date up to and including its `valid_to` date; the current version has no `valid_to`. What decides is the rate in force on the delivery date, not the invoice date. If a line has a tax code that the table does not know, or one with no version in force on the delivery date, reject the invoice; we would rather fix the table than guess.
+
+A line's amount is its quantity times its unit price. Returned goods come as lines with a negative quantity. Most suppliers print net prices, but petrol stations and other small receipts print only prices that include the tax, and the clerk keys those lines with the gross price (`price_includes_tax`). Exempt and reverse-charge lines carry no tax, so for them a gross price is simply the net price.
+
+The tax office wants the tax per tax code, not per line. For each code, work it out once on the total of its net-priced lines (that total × rate / 100) and once on the total of its gross-priced lines (the tax contained in that total: total × rate / (100 + rate)). Round each figure commercially to the cent. The code's base is its net-priced total plus its gross-priced total less the tax contained in it, so the gross prices we were charged stay exactly as printed.
+
+Return the invoice number and one tax line for each tax code used on the invoice, in the order in which the codes first appear on the invoice lines: the code, its kind, the rate that applied, the base and the tax (for a reverse-charge code, the tax we declare ourselves; for an exempt code, zero). Then the net total (all bases), the tax the supplier charges us, the reverse-charge tax we declare ourselves, and the amount we pay the supplier: the net total plus the tax charged. All amounts are in EUR.
+
+### Examples
+Example 1. Invoice ER-2026-0311 from Bürobedarf Klein, invoice date 2026-03-12, delivered 2026-03-10. Tax codes: V19 standard 19% from 2007-01-01 to 2020-06-30, V19 standard 16% from 2020-07-01 to 2020-12-31, V19 standard 19% from 2021-01-01; V7 reduced 7% from 2007-01-01 to 2020-06-30, V7 reduced 5% from 2020-07-01 to 2020-12-31, V7 reduced 7% from 2021-01-01. Lines: 10 × 4.20 copy paper on V19, net; 2 × 12.50 reference books on V7, net; 1 × 11.90 desk lamp on V19, gross.
+
+The rates in force on 10 March 2026 are 19% and 7%. V19: tax on the net-priced lines 42.00 × 19% = 7.98; tax contained in the gross-priced 11.90: 11.90 × 19 / 119 = 1.90, so base 42.00 + 11.90 − 1.90 = 52.00 and tax 7.98 + 1.90 = 9.88. V7: base 25.00, tax 1.75. Net total 77.00, tax charged 11.63, reverse-charge tax 0.00, amount payable 88.63.
+
+Example 2. Invoice AT-5521 from Maschinenbau Huber GmbH (Austria), invoice date 2026-05-04, delivered 2026-04-30. Tax codes: RC19 reverse charge 19% from 2021-01-01; EX0 exempt 0% from 2007-01-01. Lines: 3 × 150.00 spare parts on RC19, net; 1 × 25.00 transport insurance on EX0, net.
+
+RC19: base 450.00, tax 450.00 × 19% = 85.50, which we declare ourselves. EX0: base 25.00, tax 0.00. Net total 475.00, tax charged 0.00, reverse-charge tax 85.50, amount payable 475.00.
+
+**SARFAR declarations**
+
+```sfr
+struct TaxCode {
+    code: string,
+    kind: string,                 // "standard", "reduced", "exempt" or "reverse_charge"
+    rate: decimal,                // percent, such as 19
+    valid_from: date,             // first day of validity
+    valid_to: Option[date]        // last day of validity; None for the current version
+}
+
+struct InvoiceLine {
+    description: string,
+    tax_code: string,
+    quantity: int,                // negative for returned goods
+    unit_price: money[EUR],       // net, or gross when price_includes_tax
+    price_includes_tax: bool
+    invariant sign(unit_price) >= 0
+}
+
+struct TaxLine {
+    tax_code: string,
+    kind: string,
+    rate: decimal,                // the rate that applied
+    base: money[EUR],
+    tax: money[EUR]
+}
+
+struct InvoiceTax {
+    invoice_number: string,
+    tax_lines: [TaxLine],         // one for each tax code used, in the order the codes first appear on the lines
+    net_total: money[EUR],
+    tax_charged: money[EUR],      // the tax the supplier charges us
+    reverse_charge_tax: money[EUR],   // the tax we declare ourselves
+    amount_payable: money[EUR]    // what we pay the supplier
+}
+
+// The fields of the supplier invoice are the parameters.
+@entry
+invoice_tax(invoice_number: string, supplier: string, invoice_date: date, delivery_date: date, tax_codes: [TaxCode], items: [InvoiceLine]) -> Result[InvoiceTax, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+#   true/false are true and false; a value that may be absent (`Optional`) is null
+
+
+@dataclass
+class TaxCode:
+    code: str
+    kind: str                     # "standard", "reduced", "exempt" or "reverse_charge"
+    rate: Decimal                 # percent, such as 19
+    valid_from: date              # first day of validity
+    valid_to: Optional[date]      # last day of validity; None for the current version
+
+
+@dataclass
+class InvoiceLine:
+    description: str
+    tax_code: str
+    quantity: int                 # negative for returned goods
+    unit_price: Decimal           # EUR; net, or gross when price_includes_tax
+    price_includes_tax: bool
+
+    def __post_init__(self):
+        if self.unit_price < 0:
+            raise ValueError("unit price must not be negative")
+
+
+@dataclass
+class SupplierInvoice:            # the document that comes in
+    invoice_number: str
+    supplier: str
+    invoice_date: date
+    delivery_date: date
+    tax_codes: list[TaxCode]
+    items: list[InvoiceLine]
+
+
+@dataclass
+class TaxLine:
+    tax_code: str
+    kind: str
+    rate: Decimal                 # the rate that applied
+    base: Decimal                 # EUR
+    tax: Decimal                  # EUR
+
+
+@dataclass
+class InvoiceTax:                 # the document to return
+    invoice_number: str
+    tax_lines: list[TaxLine]      # one for each tax code used, in the order the codes first appear on the lines
+    net_total: Decimal            # EUR
+    tax_charged: Decimal          # EUR; the tax the supplier charges us
+    reverse_charge_tax: Decimal   # EUR; the tax we declare ourselves
+    amount_payable: Decimal       # EUR; what we pay the supplier
+
+
+def invoice_tax(text: str) -> str:
+    """`text` is one JSON document with the fields of `SupplierInvoice`. Return one JSON document with the
+    fields of `InvoiceTax`. Raise ValueError to reject the invoice."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | `standard` and `reduced` codes: the supplier charges tax at the code's rate. `exempt`: tax 0. `reverse_charge`: tax at the code's rate on the base, declared by us, not charged by the supplier. | Ticket (the list of kinds) | No |
+| R2 | The rate is the version in force on the delivery date, not on the invoice date. | Ticket ("What decides is the rate in force on the delivery date, not the invoice date") | No |
+| R3 | A version is in force from `valid_from` to `valid_to`, both days included; no `valid_to` means open-ended. | Ticket ("valid from its `valid_from` date up to and including its `valid_to` date; the current version has no `valid_to`") | No |
+| R4 | A line whose code is not in the table, or has no version in force on the delivery date: reject the invoice. | Ticket | No |
+| R5 | Line amount = quantity × unit price; a negative quantity (return) reduces its code's totals. | Ticket ("Returned goods come as lines with a negative quantity") | No |
+| R6 | Tax per code, never per line: once on the total of the code's net-priced lines (× rate / 100) and once on the total of its gross-priced lines (× rate / (100 + rate)), each rounded on its own, then added. | Ticket ("work it out once on the total of its net-priced lines … and once on the total of its gross-priced lines … Round each figure") | No. One test has both kinds of line on one code, where one rounding over both would give a cent less. |
+| R7 | Rounding is commercial: half away from zero, also for negative amounts. | Ticket ("rounded commercially") | Mild: commercial rounding is half away from zero. |
+| R8 | Base of a code = net-priced total + gross-priced total − the tax contained in the gross-priced total (rounded as in R6). | Ticket ("The code's base is …") | No |
+| R9 | On `exempt` and `reverse_charge` codes a gross price holds no tax: the full amount is base; the reverse-charge tax is then worked out on that base. | Ticket ("Exempt and reverse-charge lines carry no tax, so for them a gross price is simply the net price"; "at the code's rate on the net amount") | No |
+| R10 | One tax line for every code used on the invoice, in the order of first use on the lines, also when its base is 0.00. | Ticket ("one tax line for each tax code used on the invoice, in the order in which the codes first appear") | No |
+| R11 | Net total = sum of bases; tax charged = tax of `standard` and `reduced` codes; reverse-charge tax = tax of `reverse_charge` codes; amount payable = net total + tax charged (the reverse-charge tax is not paid to the supplier). | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | tax once per code on the net total: 8.97 x 19% = 1.70; per line it would be 3 x 0.57 = 1.71 | R6, R7 | `{"invoice_number":"ER-101","supplier":"Elektro Maier","invoice_date":"2026-02-03","delivery_date":"2026-02-02","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"USB cable","tax_code":"V19","quantity":1,"unit_price":{"amount":"2.99","currency":"EUR"},"price_includes_tax":false},{"description":"adapter","tax_code":"V19","quantity":1,"unit_price":{"amount":"2.99","currency":"EUR"},"price_includes_tax":false},{"description":"cable ties","tax_code":"V19","quantity":1,"unit_price":{"amount":"2.99","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-101","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"8.97","currency":"EUR"},"tax":{"amount":"1.70","currency":"EUR"}}],"net_total":{"amount":"8.97","currency":"EUR"},"tax_charged":{"amount":"1.70","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"10.67","currency":"EUR"}}` |
+| 2 | tax taken out of the gross total once per code: 29.97 holds 4.79; per line it would be 3 x 1.60 = 4.80, base 25.17 | R6, R8 | `{"invoice_number":"TS-88","supplier":"Tankstelle Ost","invoice_date":"2026-06-15","delivery_date":"2026-06-15","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"car wash","tax_code":"V19","quantity":1,"unit_price":{"amount":"9.99","currency":"EUR"},"price_includes_tax":true},{"description":"car wash","tax_code":"V19","quantity":1,"unit_price":{"amount":"9.99","currency":"EUR"},"price_includes_tax":true},{"description":"car wash","tax_code":"V19","quantity":1,"unit_price":{"amount":"9.99","currency":"EUR"},"price_includes_tax":true}]}` | `{"invoice_number":"TS-88","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"25.18","currency":"EUR"},"tax":{"amount":"4.79","currency":"EUR"}}],"net_total":{"amount":"25.18","currency":"EUR"},"tax_charged":{"amount":"4.79","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"29.97","currency":"EUR"}}` |
+| 3 | half a cent rounds up: 1.50 x 7% = 0.105 -> 0.11 (banker's rounding gives 0.10) | R7 | `{"invoice_number":"ER-102","supplier":"Buchhandlung Roth","invoice_date":"2026-01-20","delivery_date":"2026-01-19","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"booklet","tax_code":"V7","quantity":1,"unit_price":{"amount":"1.50","currency":"EUR"},"price_includes_tax":false},{"description":"shelf","tax_code":"V19","quantity":1,"unit_price":{"amount":"10.00","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-102","tax_lines":[{"tax_code":"V7","kind":"reduced","rate":"7","base":{"amount":"1.50","currency":"EUR"},"tax":{"amount":"0.11","currency":"EUR"}},{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"10.00","currency":"EUR"},"tax":{"amount":"1.90","currency":"EUR"}}],"net_total":{"amount":"11.50","currency":"EUR"},"tax_charged":{"amount":"2.01","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"13.51","currency":"EUR"}}` |
+| 4 | net-priced and gross-priced lines on one code are rounded apart: 3.51 + 6.79 = 10.30 (one rounding over both gives 10.29) | R6, R7, R8 | `{"invoice_number":"ER-103","supplier":"Werkstatt Lorenz","invoice_date":"2026-09-08","delivery_date":"2026-09-07","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"brake fluid","tax_code":"V19","quantity":3,"unit_price":{"amount":"6.15","currency":"EUR"},"price_includes_tax":false},{"description":"fuel receipt","tax_code":"V19","quantity":1,"unit_price":{"amount":"42.50","currency":"EUR"},"price_includes_tax":true}]}` | `{"invoice_number":"ER-103","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"54.16","currency":"EUR"},"tax":{"amount":"10.30","currency":"EUR"}}],"net_total":{"amount":"54.16","currency":"EUR"},"tax_charged":{"amount":"10.30","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"64.46","currency":"EUR"}}` |
+| 5 | delivered 31 Dec 2020, invoiced 4 Jan 2021: the 16% and 5% in force on the delivery date apply, the last day included | R2, R3 | `{"invoice_number":"ER-2021-004","supplier":"Gro\u00dfhandel Berg","invoice_date":"2021-01-04","delivery_date":"2020-12-31","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"office chairs","tax_code":"V19","quantity":2,"unit_price":{"amount":"50.00","currency":"EUR"},"price_includes_tax":false},{"description":"calendars","tax_code":"V7","quantity":4,"unit_price":{"amount":"10.00","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-2021-004","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"16","base":{"amount":"100.00","currency":"EUR"},"tax":{"amount":"16.00","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"5","base":{"amount":"40.00","currency":"EUR"},"tax":{"amount":"2.00","currency":"EUR"}}],"net_total":{"amount":"140.00","currency":"EUR"},"tax_charged":{"amount":"18.00","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"158.00","currency":"EUR"}}` |
+| 6 | delivered 30 June 2020, invoiced 3 July 2020: still the old 19% and 7% | R2, R3 | `{"invoice_number":"ER-2020-0703","supplier":"Gro\u00dfhandel Berg","invoice_date":"2020-07-03","delivery_date":"2020-06-30","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"monitor","tax_code":"V19","quantity":1,"unit_price":{"amount":"180.00","currency":"EUR"},"price_includes_tax":false},{"description":"journals","tax_code":"V7","quantity":3,"unit_price":{"amount":"8.50","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-2020-0703","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"180.00","currency":"EUR"},"tax":{"amount":"34.20","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"7","base":{"amount":"25.50","currency":"EUR"},"tax":{"amount":"1.79","currency":"EUR"}}],"net_total":{"amount":"205.50","currency":"EUR"},"tax_charged":{"amount":"35.99","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"241.49","currency":"EUR"}}` |
+| 7 | delivered on 1 July 2020, the first day of the 16% rate: 11.60 gross holds 1.60 at 16% (not 1.85 at 19%) | R2, R3, R8 | `{"invoice_number":"TS-2020-17","supplier":"Tankstelle Ost","invoice_date":"2020-07-01","delivery_date":"2020-07-01","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"windscreen fluid","tax_code":"V19","quantity":2,"unit_price":{"amount":"5.80","currency":"EUR"},"price_includes_tax":true},{"description":"map","tax_code":"V7","quantity":1,"unit_price":{"amount":"10.50","currency":"EUR"},"price_includes_tax":true}]}` | `{"invoice_number":"TS-2020-17","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"16","base":{"amount":"10.00","currency":"EUR"},"tax":{"amount":"1.60","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"5","base":{"amount":"10.00","currency":"EUR"},"tax":{"amount":"0.50","currency":"EUR"}}],"net_total":{"amount":"20.00","currency":"EUR"},"tax_charged":{"amount":"2.10","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"22.10","currency":"EUR"}}` |
+| 8 | a reverse-charge line keyed with its gross price holds no tax: base 238.00 + 61.50, tax 299.50 x 19% = 56.905 -> 56.91, not in the amount payable | R1, R7, R9, R11 | `{"invoice_number":"NL-7781","supplier":"Van Dijk Techniek B.V.","invoice_date":"2026-04-10","delivery_date":"2026-04-08","tax_codes":[{"code":"RC19","kind":"reverse_charge","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"pump","tax_code":"RC19","quantity":1,"unit_price":{"amount":"238.00","currency":"EUR"},"price_includes_tax":true},{"description":"service","tax_code":"RC19","quantity":1,"unit_price":{"amount":"61.50","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"NL-7781","tax_lines":[{"tax_code":"RC19","kind":"reverse_charge","rate":"19","base":{"amount":"299.50","currency":"EUR"},"tax":{"amount":"56.91","currency":"EUR"}}],"net_total":{"amount":"299.50","currency":"EUR"},"tax_charged":{"amount":"0.00","currency":"EUR"},"reverse_charge_tax":{"amount":"56.91","currency":"EUR"},"amount_payable":{"amount":"299.50","currency":"EUR"}}` |
+| 9 | an exempt line keyed gross keeps its full amount as base; the standard gross line gives up 9.50 | R1, R8, R9, R11 | `{"invoice_number":"TS-91","supplier":"Autohaus Weber","invoice_date":"2026-08-21","delivery_date":"2026-08-20","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"vehicle registration fee","tax_code":"EX0","quantity":1,"unit_price":{"amount":"35.00","currency":"EUR"},"price_includes_tax":true},{"description":"inspection","tax_code":"V19","quantity":1,"unit_price":{"amount":"59.50","currency":"EUR"},"price_includes_tax":true}]}` | `{"invoice_number":"TS-91","tax_lines":[{"tax_code":"EX0","kind":"exempt","rate":"0","base":{"amount":"35.00","currency":"EUR"},"tax":{"amount":"0.00","currency":"EUR"}},{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"50.00","currency":"EUR"},"tax":{"amount":"9.50","currency":"EUR"}}],"net_total":{"amount":"85.00","currency":"EUR"},"tax_charged":{"amount":"9.50","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"94.50","currency":"EUR"}}` |
+| 10 | returned goods: negative quantities reduce the code, and a code with only a return of 1.50 at 7% has tax -0.11 (half away from zero) | R5, R7, R11 | `{"invoice_number":"ER-104","supplier":"Papier Schmidt","invoice_date":"2026-10-05","delivery_date":"2026-10-02","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"toner","tax_code":"V19","quantity":5,"unit_price":{"amount":"20.00","currency":"EUR"},"price_includes_tax":false},{"description":"toner returned","tax_code":"V19","quantity":-1,"unit_price":{"amount":"20.00","currency":"EUR"},"price_includes_tax":false},{"description":"brochure returned","tax_code":"V7","quantity":-1,"unit_price":{"amount":"1.50","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-104","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"80.00","currency":"EUR"},"tax":{"amount":"15.20","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"7","base":{"amount":"-1.50","currency":"EUR"},"tax":{"amount":"-0.11","currency":"EUR"}}],"net_total":{"amount":"78.50","currency":"EUR"},"tax_charged":{"amount":"15.09","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"93.59","currency":"EUR"}}` |
+| 11 | a line with a tax code the table does not know rejects the invoice | R4 | `{"invoice_number":"ER-105","supplier":"Elektro Maier","invoice_date":"2026-02-10","delivery_date":"2026-02-09","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"lamp","tax_code":"V19","quantity":1,"unit_price":{"amount":"30.00","currency":"EUR"},"price_includes_tax":false},{"description":"bulbs","tax_code":"V16","quantity":2,"unit_price":{"amount":"4.00","currency":"EUR"},"price_includes_tax":false}]}` | error |
+| 12 | a code whose only version ended before the delivery date rejects the invoice | R3, R4 | `{"invoice_number":"ER-106","supplier":"Gro\u00dfhandel Berg","invoice_date":"2021-02-12","delivery_date":"2021-02-10","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null},{"code":"V5","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"}],"items":[{"description":"coffee","tax_code":"V5","quantity":2,"unit_price":{"amount":"6.00","currency":"EUR"},"price_includes_tax":false}]}` | error |
+| 13 | tax lines in the order the codes first appear on the invoice lines, not the order of the table | R10 | `{"invoice_number":"ER-107","supplier":"Kaufhaus Lenz","invoice_date":"2026-11-03","delivery_date":"2026-11-02","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"tea","tax_code":"V7","quantity":2,"unit_price":{"amount":"3.20","currency":"EUR"},"price_includes_tax":false},{"description":"kettle","tax_code":"V19","quantity":1,"unit_price":{"amount":"24.90","currency":"EUR"},"price_includes_tax":false},{"description":"biscuits","tax_code":"V7","quantity":1,"unit_price":{"amount":"2.10","currency":"EUR"},"price_includes_tax":false},{"description":"deposit fee","tax_code":"EX0","quantity":1,"unit_price":{"amount":"1.00","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-107","tax_lines":[{"tax_code":"V7","kind":"reduced","rate":"7","base":{"amount":"8.50","currency":"EUR"},"tax":{"amount":"0.60","currency":"EUR"}},{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"24.90","currency":"EUR"},"tax":{"amount":"4.73","currency":"EUR"}},{"tax_code":"EX0","kind":"exempt","rate":"0","base":{"amount":"1.00","currency":"EUR"},"tax":{"amount":"0.00","currency":"EUR"}}],"net_total":{"amount":"34.40","currency":"EUR"},"tax_charged":{"amount":"5.33","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"39.73","currency":"EUR"}}` |
+| 14 | a code whose lines cancel out is still listed, with base 0.00 and tax 0.00 | R5, R10 | `{"invoice_number":"ER-108","supplier":"M\u00f6bel Kraus","invoice_date":"2026-07-14","delivery_date":"2026-07-13","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"chair","tax_code":"V19","quantity":2,"unit_price":{"amount":"15.00","currency":"EUR"},"price_includes_tax":false},{"description":"chair returned","tax_code":"V19","quantity":-2,"unit_price":{"amount":"15.00","currency":"EUR"},"price_includes_tax":false},{"description":"cookbook","tax_code":"V7","quantity":1,"unit_price":{"amount":"19.80","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-108","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"19","base":{"amount":"0.00","currency":"EUR"},"tax":{"amount":"0.00","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"7","base":{"amount":"19.80","currency":"EUR"},"tax":{"amount":"1.39","currency":"EUR"}}],"net_total":{"amount":"19.80","currency":"EUR"},"tax_charged":{"amount":"1.39","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"21.19","currency":"EUR"}}` |
+| 15 | two reverse-charge codes: each declared at its own rate (61.50 x 7% = 4.305 -> 4.31), nothing charged by the supplier | R1, R6, R7, R11 | `{"invoice_number":"FR-2209","supplier":"Librairie Martin SARL","invoice_date":"2026-03-30","delivery_date":"2026-03-27","tax_codes":[{"code":"RC19","kind":"reverse_charge","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"RC7","kind":"reverse_charge","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"books","tax_code":"RC7","quantity":3,"unit_price":{"amount":"20.50","currency":"EUR"},"price_includes_tax":false},{"description":"display stand","tax_code":"RC19","quantity":1,"unit_price":{"amount":"119.00","currency":"EUR"},"price_includes_tax":true},{"description":"posters","tax_code":"RC19","quantity":2,"unit_price":{"amount":"7.25","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"FR-2209","tax_lines":[{"tax_code":"RC7","kind":"reverse_charge","rate":"7","base":{"amount":"61.50","currency":"EUR"},"tax":{"amount":"4.31","currency":"EUR"}},{"tax_code":"RC19","kind":"reverse_charge","rate":"19","base":{"amount":"133.50","currency":"EUR"},"tax":{"amount":"25.37","currency":"EUR"}}],"net_total":{"amount":"195.00","currency":"EUR"},"tax_charged":{"amount":"0.00","currency":"EUR"},"reverse_charge_tax":{"amount":"29.68","currency":"EUR"},"amount_payable":{"amount":"195.00","currency":"EUR"}}` |
+| 16 | a full invoice of the second half of 2020: 16% and 5%, net and gross lines, a return and an exempt fee | R2, R5, R6, R8, R9, R10, R11 | `{"invoice_number":"ER-2020-1188","supplier":"B\u00fcrobedarf Klein","invoice_date":"2020-11-30","delivery_date":"2020-11-27","tax_codes":[{"code":"V19","kind":"standard","rate":"19","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V19","kind":"standard","rate":"16","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V19","kind":"standard","rate":"19","valid_from":"2021-01-01","valid_to":null},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2007-01-01","valid_to":"2020-06-30"},{"code":"V7","kind":"reduced","rate":"5","valid_from":"2020-07-01","valid_to":"2020-12-31"},{"code":"V7","kind":"reduced","rate":"7","valid_from":"2021-01-01","valid_to":null},{"code":"EX0","kind":"exempt","rate":"0","valid_from":"2007-01-01","valid_to":null}],"items":[{"description":"printer","tax_code":"V19","quantity":1,"unit_price":{"amount":"249.00","currency":"EUR"},"price_includes_tax":false},{"description":"paper","tax_code":"V19","quantity":6,"unit_price":{"amount":"3.85","currency":"EUR"},"price_includes_tax":false},{"description":"taxi receipt","tax_code":"V19","quantity":1,"unit_price":{"amount":"23.20","currency":"EUR"},"price_includes_tax":true},{"description":"dictionary","tax_code":"V7","quantity":1,"unit_price":{"amount":"21.00","currency":"EUR"},"price_includes_tax":true},{"description":"paper returned","tax_code":"V19","quantity":-1,"unit_price":{"amount":"3.85","currency":"EUR"},"price_includes_tax":false},{"description":"postage","tax_code":"EX0","quantity":1,"unit_price":{"amount":"4.95","currency":"EUR"},"price_includes_tax":true},{"description":"magazines","tax_code":"V7","quantity":2,"unit_price":{"amount":"4.15","currency":"EUR"},"price_includes_tax":false}]}` | `{"invoice_number":"ER-2020-1188","tax_lines":[{"tax_code":"V19","kind":"standard","rate":"16","base":{"amount":"288.25","currency":"EUR"},"tax":{"amount":"46.12","currency":"EUR"}},{"tax_code":"V7","kind":"reduced","rate":"5","base":{"amount":"28.30","currency":"EUR"},"tax":{"amount":"1.42","currency":"EUR"}},{"tax_code":"EX0","kind":"exempt","rate":"0","base":{"amount":"4.95","currency":"EUR"},"tax":{"amount":"0.00","currency":"EUR"}}],"net_total":{"amount":"321.50","currency":"EUR"},"tax_charged":{"amount":"47.54","currency":"EUR"},"reverse_charge_tax":{"amount":"0.00","currency":"EUR"},"amount_payable":{"amount":"369.04","currency":"EUR"}}` |
+
+---
+
+## t49_cost_allocation
+
+## Ticket CO-63: Month-end allocation of the service cost centres
+
+**From:** Controlling
+
+At month end we pass the costs of our service cost centres (canteen, IT, buildings and so on) on to the cost centres that use their services. We do it in steps, the step-down method, and today a spreadsheet does it. Please have the system run the allocation.
+
+The cost of a cost centre for the month is the sum of its postings dated in the period, the first and the last day included. The extract we send also holds postings of the days just before and after the period; leave those out. Postings can be negative (credit notes, corrections, canteen income).
+
+The run lists the service cost centres in the order of the steps, each with the key it is allocated by: `headcount`, `square_metres` or `pcs` (number of PCs), as recorded on each cost centre. In its step a service cost centre passes on everything it has at that point: its own costs plus whatever it received in earlier steps. That amount is spread over the other cost centres in proportion to their figure for the key. A service cost centre whose step is done receives nothing more, so the canteen never gets back any IT costs once it has been allocated; a service cost centre whose step comes later does receive from the earlier ones. A cost centre with none of the key gets nothing.
+
+Round each share commercially to the cent. The shares of one step must add up to exactly what the service cost centre passes on, so put any rounding difference on the receiver with the largest figure for the key (if several share the largest, the one that comes first in the cost centre list).
+
+Reject the run if a posting or a step names a cost centre that is not in the list, or if a service cost centre has nobody left to pass its costs on to because none of the remaining cost centres has any of its key.
+
+Return the run id and the allocation lines, step by step and within a step in the order of the cost centre list: one line for each receiver with a figure above zero, with the service cost centre, the receiver and the amount. Then, for every cost centre in the order of the list: its own costs for the month, what it received, what it passed on, and its final cost (own costs plus received less passed on, which is zero for a service cost centre). All amounts are in EUR.
+
+### Examples
+Example 1. Run 2026-03, period 2026-03-01 to 2026-03-31. Cost centres (headcount, square metres, PCs): CANTEEN (3, 80, 1), IT (4, 50, 6), PROD (20, 600, 4), SALES (8, 120, 10). Steps: CANTEEN by headcount, then IT by PCs. Postings: CANTEEN 7,000.00 on 2026-03-31; IT 12,000.00 on 2026-03-15; PROD 50,000.00 on 2026-03-20; SALES 20,000.00 on 2026-03-20.
+
+Step 1: CANTEEN passes on 7,000.00 by headcount to IT, PROD and SALES (4 + 20 + 8 = 32): 875.00, 4,375.00 and 1,750.00. Step 2: IT passes on 12,000.00 + 875.00 = 12,875.00 by PCs to PROD and SALES (4 + 10 = 14; CANTEEN is done): 3,678.57 and 9,196.43. Final costs: CANTEEN 0.00, IT 0.00, PROD 58,053.57, SALES 30,946.43.
+
+Example 2. Run 2026-04, period 2026-04-01 to 2026-04-30. Cost centres (headcount, square metres, PCs): BUILDINGS (1, 20, 1), WORKSHOP (6, 150.5, 2), OFFICE (5, 49.5, 5). Steps: BUILDINGS by square metres. Postings: BUILDINGS 1,500.00 on 2026-04-01 and 900.00 on 2026-04-30.
+
+BUILDINGS passes on 2,400.00 by square metres (150.5 + 49.5 = 200): WORKSHOP 1,806.00 and OFFICE 594.00. Final costs: BUILDINGS 0.00, WORKSHOP 1,806.00, OFFICE 594.00.
+
+**SARFAR declarations**
+
+```sfr
+struct CostCentre {
+    code: string,
+    headcount: int,
+    square_metres: decimal,
+    pcs: int                      // number of PCs
+}
+
+struct Sender {
+    cost_centre: string,          // a service cost centre
+    key: string                   // "headcount", "square_metres" or "pcs"
+}
+
+struct CostPosting {
+    cost_centre: string,
+    posting_date: date,
+    amount: money[EUR]            // negative for credits and corrections
+}
+
+struct AllocationLine {
+    sender: string,
+    receiver: string,
+    amount: money[EUR]
+}
+
+struct CostCentreResult {
+    cost_centre: string,
+    own_costs: money[EUR],
+    received: money[EUR],
+    passed_on: money[EUR],
+    final_cost: money[EUR]
+}
+
+struct AllocationRun {
+    run_id: string,
+    allocations: [AllocationLine],        // step by step; within a step in the order of the cost centre list
+    cost_centres: [CostCentreResult]      // every cost centre, in the order of the list
+}
+
+// The fields of the allocation run document are the parameters. `senders` are the steps, in order.
+@entry
+allocate_costs(run_id: string, period_from: date, period_to: date, cost_centres: [CostCentre], senders: [Sender], postings: [CostPosting]) -> Result[AllocationRun, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage, square metres) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+
+
+@dataclass
+class CostCentre:
+    code: str
+    headcount: int
+    square_metres: Decimal
+    pcs: int                      # number of PCs
+
+
+@dataclass
+class Sender:
+    cost_centre: str              # a service cost centre
+    key: str                      # "headcount", "square_metres" or "pcs"
+
+
+@dataclass
+class CostPosting:
+    cost_centre: str
+    posting_date: date
+    amount: Decimal               # EUR; negative for credits and corrections
+
+
+@dataclass
+class AllocationRunRequest:       # the document that comes in; `senders` are the steps, in order
+    run_id: str
+    period_from: date
+    period_to: date
+    cost_centres: list[CostCentre]
+    senders: list[Sender]
+    postings: list[CostPosting]
+
+
+@dataclass
+class AllocationLine:
+    sender: str
+    receiver: str
+    amount: Decimal               # EUR
+
+
+@dataclass
+class CostCentreResult:
+    cost_centre: str
+    own_costs: Decimal            # EUR
+    received: Decimal             # EUR
+    passed_on: Decimal            # EUR
+    final_cost: Decimal           # EUR
+
+
+@dataclass
+class AllocationRun:              # the document to return
+    run_id: str
+    allocations: list[AllocationLine]        # step by step; within a step in the order of the cost centre list
+    cost_centres: list[CostCentreResult]     # every cost centre, in the order of the list
+
+
+def allocate_costs(text: str) -> str:
+    """`text` is one JSON document with the fields of `AllocationRunRequest`. Return one JSON document with the
+    fields of `AllocationRun`. Raise ValueError to reject the run."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | A cost centre's own costs = the sum of its postings dated from `period_from` to `period_to`, both included; other postings are ignored. Negative postings count with their sign. | Ticket ("dated in the period, the first and the last day included … leave those out"; "Postings can be negative") | No |
+| R2 | The steps run in the order of `senders`, not in the order of the cost centre list. | Ticket ("lists the service cost centres in the order of the steps") | No |
+| R3 | A service cost centre whose step is done receives nothing in later steps; one whose step comes later receives from earlier steps. A sender never receives from itself. | Ticket | No |
+| R4 | A cost centre whose figure for the step's key is zero gets nothing and has no allocation line. | Ticket ("A cost centre with none of the key gets nothing"; "one line for each receiver with a figure above zero") | No |
+| R5 | A step passes on own costs + everything received in earlier steps (the rounded shares), and the sender's own key figure is not part of the total of the key. | Ticket ("its own costs plus whatever it received in earlier steps"; "spread over the other cost centres") | No |
+| R6 | Each share = amount × figure / total of the receivers' figures, rounded commercially to the cent; the difference between the amount and the sum of the rounded shares (positive or negative) goes to the receiver with the largest figure, the first in the cost centre list on a tie. | Ticket | No |
+| R7 | Commercial rounding: half away from zero, also for negative amounts. | Ticket ("Round each share commercially") | Mild: commercial rounding is half away from zero. |
+| R8 | Allocation lines: step by step, within a step in the order of the cost centre list. | Ticket | No |
+| R9 | Result per cost centre, every one in list order: own costs, received, passed on (the full amount of its step, zero for a non-sender), final = own + received − passed on. | Ticket | No |
+| R10 | A posting or a step naming a cost centre not in the list: reject. | Ticket | No |
+| R11 | A step with no remaining cost centre that has any of its key: reject. | Ticket ("nobody left to pass its costs on to") | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | three equal keys: 1,000.00 gives 333.33 three times; the missing cent goes to the first of the tied largest, not the last | R6, R7 | `{"run_id":"2026-05","period_from":"2026-05-01","period_to":"2026-05-31","cost_centres":[{"code":"BUILDINGS","headcount":0,"square_metres":"40","pcs":0},{"code":"LAB","headcount":3,"square_metres":"100","pcs":2},{"code":"STORE","headcount":2,"square_metres":"100","pcs":1},{"code":"ADMIN","headcount":4,"square_metres":"100","pcs":5}],"senders":[{"cost_centre":"BUILDINGS","key":"square_metres"}],"postings":[{"cost_centre":"BUILDINGS","posting_date":"2026-05-31","amount":{"amount":"1000.00","currency":"EUR"}}]}` | `{"run_id":"2026-05","allocations":[{"sender":"BUILDINGS","receiver":"LAB","amount":{"amount":"333.34","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"STORE","amount":{"amount":"333.33","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"ADMIN","amount":{"amount":"333.33","currency":"EUR"}}],"cost_centres":[{"cost_centre":"BUILDINGS","own_costs":{"amount":"1000.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"1000.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"LAB","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"333.34","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"333.34","currency":"EUR"}},{"cost_centre":"STORE","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"333.33","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"333.33","currency":"EUR"}},{"cost_centre":"ADMIN","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"333.33","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"333.33","currency":"EUR"}}]}` |
+| 2 | the rounding difference goes to the receiver with the largest key, here the second one: 535.71, 1,607.15, 357.14 (largest remainder would differ) | R6, R7 | `{"run_id":"2026-06","period_from":"2026-06-01","period_to":"2026-06-30","cost_centres":[{"code":"IT","headcount":2,"square_metres":"30","pcs":0},{"code":"PROD","headcount":10,"square_metres":"400","pcs":3},{"code":"SALES","headcount":6,"square_metres":"90","pcs":9},{"code":"ADMIN","headcount":3,"square_metres":"60","pcs":2}],"senders":[{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"IT","posting_date":"2026-06-10","amount":{"amount":"1800.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-06-25","amount":{"amount":"700.00","currency":"EUR"}}]}` | `{"run_id":"2026-06","allocations":[{"sender":"IT","receiver":"PROD","amount":{"amount":"535.71","currency":"EUR"}},{"sender":"IT","receiver":"SALES","amount":{"amount":"1607.15","currency":"EUR"}},{"sender":"IT","receiver":"ADMIN","amount":{"amount":"357.14","currency":"EUR"}}],"cost_centres":[{"cost_centre":"IT","own_costs":{"amount":"2500.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"2500.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PROD","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"535.71","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"535.71","currency":"EUR"}},{"cost_centre":"SALES","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"1607.15","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"1607.15","currency":"EUR"}},{"cost_centre":"ADMIN","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"357.14","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"357.14","currency":"EUR"}}]}` |
+| 3 | an exact half cent rounds up: 2,345.65 / 2 = 1,172.825 -> 1,172.83 twice, one cent too much taken back from the first (banker's rounding gives 1,172.82 + 1,172.83 the other way round) | R6, R7 | `{"run_id":"2026-07","period_from":"2026-07-01","period_to":"2026-07-31","cost_centres":[{"code":"CANTEEN","headcount":2,"square_metres":"60","pcs":0},{"code":"PLANT-A","headcount":5,"square_metres":"300","pcs":1},{"code":"PLANT-B","headcount":5,"square_metres":"280","pcs":1}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-07-31","amount":{"amount":"2345.65","currency":"EUR"}}]}` | `{"run_id":"2026-07","allocations":[{"sender":"CANTEEN","receiver":"PLANT-A","amount":{"amount":"1172.82","currency":"EUR"}},{"sender":"CANTEEN","receiver":"PLANT-B","amount":{"amount":"1172.83","currency":"EUR"}}],"cost_centres":[{"cost_centre":"CANTEEN","own_costs":{"amount":"2345.65","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"2345.65","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PLANT-A","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"1172.82","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"1172.82","currency":"EUR"}},{"cost_centre":"PLANT-B","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"1172.83","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"1172.83","currency":"EUR"}}]}` |
+| 4 | postings of the day before and the day after the period are left out; the first and the last day count | R1 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"CANTEEN","headcount":3,"square_metres":"80","pcs":1},{"code":"IT","headcount":4,"square_metres":"50","pcs":6},{"code":"PROD","headcount":20,"square_metres":"600","pcs":4},{"code":"SALES","headcount":8,"square_metres":"120","pcs":10}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"},{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-02-28","amount":{"amount":"500.00","currency":"EUR"}},{"cost_centre":"CANTEEN","posting_date":"2026-03-01","amount":{"amount":"3200.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-03-31","amount":{"amount":"4200.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-04-01","amount":{"amount":"999.00","currency":"EUR"}},{"cost_centre":"PROD","posting_date":"2026-03-31","amount":{"amount":"15000.00","currency":"EUR"}},{"cost_centre":"SALES","posting_date":"2026-04-01","amount":{"amount":"800.00","currency":"EUR"}}]}` | `{"run_id":"2026-03","allocations":[{"sender":"CANTEEN","receiver":"IT","amount":{"amount":"400.00","currency":"EUR"}},{"sender":"CANTEEN","receiver":"PROD","amount":{"amount":"2000.00","currency":"EUR"}},{"sender":"CANTEEN","receiver":"SALES","amount":{"amount":"800.00","currency":"EUR"}},{"sender":"IT","receiver":"PROD","amount":{"amount":"1314.29","currency":"EUR"}},{"sender":"IT","receiver":"SALES","amount":{"amount":"3285.71","currency":"EUR"}}],"cost_centres":[{"cost_centre":"CANTEEN","own_costs":{"amount":"3200.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"3200.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"IT","own_costs":{"amount":"4200.00","currency":"EUR"},"received":{"amount":"400.00","currency":"EUR"},"passed_on":{"amount":"4600.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PROD","own_costs":{"amount":"15000.00","currency":"EUR"},"received":{"amount":"3314.29","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"18314.29","currency":"EUR"}},{"cost_centre":"SALES","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"4085.71","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"4085.71","currency":"EUR"}}]}` |
+| 5 | a receiver with none of the key gets no allocation line but is still in the cost centre list | R4, R8, R9 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"IT","headcount":5,"square_metres":"60","pcs":0},{"code":"WAREHOUSE","headcount":7,"square_metres":"900","pcs":0},{"code":"PROD","headcount":25,"square_metres":"700","pcs":6},{"code":"SALES","headcount":9,"square_metres":"140","pcs":11}],"senders":[{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"IT","posting_date":"2026-03-05","amount":{"amount":"8500.00","currency":"EUR"}},{"cost_centre":"WAREHOUSE","posting_date":"2026-03-05","amount":{"amount":"3000.00","currency":"EUR"}},{"cost_centre":"PROD","posting_date":"2026-03-05","amount":{"amount":"41000.00","currency":"EUR"}}]}` | `{"run_id":"2026-03","allocations":[{"sender":"IT","receiver":"PROD","amount":{"amount":"3000.00","currency":"EUR"}},{"sender":"IT","receiver":"SALES","amount":{"amount":"5500.00","currency":"EUR"}}],"cost_centres":[{"cost_centre":"IT","own_costs":{"amount":"8500.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"8500.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"WAREHOUSE","own_costs":{"amount":"3000.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"3000.00","currency":"EUR"}},{"cost_centre":"PROD","own_costs":{"amount":"41000.00","currency":"EUR"},"received":{"amount":"3000.00","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"44000.00","currency":"EUR"}},{"cost_centre":"SALES","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"5500.00","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"5500.00","currency":"EUR"}}]}` |
+| 6 | the steps run in the order of the run, not the cost centre list: IT first, so the canteen receives IT costs and passes them on | R2, R3, R8 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"CANTEEN","headcount":3,"square_metres":"80","pcs":1},{"code":"IT","headcount":4,"square_metres":"50","pcs":6},{"code":"PROD","headcount":20,"square_metres":"600","pcs":4},{"code":"SALES","headcount":8,"square_metres":"120","pcs":10}],"senders":[{"cost_centre":"IT","key":"pcs"},{"cost_centre":"CANTEEN","key":"headcount"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-03-31","amount":{"amount":"7000.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-03-15","amount":{"amount":"12000.00","currency":"EUR"}},{"cost_centre":"PROD","posting_date":"2026-03-20","amount":{"amount":"50000.00","currency":"EUR"}},{"cost_centre":"SALES","posting_date":"2026-03-20","amount":{"amount":"20000.00","currency":"EUR"}}]}` | `{"run_id":"2026-03","allocations":[{"sender":"IT","receiver":"CANTEEN","amount":{"amount":"800.00","currency":"EUR"}},{"sender":"IT","receiver":"PROD","amount":{"amount":"3200.00","currency":"EUR"}},{"sender":"IT","receiver":"SALES","amount":{"amount":"8000.00","currency":"EUR"}},{"sender":"CANTEEN","receiver":"PROD","amount":{"amount":"5571.43","currency":"EUR"}},{"sender":"CANTEEN","receiver":"SALES","amount":{"amount":"2228.57","currency":"EUR"}}],"cost_centres":[{"cost_centre":"CANTEEN","own_costs":{"amount":"7000.00","currency":"EUR"},"received":{"amount":"800.00","currency":"EUR"},"passed_on":{"amount":"7800.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"IT","own_costs":{"amount":"12000.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"12000.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PROD","own_costs":{"amount":"50000.00","currency":"EUR"},"received":{"amount":"8771.43","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"58771.43","currency":"EUR"}},{"cost_centre":"SALES","own_costs":{"amount":"20000.00","currency":"EUR"},"received":{"amount":"10228.57","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"30228.57","currency":"EUR"}}]}` |
+| 7 | the canteen's income exceeds its costs: a negative amount is passed on, shares rounded half away from zero and the difference on the largest key | R1, R6, R7 | `{"run_id":"2026-08","period_from":"2026-08-01","period_to":"2026-08-31","cost_centres":[{"code":"CANTEEN","headcount":2,"square_metres":"120","pcs":1},{"code":"PROD","headcount":9,"square_metres":"800","pcs":3},{"code":"LOGISTICS","headcount":2,"square_metres":"650","pcs":1},{"code":"ADMIN","headcount":3,"square_metres":"200","pcs":4}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-08-31","amount":{"amount":"6200.00","currency":"EUR"}},{"cost_centre":"CANTEEN","posting_date":"2026-08-31","amount":{"amount":"-7200.00","currency":"EUR"}},{"cost_centre":"PROD","posting_date":"2026-08-15","amount":{"amount":"30000.00","currency":"EUR"}}]}` | `{"run_id":"2026-08","allocations":[{"sender":"CANTEEN","receiver":"PROD","amount":{"amount":"-642.85","currency":"EUR"}},{"sender":"CANTEEN","receiver":"LOGISTICS","amount":{"amount":"-142.86","currency":"EUR"}},{"sender":"CANTEEN","receiver":"ADMIN","amount":{"amount":"-214.29","currency":"EUR"}}],"cost_centres":[{"cost_centre":"CANTEEN","own_costs":{"amount":"-1000.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"-1000.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PROD","own_costs":{"amount":"30000.00","currency":"EUR"},"received":{"amount":"-642.85","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"29357.15","currency":"EUR"}},{"cost_centre":"LOGISTICS","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"-142.86","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"-142.86","currency":"EUR"}},{"cost_centre":"ADMIN","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"-214.29","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"-214.29","currency":"EUR"}}]}` |
+| 8 | a posting for a cost centre that is not in the list rejects the run | R10 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"CANTEEN","headcount":3,"square_metres":"80","pcs":1},{"code":"IT","headcount":4,"square_metres":"50","pcs":6},{"code":"PROD","headcount":20,"square_metres":"600","pcs":4},{"code":"SALES","headcount":8,"square_metres":"120","pcs":10}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"},{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-03-31","amount":{"amount":"7000.00","currency":"EUR"}},{"cost_centre":"MARKETING","posting_date":"2026-03-12","amount":{"amount":"1500.00","currency":"EUR"}}]}` | error |
+| 9 | a step for a cost centre that is not in the list rejects the run | R10 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"CANTEEN","headcount":3,"square_metres":"80","pcs":1},{"code":"IT","headcount":4,"square_metres":"50","pcs":6},{"code":"PROD","headcount":20,"square_metres":"600","pcs":4},{"code":"SALES","headcount":8,"square_metres":"120","pcs":10}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"},{"cost_centre":"FLEET","key":"headcount"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-03-31","amount":{"amount":"7000.00","currency":"EUR"}}]}` | error |
+| 10 | IT comes after the canteen and nobody left has a PC: reject (the canteen has one but is done) | R3, R11 | `{"run_id":"2026-03","period_from":"2026-03-01","period_to":"2026-03-31","cost_centres":[{"code":"CANTEEN","headcount":2,"square_metres":"50","pcs":1},{"code":"IT","headcount":3,"square_metres":"40","pcs":4},{"code":"YARD","headcount":6,"square_metres":"2000","pcs":0},{"code":"FORKLIFTS","headcount":4,"square_metres":"300","pcs":0}],"senders":[{"cost_centre":"CANTEEN","key":"headcount"},{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"CANTEEN","posting_date":"2026-03-31","amount":{"amount":"1200.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-03-31","amount":{"amount":"3000.00","currency":"EUR"}}]}` | error |
+| 11 | a service cost centre without own postings passes on what it received; its own key does not count in its own step | R2, R3, R5, R9 | `{"run_id":"2026-09","period_from":"2026-09-01","period_to":"2026-09-30","cost_centres":[{"code":"BUILDINGS","headcount":0,"square_metres":"0","pcs":0},{"code":"IT","headcount":3,"square_metres":"45","pcs":9},{"code":"ASSEMBLY","headcount":14,"square_metres":"820","pcs":3},{"code":"DESIGN","headcount":6,"square_metres":"130","pcs":8}],"senders":[{"cost_centre":"BUILDINGS","key":"square_metres"},{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"BUILDINGS","posting_date":"2026-09-30","amount":{"amount":"4995.00","currency":"EUR"}},{"cost_centre":"ASSEMBLY","posting_date":"2026-09-30","amount":{"amount":"22000.00","currency":"EUR"}}]}` | `{"run_id":"2026-09","allocations":[{"sender":"BUILDINGS","receiver":"IT","amount":{"amount":"225.90","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"ASSEMBLY","amount":{"amount":"4116.49","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"DESIGN","amount":{"amount":"652.61","currency":"EUR"}},{"sender":"IT","receiver":"ASSEMBLY","amount":{"amount":"61.61","currency":"EUR"}},{"sender":"IT","receiver":"DESIGN","amount":{"amount":"164.29","currency":"EUR"}}],"cost_centres":[{"cost_centre":"BUILDINGS","own_costs":{"amount":"4995.00","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"4995.00","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"IT","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"225.90","currency":"EUR"},"passed_on":{"amount":"225.90","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"ASSEMBLY","own_costs":{"amount":"22000.00","currency":"EUR"},"received":{"amount":"4178.10","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"26178.10","currency":"EUR"}},{"cost_centre":"DESIGN","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"816.90","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"816.90","currency":"EUR"}}]}` |
+| 12 | corrections inside the period reduce the cost passed on; shares of 1,234.55 over 3, 3 and 1 | R1, R6, R7 | `{"run_id":"2026-10","period_from":"2026-10-01","period_to":"2026-10-31","cost_centres":[{"code":"IT","headcount":1,"square_metres":"20","pcs":2},{"code":"SHOP-1","headcount":4,"square_metres":"110","pcs":3},{"code":"SHOP-2","headcount":4,"square_metres":"95","pcs":3},{"code":"HQ","headcount":3,"square_metres":"60","pcs":1}],"senders":[{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"IT","posting_date":"2026-10-02","amount":{"amount":"1500.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-10-20","amount":{"amount":"-265.45","currency":"EUR"}},{"cost_centre":"SHOP-1","posting_date":"2026-10-31","amount":{"amount":"9000.00","currency":"EUR"}}]}` | `{"run_id":"2026-10","allocations":[{"sender":"IT","receiver":"SHOP-1","amount":{"amount":"529.10","currency":"EUR"}},{"sender":"IT","receiver":"SHOP-2","amount":{"amount":"529.09","currency":"EUR"}},{"sender":"IT","receiver":"HQ","amount":{"amount":"176.36","currency":"EUR"}}],"cost_centres":[{"cost_centre":"IT","own_costs":{"amount":"1234.55","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"1234.55","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"SHOP-1","own_costs":{"amount":"9000.00","currency":"EUR"},"received":{"amount":"529.10","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"9529.10","currency":"EUR"}},{"cost_centre":"SHOP-2","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"529.09","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"529.09","currency":"EUR"}},{"cost_centre":"HQ","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"176.36","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"176.36","currency":"EUR"}}]}` |
+| 13 | three steps: received shares are rounded before the next step, so every step passes on whole cents and the final costs add up to all postings | R2, R3, R6, R8, R9 | `{"run_id":"2026-11","period_from":"2026-11-01","period_to":"2026-11-30","cost_centres":[{"code":"BUILDINGS","headcount":1,"square_metres":"35","pcs":1},{"code":"CANTEEN","headcount":4,"square_metres":"210","pcs":1},{"code":"IT","headcount":5,"square_metres":"65","pcs":7},{"code":"PROD-1","headcount":31,"square_metres":"1450.5","pcs":6},{"code":"PROD-2","headcount":17,"square_metres":"980.25","pcs":4},{"code":"SALES","headcount":11,"square_metres":"260","pcs":13},{"code":"ADMIN","headcount":7,"square_metres":"190","pcs":9}],"senders":[{"cost_centre":"BUILDINGS","key":"square_metres"},{"cost_centre":"CANTEEN","key":"headcount"},{"cost_centre":"IT","key":"pcs"}],"postings":[{"cost_centre":"BUILDINGS","posting_date":"2026-11-30","amount":{"amount":"18733.33","currency":"EUR"}},{"cost_centre":"CANTEEN","posting_date":"2026-11-30","amount":{"amount":"9411.11","currency":"EUR"}},{"cost_centre":"CANTEEN","posting_date":"2026-11-03","amount":{"amount":"-1250.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-11-30","amount":{"amount":"14999.99","currency":"EUR"}},{"cost_centre":"PROD-1","posting_date":"2026-11-30","amount":{"amount":"88000.00","currency":"EUR"}},{"cost_centre":"PROD-2","posting_date":"2026-11-30","amount":{"amount":"61000.00","currency":"EUR"}},{"cost_centre":"SALES","posting_date":"2026-11-30","amount":{"amount":"35000.00","currency":"EUR"}},{"cost_centre":"ADMIN","posting_date":"2026-11-30","amount":{"amount":"17500.00","currency":"EUR"}},{"cost_centre":"IT","posting_date":"2026-12-01","amount":{"amount":"350.00","currency":"EUR"}}]}` | `{"run_id":"2026-11","allocations":[{"sender":"BUILDINGS","receiver":"CANTEEN","amount":{"amount":"1246.61","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"IT","amount":{"amount":"385.86","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"PROD-1","amount":{"amount":"8610.53","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"PROD-2","amount":{"amount":"5819.01","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"SALES","amount":{"amount":"1543.43","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"ADMIN","amount":{"amount":"1127.89","currency":"EUR"}},{"sender":"CANTEEN","receiver":"IT","amount":{"amount":"662.52","currency":"EUR"}},{"sender":"CANTEEN","receiver":"PROD-1","amount":{"amount":"4107.60","currency":"EUR"}},{"sender":"CANTEEN","receiver":"PROD-2","amount":{"amount":"2252.55","currency":"EUR"}},{"sender":"CANTEEN","receiver":"SALES","amount":{"amount":"1457.53","currency":"EUR"}},{"sender":"CANTEEN","receiver":"ADMIN","amount":{"amount":"927.52","currency":"EUR"}},{"sender":"IT","receiver":"PROD-1","amount":{"amount":"3009.07","currency":"EUR"}},{"sender":"IT","receiver":"PROD-2","amount":{"amount":"2006.05","currency":"EUR"}},{"sender":"IT","receiver":"SALES","amount":{"amount":"6519.65","currency":"EUR"}},{"sender":"IT","receiver":"ADMIN","amount":{"amount":"4513.60","currency":"EUR"}}],"cost_centres":[{"cost_centre":"BUILDINGS","own_costs":{"amount":"18733.33","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"18733.33","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"CANTEEN","own_costs":{"amount":"8161.11","currency":"EUR"},"received":{"amount":"1246.61","currency":"EUR"},"passed_on":{"amount":"9407.72","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"IT","own_costs":{"amount":"14999.99","currency":"EUR"},"received":{"amount":"1048.38","currency":"EUR"},"passed_on":{"amount":"16048.37","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"PROD-1","own_costs":{"amount":"88000.00","currency":"EUR"},"received":{"amount":"15727.20","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"103727.20","currency":"EUR"}},{"cost_centre":"PROD-2","own_costs":{"amount":"61000.00","currency":"EUR"},"received":{"amount":"10077.61","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"71077.61","currency":"EUR"}},{"cost_centre":"SALES","own_costs":{"amount":"35000.00","currency":"EUR"},"received":{"amount":"9520.61","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"44520.61","currency":"EUR"}},{"cost_centre":"ADMIN","own_costs":{"amount":"17500.00","currency":"EUR"},"received":{"amount":"6569.01","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"24069.01","currency":"EUR"}}]}` |
+| 14 | a run for February of a leap year: 29 February counts, 1 March does not, and buildings are allocated by fractional square metres | R1, R6, R7 | `{"run_id":"2028-02","period_from":"2028-02-01","period_to":"2028-02-29","cost_centres":[{"code":"BUILDINGS","headcount":0,"square_metres":"12.5","pcs":0},{"code":"LAB","headcount":4,"square_metres":"87.25","pcs":3},{"code":"OFFICE","headcount":6,"square_metres":"61.75","pcs":6}],"senders":[{"cost_centre":"BUILDINGS","key":"square_metres"}],"postings":[{"cost_centre":"BUILDINGS","posting_date":"2028-02-29","amount":{"amount":"3000.01","currency":"EUR"}},{"cost_centre":"BUILDINGS","posting_date":"2028-03-01","amount":{"amount":"400.00","currency":"EUR"}}]}` | `{"run_id":"2028-02","allocations":[{"sender":"BUILDINGS","receiver":"LAB","amount":{"amount":"1756.72","currency":"EUR"}},{"sender":"BUILDINGS","receiver":"OFFICE","amount":{"amount":"1243.29","currency":"EUR"}}],"cost_centres":[{"cost_centre":"BUILDINGS","own_costs":{"amount":"3000.01","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"passed_on":{"amount":"3000.01","currency":"EUR"},"final_cost":{"amount":"0.00","currency":"EUR"}},{"cost_centre":"LAB","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"1756.72","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"1756.72","currency":"EUR"}},{"cost_centre":"OFFICE","own_costs":{"amount":"0.00","currency":"EUR"},"received":{"amount":"1243.29","currency":"EUR"},"passed_on":{"amount":"0.00","currency":"EUR"},"final_cost":{"amount":"1243.29","currency":"EUR"}}]}` |
+
+---
+
+## t50_landed_costs
+
+## Ticket INV-29: Landed costs of import shipments
+
+**From:** Inventory Accounting
+
+When an import container arrives, the goods receipt only carries the purchase prices. The freight, the insurance, the customs duty and the rest come on separate invoices, and today we spread them over the receipt lines in a spreadsheet to get the stock value. Please have the system work out the landed cost of each receipt line.
+
+Each kind of charge is spread over the lines on its own basis:
+
+- `freight` by the weight of the line (the receipt gives the gross weight of the whole line in kg);
+- `insurance` and `customs_duty` by the value of the line's goods (quantity × unit price);
+- `handling` (unloading and labelling, charged per piece) by the line's quantity;
+- storage at the port terminal by weight, like freight, but as a kind of its own: it is not added to the freight.
+
+A shipment can have several invoices of one kind, for example sea freight and the truck from the port, or a credit note from the forwarder. Add up all the charges of a kind first and spread each kind's total once. A charge of any other kind means someone keyed it wrongly: reject the receipt.
+
+Storage is not invoiced separately; we work it out from the receipt. The terminal gives a number of free days and charges the daily fee for every day after them. The day the container arrived and the day we picked it up both count as days at the terminal: a container that arrives on the 3rd and is picked up on the 5th was there 3 days.
+
+Every cent must land on a line, and the shares of a kind must add up to exactly its total. For each kind, work out each line's share exactly, cut it down to whole cents, and then give the cents still missing, one each, to the lines that lost the most in the cutting (on a tie, the line higher up on the receipt). A free sample has no value and so gets no insurance or duty, but it still carries its share of freight, storage and handling.
+
+The landed cost of a line is its goods value plus its shares of all charges. Our stock system keeps the unit cost to four decimal places: the landed cost divided by the quantity, rounded commercially.
+
+Return the receipt number, the storage charge, and for each line in the order of the receipt: the item, the quantity, the goods value, the charges on it (all kinds together), the landed cost and the landed unit cost. Then the total of all charges and the total landed cost. All amounts are in EUR.
+
+### Examples
+Example 1. Receipt GR-26-0412. Container arrived 2026-04-06, picked up 2026-04-08, 5 free days, storage 45.00 per day. Lines: LAMP-01, 200 × 12.00, 400 kg; SHADE-07, 500 × 3.00, 100 kg. Charges: freight 1,000.00; insurance 39.00; customs duty 195.00.
+
+Storage: 3 days at the terminal, all free, so 0.00. Freight by weight (400 : 100): 800.00 and 200.00. Goods values 2,400.00 and 1,500.00, so insurance by value: 24.00 and 15.00, and duty: 120.00 and 75.00. LAMP-01: charges 944.00, landed cost 3,344.00, unit cost 3,344.00 / 200 = 16.7200. SHADE-07: charges 290.00, landed cost 1,790.00, unit cost 3.5800. Total charges 1,234.00, total landed cost 5,134.00.
+
+Example 2. Receipt GR-26-0533. Container arrived 2026-05-11, picked up 2026-05-20, 7 free days, storage 60.00 per day. Lines: CHAIR-3, 30 × 40.00, 300 kg; TABLE-9, 10 × 90.00, 500 kg. Charges: freight 600.00; handling 80.00.
+
+Storage: 10 days at the terminal, 3 of them charged: 180.00. Freight by weight (300 : 500): 225.00 and 375.00. Storage by weight: 67.50 and 112.50. Handling by quantity (30 : 10): 60.00 and 20.00. CHAIR-3: goods 1,200.00, charges 352.50, landed cost 1,552.50, unit cost 51.7500. TABLE-9: goods 900.00, charges 507.50, landed cost 1,407.50, unit cost 140.7500. Total charges 860.00, total landed cost 2,960.00.
+
+**SARFAR declarations**
+
+```sfr
+struct ReceiptLine {
+    item: string,
+    quantity: int,                // pieces, above zero
+    unit_price: money[EUR],       // purchase price; 0.00 for a free sample
+    weight_kg: decimal            // gross weight of the whole line
+    invariant quantity > 0
+}
+
+struct Charge {
+    kind: string,                 // "freight", "insurance", "customs_duty" or "handling"
+    reference: string,            // the invoice or credit note
+    amount: money[EUR]            // negative for a credit note
+}
+
+struct LandedLine {
+    item: string,
+    quantity: int,
+    goods_value: money[EUR],
+    charges: money[EUR],          // its shares of all charges together
+    landed_cost: money[EUR],
+    unit_cost: decimal            // four decimal places
+}
+
+struct LandedCosts {
+    receipt_number: string,
+    storage: money[EUR],
+    lines: [LandedLine],          // in the order of the receipt
+    total_charges: money[EUR],
+    total_landed_cost: money[EUR]
+}
+
+// The fields of the goods receipt are the parameters.
+@entry
+landed_costs(receipt_number: string, arrival_date: date, pickup_date: date, free_days: int, storage_fee_per_day: money[EUR], items: [ReceiptLine], charges: [Charge]) -> Result[LandedCosts, string] {
+    // your code
+}
+```
+
+**Python declarations**
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+# How the JSON documents write values:
+#   an amount of money (`Decimal` below, always EUR) is an object {"amount": "12.50", "currency": "EUR"}
+#   a decimal number (a rate, a percentage, a weight) is a string: "2.5"
+#   a date is a string "YYYY-MM-DD"
+#   a whole number (`int`) is a JSON number without a point: 3
+
+
+@dataclass
+class ReceiptLine:
+    item: str
+    quantity: int                 # pieces, above zero
+    unit_price: Decimal           # EUR; purchase price; 0.00 for a free sample
+    weight_kg: Decimal            # gross weight of the whole line
+
+    def __post_init__(self):
+        if self.quantity <= 0:
+            raise ValueError("quantity must be above zero")
+
+
+@dataclass
+class Charge:
+    kind: str                     # "freight", "insurance", "customs_duty" or "handling"
+    reference: str                # the invoice or credit note
+    amount: Decimal               # EUR; negative for a credit note
+
+
+@dataclass
+class GoodsReceipt:               # the document that comes in
+    receipt_number: str
+    arrival_date: date
+    pickup_date: date
+    free_days: int
+    storage_fee_per_day: Decimal  # EUR
+    items: list[ReceiptLine]
+    charges: list[Charge]
+
+
+@dataclass
+class LandedLine:
+    item: str
+    quantity: int
+    goods_value: Decimal          # EUR
+    charges: Decimal              # EUR; its shares of all charges together
+    landed_cost: Decimal          # EUR
+    unit_cost: Decimal            # four decimal places
+
+
+@dataclass
+class LandedCosts:                # the document to return
+    receipt_number: str
+    storage: Decimal              # EUR
+    lines: list[LandedLine]       # in the order of the receipt
+    total_charges: Decimal        # EUR
+    total_landed_cost: Decimal    # EUR
+
+
+def landed_costs(text: str) -> str:
+    """`text` is one JSON document with the fields of `GoodsReceipt`. Return one JSON document with the
+    fields of `LandedCosts`. Raise ValueError to reject the receipt."""
+    ...
+```
+
+**Rules checked** (not shown to the model)
+
+| Rule | What it says | Where it comes from | Could go either way? |
+|---|---|---|---|
+| R1 | Bases: freight and storage by `weight_kg`, insurance and customs duty by goods value (quantity × unit price), handling by quantity. | Ticket (the list of kinds) | No |
+| R2 | All charges of one kind are added up first, credit notes included, and each kind's total is spread once. Storage is a kind of its own, spread separately from freight. | Ticket ("Add up all the charges of a kind first and spread each kind's total once"; "as a kind of its own: it is not added to the freight") | No. One test (the full container) would differ if storage were added to freight; the ticket says it is not. |
+| R3 | Storage = daily fee × max(0, days at the terminal − free days), where the arrival day and the pickup day both count (pickup − arrival + 1 calendar days). | Ticket ("both count as days at the terminal", with the 3rd-to-5th example) | No |
+| R4 | A charge of a kind other than `freight`, `insurance`, `customs_duty`, `handling`: reject. | Ticket | No |
+| R5 | Each kind is spread by the largest remainder method: exact shares cut down to the cent, the missing cents one each to the lines with the largest cut-off part, ties to the line higher up. The shares add up to the kind's total. | Ticket ("cut it down to whole cents, and then give the cents still missing, one each, to the lines that lost the most…") | No |
+| R6 | Ties in the cut-off part go to the line higher up on the receipt. | Ticket ("on a tie, the line higher up on the receipt") | No |
+| R7 | A line with zero value gets no value-based charges but its share of weight- and quantity-based charges. | Ticket ("A free sample has no value …") | No |
+| R8 | Unit cost = landed cost (in cents) / quantity, rounded half away from zero to four places. | Ticket ("the landed cost divided by the quantity, rounded commercially", "four decimal places") | Mild: commercial rounding is half away from zero. |
+| R9 | Landed cost = goods value + charges; total charges = all kinds incl. storage; total landed = all goods values + total charges. | Ticket | No |
+
+**Hidden tests** (⚑ = the test hinges on a rule that could go either way)
+
+| # | what it checks | rules | input | expected |
+|---|---|---|---|---|
+| 1 | 200.00 over three equal weights: 66.66 each after the cut, the two missing cents go to the first two lines (rounding each share gives 66.67 three times) | R5, R6 | `{"receipt_number":"GR-26-0601","arrival_date":"2026-06-01","pickup_date":"2026-06-02","free_days":3,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"BOWL-S","quantity":100,"unit_price":{"amount":"1.50","currency":"EUR"},"weight_kg":"120"},{"item":"BOWL-M","quantity":100,"unit_price":{"amount":"2.10","currency":"EUR"},"weight_kg":"120"},{"item":"BOWL-L","quantity":100,"unit_price":{"amount":"2.80","currency":"EUR"},"weight_kg":"120"}],"charges":[{"kind":"freight","reference":"FW-1","amount":{"amount":"200.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0601","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"BOWL-S","quantity":100,"goods_value":{"amount":"150.00","currency":"EUR"},"charges":{"amount":"66.67","currency":"EUR"},"landed_cost":{"amount":"216.67","currency":"EUR"},"unit_cost":"2.1667"},{"item":"BOWL-M","quantity":100,"goods_value":{"amount":"210.00","currency":"EUR"},"charges":{"amount":"66.67","currency":"EUR"},"landed_cost":{"amount":"276.67","currency":"EUR"},"unit_cost":"2.7667"},{"item":"BOWL-L","quantity":100,"goods_value":{"amount":"280.00","currency":"EUR"},"charges":{"amount":"66.66","currency":"EUR"},"landed_cost":{"amount":"346.66","currency":"EUR"},"unit_cost":"3.4666"}],"total_charges":{"amount":"200.00","currency":"EUR"},"total_landed_cost":{"amount":"840.00","currency":"EUR"}}` |
+| 2 | the missing cents go to the biggest cuts, ties to the line higher up: 142.86, 642.86, 214.28 (rounding each share and fixing the difference gives 642.85 and 214.29) | R5, R6 | `{"receipt_number":"GR-26-0602","arrival_date":"2026-06-03","pickup_date":"2026-06-05","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"PUMP-A","quantity":4,"unit_price":{"amount":"310.00","currency":"EUR"},"weight_kg":"200"},{"item":"PUMP-B","quantity":9,"unit_price":{"amount":"450.00","currency":"EUR"},"weight_kg":"900"},{"item":"HOSE-10","quantity":60,"unit_price":{"amount":"12.40","currency":"EUR"},"weight_kg":"300"}],"charges":[{"kind":"freight","reference":"FW-2","amount":{"amount":"1000.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0602","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"PUMP-A","quantity":4,"goods_value":{"amount":"1240.00","currency":"EUR"},"charges":{"amount":"142.86","currency":"EUR"},"landed_cost":{"amount":"1382.86","currency":"EUR"},"unit_cost":"345.7150"},{"item":"PUMP-B","quantity":9,"goods_value":{"amount":"4050.00","currency":"EUR"},"charges":{"amount":"642.86","currency":"EUR"},"landed_cost":{"amount":"4692.86","currency":"EUR"},"unit_cost":"521.4289"},{"item":"HOSE-10","quantity":60,"goods_value":{"amount":"744.00","currency":"EUR"},"charges":{"amount":"214.28","currency":"EUR"},"landed_cost":{"amount":"958.28","currency":"EUR"},"unit_cost":"15.9713"}],"total_charges":{"amount":"1000.00","currency":"EUR"},"total_landed_cost":{"amount":"7034.00","currency":"EUR"}}` |
+| 3 | two freight invoices are added up and spread once; spread one by one the cents land elsewhere | R2, R5 | `{"receipt_number":"GR-26-0603","arrival_date":"2026-06-08","pickup_date":"2026-06-09","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"VASE-1","quantity":40,"unit_price":{"amount":"8.00","currency":"EUR"},"weight_kg":"70"},{"item":"VASE-2","quantity":25,"unit_price":{"amount":"14.00","currency":"EUR"},"weight_kg":"70"},{"item":"VASE-3","quantity":10,"unit_price":{"amount":"30.00","currency":"EUR"},"weight_kg":"70"}],"charges":[{"kind":"freight","reference":"SEA-771","amount":{"amount":"700.01","currency":"EUR"}},{"kind":"freight","reference":"TRK-118","amount":{"amount":"250.01","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0603","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"VASE-1","quantity":40,"goods_value":{"amount":"320.00","currency":"EUR"},"charges":{"amount":"316.68","currency":"EUR"},"landed_cost":{"amount":"636.68","currency":"EUR"},"unit_cost":"15.9170"},{"item":"VASE-2","quantity":25,"goods_value":{"amount":"350.00","currency":"EUR"},"charges":{"amount":"316.67","currency":"EUR"},"landed_cost":{"amount":"666.67","currency":"EUR"},"unit_cost":"26.6668"},{"item":"VASE-3","quantity":10,"goods_value":{"amount":"300.00","currency":"EUR"},"charges":{"amount":"316.67","currency":"EUR"},"landed_cost":{"amount":"616.67","currency":"EUR"},"unit_cost":"61.6670"}],"total_charges":{"amount":"950.02","currency":"EUR"},"total_landed_cost":{"amount":"1920.02","currency":"EUR"}}` |
+| 4 | a forwarder's credit note lowers the freight before it is spread | R2, R1 | `{"receipt_number":"GR-26-0604","arrival_date":"2026-06-10","pickup_date":"2026-06-12","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"DESK-1","quantity":12,"unit_price":{"amount":"120.00","currency":"EUR"},"weight_kg":"540"},{"item":"DESK-2","quantity":8,"unit_price":{"amount":"160.00","currency":"EUR"},"weight_kg":"460"}],"charges":[{"kind":"freight","reference":"FW-3","amount":{"amount":"1450.00","currency":"EUR"}},{"kind":"freight","reference":"FW-3-CN","amount":{"amount":"-235.50","currency":"EUR"}},{"kind":"insurance","reference":"INS-3","amount":{"amount":"28.80","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0604","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"DESK-1","quantity":12,"goods_value":{"amount":"1440.00","currency":"EUR"},"charges":{"amount":"671.08","currency":"EUR"},"landed_cost":{"amount":"2111.08","currency":"EUR"},"unit_cost":"175.9233"},{"item":"DESK-2","quantity":8,"goods_value":{"amount":"1280.00","currency":"EUR"},"charges":{"amount":"572.22","currency":"EUR"},"landed_cost":{"amount":"1852.22","currency":"EUR"},"unit_cost":"231.5275"}],"total_charges":{"amount":"1243.30","currency":"EUR"},"total_landed_cost":{"amount":"3963.30","currency":"EUR"}}` |
+| 5 | storage: arrived the 3rd, picked up the 9th, 7 days at the terminal with 7 free days: nothing to pay (counting one day too few or too many changes it) | R3 | `{"receipt_number":"GR-26-0705","arrival_date":"2026-07-03","pickup_date":"2026-07-09","free_days":7,"storage_fee_per_day":{"amount":"85.00","currency":"EUR"},"items":[{"item":"TILE-W","quantity":300,"unit_price":{"amount":"4.20","currency":"EUR"},"weight_kg":"1800"},{"item":"TILE-G","quantity":200,"unit_price":{"amount":"5.10","currency":"EUR"},"weight_kg":"1200"}],"charges":[{"kind":"freight","reference":"FW-4","amount":{"amount":"900.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0705","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"TILE-W","quantity":300,"goods_value":{"amount":"1260.00","currency":"EUR"},"charges":{"amount":"540.00","currency":"EUR"},"landed_cost":{"amount":"1800.00","currency":"EUR"},"unit_cost":"6.0000"},{"item":"TILE-G","quantity":200,"goods_value":{"amount":"1020.00","currency":"EUR"},"charges":{"amount":"360.00","currency":"EUR"},"landed_cost":{"amount":"1380.00","currency":"EUR"},"unit_cost":"6.9000"}],"total_charges":{"amount":"900.00","currency":"EUR"},"total_landed_cost":{"amount":"3180.00","currency":"EUR"}}` |
+| 6 | storage: 8 days at the terminal with 7 free days: one day charged, spread by weight | R1, R3 | `{"receipt_number":"GR-26-0706","arrival_date":"2026-07-03","pickup_date":"2026-07-10","free_days":7,"storage_fee_per_day":{"amount":"85.00","currency":"EUR"},"items":[{"item":"TILE-W","quantity":300,"unit_price":{"amount":"4.20","currency":"EUR"},"weight_kg":"1800"},{"item":"TILE-G","quantity":200,"unit_price":{"amount":"5.10","currency":"EUR"},"weight_kg":"1200"}],"charges":[{"kind":"freight","reference":"FW-4","amount":{"amount":"900.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0706","storage":{"amount":"85.00","currency":"EUR"},"lines":[{"item":"TILE-W","quantity":300,"goods_value":{"amount":"1260.00","currency":"EUR"},"charges":{"amount":"591.00","currency":"EUR"},"landed_cost":{"amount":"1851.00","currency":"EUR"},"unit_cost":"6.1700"},{"item":"TILE-G","quantity":200,"goods_value":{"amount":"1020.00","currency":"EUR"},"charges":{"amount":"394.00","currency":"EUR"},"landed_cost":{"amount":"1414.00","currency":"EUR"},"unit_cost":"7.0700"}],"total_charges":{"amount":"985.00","currency":"EUR"},"total_landed_cost":{"amount":"3265.00","currency":"EUR"}}` |
+| 7 | storage over the end of February in a leap year: 27 Feb to 2 Mar 2028 is 5 days, 3 free, 2 charged | R3 | `{"receipt_number":"GR-28-0301","arrival_date":"2028-02-27","pickup_date":"2028-03-02","free_days":3,"storage_fee_per_day":{"amount":"72.50","currency":"EUR"},"items":[{"item":"RUG-1","quantity":15,"unit_price":{"amount":"89.00","currency":"EUR"},"weight_kg":"210"},{"item":"RUG-2","quantity":25,"unit_price":{"amount":"45.00","currency":"EUR"},"weight_kg":"190"},{"item":"RUG-3","quantity":5,"unit_price":{"amount":"260.00","currency":"EUR"},"weight_kg":"95.5"}],"charges":[{"kind":"freight","reference":"FW-5","amount":{"amount":"780.00","currency":"EUR"}},{"kind":"customs_duty","reference":"ATB-6","amount":{"amount":"214.20","currency":"EUR"}}]}` | `{"receipt_number":"GR-28-0301","storage":{"amount":"145.00","currency":"EUR"},"lines":[{"item":"RUG-1","quantity":15,"goods_value":{"amount":"1335.00","currency":"EUR"},"charges":{"amount":"468.08","currency":"EUR"},"landed_cost":{"amount":"1803.08","currency":"EUR"},"unit_cost":"120.2053"},{"item":"RUG-2","quantity":25,"goods_value":{"amount":"1125.00","currency":"EUR"},"charges":{"amount":"418.78","currency":"EUR"},"landed_cost":{"amount":"1543.78","currency":"EUR"},"unit_cost":"61.7512"},{"item":"RUG-3","quantity":5,"goods_value":{"amount":"1300.00","currency":"EUR"},"charges":{"amount":"252.34","currency":"EUR"},"landed_cost":{"amount":"1552.34","currency":"EUR"},"unit_cost":"310.4680"}],"total_charges":{"amount":"1139.20","currency":"EUR"},"total_landed_cost":{"amount":"4899.20","currency":"EUR"}}` |
+| 8 | a free sample has no value: no insurance or duty, but freight and handling by weight and quantity | R1, R7 | `{"receipt_number":"GR-26-0807","arrival_date":"2026-08-04","pickup_date":"2026-08-05","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"KETTLE-1","quantity":120,"unit_price":{"amount":"18.50","currency":"EUR"},"weight_kg":"360"},{"item":"KETTLE-SAMPLE","quantity":2,"unit_price":{"amount":"0.00","currency":"EUR"},"weight_kg":"6"},{"item":"TOASTER-2","quantity":80,"unit_price":{"amount":"24.00","currency":"EUR"},"weight_kg":"320"}],"charges":[{"kind":"freight","reference":"FW-6","amount":{"amount":"686.00","currency":"EUR"}},{"kind":"insurance","reference":"INS-6","amount":{"amount":"64.80","currency":"EUR"}},{"kind":"customs_duty","reference":"ATB-7","amount":{"amount":"189.36","currency":"EUR"}},{"kind":"handling","reference":"HD-6","amount":{"amount":"40.40","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0807","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"KETTLE-1","quantity":120,"goods_value":{"amount":"2220.00","currency":"EUR"},"charges":{"amount":"520.29","currency":"EUR"},"landed_cost":{"amount":"2740.29","currency":"EUR"},"unit_cost":"22.8358"},{"item":"KETTLE-SAMPLE","quantity":2,"goods_value":{"amount":"0.00","currency":"EUR"},"charges":{"amount":"6.40","currency":"EUR"},"landed_cost":{"amount":"6.40","currency":"EUR"},"unit_cost":"3.2000"},{"item":"TOASTER-2","quantity":80,"goods_value":{"amount":"1920.00","currency":"EUR"},"charges":{"amount":"453.87","currency":"EUR"},"landed_cost":{"amount":"2373.87","currency":"EUR"},"unit_cost":"29.6734"}],"total_charges":{"amount":"980.56","currency":"EUR"},"total_landed_cost":{"amount":"5120.56","currency":"EUR"}}` |
+| 9 | unit cost to four places, half rounded up: 1,234.57 / 40 = 30.86425 -> 30.8643 (banker's gives 30.8642) | R8 | `{"receipt_number":"GR-26-0808","arrival_date":"2026-08-10","pickup_date":"2026-08-11","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"FAN-40","quantity":40,"unit_price":{"amount":"26.85","currency":"EUR"},"weight_kg":"320"}],"charges":[{"kind":"freight","reference":"FW-7","amount":{"amount":"160.57","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0808","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"FAN-40","quantity":40,"goods_value":{"amount":"1074.00","currency":"EUR"},"charges":{"amount":"160.57","currency":"EUR"},"landed_cost":{"amount":"1234.57","currency":"EUR"},"unit_cost":"30.8643"}],"total_charges":{"amount":"160.57","currency":"EUR"},"total_landed_cost":{"amount":"1234.57","currency":"EUR"}}` |
+| 10 | the unit cost comes from the landed cost in cents: 9.83 / 3 = 3.2767 (from the exact share of handling it would be 3.2757) | R5, R8 | `{"receipt_number":"GR-26-0809","arrival_date":"2026-08-12","pickup_date":"2026-08-13","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"CUP-3","quantity":3,"unit_price":{"amount":"2.99","currency":"EUR"},"weight_kg":"1.5"},{"item":"PLATE-9","quantity":4,"unit_price":{"amount":"4.10","currency":"EUR"},"weight_kg":"3.5"}],"charges":[{"kind":"handling","reference":"HD-8","amount":{"amount":"2.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0809","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"CUP-3","quantity":3,"goods_value":{"amount":"8.97","currency":"EUR"},"charges":{"amount":"0.86","currency":"EUR"},"landed_cost":{"amount":"9.83","currency":"EUR"},"unit_cost":"3.2767"},{"item":"PLATE-9","quantity":4,"goods_value":{"amount":"16.40","currency":"EUR"},"charges":{"amount":"1.14","currency":"EUR"},"landed_cost":{"amount":"17.54","currency":"EUR"},"unit_cost":"4.3850"}],"total_charges":{"amount":"2.00","currency":"EUR"},"total_landed_cost":{"amount":"27.37","currency":"EUR"}}` |
+| 11 | a charge of a kind the receipt does not know (a bank fee) rejects the receipt | R4 | `{"receipt_number":"GR-26-0910","arrival_date":"2026-09-01","pickup_date":"2026-09-02","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"BAG-1","quantity":50,"unit_price":{"amount":"11.00","currency":"EUR"},"weight_kg":"60"}],"charges":[{"kind":"freight","reference":"FW-9","amount":{"amount":"120.00","currency":"EUR"}},{"kind":"bank_fee","reference":"LC-12","amount":{"amount":"35.00","currency":"EUR"}}]}` | error |
+| 12 | duty and insurance follow the value, handling the quantity: a light expensive line takes most of the duty and little freight | R1, R5 | `{"receipt_number":"GR-26-0911","arrival_date":"2026-09-07","pickup_date":"2026-09-08","free_days":5,"storage_fee_per_day":{"amount":"50.00","currency":"EUR"},"items":[{"item":"WATCH-5","quantity":20,"unit_price":{"amount":"149.00","currency":"EUR"},"weight_kg":"4"},{"item":"CLOCK-2","quantity":60,"unit_price":{"amount":"21.00","currency":"EUR"},"weight_kg":"96"},{"item":"STRAP-1","quantity":300,"unit_price":{"amount":"1.10","currency":"EUR"},"weight_kg":"15"}],"charges":[{"kind":"freight","reference":"FW-10","amount":{"amount":"230.00","currency":"EUR"}},{"kind":"insurance","reference":"INS-10","amount":{"amount":"33.33","currency":"EUR"}},{"kind":"customs_duty","reference":"ATB-10","amount":{"amount":"401.11","currency":"EUR"}},{"kind":"handling","reference":"HD-10","amount":{"amount":"76.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-0911","storage":{"amount":"0.00","currency":"EUR"},"lines":[{"item":"WATCH-5","quantity":20,"goods_value":{"amount":"2980.00","currency":"EUR"},"charges":{"amount":"295.29","currency":"EUR"},"landed_cost":{"amount":"3275.29","currency":"EUR"},"unit_cost":"163.7645"},{"item":"CLOCK-2","quantity":60,"goods_value":{"amount":"1260.00","currency":"EUR"},"charges":{"amount":"323.78","currency":"EUR"},"landed_cost":{"amount":"1583.78","currency":"EUR"},"unit_cost":"26.3963"},{"item":"STRAP-1","quantity":300,"goods_value":{"amount":"330.00","currency":"EUR"},"charges":{"amount":"121.37","currency":"EUR"},"landed_cost":{"amount":"451.37","currency":"EUR"},"unit_cost":"1.5046"}],"total_charges":{"amount":"740.44","currency":"EUR"},"total_landed_cost":{"amount":"5310.44","currency":"EUR"}}` |
+| 13 | picked up on the day of arrival is one day at the terminal; with no free days it is charged | R3 | `{"receipt_number":"GR-26-1012","arrival_date":"2026-10-12","pickup_date":"2026-10-12","free_days":0,"storage_fee_per_day":{"amount":"95.00","currency":"EUR"},"items":[{"item":"BIKE-1","quantity":6,"unit_price":{"amount":"380.00","currency":"EUR"},"weight_kg":"96"},{"item":"HELMET-2","quantity":40,"unit_price":{"amount":"22.00","currency":"EUR"},"weight_kg":"30"}],"charges":[{"kind":"freight","reference":"FW-11","amount":{"amount":"410.00","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-1012","storage":{"amount":"95.00","currency":"EUR"},"lines":[{"item":"BIKE-1","quantity":6,"goods_value":{"amount":"2280.00","currency":"EUR"},"charges":{"amount":"384.76","currency":"EUR"},"landed_cost":{"amount":"2664.76","currency":"EUR"},"unit_cost":"444.1267"},{"item":"HELMET-2","quantity":40,"goods_value":{"amount":"880.00","currency":"EUR"},"charges":{"amount":"120.24","currency":"EUR"},"landed_cost":{"amount":"1000.24","currency":"EUR"},"unit_cost":"25.0060"}],"total_charges":{"amount":"505.00","currency":"EUR"},"total_landed_cost":{"amount":"3665.00","currency":"EUR"}}` |
+| 14 | a full container: six lines, two freight invoices and a credit, storage, insurance, duty and handling, every cent on a line | R1, R2, R3, R5, R6, R8, R9 | `{"receipt_number":"GR-26-1120","arrival_date":"2026-11-02","pickup_date":"2026-11-13","free_days":7,"storage_fee_per_day":{"amount":"67.33","currency":"EUR"},"items":[{"item":"SOFA-2","quantity":14,"unit_price":{"amount":"389.00","currency":"EUR"},"weight_kg":"980"},{"item":"SOFA-3","quantity":9,"unit_price":{"amount":"529.00","currency":"EUR"},"weight_kg":"855"},{"item":"ARMCH-1","quantity":22,"unit_price":{"amount":"179.00","currency":"EUR"},"weight_kg":"770.5"},{"item":"TABLE-C","quantity":18,"unit_price":{"amount":"99.90","currency":"EUR"},"weight_kg":"414"},{"item":"CUSHION","quantity":250,"unit_price":{"amount":"6.45","currency":"EUR"},"weight_kg":"137.5"},{"item":"LAMP-F","quantity":31,"unit_price":{"amount":"54.20","currency":"EUR"},"weight_kg":"201.25"}],"charges":[{"kind":"freight","reference":"SEA-9001","amount":{"amount":"3480.00","currency":"EUR"}},{"kind":"freight","reference":"TRK-2211","amount":{"amount":"612.35","currency":"EUR"}},{"kind":"freight","reference":"SEA-9001-CN","amount":{"amount":"-120.00","currency":"EUR"}},{"kind":"insurance","reference":"INS-1120","amount":{"amount":"91.17","currency":"EUR"}},{"kind":"customs_duty","reference":"ATB-1120","amount":{"amount":"1083.49","currency":"EUR"}},{"kind":"handling","reference":"HD-1120","amount":{"amount":"171.20","currency":"EUR"}}]}` | `{"receipt_number":"GR-26-1120","storage":{"amount":"336.65","currency":"EUR"},"lines":[{"item":"SOFA-2","quantity":14,"goods_value":{"amount":"5446.00","currency":"EUR"},"charges":{"amount":"1596.97","currency":"EUR"},"landed_cost":{"amount":"7042.97","currency":"EUR"},"unit_cost":"503.0693"},{"item":"SOFA-3","quantity":9,"goods_value":{"amount":"4761.00","currency":"EUR"},"charges":{"amount":"1392.28","currency":"EUR"},"landed_cost":{"amount":"6153.28","currency":"EUR"},"unit_cost":"683.6978"},{"item":"ARMCH-1","quantity":22,"goods_value":{"amount":"3938.00","currency":"EUR"},"charges":{"amount":"1240.07","currency":"EUR"},"landed_cost":{"amount":"5178.07","currency":"EUR"},"unit_cost":"235.3668"},{"item":"TABLE-C","quantity":18,"goods_value":{"amount":"1798.20","currency":"EUR"},"charges":{"amount":"649.97","currency":"EUR"},"landed_cost":{"amount":"2448.17","currency":"EUR"},"unit_cost":"136.0094"},{"item":"CUSHION","quantity":250,"goods_value":{"amount":"1612.50","currency":"EUR"},"charges":{"amount":"399.31","currency":"EUR"},"landed_cost":{"amount":"2011.81","currency":"EUR"},"unit_cost":"8.0472"},{"item":"LAMP-F","quantity":31,"goods_value":{"amount":"1680.20","currency":"EUR"},"charges":{"amount":"376.26","currency":"EUR"},"landed_cost":{"amount":"2056.46","currency":"EUR"},"unit_cost":"66.3374"}],"total_charges":{"amount":"5654.86","currency":"EUR"},"total_landed_cost":{"amount":"24890.76","currency":"EUR"}}` |
+
 # Baseline suite (rules spelled out; reported separately)
 
 ---
