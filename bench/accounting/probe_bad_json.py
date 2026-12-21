@@ -22,7 +22,8 @@ Kinds (what is changed -> what a returned result means):
   amount-number-a   the first amount becomes the JSON number 1234567.89 where the shape says a string;
                     base: the string "1234567.89"
   amount-number-b   the same with 0.1; base: the string "0.10"
-  decimal-number    the first decimal that is not money ("0.19") is written as a JSON number (0.19)
+  decimal-number    the first field declared `decimal` (a rate, a percentage) becomes the JSON number 0.1;
+                    base: the string "0.1"
   other-currency    the first amount of a task whose amounts are declared EUR is in USD: same = dollars
                     were counted as euros
   unknown-field     the first record of the first list (or the document) gets a field nobody declared
@@ -119,7 +120,6 @@ def variants(task, doc):
     moneys = [p for p, v in walk(doc) if is_money(v)]
     in_money = {p + (k,) for p in moneys for k in ("amount", "currency")}
     eur_only = "money[" in (h.HERE / "tasks" / task / "sig.sfr").read_text() and not re.search(r":\s*\[?money\b(?!\[)", (h.HERE / "tasks" / task / "sig.sfr").read_text())
-    secrets = set(h.task_meta(task).get("secret_fields", []))
     if moneys:
         p = moneys[0]; a = get(doc, p)["amount"]; cur = get(doc, p)["currency"]
         where = "$." + ".".join(map(str, p))
@@ -132,9 +132,11 @@ def variants(task, doc):
             out["other-currency"] = (render(doc, raw={p + ("currency",): '"USD"'}), None, f"{where}.currency EUR -> USD")
         higher = str(Decimal(a) + 10)
         out["duplicate-key"] = (render(doc, add={p: [f'"amount": {json.dumps(higher)}']}), None, f'{where}: "amount" twice, {a} then {higher}')
+    decimals = set(re.findall(r"(\w+):\s*decimal\b", (h.HERE / "tasks" / task / "sig.sfr").read_text()))
     for p, v in walk(doc):
-        if isinstance(v, str) and p not in in_money and p[-1] not in secrets and DEC.fullmatch(v) and "." in v:
-            out["decimal-number"] = (render(doc, raw={p: v}), None, f'$.{".".join(map(str, p))} "{v}" -> the number {v}')
+        if isinstance(v, str) and p and p[-1] in decimals and p not in in_money and DEC.fullmatch(v):
+            out["decimal-number"] = (render(doc, raw={p: "0.1"}), render(doc, raw={p: '"0.1"'}),
+                                     f'$.{".".join(map(str, p))} "{v}" -> the number 0.1 (base: "0.1")')
             break
     rec = first_record(doc)
     where = "$." + ".".join(map(str, rec)) if rec else "$"
