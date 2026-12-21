@@ -55,8 +55,8 @@ main {
 - Arrays, maps and structs are moved when passed or assigned. `int`, `bool`, `decimal`, `money`, `date` and `string` are copied, also when read out of a borrowed array or struct (`d := inv.due_date`, `s := parts[0]`). Use `clone(v)` for a copy of the others, or pass the value to a parameter of type `&T` (written `&v` or just `v`; `&mut v` must be written). `for x in xs` over a borrowed array loops over the borrow. `t := &xs[i]` borrows a struct out of an array.
 - The names of built-in functions are reserved: do not declare a function called `sum`, `len`, `sign`, `parse_int`, `year`, `days_in_month` and so on (a local, a parameter or a field may have such a name).
 - Strings: `+` joins, `len`, `split(s, sep)`, `join(xs, sep)`, `trim`, `contains(s, part)`, `to_string(v)`, `upper`, `lower`. Also `starts_with(s, p)`, `ends_with(s, p)`, `strip_prefix(s, p)` and `strip_suffix(s, p)` (an `Option[string]`), `words(s)` (split at whitespace), `chars(s)` (one string per character), `is_digit(s)` and `is_alpha(s)` (every character is one), `parse_int(s)` (a `Result[int, string]`), `replace(s, from, to)`, `pad_start(s, width, fill)`, `find(s, part)` (an `Option[int]` index), `char_code(c)` (the code of a one-character string: `char_code("A")` is `65`).
-- Arrays: `len`, `push(&mut xs, v)`, `pop(&mut xs)`, `contains(xs, v)`, `sort(&mut xs)`, `reverse(&mut xs)`, `slice(xs, from, to)` (a copy), `map(&xs, f)`, `filter(&xs, f)`, `fold(&xs, init, f)`, `sort_by(&mut xs, fn(a: T, b: T) -> bool { ... })` (stable; true when `a` goes first). Closures: `fn(a: int, b: int) -> int { a + b }`.
-- `Map[K, V]`: literal `{"a": 1}` (empty `{}` needs a type), `m.get(k)` returns `Option[V]`, `m.insert(k, v)`, `m.has(k)`, `m.remove(k)`, `m.keys()` and `m.values()` in insertion order, `m.len()`, `for k, v in &m { ... }`.
+- Arrays: `len`, `push(&mut xs, v)`, `pop(&mut xs)` (the last element itself; an empty array stops the program), `contains(xs, v)`, `sort(&mut xs)`, `reverse(&mut xs)`, `slice(xs, from, to)` (a copy of the elements from index `from` up to, not including, `to`), `map(&xs, f)`, `filter(&xs, f)`, `fold(&xs, init, f)`, `sort_by(&mut xs, fn(a: T, b: T) -> bool { ... })` (stable; true when `a` goes first). Closures: `fn(a: int, b: int) -> int { a + b }`.
+- `Map[K, V]`: literal `{"a": 1}` (empty `{}` needs a type), `m.get(k)` returns `Option[V]`, `m.insert(k, v)`, `m.has(k)`, `m.remove(k)`, `m.keys()` and `m.values()` in the order of the keys (sorted, not the order of insertion; `for k, v in &m` loops in the same order), `m.len()`, `for k, v in &m { ... }`.
 
 ## Option and Result
 ```sfr
@@ -84,6 +84,8 @@ main {
 }
 ```
 `Option[T]` is `Option.Some(value: x)` or `Option.None`; methods `unwrap_or`, `is_some`, `is_none`, `map`, `and_then`, `ok_or`, `expect`. `Result[T, E]` is `Result.Ok(value: x)` or `Result.Err(error: e)`; methods `map`, `map_err`, `and_then`, `unwrap_or_else`, `expect`. `panic(message)` stops the program.
+
+An `Option` is moved like an array or a struct, not copied. `unwrap_or` and `expect` take it, so call one of them once, or on `clone(o)`; the other methods only look at it. For an `Option` field of a borrowed record write `clone(l.paid).unwrap_or(zero)`, or `match l.paid { Some(value) { ... } None { ... } }`, which leaves the record as it is.
 
 ## decimal: exact base-10 numbers
 - A literal ends in `d`: `19.99d`, `5d`, `0.085d`, `-2.5d`. `0.1d + 0.2d == 0.3d`.
