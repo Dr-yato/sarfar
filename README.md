@@ -2,15 +2,27 @@
 
 [![CI](https://github.com/Dr-yato/sarfar/actions/workflows/ci.yml/badge.svg)](https://github.com/Dr-yato/sarfar/actions/workflows/ci.yml)
 
-**SARFAR is a programming language for money, accounting, banking and ERP logic written by AI agents: a wrong program stops instead of returning wrong money.**
+**SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
 > **Status: v0.80 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
 
 `.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2474 tests passing
 
+## What SARFAR is built to be
+
+More and more business code is written by AI agents and reviewed by people who cannot read every line. Most languages were designed before that. SARFAR is designed for it, around three goals. The table says how far each one is today.
+
+| Goal | What it means | Today |
+| --- | --- | --- |
+| **Secure** | A person writes the rules, and code an agent writes cannot get around them. A program reaches only what it was granted, secrets do not end up in logs, and no program takes the machine down | Built: contracts, ownership, capabilities, secret values, strict typed JSON, an audit log, and a worker process with hard limits. Not a sandbox yet |
+| **Made for agents** | An agent can find out what a program offers, call it with typed data, and repair its own mistakes | Built: errors with stable ids and a fix to paste, JSON output, an MCP server, a language server, and `@entry` functions a host calls with JSON |
+| **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter that is slower than Python at calls and loops ([measured](docs/benchmarks.md#against-python)). Making it fast is the next main work: a quicker virtual machine first, then native code |
+
+What a business needs is part of the language, not an afterthought: exact decimals, money with its currency, dates with named conventions, typed documents, and rules written next to the code. What a SaaS back end also needs, an HTTP server and databases, is planned and not built.
+
 ## Why
 
-A person writes the rules of the books: amounts are exact, a cent is never lost, a euro is not a dollar. An agent writes the code that has to keep them. In mainstream languages the code can break those rules without a sound. SARFAR turns each of the failures below into a compile error or a stop.
+A person writes the rules of a business: who may see what, which state may follow which, that totals add up and a cent is never lost. An agent writes the code that has to keep them. In mainstream languages the code can break those rules without a sound. SARFAR turns each of the failures below into a compile error or a stop. The examples come mostly from finance, the field measured so far.
 
 | What goes wrong elsewhere | What SARFAR does | Since |
 | --- | --- | --- |
@@ -28,7 +40,7 @@ Contracts are checks made on every run, not proofs. A rule is checked on the pat
 
 ## Evidence
 
-The project measured one thing: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from four write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md), [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md) and [RESULTS-ROUND4.md](bench/accounting/RESULTS-ROUND4.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2 and 10 new banking tasks in round 3 and 10 ERP tasks with JSON in and out in round 4 (Sonnet only), written by the project.
+The project has measured one field, finance: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from four write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md), [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md) and [RESULTS-ROUND4.md](bench/accounting/RESULTS-ROUND4.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2 and 10 new banking tasks in round 3 and 10 ERP tasks with JSON in and out in round 4 (Sonnet only), written by the project.
 
 **Python wins on writing the program.** Runs where every hidden test passed on the first try:
 
@@ -173,7 +185,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 ## Not there yet
 
 - **No native compiler.** `sarfar build` exits with code 2. Programs run in a tree-walking interpreter.
-- **Prototype speed.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
+- **Slow.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
 - **No sandbox.** Since v0.80 a worker process is a resource boundary and a crash boundary around a program (memory, CPU time, elapsed time, output). It is not a sandbox: there is no filesystem or network isolation beyond the capability checks, which live inside the interpreter, and a worker has the rights of the process that started it. Run code that is not trusted in a container as well ([docs/security.md](docs/security.md)).
 - **The hard limits are not the same everywhere, and not always on.** The kernel enforces the memory limit on Linux only; on macOS and Windows the worker's own allocator does, which does not count the allocator's overhead. They are on under `--strict`, with a `--hard-*` flag, for every MCP request, and in the language server; a plain `sarfar run` has no worker. A stop by a hard limit is not reproducible and loses the worker's results.
 - **The counted limits are a model, not a bound.** `--max-steps` and `--max-memory` count interpreter operations and the program's values in a fixed model, so a stop is the same on every machine; the process's real time and memory follow only as far as measured (a step up to about 40 times a normal one, memory up to about twice the limit, the checker up to about 2,600 bytes per byte of source; [docs/security.md](docs/security.md)). The hard limits are what holds when the count is wrong.
@@ -257,7 +269,14 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 
 ## Roadmap
 
-Since 2026-12-13 the project has one goal: to be the safest language for AI agents that write money, accounting, banking and ERP logic. A native compiler and an OS sandbox are planned and not built; hard limits on time and memory exist since v0.80, with a kernel memory limit on Linux only. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
+SARFAR aims to be the best language for one thing: business software that agents write and people have to trust. In order:
+
+1. **Speed.** A virtual machine that no longer looks variables up by name, measured against Python and Rust on the same programs, then native code.
+2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call.
+3. **Data.** Databases with typed rows and transactions, behind a capability.
+4. **Trust.** A tamper-evident audit log, approval by a person before an action that matters, and an operating-system sandbox.
+
+None of the four is built yet, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
 
 ## Contributing
 

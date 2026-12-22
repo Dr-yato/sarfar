@@ -1,0 +1,11 @@
+"""The program of bench/fib.sfr in Python: naive Fibonacci."""
+import sys
+
+
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+print(fib(int(sys.argv[1]) if len(sys.argv) > 1 else 29))
