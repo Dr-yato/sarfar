@@ -20,18 +20,38 @@
 //! imports, and those only under the `root` the call names. A run gets no
 //! standard input, no arguments, a step limit, and file access only when
 //! the call grants it (the `--allow-read` / `--allow-write` model of v0.18).
+//!
+//! Workers (v0.80): the server itself reads no request. Every line it is
+//! sent goes, as it came, to a worker process of its own ([`crate::hard`])
+//! under hard limits on memory, CPU time, and elapsed time; the worker
+//! reads the line (strictly first, [`crate::strict`]), does what it asks,
+//! and writes the reply, which the server passes on after checking that
+//! it is one whole JSON value within the result cap. The server keeps one
+//! bit between requests, whether a client has opened with `initialize`.
+//! When a worker is stopped or dies, the server answers in its place:
+//! a tool call with a result in the tool's own shape that holds
+//! `SFR-E0112` or `SFR-E0113`, anything else with a JSON-RPC error; the
+//! little it needs for that (the `id`, the method, the tool's name) it
+//! finds without building the request ([`crate::scan`]). A request line
+//! longer than the request cap is dropped unread.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use crate::hard::{self, Hard};
+use crate::scan;
+use sarfarc::audit::AuditRecord;
+use sarfarc::review::HardReviewLimits;
 
 use sarfarc::package::{self, Graph, LockCheck, LockNote, LockStatus};
 use sarfarc::{
     check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
     report_exit_code, run_source_with, test_source_with, type_at_with, Access, AuditOptions,
-    AuditTo, Diagnostic, EnvAccess, FileSymbol, Imports, Input, Interface, Location, RunOptions,
-    Span, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY, DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS,
-    DEFAULT_STRICT_SOURCE, VERSION,
+    AuditTo, Diagnostic, EnvAccess, FileSymbol, Imports, Input, Interface, Location, Report,
+    RunOptions, Span, TestReport, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY, DEFAULT_MCP_OUTPUT,
+    DEFAULT_MCP_STEPS, DEFAULT_STRICT_SOURCE, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -82,32 +102,470 @@ const DIAGNOSTICS_MD: &str = include_str!("../../../docs/diagnostics.md");
 /// What the server tells the model about itself.
 const INSTRUCTIONS: &str = "Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, `input` as its standard input, and no file access unless the call grants it; sarfar_call calls one of its `@entry` functions with the arguments as a JSON object and returns the result as JSON, and sarfar_entries lists those functions with their parameter types, JSON Schemas, and contracts; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.";
 
-/// Serve until stdin ends. Returns the process exit code.
-pub fn serve() -> i32 {
-    eprintln!("sarfar mcp {VERSION}: serving the Model Context Protocol on stdin and stdout");
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut server = Server::default();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match input.read_until(b'\n', &mut line) {
-            Ok(0) => return 0,
-            Ok(_) => {}
-            Err(err) => {
-                eprintln!("sarfar mcp: cannot read stdin: {err}");
-                return 1;
+/// The CPU seconds of the worker of one request unless the server was
+/// started with `--hard-seconds`: [`hard::SECONDS_BASE`] for loading and
+/// checking and as much again for running, where the default 10,000,000
+/// steps of a run take about 10 seconds at the slowest documented step.
+const DEFAULT_HARD_SECONDS: u64 = 2 * hard::SECONDS_BASE;
+/// The longest request line the server takes (`--max-request`): 128 MiB.
+/// One number for everything a request holds: the 64 MiB the arguments of
+/// a `sarfar_call` may be, the 16 MiB of a source, an `input`, and what
+/// writing them as JSON adds. The server holds a line once and builds
+/// nothing from it.
+const DEFAULT_MAX_REQUEST: u64 = 128 << 20;
+/// The largest reply the server passes on (`--max-result`): 16 MiB.
+const DEFAULT_MAX_RESULT: u64 = 16 << 20;
+/// What the server keeps of a worker's standard error, for its own.
+const WORKER_STDERR: u64 = 64 * 1024;
+/// The longest `path` and function name a result the server writes
+/// itself names.
+const MAX_SHOWN_NAME: usize = 1024;
+/// The most requests of a batch the server answers one by one when the
+/// batch's worker was stopped; a longer batch gets one answer.
+const MAX_STOPPED_BATCH: usize = 1000;
+
+/// What the person who starts the server decides. No request changes it.
+#[derive(Clone, Copy)]
+struct Config {
+    hard_memory: u64,
+    hard_seconds: u64,
+    max_request: u64,
+    max_result: u64,
+}
+
+impl Config {
+    fn read(args: &[String]) -> Result<Config, String> {
+        let mut config = Config {
+            hard_memory: hard::default_memory(DEFAULT_MCP_MEMORY, DEFAULT_STRICT_SOURCE),
+            hard_seconds: DEFAULT_HARD_SECONDS,
+            max_request: DEFAULT_MAX_REQUEST,
+            max_result: DEFAULT_MAX_RESULT,
+        };
+        let mut given: Vec<&str> = Vec::new();
+        let mut index = 0;
+        while index < args.len() {
+            let arg = &args[index];
+            let mut found = false;
+            for flag in [
+                "--hard-memory",
+                "--hard-seconds",
+                "--max-request",
+                "--max-result",
+            ] {
+                let Some(value) = crate::flag_value(flag, arg, args, &mut index)? else {
+                    continue;
+                };
+                crate::once(flag, given.contains(&flag))?;
+                given.push(flag);
+                found = true;
+                if flag == "--hard-seconds" {
+                    config.hard_seconds = crate::positive(flag, &value, "seconds")?;
+                    break;
+                }
+                let bytes = sarfarc::parse_bytes(&value).map_err(|e| format!("`{flag}`: {e}"))?;
+                match flag {
+                    "--hard-memory" => {
+                        config.hard_memory = hard::at_least_min_memory(bytes, &value)?
+                    }
+                    "--max-request" => config.max_request = bytes,
+                    _ => config.max_result = bytes,
+                }
+                break;
             }
+            if !found {
+                return Err(format!(
+                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, and `--max-result BYTES`; see docs/mcp.md)"
+                ));
+            }
+            index += 1;
         }
-        if let Some(reply) = server.handle_line(&line) {
-            send(&reply);
+        Ok(config)
+    }
+
+    /// The hard limits of the worker of every request: the server's.
+    /// Nothing in a request changes them.
+    fn limits(&self) -> Hard {
+        Hard {
+            memory: Some(self.hard_memory),
+            seconds: Some(self.hard_seconds),
+            wall: Some(self.hard_seconds.saturating_mul(hard::WALL_FACTOR)),
+            // The reply, and the line before it that says whether the
+            // client has opened the session.
+            output: Some(self.max_result.saturating_add(2)),
         }
     }
 }
 
-/// One message per line. `Value`'s `Display` is compact JSON, which never
-/// contains a raw newline.
-fn send(message: &Value) {
+/// Serve until stdin ends. Returns the process exit code, or a usage
+/// error for arguments that are not the server's.
+pub fn serve(args: &[String]) -> Result<i32, String> {
+    let config = Config::read(args)?;
+    eprintln!("sarfar mcp {VERSION}: serving the Model Context Protocol on stdin and stdout");
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut initialized = false;
+    loop {
+        let mut line = Vec::new();
+        let reply = match read_line(&mut input, config.max_request, &mut line) {
+            Ok(Line::End) => return Ok(0),
+            Ok(Line::Message) if line.trim_ascii().is_empty() => None,
+            Ok(Line::Message) => answer(&config, &mut initialized, Arc::new(line)),
+            // Never read, so it has no id to answer by.
+            Ok(Line::TooLong(bytes)) => Some(
+                error_response(
+                    Value::Null,
+                    RpcError::new(
+                        INVALID_REQUEST,
+                        format!(
+                            "Invalid Request: the message is {bytes} bytes long, over the limit of {} bytes of one request (`sarfar mcp --max-request`); it was not read",
+                            config.max_request
+                        ),
+                    ),
+                )
+                .to_string(),
+            ),
+            Err(err) => {
+                eprintln!("sarfar mcp: cannot read stdin: {err}");
+                return Ok(1);
+            }
+        };
+        if let Some(reply) = reply {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(out, "{reply}");
+            let _ = out.flush();
+        }
+    }
+}
+
+/// What [`read_line`] found.
+enum Line {
+    /// The input ended.
+    End,
+    /// A line, in the buffer.
+    Message,
+    /// A line of this many bytes, more than the cap: read to its end and
+    /// dropped.
+    TooLong(u64),
+}
+
+/// Read one line into `line`, holding at most `cap` bytes of it: a longer
+/// line is read to its end in the reader's own blocks and not kept, so a
+/// request of any length costs a fixed amount of memory.
+fn read_line(input: &mut impl BufRead, cap: u64, line: &mut Vec<u8>) -> io::Result<Line> {
+    line.clear();
+    let mut total: u64 = 0;
+    loop {
+        let available = match input.fill_buf() {
+            Ok(available) => available,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        let (take, ended) = match available.iter().position(|byte| *byte == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (available.len(), available.is_empty()),
+        };
+        total += take as u64;
+        if total <= cap {
+            line.extend_from_slice(&available[..take]);
+        } else {
+            // Give the kept part back at once: it is not needed.
+            *line = Vec::new();
+        }
+        input.consume(take);
+        if ended {
+            return Ok(match total {
+                0 => Line::End,
+                total if total > cap => Line::TooLong(total),
+                _ => Line::Message,
+            });
+        }
+    }
+}
+
+/// Answer one request line from a worker of its own: what the worker
+/// wrote, or, when it was stopped or died, an answer in its place.
+/// `None` for a line that gets no reply (a notification).
+fn answer(config: &Config, initialized: &mut bool, line: Arc<Vec<u8>>) -> Option<String> {
+    let limits = config.limits();
+    // What the worker is told besides the line: whether the session is
+    // open, and the hard limits a strict review lists.
+    let shown = Hard {
+        output: Some(config.max_result),
+        ..limits
+    };
+    let head = json!({"initialized": *initialized, "review_hard": shown.review()});
+    let ended = hard::run(hard::Job {
+        args: vec![hard::REQUEST_JOB.to_string()],
+        hard: limits,
+        input: hard::Input::Bytes(vec![
+            Arc::new(format!("{head}\n").into_bytes()),
+            Arc::clone(&line),
+        ]),
+        stdout: hard::Relay::Keep,
+        stdout_cap: limits.output,
+        stderr_cap: Some(WORKER_STDERR),
+        stderr_stops: false,
+    });
+    // What a worker says on standard error (a panic's message) goes to
+    // the server's log, never into the protocol stream.
+    if !ended.stderr.is_empty() {
+        let _ = io::stderr().lock().write_all(&ended.stderr);
+    }
+    let what = "this request";
+    let stop = match &ended.end {
+        hard::End::Exited(0) => match worker_reply(ended.stdout) {
+            Some((opened, reply)) => {
+                *initialized = opened;
+                return reply;
+            }
+            None => hard::Stop {
+                id: sarfarc::diagnostics::ErrorId::WorkerEnded,
+                reason: "crashed",
+                message: format!("the worker process of {what} ended without a whole reply; nothing of it is returned"),
+                fix: "This is a bug in SARFAR, not a finding about the program. Send the request again; if it ends the same way, report it with the source.".to_string(),
+            },
+        },
+        hard::End::Exited(code) => hard::exit_stop(what, *code),
+        // The worker's standard output is the reply.
+        hard::End::Output(hard::Stream::Stdout, _) => hard::Stop {
+            id: sarfarc::diagnostics::ErrorId::HardLimit,
+            reason: "output",
+            message: format!(
+                "the result of {what} is larger than {} bytes, the most `sarfar mcp` returns for one request, so none of it is returned",
+                config.max_result
+            ),
+            fix: format!(
+                "Ask for less in one request: a shorter `source`, fewer tests (`filter`), less output from the program, or fewer audit records (`audit_max_records`). The server's operator can raise the limit: `sarfar mcp --max-result {}`.",
+                config.max_result.saturating_mul(2)
+            ),
+        },
+        end => end
+            .stop(what, &limits, hard::Reader::Mcp)
+            .unwrap_or_else(|| hard::exit_stop(what, -1)),
+    };
+    stopped_reply(&line, &stop)
+}
+
+/// What a worker wrote, taken apart: a line that says whether the session
+/// is open (`1` or `0`), then the reply, one whole JSON value on one
+/// line, or nothing for a request that gets no reply. `None` when it is
+/// anything else. The reply is checked without being built
+/// ([`scan::whole_value`]), so the check costs no memory.
+fn worker_reply(mut bytes: Vec<u8>) -> Option<(bool, Option<String>)> {
+    let opened = match bytes.get(..2)? {
+        b"1\n" => true,
+        b"0\n" => false,
+        _ => return None,
+    };
+    bytes.drain(..2);
+    if bytes.is_empty() {
+        return Some((opened, None));
+    }
+    if bytes.pop() != Some(b'\n') || bytes.contains(&b'\n') {
+        return None;
+    }
+    if !matches!(bytes.first(), Some(b'{' | b'[')) || !scan::whole_value(&bytes) {
+        return None;
+    }
+    Some((opened, Some(String::from_utf8(bytes).ok()?)))
+}
+
+/// The worker of one request line (`sarfar __worker ... __request`). On
+/// standard input: one line of JSON about the session, `{"initialized",
+/// "review_hard"}`, then the request line as the client sent it. On
+/// standard output: `1` or `0` on a line (whether the session is open
+/// afterwards), then the reply on a line, if the request gets one.
+/// Returns the exit code: 0 when all of it was written.
+pub fn work() -> i32 {
+    let mut input = Vec::new();
+    if io::stdin().lock().read_to_end(&mut input).is_err() {
+        return 2;
+    }
+    let internal = || {
+        eprintln!(
+            "error: `{}` is internal: the `sarfar mcp` server starts its own workers",
+            hard::REQUEST_JOB
+        );
+        2
+    };
+    let Some(end) = input.iter().position(|byte| *byte == b'\n') else {
+        return internal();
+    };
+    let Ok(head) = serde_json::from_slice::<Value>(&input[..end]) else {
+        return internal();
+    };
+    let Some(initialized) = head["initialized"].as_bool() else {
+        return internal();
+    };
+    if let Ok(limits) = serde_json::from_value::<HardReviewLimits>(head["review_hard"].clone()) {
+        let _ = REVIEW_HARD.set(limits);
+    }
+    let mut server = Server { initialized };
+    let reply = server
+        .handle_line(&input[end + 1..])
+        .map(|reply| render(&reply));
+    drop(input);
+    let mut out = io::stdout().lock();
+    let written = writeln!(out, "{}", u8::from(server.initialized)).and_then(|()| match &reply {
+        Some(reply) => writeln!(out, "{reply}"),
+        None => Ok(()),
+    });
+    match written.and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// The hard limits a strict review lists, in a worker: those of a run on
+/// this server, which the server passes with the request.
+static REVIEW_HARD: OnceLock<HardReviewLimits> = OnceLock::new();
+
+/// The answer to a request whose worker was stopped or died, written by
+/// the server: for each request of the line that has an `id`, a tool
+/// result in the tool's own shape with the one diagnostic (a
+/// `tools/call`), or a JSON-RPC error. Nothing the worker wrote is in it,
+/// and nothing of the request but its `id`, the tool's name, and a short
+/// `path` and function name.
+fn stopped_reply(line: &[u8], stop: &hard::Stop) -> Option<String> {
+    let text = line.trim_ascii();
+    if text.first() != Some(&b'[') {
+        return stopped_message(text, stop).map(|reply| reply.to_string());
+    }
+    let unread = || {
+        Some(
+            error_response(
+                Value::Null,
+                RpcError::new(INTERNAL_ERROR, stop.message.clone()),
+            )
+            .to_string(),
+        )
+    };
+    match scan::elements(text, MAX_STOPPED_BATCH) {
+        Some((requests, false)) => {
+            let replies: Vec<Value> = requests
+                .iter()
+                .filter_map(|request| stopped_message(request, stop))
+                .collect();
+            (!replies.is_empty()).then(|| Value::Array(replies).to_string())
+        }
+        _ => unread(),
+    }
+}
+
+/// The longest `id`, as written, that the server puts into an answer of
+/// its own; a request with a longer one is answered with `null`.
+const MAX_SHOWN_ID: usize = 4096;
+
+/// [`stopped_reply`] for one request. `None` for a notification.
+fn stopped_message(request: &[u8], stop: &hard::Stop) -> Option<Value> {
+    let error = |id: Value| {
+        let mut error = RpcError::new(INTERNAL_ERROR, stop.message.clone());
+        error.data = Some(json!({"diagnostic": stop.id.code(), "suggested_fix": stop.fix}));
+        Some(error_response(id, error))
+    };
+    if !scan::whole_value(request) || request.first() != Some(&b'{') {
+        // Not a request the worker could have answered by its id either.
+        return error(Value::Null);
+    }
+    // No `id`: a notification, which gets no reply. An `id` is a string
+    // or a number, as the worker would have required.
+    let id = scan::member(request, "id")?;
+    // An `id` of megabytes is not copied: the answer stays small.
+    if id.len() > MAX_SHOWN_ID {
+        return error(Value::Null);
+    }
+    let Some(id) = serde_json::from_slice::<Value>(id)
+        .ok()
+        .filter(|id| id.is_string() || id.is_number())
+    else {
+        return error(Value::Null);
+    };
+    let method = scan::member(request, "method").and_then(|m| scan::short_string(m, 64));
+    if method.as_deref() != Some("tools/call") {
+        return error(id);
+    }
+    let name = |path: &[&str]| {
+        scan::member_at(request, path).and_then(|text| scan::short_string(text, MAX_SHOWN_NAME))
+    };
+    let tool = name(&["params", "name"]).unwrap_or_default();
+    let shown = name(&["params", "arguments", "path"]).unwrap_or_else(|| "<source>".to_string());
+    let function = name(&["params", "arguments", "function"]).unwrap_or_default();
+    let audit = scan::member_at(request, &["params", "arguments", "audit"]) == Some(b"true");
+    let modern = scan::member_at(request, &["params", "_meta", PROTOCOL_VERSION]).is_some();
+    let result = finish(
+        stopped_result(&tool, &shown, &function, audit, stop),
+        modern,
+    );
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// The result of a tool call whose worker was stopped or died: the tool's
+/// own shape, its fields empty, with the one diagnostic.
+fn stopped_result(tool: &str, path: &str, function: &str, audit: bool, stop: &hard::Stop) -> Value {
+    let diagnostic = stop.diagnostic(path);
+    let exit_code = report_exit_code(&Report::failure("", vec![diagnostic.clone()]));
+    // The records went with the worker: the log is the one record that
+    // says how the run ended.
+    let aborted = || {
+        json!([AuditRecord::Aborted {
+            seq: 1,
+            reason: stop.reason.to_string(),
+            diagnostic: stop.id.code().to_string(),
+        }])
+    };
+    let structured = match tool {
+        "sarfar_check" => json!(Report::failure("", vec![diagnostic])),
+        "sarfar_run" => {
+            let mut run = json!({
+                "ok": false,
+                "exit_code": exit_code,
+                "stdout": "",
+                "diagnostics": [diagnostic]
+            });
+            if audit {
+                run["audit"] = aborted();
+            }
+            run
+        }
+        "sarfar_call" => {
+            let report = sarfarc::entry::CallReport::worker_ended(function, vec![diagnostic]);
+            let text = crate::call_json(&report, Some(report.exit_code()), None, false);
+            let mut call: Value = serde_json::from_str(&text).unwrap_or_default();
+            if audit {
+                call["audit"] = aborted();
+            }
+            call
+        }
+        "sarfar_entries" => json!({"ok": false, "entries": [], "diagnostics": [diagnostic]}),
+        "sarfar_test" => json!(TestReport::worker_ended(vec![diagnostic])),
+        "sarfar_fmt" => json!({
+            "ok": false,
+            "changed": false,
+            "formatted": null,
+            "diagnostics": [diagnostic]
+        }),
+        "sarfar_symbols" => json!({"ok": false, "symbols": [], "diagnostics": [diagnostic]}),
+        "sarfar_type_at" => {
+            json!({"found": false, "type": null, "span": null, "diagnostics": [diagnostic]})
+        }
+        "sarfar_definition" => {
+            json!({"found": false, "definition": null, "diagnostics": [diagnostic]})
+        }
+        "sarfar_references" => json!({"references": [], "diagnostics": [diagnostic]}),
+        // A tool without a shape of its own here, or no tool of this
+        // server: the fields every report has.
+        _ => json!({"ok": false, "diagnostics": [diagnostic]}),
+    };
+    json!({
+        "content": [{"type": "text", "text": structured.to_string()}],
+        "structuredContent": structured,
+        "isError": true
+    })
+}
+
+/// A reply as the line it is sent as. `Value`'s `Display` is compact
+/// JSON, which never contains a raw newline.
+fn render(message: &Value) -> String {
     let mut text = message.to_string();
     // A result that must go out as the exact text it is (v0.78): the
     // value holds a marker string, replaced here by that text.
@@ -116,9 +574,7 @@ fn send(message: &Value) {
             text = text.replacen(&quoted, &raw, 1);
         }
     }
-    let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{text}");
-    let _ = out.flush();
+    text
 }
 
 thread_local! {
@@ -147,7 +603,6 @@ fn raw_marker(raw: String) -> Value {
     })
 }
 
-#[derive(Default)]
 struct Server {
     /// Whether a client has opened with `initialize`, which lets later
     /// requests leave out `_meta`.
@@ -550,6 +1005,10 @@ struct Outcome {
 fn tool_check(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let args = Args::read(arguments, CHECK_KEYS)?;
     let mut report = check_source_with(&args.path, &args.source, &args.options);
+    // A strict review lists the hard limits of a run on this server.
+    if let Some(review) = &mut report.review {
+        review.limits.hard = REVIEW_HARD.get().cloned();
+    }
     report.lock = lock_note(&args.options.imports).map(Box::new);
     Ok(Outcome {
         raw: None,
@@ -1661,7 +2120,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_run",
             "title": "Run a SARFAR program",
-            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps or past `max_memory` bytes of values or `max_output` bytes of output, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
+            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics, 6 when the request's worker process was stopped by a hard limit or ended abnormally: SFR-E0112, SFR-E0113), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps or past `max_memory` bytes of values or `max_output` bytes of output, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
             "inputSchema": object({
                 let mut props = run_input.clone();
                 props["input"] = json!({
@@ -1687,7 +2146,7 @@ fn tools() -> Value {
                 "ok": {"type": "boolean"},
                 "status": {
                     "type": "string",
-                    "enum": ["ran", "cannot_be_read", "does_not_check", "does_not_start"],
+                    "enum": ["ran", "cannot_be_read", "does_not_check", "does_not_start", "stopped"],
                     "description": "`ran` when the program checked and started; `does_not_check` after a static diagnostic, and `does_not_start` when it checked but a capability it declares was not granted (SFR-E0076). No test ran in either."
                 },
                 "diagnostics": diagnostics,
@@ -1826,7 +2285,7 @@ fn tools() -> Value {
             }, &["source", "function"]),
             "outputSchema": with_lock(output(json!({
                 "ok": {"type": "boolean"},
-                "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "does_not_check", "does_not_start"]},
+                "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "does_not_check", "does_not_start", "stopped"]},
                 "exit_code": {"type": "integer", "description": "What `sarfar call` exits with: 0 returned, 4 returned_err, 5 refused, 1 otherwise."},
                 "function": {"type": "string"},
                 "result": {"description": "The result as JSON, as `to_json` writes it, every digit of a number kept; null for a function that returns nothing, and null when the call did not return. A `Result` is {\"Ok\": {\"value\": ...}} or {\"Err\": {\"error\": ...}}."},

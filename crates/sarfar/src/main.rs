@@ -3,10 +3,16 @@
 //! `run` and `check` share one diagnostic type. `--output json` prints that
 //! type; the default prints the same data for humans.
 
-#![forbid(unsafe_code)]
+// Unsafe code is refused everywhere but in `os`, which declares the few
+// operating-system calls a worker process needs and the allocator that
+// counts its heap.
+#![deny(unsafe_code)]
 
+mod hard;
 mod lsp;
 mod mcp;
+mod os;
+mod scan;
 mod strict;
 mod uri;
 
@@ -14,6 +20,7 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -25,8 +32,11 @@ use sarfarc::{
     test_files, test_package, test_source_opts, Access, AuditOptions, AuditTo, Capability,
     Diagnostic, EnvAccess, Imports, Input, Interface, Report, RunOptions, SuiteReport, TestFile,
     TestOptions, TestOutcome, TestReport, TestStatus, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS,
+    DEFAULT_STRICT_MEMORY, DEFAULT_STRICT_OUTPUT, DEFAULT_STRICT_STEPS, DEFAULT_TEST_STEPS,
     VERSION,
 };
+
+use hard::{Hard, Role};
 
 /// The address-space limit of this process, when it is below what sarfar
 /// needs to start (limits, third review: under 63 MB the process aborted
@@ -49,6 +59,10 @@ fn small_address_space() -> Option<u64> {
     (soft < sarfarc::MIN_ADDRESS_SPACE as u64).then_some(soft)
 }
 
+/// The exit code of a command whose reader closed the pipe: 128 and the
+/// number of `SIGPIPE`, as a shell reports a program that signal ended.
+const BROKEN_PIPE_EXIT: i32 = 141;
+
 fn main() -> ExitCode {
     // A reader that closes the pipe early (`sarfar check ... | head`)
     // ends the command quietly, as other command-line tools do, and not
@@ -56,8 +70,19 @@ fn main() -> ExitCode {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let message = info.to_string();
-        if message.contains("Broken pipe") || message.contains("failed printing to stdout") {
-            std::process::exit(141);
+        if message.contains("failed printing to stdout") {
+            // Only Unix names a closed pipe the same way in every language.
+            if cfg!(unix) && !message.contains("Broken pipe") {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "error: cannot write standard output: what is there is not the whole output"
+                );
+                std::process::exit(3);
+            }
+            std::process::exit(BROKEN_PIPE_EXIT);
+        }
+        if message.contains("Broken pipe") {
+            std::process::exit(BROKEN_PIPE_EXIT);
         }
         default_hook(info);
     }));
@@ -77,6 +102,15 @@ fn main() -> ExitCode {
         .collect();
     let outcome = match raw.iter().position(|arg| arg.to_str().is_none()) {
         Some(bad) => not_utf8(&args, bad),
+        // A worker (`hard`): lower this process's limits before anything
+        // else, then do the command it was given.
+        None if args.first().is_some_and(|arg| arg == hard::WORKER_ARG) => {
+            hard::enter_worker(&args[1..]).and_then(|rest| match rest[0].as_str() {
+                hard::REQUEST_JOB if rest.len() == 1 => Ok(mcp::work()),
+                hard::LSP_JOB if rest.len() == 1 => Ok(lsp::work()),
+                _ => dispatch(rest),
+            })
+        }
         None => dispatch(&args),
     };
     match outcome {
@@ -101,6 +135,20 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
     let arg = &args[bad];
     let usage = |what: &str| Err(format!("{what} `{arg}` is not valid UTF-8"));
     let command = args[0].as_str();
+    if command == "call" && bad > 0 {
+        // Never quoted: the arguments of a call may hold a secret, and a
+        // slip on the command line can put them anywhere.
+        let (what, value) = match arg.strip_prefix("--args=") {
+            Some(value) => ("the value of `--args`".to_string(), value),
+            None if args[bad - 1] == "--args" => {
+                ("the value of `--args`".to_string(), arg.as_str())
+            }
+            None => (format!("argument {bad} of `sarfar call`"), arg.as_str()),
+        };
+        // `args` holds the text with U+FFFD where it is not UTF-8.
+        let at = value.find('\u{FFFD}').unwrap_or(0);
+        return Err(format!("{what} is not valid UTF-8 at byte {at}"));
+    }
     if bad == 0 {
         return usage("the command");
     }
@@ -125,6 +173,10 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
         "--audit",
         "--audit-max-records",
         "--audit-max-bytes",
+        "--hard-memory",
+        "--hard-seconds",
+        "--hard-wall-seconds",
+        "--hard-output",
     ] {
         if previous == flag || arg.starts_with(&format!("{flag}=")) {
             return usage(&format!("the value of `{flag}`"));
@@ -168,13 +220,8 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "check" => cmd_check(&args[1..]),
         "fmt" => cmd_fmt(&args[1..]),
         "new" => cmd_new(&args[1..]),
-        "lsp" => Ok(lsp::serve()),
-        "mcp" => match args.get(1) {
-            None => Ok(mcp::serve()),
-            Some(arg) => Err(format!(
-                "unexpected argument `{arg}` (`sarfar mcp` takes none; see docs/mcp.md)"
-            )),
-        },
+        "lsp" => lsp::serve(&args[1..]),
+        "mcp" => mcp::serve(&args[1..]),
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
         "call" => cmd_call(&args[1..]),
@@ -215,6 +262,19 @@ COMMANDS:
                                          docs/audit.md)
         --audit-max-records N            Cap on its event records (default 100000)
         --audit-max-bytes BYTES          Cap on their bytes (default 64M)
+        --hard-memory BYTES              Do the work in a worker process that may take BYTES of
+                                         memory, enforced outside the interpreter (SFR-E0112); at
+                                         least 512M. Under --strict: 512M plus 4 times --max-memory
+        --hard-seconds N                 Stop the worker after N seconds of CPU time (SFR-E0112).
+                                         Under --strict: 30 plus 1 per million steps
+        --hard-wall-seconds N            Stop the worker after N seconds of elapsed time
+                                         (SFR-E0112). Default: twice --hard-seconds
+        --hard-output BYTES              Pass on at most BYTES of the worker's standard output, and
+                                         as many of its standard error (SFR-E0112). Under --strict:
+                                         1M plus 8 times --max-output
+                                         check, test, fmt, and audit summarize take the four
+                                         --hard-* flags too (docs/security.md, "Two layers of
+                                         limits")
         --output human|json              Diagnostics format (human output streams as it runs)
     check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
                                          do not run. Lists what the program declares. Without
@@ -254,18 +314,29 @@ COMMANDS:
                                          there is exit 1, not 5)
         --output human|json              Result and diagnostics format
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
+        --strict                         Format in a worker process under the default hard limits
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
     audit summarize <file> [--output human|json]
                                          Totals of an audit log: roundings per rule, the sum of
                                          rounding differences per currency, the largest one
+        --strict                         Read the log in a worker process under the default hard
+                                         limits
     lock                                 Write the package's sarfar.lock again, after a dependency
                                          changed (check, run, and test write a missing one when
                                          they succeed)
-    lsp                                  Language server over stdin/stdout for editors
+    lsp                                  Language server over stdin/stdout for editors; each check
+                                         of a document runs in a worker process
+        --hard-memory BYTES              Memory of that worker (default 1536M)
+        --hard-seconds N                 Its CPU seconds (default 10; elapsed time: twice that)
     mcp                                  Model Context Protocol server over stdin/stdout for AI
                                          agents: check, run, test, fmt, explain, and symbols, types,
-                                         definitions, and references (docs/mcp.md)
-    build                                Not implemented in v0.79
+                                         definitions, and references (docs/mcp.md); each call runs
+                                         in a worker process under hard limits
+        --hard-memory BYTES              Memory of each call's worker (default 1536M)
+        --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
+        --max-request BYTES              The longest request line read (default 8M)
+        --max-result BYTES               The largest tool result returned (default 16M)
+    build                                Not implemented in v0.80
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -274,10 +345,12 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.79
+    2    usage error, or a command that is not implemented in v0.80
     3    input/output error (missing file, unreadable path, scaffold conflict)
     4    call: the function returned the Err of its Result
     5    call: refused for what the caller passed (not an entry, or arguments refused)
+    6    the worker process of the command was stopped by a hard limit (SFR-E0112) or ended
+         abnormally (SFR-E0113); what it had found is not reported
 
 Human output is the default. `--output json` prints the same diagnostics as
 JSON on stdout. See docs/diagnostics.md."#
@@ -285,9 +358,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.79");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.80");
     eprintln!(
-        "note: v0.79 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.80 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -324,6 +397,20 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     }
     let (file, output) = parse_file_output(&own)?;
     let audit = limits.audit_options()?;
+    // With hard limits the work is a worker's, and this process only
+    // watches it: nothing of the program is read here.
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+        return Ok(supervise(Supervised {
+            command: "run",
+            args: args.to_vec(),
+            input: hard::Input::Inherit,
+            hard,
+            output,
+            shape: Shape::Report,
+            file: file.as_deref().unwrap_or("."),
+            audit: limits.audit.as_deref(),
+        }));
+    }
     // Without a file, inside a package: its main file (v0.59).
     let (file, package) = match file {
         Some(file) => (file, None),
@@ -395,7 +482,13 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     };
     let report = run_source_with(&file, &source, &options);
     let lock = lock(report.ok);
-    Ok(emit(&with_lock(report, lock), output))
+    let code = emit(&with_lock(report, lock), output);
+    if sarfarc::interpreter::output_lost() {
+        return Ok(write_failed(&hard::End::WriteFailed(
+            "some of the program's output was lost".to_string(),
+        )));
+    }
+    Ok(code)
 }
 
 /// `sarfar call <file> <function>` (v0.78): call an `@entry`
@@ -406,6 +499,8 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
 fn cmd_call(args: &[String]) -> Result<i32, String> {
     let mut positional = Vec::new();
     let mut arguments: Option<(String, String)> = None;
+    // Where on the command line `--args` is, for a worker's command line.
+    let mut args_at = None;
     let mut numbers = false;
     let mut list = false;
     let mut output = Output::Human;
@@ -426,6 +521,9 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     };
     while index < args.len() {
         let arg = &args[index];
+        if arg == "--args" || arg.starts_with("--args=") {
+            args_at = Some(index);
+        }
         if arg == "--args" || arg == "--args-file" {
             index += 1;
             let value = args
@@ -460,7 +558,14 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             grant_env(&mut env, rest)?;
         } else if limits.flag(arg, args, &mut index, LimitFlags::Run)? {
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option `{arg}`"));
+            // Its name only: `--arg={"account": ...}` is a slip that must
+            // not show the arguments.
+            let name: String = arg
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(40)
+                .collect();
+            return Err(format!("unknown option `{name}`"));
         } else {
             positional.push(arg.clone());
         }
@@ -480,14 +585,53 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         }
         (function, _) => function.cloned(),
     };
-    if let Some(extra) = positional.get(2) {
-        return Err(format!("unexpected argument `{extra}`"));
+    if positional.len() > 2 {
+        return Err(
+            "unexpected argument after the function's name; the function's arguments are one JSON object, given with `--args`"
+                .to_string(),
+        );
+    }
+    if positional
+        .get(1)
+        .is_some_and(|name| name.trim_start().starts_with(['{', '[', '"']))
+    {
+        return Err(
+            "expected the function's name after the file, found JSON; give the arguments with `--args`"
+                .to_string(),
+        );
     }
     if list && (arguments.is_some() || numbers) {
         return Err("`--list` runs nothing, so it takes no arguments or `--numbers`".to_string());
     }
     if list && audit.is_some() {
         return Err("`--list` runs nothing, so it writes no audit log".to_string());
+    }
+    // With hard limits the call is a worker's. The arguments given with
+    // `--args` do not go on its command line, where every process of the
+    // machine could read them and where their length is limited: the
+    // worker is told `--args-stdin` and gets them through a pipe. A file
+    // of arguments the worker reads itself, and standard input it
+    // inherits; either way at most the 64 MiB a call reads.
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+        let (worker_args, input) = match &arguments {
+            Some((flag, value)) if flag == "--args" => (
+                args_through_stdin(args, args_at),
+                hard::Input::bytes(value.clone().into_bytes()),
+            ),
+            _ => (args.to_vec(), hard::Input::Inherit),
+        };
+        return Ok(supervise(Supervised {
+            command: "call",
+            args: worker_args,
+            input,
+            hard,
+            output,
+            shape: Shape::Call {
+                function: function.as_deref(),
+            },
+            file: &file,
+            audit: limits.audit.as_deref(),
+        }));
     }
     // Whatever cannot be read is reported in the shape of the command's
     // report (v0.78): a call's, with status `cannot_be_read`, or a list.
@@ -589,6 +733,19 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     };
     let report = sarfarc::call_source_with(&file, &source, &function, &text, &options, numbers);
     Ok(emit_call(&report, output))
+}
+
+/// The arguments of `sarfar call` with `--args JSON` (in either
+/// spelling) replaced by `--args-stdin`: what a worker's command line
+/// shows of a call whose arguments it gets through a pipe.
+fn args_through_stdin(args: &[String], at: Option<usize>) -> Vec<String> {
+    let mut out = args.to_vec();
+    if let Some(at) = at {
+        // `--args JSON` is two arguments, `--args=JSON` is one.
+        let last = if args[at] == "--args" { at + 1 } else { at };
+        out.splice(at..=last, ["--args-stdin".to_string()]);
+    }
+    out
 }
 
 /// A call's report as JSON text: its fields, with `result` the exact
@@ -733,6 +890,18 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         index += 1;
     }
     let (path, output) = parse_file_output(&own)?;
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Test, options.max_steps))? {
+        return Ok(supervise(Supervised {
+            command: "test",
+            args: args.to_vec(),
+            input: hard::Input::Inherit,
+            hard,
+            output,
+            shape: Shape::Tests { list },
+            file: path.as_deref().unwrap_or("."),
+            audit: None,
+        }));
+    }
     options.run = RunOptions {
         read,
         write,
@@ -1139,6 +1308,18 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
     if limits.strict && file.is_none() {
         return Err("`sarfar check --strict` checks one file: name it".to_string());
     }
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Check, None))? {
+        return Ok(supervise(Supervised {
+            command: "check",
+            args: args.to_vec(),
+            input: hard::Input::Inherit,
+            hard,
+            output,
+            shape: Shape::Report,
+            file: file.as_deref().unwrap_or("."),
+            audit: None,
+        }));
+    }
     let report = match file {
         Some(file) => match read_source(&file) {
             Ok(source) if limits.strict => {
@@ -1150,7 +1331,13 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                     max_source: limits.max_source,
                     ..RunOptions::default()
                 };
-                check_source_with(&file, &source, &options)
+                let mut report = check_source_with(&file, &source, &options);
+                // The review lists the hard limits a strict run with the
+                // same flags gives its worker, beside the counted ones.
+                if let Some(review) = &mut report.review {
+                    review.limits.hard = limits.hard(LimitFlags::Run, None).review();
+                }
+                report
             }
             Ok(source) => {
                 // The source limit (`--max-source`, 16 MiB by default) holds
@@ -1184,6 +1371,9 @@ enum LimitFlags {
     Run,
     Test,
     Check,
+    /// `fmt` and `audit summarize`, which run nothing and count nothing:
+    /// `--strict` and the `--hard-*` flags only.
+    Plain,
 }
 
 /// The limits, strict mode, and audit log of a command (v0.79).
@@ -1199,9 +1389,29 @@ struct Limits {
     audit: Option<PathBuf>,
     audit_max_records: Option<u64>,
     audit_max_bytes: Option<u64>,
+    /// The `--hard-*` flags as given.
+    hard: Hard,
 }
 
 impl Limits {
+    /// The hard limits of `command`'s worker: those given, and under
+    /// `--strict` the others derived from the counted limits
+    /// ([`Hard::resolve`]). `test_steps` is `--timeout-steps`.
+    fn hard(&self, command: LimitFlags, test_steps: Option<u64>) -> Hard {
+        let counted = self.strict.then(|| hard::Counted {
+            steps: match command {
+                LimitFlags::Run => Some(self.max_steps.unwrap_or(DEFAULT_STRICT_STEPS)),
+                LimitFlags::Test => Some(test_steps.unwrap_or(DEFAULT_TEST_STEPS)),
+                LimitFlags::Check | LimitFlags::Plain => None,
+            },
+            each_test: command == LimitFlags::Test,
+            memory: self.max_memory.unwrap_or(DEFAULT_STRICT_MEMORY),
+            output: self.max_output.unwrap_or(DEFAULT_STRICT_OUTPUT),
+            source: self.max_source.unwrap_or(sarfarc::DEFAULT_STRICT_SOURCE),
+        });
+        Hard::resolve(self.hard, counted)
+    }
+
     fn any(&self) -> bool {
         self.max_steps.is_some() || self.max_memory.is_some() || self.max_output.is_some()
     }
@@ -1219,6 +1429,36 @@ impl Limits {
             once("--strict", self.strict)?;
             self.strict = true;
             return Ok(true);
+        }
+        if let Some(value) = flag_value("--hard-memory", arg, args, index)? {
+            once("--hard-memory", self.hard.memory.is_some())?;
+            let bytes =
+                sarfarc::parse_bytes(&value).map_err(|e| format!("`--hard-memory`: {e}"))?;
+            let bytes = hard::at_least_min_memory(bytes, &value)?;
+            self.hard.memory = Some(bytes);
+            return Ok(true);
+        }
+        if let Some(value) = flag_value("--hard-output", arg, args, index)? {
+            once("--hard-output", self.hard.output.is_some())?;
+            let bytes =
+                sarfarc::parse_bytes(&value).map_err(|e| format!("`--hard-output`: {e}"))?;
+            self.hard.output = Some(bytes);
+            return Ok(true);
+        }
+        for (flag, wall) in [("--hard-seconds", false), ("--hard-wall-seconds", true)] {
+            if let Some(value) = flag_value(flag, arg, args, index)? {
+                let slot = if wall {
+                    &mut self.hard.wall
+                } else {
+                    &mut self.hard.seconds
+                };
+                once(flag, slot.is_some())?;
+                *slot = Some(positive(flag, &value, "seconds")?);
+                return Ok(true);
+            }
+        }
+        if command == LimitFlags::Plain {
+            return Ok(false);
         }
         // `sarfar test` reads `--max-steps` as `--timeout-steps`.
         if command != LimitFlags::Test {
@@ -1303,9 +1543,32 @@ fn cmd_audit(args: &[String]) -> Result<i32, String> {
         }
         None => return Err("missing `sarfar audit` command (expected `summarize FILE`)".into()),
     }
-    let (file, output) = parse_file_output(&args[1..])?;
+    let mut own = Vec::new();
+    let mut limits = Limits::default();
+    let mut index = 1;
+    while index < args.len() {
+        if !limits.flag(&args[index], args, &mut index, LimitFlags::Plain)? {
+            own.push(args[index].clone());
+        }
+        index += 1;
+    }
+    let (file, output) = parse_file_output(&own)?;
     let file =
         file.ok_or_else(|| "missing audit log: `sarfar audit summarize FILE`".to_string())?;
+    // A log is text a program's run wrote: with hard limits it is read in
+    // a worker.
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+        return Ok(supervise(Supervised {
+            command: "audit",
+            args: args.to_vec(),
+            input: hard::Input::Inherit,
+            hard,
+            output,
+            shape: Shape::Report,
+            file: &file,
+            audit: None,
+        }));
+    }
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(err) => {
@@ -1656,11 +1919,15 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
     let mut file = None;
     let mut write = false;
     let mut check = false;
-    for arg in args {
+    let mut limits = Limits::default();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
         if arg == "--write" {
             write = true;
         } else if arg == "--check" {
             check = true;
+        } else if limits.flag(arg, args, &mut index, LimitFlags::Plain)? {
         } else if arg.starts_with('-') {
             return Err(format!("unknown option `{arg}`"));
         } else if file.is_some() {
@@ -1668,11 +1935,24 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
         } else {
             file = Some(arg.clone());
         }
+        index += 1;
     }
     if write && check {
         return Err("`--write` and `--check` cannot be used together".to_string());
     }
     let file = file.ok_or_else(|| "missing source file".to_string())?;
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+        return Ok(supervise(Supervised {
+            command: "fmt",
+            args: args.to_vec(),
+            input: hard::Input::Inherit,
+            hard,
+            output: Output::Human,
+            shape: Shape::Report,
+            file: &file,
+            audit: None,
+        }));
+    }
     let source = match read_source(&file) {
         Ok(source) => source,
         Err(report) => return Ok(emit(&report, Output::Human)),
@@ -1744,6 +2024,182 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
 /// The rule for a package's name (v0.59: the one `sarfar.toml` takes).
 fn valid_project_name(name: &str) -> bool {
     package::valid_name(name)
+}
+
+/// What `--output json` prints when a command's worker did not end by
+/// itself: the command's own report, so a reader of its JSON finds
+/// `ok: false` and the diagnostic where it looks for them.
+#[derive(Clone, Copy)]
+enum Shape<'a> {
+    /// A [`Report`] with the one diagnostic.
+    Report,
+    /// `sarfar test`: a [`TestReport`] for a file, a [`SuiteReport`] for
+    /// a directory or a package, with status `stopped`; under `--list`
+    /// the listing's shape, with no test.
+    Tests { list: bool },
+    /// `sarfar call`: the call's report with status `stopped`, or with
+    /// `--list` (no function) the list's report, with no entry.
+    Call { function: Option<&'a str> },
+}
+
+/// A command whose work a worker does.
+struct Supervised<'a> {
+    /// The command, and its arguments for the worker's command line: as
+    /// they were given, but for what must not be shown there.
+    command: &'a str,
+    args: Vec<String>,
+    /// The worker's standard input: this process's own, or bytes that
+    /// reach it through a pipe (the arguments of a call).
+    input: hard::Input,
+    hard: Hard,
+    output: Output,
+    shape: Shape<'a>,
+    /// What the diagnostic of a stop names: the file or directory the
+    /// command was given, `.` for a package.
+    file: &'a str,
+    /// The run's audit log, which this process ends when the worker
+    /// cannot.
+    audit: Option<&'a Path>,
+}
+
+/// Start the worker of a command, pass its output on within the hard
+/// output limit, and return the exit code: the worker's own when it ended
+/// by itself, else 6, after one diagnostic (`SFR-E0112` or `SFR-E0113`).
+/// Human output streams as the worker writes it; JSON is passed on whole
+/// or not at all, so what is printed is always one well-formed document.
+fn supervise(job: Supervised) -> i32 {
+    // What is at the log's path now, to tell afterwards whether the
+    // worker began a log there.
+    let log_before = job.audit.map(hard::AuditMark::before);
+    let mut args = vec![job.command.to_string()];
+    args.extend(job.args);
+    let json = job.output == Output::Json;
+    let ended = hard::run(hard::Job {
+        args,
+        hard: job.hard,
+        input: job.input,
+        stdout: if json {
+            hard::Relay::Keep
+        } else {
+            hard::Relay::Stream
+        },
+        stdout_cap: job.hard.output,
+        stderr_cap: job.hard.output,
+        stderr_stops: true,
+    });
+    // Never `print!`: a closed pipe must not panic the supervisor.
+    // An answer that was not written is never a success: the exit code
+    // says so, whatever the worker's was.
+    let out = |bytes: &[u8], code: i32| {
+        let mut stdout = std::io::stdout().lock();
+        match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+            Ok(()) => code,
+            Err(err) => write_failed(&hard::write_end(&err)),
+        }
+    };
+    let err = |bytes: &[u8]| {
+        let _ = std::io::stderr().lock().write_all(bytes);
+    };
+    let what = format!("`sarfar {}`", job.command);
+    let stop = match &ended.end {
+        // An exit code of a command: the worker's output and its code
+        // are the command's, byte for byte.
+        hard::End::Exited(code) if hard::COMMAND_EXITS.contains(code) => {
+            let code = out(&ended.stdout, *code);
+            err(&ended.stderr);
+            return code;
+        }
+        // The reader of this command's output went away (`... | head`):
+        // the worker was stopped, and the command ends quietly with the
+        // exit code every command gives for a closed pipe.
+        // Its audit log says that it was stopped, unless it had ended.
+        end @ (hard::End::BrokenPipe | hard::End::WriteFailed(_)) => {
+            if let (false, Some(audit), Some(before), Some(stop)) = (
+                ended.finished,
+                job.audit,
+                &log_before,
+                end.stop(&what, &job.hard, hard::Reader::Cli),
+            ) {
+                hard::end_audit(audit, before, &stop);
+            }
+            return write_failed(end);
+        }
+        hard::End::Exited(code) => hard::exit_stop(&what, *code),
+        end => end
+            .stop(&what, &job.hard, hard::Reader::Cli)
+            .unwrap_or_else(|| hard::exit_stop(&what, -1)),
+    };
+    // What the worker itself said (a panic's message, say), then how it
+    // ended.
+    err(&ended.stderr);
+    if !ended.stderr.is_empty() && !ended.stderr.ends_with(b"\n") {
+        err(b"\n");
+    }
+    if let (Some(audit), Some(before)) = (job.audit, &log_before) {
+        hard::end_audit(audit, before, &stop);
+    }
+    let diagnostic = stop.diagnostic(job.file);
+    if !json {
+        err(render_human(std::slice::from_ref(&diagnostic)).as_bytes());
+        return hard::STOPPED_EXIT;
+    }
+    let tests = || TestReport::worker_ended(vec![diagnostic.clone()]);
+    let directory = job.file == "." || Path::new(job.file).is_dir();
+    let text = match job.shape {
+        Shape::Report => serde_json::to_string_pretty(&Report::failure("", vec![diagnostic])),
+        Shape::Tests { list: true } if directory => Ok(serde_json::json!({
+            "files": [{"file": job.file, "tests": [], "diagnostics": [diagnostic]}]
+        })
+        .to_string()),
+        Shape::Tests { list: true } => {
+            Ok(serde_json::json!({"tests": [], "diagnostics": [diagnostic]}).to_string())
+        }
+        Shape::Tests { list: false } if directory => {
+            serde_json::to_string_pretty(&SuiteReport::from_files(vec![sarfarc::FileTests {
+                file: job.file.to_string(),
+                report: tests(),
+            }]))
+        }
+        Shape::Tests { list: false } => serde_json::to_string_pretty(&tests()),
+        Shape::Call {
+            function: Some(function),
+        } => Ok(call_json(
+            &sarfarc::entry::CallReport::worker_ended(function, vec![diagnostic]),
+            None,
+            None,
+            true,
+        )),
+        Shape::Call { function: None } => {
+            serde_json::to_string_pretty(&sarfarc::entry::EntriesReport {
+                ok: false,
+                entries: Vec::new(),
+                diagnostics: vec![diagnostic],
+            })
+        }
+    };
+    match text {
+        Ok(text) => out(format!("{text}\n").as_bytes(), hard::STOPPED_EXIT),
+        Err(problem) => {
+            err(format!("error: failed to encode the JSON report: {problem}\n").as_bytes());
+            hard::STOPPED_EXIT
+        }
+    }
+}
+
+/// The exit code of a command whose output could not be written: 141 and
+/// no word for a reader that went away, 3 and a message for anything else
+/// (a full disk).
+fn write_failed(end: &hard::End) -> i32 {
+    match end {
+        hard::End::WriteFailed(problem) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "error: cannot write standard output ({problem}): what is there is not the whole output"
+            );
+            3
+        }
+        _ => BROKEN_PIPE_EXIT,
+    }
 }
 
 fn read_source(path: &str) -> Result<String, Report> {

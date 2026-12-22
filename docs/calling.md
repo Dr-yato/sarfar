@@ -113,6 +113,7 @@ $ sarfar call examples/calling.sfr apply_payment --args '{"payment": {"amount": 
 | `does_not_check` | 1 | The file does not check; nothing ran. | The program's |
 | `does_not_start` | 1 | It checked, and an `@allow` declaration was not granted (`SFR-E0076`). | The run's grant |
 | `cannot_be_read` | 3 | The file, the `--args-file`, or standard input could not be read, or is not UTF-8 (`SFR-E0024`). The report has the same shape. | The run's |
+| `stopped` | 6 | The call had a worker process (`--strict`, a `--hard-*` flag, or `sarfar_call`, v0.80), and the worker passed a hard limit or ended abnormally: `SFR-E0112` or `SFR-E0113`, written by the process that started the worker. `result` is `null` and `stdout` empty: nothing the worker had computed is reported. | The limits', or SARFAR's own |
 
 Exit code 2 is a usage error and 3 a file that cannot be read (`SFR-E0024`), as for every command. Diagnostics have category `call` for `SFR-E0121` and `SFR-E0122`, so a host can tell the two faults apart in the JSON as well.
 
@@ -160,7 +161,8 @@ error[SFR-E0121]: `paid_total` is not marked `@entry`, so a host cannot call it
 
 - **A call is one call.** There is no session and no state between calls, and no transaction across several calls: a host that calls `post` twice posts twice.
 - **No network.** A host runs `sarfar call` as a process, or talks to `sarfar mcp` over stdio. There is no HTTP server.
-- **The limits are counted, not enforced by the operating system** (`security.md`): a step is not a unit of time, and memory is counted in a fixed model. A host that calls code it does not trust runs it under its own operating-system limits as well, until the next version adds them.
+- **Two layers of limits (v0.80, `security.md`).** The limits above are counted: a step is not a unit of time, and memory is counted in a fixed model, which makes a stop the same on every machine. Under `--strict`, with a `--hard-*` flag (`--hard-memory`, `--hard-seconds`, `--hard-wall-seconds`, `--hard-output`, as for `sarfar run`), and always for `sarfar_call`, the call is also done by a worker process under hard limits on memory, CPU time, and elapsed time, which hold whatever the count says: the worker's exit code (0, 1, 3, 4, 5) and its output are the call's, byte for byte, and a worker that passes a hard limit or dies is status `stopped`, exit code 6, with `SFR-E0112` or `SFR-E0113`. Without `--strict` and without such a flag, `sarfar call` has no worker.
+- **The arguments do not go on the worker's command line (v0.80).** With a worker, `--args JSON` reaches it through a pipe (the worker is started with `--args-stdin`), so the arguments are not shown to other processes of the machine by the worker and are not limited by the length a command line may have; a file of arguments is read by the worker, and standard input is inherited. The command line the host itself wrote is the host's: pass arguments that hold a secret with `--args-file` or `--args-stdin`. A system's limit on a command line (about 32 KB on Windows, 128 KB for one argument on Linux) is one more reason to.
 - **A request to `sarfar mcp` nests at most 128 levels**, the limit of its JSON-RPC reader; a deeper one is answered with `-32700` and the request's id. Arguments that nest deeper go as a string (`"arguments": "{...}"`), read by SARFAR's reader up to 1,000 levels. A key written twice anywhere in a request is refused (`-32600`, with the id), for every tool: no reader settles it.
 - **The program's own text, and `sarfar_run`'s `input` and `args`, are bounded only by the size of the request.**
 - **A plain `string` parameter is not a secret**, however it is used: declare `secret[string]` for what must not be shown.
@@ -189,4 +191,4 @@ This is the text a model writing SARFAR, or an integration calling it, is given,
 
 ## What v0.78 leaves out
 
-An HTTP or any network server, sessions with state between calls, several calls in one transaction, async, and a schema language beyond what the types say. Operating-system limits on a call's time and memory (planned for the next version; v0.79 counts them, `security.md`). Renaming a parameter for JSON: the keys are the parameter names. Calling a method or a function of an imported file by name. Positional arguments.
+An HTTP or any network server, sessions with state between calls, several calls in one transaction, async, and a schema language beyond what the types say. A sandbox around a call: v0.80 bounds its time and memory with a worker process (`security.md`, "Two layers of limits"), which is a resource and crash boundary and confines nothing else. Renaming a parameter for JSON: the keys are the parameter names. Calling a method or a function of an imported file by name. Positional arguments.

@@ -75,6 +75,10 @@ pub enum TestStatus {
     /// The program checked, but a capability it declares was not granted
     /// (`SFR-E0076`), so no test ran.
     DoesNotStart,
+    /// The worker process that ran the tests was stopped by a hard limit
+    /// or ended abnormally (`SFR-E0112`, `SFR-E0113`): what the tests that
+    /// had finished found went with it, so none is reported.
+    Stopped,
 }
 
 impl TestStatus {
@@ -85,6 +89,7 @@ impl TestStatus {
             TestStatus::CannotBeRead => "cannot be read",
             TestStatus::DoesNotCheck => "does not check",
             TestStatus::DoesNotStart => "does not start",
+            TestStatus::Stopped => "stopped",
         }
     }
 }
@@ -129,6 +134,12 @@ impl TestReport {
     /// A file that could not be read (v0.54): nothing ran.
     pub fn unreadable(diagnostics: Vec<Diagnostic>) -> Self {
         Self::stopped(TestStatus::CannotBeRead, diagnostics)
+    }
+
+    /// A run whose worker process was stopped by a hard limit or ended
+    /// abnormally (`SFR-E0112`, `SFR-E0113`): no outcome is reported.
+    pub fn worker_ended(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::stopped(TestStatus::Stopped, diagnostics)
     }
 
     fn stopped(status: TestStatus, diagnostics: Vec<Diagnostic>) -> Self {

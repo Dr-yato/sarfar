@@ -232,6 +232,15 @@ pub enum ErrorId {
     /// into its parameter's type, or a `requires` of the function that
     /// they do not meet. The caller's mistake, found before the body runs.
     EntryArguments,
+    /// A hard limit stopped the worker process of a command or of a
+    /// `sarfar mcp` call: memory, CPU time, the wall clock, or output.
+    /// Reported by the process that started the worker, never by the
+    /// interpreter.
+    HardLimit,
+    /// The worker process of a command or of a `sarfar mcp` call ended
+    /// abnormally: a signal, a panic, an exit code no command gives, or it
+    /// could not be started. Reported by the process that started it.
+    WorkerEnded,
 }
 
 impl ErrorId {
@@ -343,6 +352,8 @@ impl ErrorId {
         ErrorId::EntryMark,
         ErrorId::NotAnEntry,
         ErrorId::EntryArguments,
+        ErrorId::HardLimit,
+        ErrorId::WorkerEnded,
     ];
 
     pub fn code(self) -> &'static str {
@@ -454,6 +465,8 @@ impl ErrorId {
             ErrorId::EntryMark => "SFR-E0120",
             ErrorId::NotAnEntry => "SFR-E0121",
             ErrorId::EntryArguments => "SFR-E0122",
+            ErrorId::HardLimit => "SFR-E0112",
+            ErrorId::WorkerEnded => "SFR-E0113",
         }
     }
 
@@ -566,6 +579,8 @@ impl ErrorId {
             ErrorId::EntryMark => "sfr-e0120",
             ErrorId::NotAnEntry => "sfr-e0121",
             ErrorId::EntryArguments => "sfr-e0122",
+            ErrorId::HardLimit => "sfr-e0112",
+            ErrorId::WorkerEnded => "sfr-e0113",
         }
     }
 
@@ -667,10 +682,11 @@ impl ErrorId {
             ErrorId::SecretShown | ErrorId::MaskTooMuch => Category::Secret,
             ErrorId::Manifest | ErrorId::Dependency => Category::Package,
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
-            ErrorId::MemoryLimit | ErrorId::OutputLimit => Category::Limit,
+            ErrorId::MemoryLimit | ErrorId::OutputLimit | ErrorId::HardLimit => Category::Limit,
             ErrorId::AuditLog => Category::Audit,
             ErrorId::EntryMark => Category::Structure,
             ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
+            ErrorId::WorkerEnded => Category::Internal,
         }
     }
 
@@ -718,6 +734,9 @@ pub enum Category {
     /// version): a function that is not an entry, or arguments that are
     /// not what its parameters and its `requires` clauses accept.
     Call,
+    /// The worker process of a command ended abnormally (`SFR-E0113`):
+    /// not a finding about the program.
+    Internal,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -920,11 +939,20 @@ impl Report {
 
 /// Process exit code for a report.
 ///
-/// `0` success, `1` language diagnostics, `3` I/O (`SFR-E0024`).
+/// `0` success, `1` language diagnostics, `3` I/O (`SFR-E0024`), `6` when
+/// the worker process was stopped by a hard limit or ended abnormally
+/// (`SFR-E0112`, `SFR-E0113`).
 /// Usage errors and unimplemented commands are exit `2` and are produced by the CLI.
 pub fn report_exit_code(report: &Report) -> i32 {
+    let outside = [ErrorId::HardLimit.code(), ErrorId::WorkerEnded.code()];
     if report.ok {
         0
+    } else if report
+        .diagnostics
+        .iter()
+        .any(|d| outside.contains(&d.id.as_str()))
+    {
+        6
     } else if report
         .diagnostics
         .iter()
@@ -1057,7 +1085,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 107);
+        assert_eq!(seen.len(), 109);
     }
 
     #[test]

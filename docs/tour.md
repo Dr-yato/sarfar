@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.79.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.80.0.
 
 ## Language tour
 
@@ -5427,7 +5427,7 @@ A function returning `Result` gives `{"Ok":{"value":...}}` or `{"Err":{"error":.
 
 ### Limits, strict mode, and the audit log
 
-Since v0.79 every way of running a program can bound it, and `--strict` always does: `--max-steps N` (`SFR-E0064`), `--max-memory BYTES` (`SFR-E0109`), `--max-output BYTES` (`SFR-E0110`), and `--max-source BYTES` (`SFR-E0046`) on `sarfar run`, `sarfar test`, and `sarfar call`, and `max_steps`, `max_memory`, `max_output`, and `max_source` on the MCP tools. These limits are a **deterministic counted model**: steps are interpreter operations, and memory is the interpreter's count of the program's values in a fixed model, never what the operating system reports. A program stops at the same operation on every machine, so a stop can be reproduced and written into a test; but the model bounds the process's real time and memory only as far as `security.md` measured it, and operating-system limits, which enforce, come in the next version. A step limit stops a loop:
+Since v0.79 every way of running a program can bound it, and `--strict` always does: `--max-steps N` (`SFR-E0064`), `--max-memory BYTES` (`SFR-E0109`), `--max-output BYTES` (`SFR-E0110`), and `--max-source BYTES` (`SFR-E0046`) on `sarfar run`, `sarfar test`, and `sarfar call`, and `max_steps`, `max_memory`, `max_output`, and `max_source` on the MCP tools. These limits are a **deterministic counted model**: steps are interpreter operations, and memory is the interpreter's count of the program's values in a fixed model, never what the operating system reports. A program stops at the same operation on every machine, so a stop can be reproduced and written into a test; but the model bounds the process's real time and memory only as far as `security.md` measured it; the hard limits of a worker process, which enforce, are the next section (v0.80). A step limit stops a loop:
 
 ```console
 $ sarfar run --max-steps 300 examples/leaderboard.sfr
@@ -5507,6 +5507,7 @@ examples/audited_invoice.sfr:38:31: a money or decimal value leaves exact arithm
 examples/audited_invoice.sfr:40:35: a money or decimal value leaves exact arithmetic through `interpolation` in main
 5 doorways of exact arithmetic: what happens on the other side is the program's own arithmetic; ask for a reason for each
 limits: --max-steps 100000000 --max-memory 268435456 --max-output 16777216 --max-source 1048576 --audit-max-records 100000 --audit-max-bytes 67108864
+hard limits: --hard-memory 4563402752 --hard-seconds 160 --hard-wall-seconds 320 --hard-output 135266304
 ```
 
 `--audit FILE` writes a JSON Lines log of every rounding with its exact unrounded value, every split, allocation, conversion, capability use, and contract check, written by the interpreter, out of the program's reach. `sarfar audit summarize` adds it up:
@@ -5548,7 +5549,98 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-{"record":"header","seq":1,"sarfar":"0.79.0","files":[{"file":"calling.sfr","sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true,"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"}}}
+{"record":"header","seq":1,"sarfar":"0.80.0","files":[{"file":"calling.sfr","sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true,"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"}}}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
+
+### Hard limits and the worker process
+
+The limits of the section above are counted by the interpreter, which makes a stop the same on every machine and lets a test pin it. Three reviews showed that a count is not a bound on the process: each round of fixes held for the programs it was written against, and another program still took gigabytes, or minutes in the checker. Since v0.80 a second layer holds whatever the count says. With `--strict`, or with one of four flags, a command does its work in a **worker**: `sarfar` starts itself again, the worker lowers its own limits before it reads the program, and the command you started only passes the worker's output on, watches the clock, and reports how the worker ended.
+
+| Flag | Limit of the worker | Under `--strict`, when not given |
+| --- | --- | --- |
+| `--hard-memory BYTES` | memory (at least 128M) | 256 MiB + 4 × `--max-memory` + 3,072 × `--max-source`: 4,352 MiB |
+| `--hard-seconds N` | CPU seconds | 60 + one per million steps: 160 for `run` and `call`, 560 for `test`, 60 for `check` |
+| `--hard-wall-seconds N` | elapsed seconds | twice `--hard-seconds` |
+| `--hard-output BYTES` | bytes of output passed on | 1 MiB + 8 × `--max-output`: 129 MiB |
+
+`examples/errors/too-much-at-once.sfr` keeps a line for each of four million postings in memory where a running total would do. With memory enough it ends by itself; a worker with 128 MiB is stopped, and the command says so with one diagnostic and exit code 6:
+
+```console
+$ sarfar run --hard-memory 128M examples/errors/too-much-at-once.sfr
+the fee is EUR 3.80
+error[SFR-E0112]: the worker process of `sarfar run` passed the hard memory limit of 134217728 bytes and was stopped; this limit is enforced outside the interpreter's own count, and its work was not finished
+  --> examples/errors/too-much-at-once.sfr:1:1
+  |
+  = suggested fix: Make the program and its source hold less at once: fewer or smaller values alive at the same time, less nesting, a shorter source. If it needs the memory, raise the limit: `--hard-memory 268435456`.
+  = docs: docs/diagnostics.md#sfr-e0112
+```
+
+
+The diagnostic comes from the process that started the worker, not from the interpreter: the worker is gone, so it points at the file's first line, and nothing the worker had computed is reported. `SFR-E0112` names the limit that was passed and the flag to raise; `SFR-E0113` is a worker that died any other way (a crash inside SARFAR, a kill from outside). Under the worker's limit are the checker and the formatter too, not only the run.
+
+`examples/errors/never-ends.sfr` is a posting loop whose balance never reaches its target. A CPU time limit of one second stops it (the wall clock is set far off here, so that the CPU limit is the one that is met on a busy machine too):
+
+```console
+$ sarfar run --hard-seconds 1 --hard-wall-seconds 60 examples/errors/never-ends.sfr
+error[SFR-E0112]: the worker process of `sarfar run` used more than 1 second of CPU time, the hard limit, and the operating system stopped it; its work was not finished
+  --> examples/errors/never-ends.sfr:1:1
+  |
+  = suggested fix: Check that every loop and every recursion ends, and that the source is not larger or more deeply nested than it needs to be. If the work is only long, raise the limit: `--hard-seconds 2`.
+  = docs: docs/diagnostics.md#sfr-e0112
+```
+
+
+A hard limit is not where a program should end: the stop is real but not reproducible, since it depends on the machine and its load. Under `--strict` the counted limits are met first, and the same program stops at the same step everywhere:
+
+```console
+$ sarfar run --strict --max-steps 100000 examples/errors/never-ends.sfr
+error[SFR-E0064]: stopped after 100000 interpreter steps; this loop or call may never end
+  --> examples/errors/never-ends.sfr:18:11
+   |
+18 |     while balance != target {
+   |           ^^^^^^^
+   |
+   = suggested fix: Check that the loop's condition can become false, or that the recursion stops. If the work is only long, raise the limit: `sarfar run --max-steps 200000` doubles it.
+   = docs: docs/diagnostics.md#sfr-e0064
+```
+
+
+A worker that ends by itself gives the command its own output and exit code, byte for byte (also the 4 and 5 of `sarfar call`), and `--output json` prints either the worker's whole report or the report of the stop, never half of one.
+
+**The audit log of a stopped run.** A worker that is killed cannot write how it ended, so the process that started it does: it cuts off a line the worker did not finish and appends one `aborted` record, which holds the reason and the diagnostic's id and nothing of the program's. `sarfar audit summarize` calls such a log incomplete and says why:
+
+```console
+$ sarfar run --hard-memory 128M --audit fees.jsonl examples/errors/too-much-at-once.sfr 2>/dev/null; tail -n 2 fees.jsonl; sarfar audit summarize fees.jsonl
+the fee is EUR 3.80
+{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019"}
+{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112"}
+3 records: 1 rounding (0 of them conversions), 0 splits, 0 allocations, 0 capability uses, 0 contract failures
+status: incomplete (SFR-E0112)
+INCOMPLETE: the worker process passed its hard memory limit; the log ends where the run was stopped and has no totals
+roundings by rule:
+  HalfUp: 1
+rounding differences by currency (result minus exact):
+  EUR: sum 0.0019 over 1 rounding; sum of sizes 0.0019
+largest single difference: 0.0019 EUR at too-much-at-once.sfr:13 in main (`mul`, HalfUp)
+```
+
+
+**`sarfar mcp` answers after a stopped call.** The server reads no request itself: every request line goes as it came to a worker of its own, under limits that the person who starts the server sets (`sarfar mcp --hard-memory BYTES --hard-seconds N`; 4,352 MiB and 120 seconds by default) and no request can change. Here the server gives each worker 128 MiB; the second request is a program whose text doubles without end, under a counted limit set out of reach, and the third is answered as if nothing had happened:
+
+```console
+$ cat mcp-stopped.jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"readme","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    mut ledger := \"0123456789abcdef\"\n    while true {\n        ledger = ledger + ledger\n    }\n}\n","max_memory":4294967296}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"still here\")\n}\n"}}}
+$ sarfar mcp --hard-memory 128M < mcp-stopped.jsonl 2>/dev/null | tail -n 2
+{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[{\"actual_type\":null,\"category\":\"limit\",\"docs\":\"docs/diagnostics.md#sfr-e0112\",\"expected_type\":null,\"file\":\"<source>\",\"id\":\"SFR-E0112\",\"message\":\"the worker process of this request passed the hard memory limit of 134217728 bytes and was stopped; this limit is enforced outside the interpreter's own count, and its work was not finished\",\"severity\":\"error\",\"snippet\":\"\",\"span\":{\"end\":{\"column\":1,\"line\":1},\"start\":{\"column\":1,\"line\":1}},\"suggested_fix\":\"Make the program and its source hold less at once: fewer or smaller values alive at the same time, less nesting, a shorter source. If it needs the memory, ask the server's operator to raise the limit: `sarfar mcp --hard-memory 268435456`.\"}],\"exit_code\":6,\"ok\":false,\"stdout\":\"\"}","type":"text"}],"isError":true,"structuredContent":{"diagnostics":[{"actual_type":null,"category":"limit","docs":"docs/diagnostics.md#sfr-e0112","expected_type":null,"file":"<source>","id":"SFR-E0112","message":"the worker process of this request passed the hard memory limit of 134217728 bytes and was stopped; this limit is enforced outside the interpreter's own count, and its work was not finished","severity":"error","snippet":"","span":{"end":{"column":1,"line":1},"start":{"column":1,"line":1}},"suggested_fix":"Make the program and its source hold less at once: fewer or smaller values alive at the same time, less nesting, a shorter source. If it needs the memory, ask the server's operator to raise the limit: `sarfar mcp --hard-memory 268435456`."}],"exit_code":6,"ok":false,"stdout":""}}}
+{"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"still here\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"still here\n"}}}
+```
+
+
+The stopped call is a tool result in the shape of `sarfar_run`, with `exit_code` 6 and the one diagnostic. The language server works the same way for each check and each request about a document, so a document that makes the checker run away costs one worker, not the editor's session.
+
+What this is: a resource boundary and a crash boundary. What it is not: a sandbox. A worker has the files, the environment, and the rights of the process that started it; what a program may reach is still decided by the capability checks, and a hostile program belongs in a container as well. On Linux the kernel enforces the memory and CPU limits; on macOS the kernel enforces CPU time and the worker's own allocator the memory limit; on Windows the allocator enforces memory and the supervisor's clock the time. The whole design, the guarantees, and what an operator adds are in [docs/security.md](security.md), "Two layers of limits".

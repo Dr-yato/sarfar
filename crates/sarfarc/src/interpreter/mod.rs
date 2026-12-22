@@ -32,6 +32,7 @@ mod decimals;
 mod floats;
 mod format;
 mod io;
+pub use io::output_lost;
 mod json;
 mod maps;
 mod memory;

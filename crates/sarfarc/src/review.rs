@@ -160,6 +160,23 @@ pub struct ReviewLimits {
     pub max_source: u64,
     pub audit_max_records: u64,
     pub audit_max_bytes: u64,
+    /// The hard limits of the worker process such a run is given, which
+    /// the caller that starts workers fills in (`sarfar check --strict`
+    /// and `sarfar mcp`); `None` from the library alone, which starts no
+    /// process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard: Option<HardReviewLimits>,
+}
+
+/// The hard limits of a worker process (`docs/security.md`, "Two layers
+/// of limits"): bytes of memory, seconds of CPU time and of elapsed
+/// time, and bytes of output the starting process passes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HardReviewLimits {
+    pub hard_memory: u64,
+    pub hard_seconds: u64,
+    pub hard_wall_seconds: u64,
+    pub hard_output: u64,
 }
 
 /// The review of a program that checked. `loaded` is the program as
@@ -341,6 +358,7 @@ pub(crate) fn review(
                 .audit
                 .as_ref()
                 .map_or(DEFAULT_AUDIT_BYTES, |a| a.max_bytes),
+            hard: None,
         },
     }
 }
@@ -1053,6 +1071,12 @@ impl Review {
             self.limits.audit_max_records,
             self.limits.audit_max_bytes
         ));
+        if let Some(hard) = &self.limits.hard {
+            out.push_str(&format!(
+                "hard limits: --hard-memory {} --hard-seconds {} --hard-wall-seconds {} --hard-output {}\n",
+                hard.hard_memory, hard.hard_seconds, hard.hard_wall_seconds, hard.hard_output
+            ));
+        }
         out
     }
 }

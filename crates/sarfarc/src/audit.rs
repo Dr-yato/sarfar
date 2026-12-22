@@ -31,7 +31,8 @@ impl AuditRecord {
             | AuditRecord::ContractFailed { seq, .. }
             | AuditRecord::ContractPassed { seq, .. }
             | AuditRecord::Truncated { seq, .. }
-            | AuditRecord::End { seq, .. } => *seq,
+            | AuditRecord::End { seq, .. }
+            | AuditRecord::Aborted { seq, .. } => *seq,
         }
     }
 }
@@ -220,6 +221,18 @@ pub enum AuditRecord {
         /// JSON text, never the result itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<TextHash>,
+    },
+    /// Written by the process that started the run's worker process, not
+    /// by the interpreter: the worker was stopped by a hard limit or
+    /// ended abnormally, so the log has no totals and may have no `end`.
+    /// `reason` is `memory`, `cpu_time`, `wall_clock`, `output`,
+    /// `crashed`, or `not_started`; `diagnostic` the id reported
+    /// (`SFR-E0112` or `SFR-E0113`). It says how the run ended and holds
+    /// nothing of the program's.
+    Aborted {
+        seq: u64,
+        reason: String,
+        diagnostic: String,
     },
 }
 
@@ -1063,9 +1076,15 @@ pub struct Summary {
     /// equal ones.
     pub largest: Option<Largest>,
     /// From the `end` record: `finished` or `stopped`, or `incomplete`
-    /// when the log has no `end` record.
+    /// when the log has no `end` record, or ends with an `aborted` record
+    /// of the process that started the worker.
     pub status: String,
     pub diagnostic: Option<String>,
+    /// Why the log is incomplete, from its `aborted` record: `memory`,
+    /// `cpu_time`, `wall_clock`, `output`, `crashed`, `output_closed`,
+    /// `lost`, or `not_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Event records the cap left out.
     pub dropped: u64,
     /// Roundings whose difference is `unknown` (v0.79): counted, not in
@@ -1121,12 +1140,17 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
         largest: None,
         status: "incomplete".to_string(),
         diagnostic: None,
+        reason: None,
         dropped: 0,
         unmeasured: 0,
     };
     let mut sums: Vec<(Option<String>, u64, Sum, Sum)> = Vec::new();
     let mut largest: Option<(Scaled, Largest)> = None;
     let mut ended = false;
+    // An `aborted` record (v0.80) is the last of its log: after the
+    // worker's records, after its `end` too, or alone when the worker was
+    // stopped before it wrote its header.
+    let mut aborted = false;
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -1137,11 +1161,15 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
         // after another, nothing after `end`. A log edited out of that
         // shape is refused, never summed.
         let malformed = |why: &str| format!("line {}: the log is malformed: {why}", index + 1);
-        if ended {
+        if aborted {
+            return Err(malformed("a record follows the `aborted` record"));
+        }
+        aborted = matches!(record, AuditRecord::Aborted { .. });
+        if ended && !aborted {
             return Err(malformed("a record follows the `end` record"));
         }
         match (&record, summary.records) {
-            (AuditRecord::Header { .. }, 0) => {}
+            (AuditRecord::Header { .. } | AuditRecord::Aborted { .. }, 0) => {}
             (_, 0) => return Err(malformed("the first record is not the `header`")),
             (AuditRecord::Header { .. }, _) => return Err(malformed("a second `header`")),
             _ => {}
@@ -1216,6 +1244,16 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
                 summary.status = status;
                 summary.diagnostic = diagnostic;
                 summary.dropped = dropped;
+                None
+            }
+            // The worker was stopped or ended abnormally: whatever came
+            // before, an `end` record too, the log is not whole.
+            AuditRecord::Aborted {
+                reason, diagnostic, ..
+            } => {
+                summary.status = "incomplete".to_string();
+                summary.diagnostic = Some(diagnostic);
+                summary.reason = Some(reason);
                 None
             }
             AuditRecord::Header { .. }
@@ -1321,6 +1359,12 @@ impl Summary {
             out.push_str(&format!(" ({id})"));
         }
         out.push('\n');
+        if let Some(reason) = &self.reason {
+            out.push_str(&format!(
+                "INCOMPLETE: {}; the log ends where the run was stopped and has no totals\n",
+                aborted_reason(reason)
+            ));
+        }
         if self.dropped > 0 {
             out.push_str(&format!(
                 "INCOMPLETE: {} event records were dropped at the record cap\n",
@@ -1373,6 +1417,32 @@ impl Summary {
             ));
         }
         out
+    }
+}
+
+/// What an `aborted` record's `reason` means, in words.
+fn aborted_reason(reason: &str) -> String {
+    match reason {
+        "memory" => "the worker process passed its hard memory limit".to_string(),
+        "cpu_time" => "the worker process passed its hard CPU time limit".to_string(),
+        "wall_clock" => "the worker process passed its hard wall-clock limit".to_string(),
+        "output" => "the worker process passed its hard output limit".to_string(),
+        "crashed" => "the worker process ended abnormally".to_string(),
+        "output_closed" => {
+            "the output of the command could not be written on, so the run was stopped".to_string()
+        }
+        "lost" => "how the worker process ended is not known".to_string(),
+        "not_started" => "the worker process could not be started".to_string(),
+        // A log is data: a reason this version does not know is named
+        // by its letters, digits, and `_` only, and cut short.
+        other => format!(
+            "the worker process was stopped (`{}`)",
+            other
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take(32)
+                .collect::<String>()
+        ),
     }
 }
 

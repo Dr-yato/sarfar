@@ -232,6 +232,17 @@ impl Need {
     }
 }
 
+/// Whether streamed program output could not be written, for another
+/// reason than a reader that went away.
+static OUTPUT_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process lost output of a program it ran with
+/// `RunOptions::stream`: standard output could not be written, and not
+/// because its reader went away.
+pub fn output_lost() -> bool {
+    OUTPUT_LOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Vm<'_> {
     /// Program output: streamed to the process's stdout, or collected.
     /// `what` and `span` name the call for the output cap (v0.79), which
@@ -241,8 +252,13 @@ impl Vm<'_> {
         if self.io.options.stream {
             let mut out = std::io::stdout().lock();
             // A closed stdout (for example `| head`) must not stop the program.
-            let _ = out.write_all(text.as_bytes());
-            let _ = out.flush();
+            // Output lost for another reason (a full disk) does not stop it
+            // either, but the command must not end as a success.
+            if let Err(err) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+                if err.kind() != std::io::ErrorKind::BrokenPipe {
+                    OUTPUT_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
         } else {
             self.stdout.push_str(text);
         }

@@ -18,11 +18,22 @@
 //!
 //! The server never stops on bad input: a malformed message gets a parse
 //! error (-32700) and the server reads the next one.
+//!
+//! Workers: the server itself never parses or checks a document. Every
+//! check of a document, and every request about one (hover, completion,
+//! definition, symbols, references, rename, formatting), is done by a
+//! worker process of its own under hard limits ([`crate::hard`]), which
+//! is handed the open documents and answers on its standard output. A
+//! document that makes the checker run away stops its worker, not the
+//! editor's session: its check is reported as one diagnostic (`SFR-E0112`
+//! or `SFR-E0113`) at its first line, and a request about it is answered
+//! with `null`.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::hard::{self, Hard};
 use crate::uri::{self, Style};
 use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
@@ -30,9 +41,23 @@ use sarfarc::{
     allow_at, check_source_open, completions_at_open, contracts_at, definition_at_open,
     file_symbols_open, format_source, import_hover_at, prepare_rename_at_open, references_at,
     rename_at, signature_help_at_open, type_at_open, workspace_symbols, CompletionKind, Diagnostic,
-    FileSymbol, Pos, Span, SymbolKind,
+    FileSymbol, Pos, Report, Span, SymbolKind,
 };
 use serde_json::{json, Value};
+
+/// The requests about documents, each answered by a worker.
+const DOCUMENT_METHODS: [&str; 10] = [
+    "textDocument/hover",
+    "textDocument/formatting",
+    "textDocument/definition",
+    "textDocument/completion",
+    "textDocument/documentSymbol",
+    "textDocument/signatureHelp",
+    "workspace/symbol",
+    "textDocument/references",
+    "textDocument/prepareRename",
+    "textDocument/rename",
+];
 
 /// JSON-RPC and LSP error codes.
 const PARSE_ERROR: i64 = -32700;
@@ -42,22 +67,147 @@ const SERVER_NOT_INITIALIZED: i64 = -32002;
 /// A valid request that could not be carried out, such as a refused rename.
 const REQUEST_FAILED: i64 = -32803;
 
+/// Memory of the worker of one check or request, unless the server was
+/// started with `--hard-memory`: what a strict run has by default
+/// ([`hard::default_memory`]).
+fn default_hard_memory() -> u64 {
+    hard::default_memory(
+        sarfarc::DEFAULT_STRICT_MEMORY,
+        sarfarc::DEFAULT_STRICT_SOURCE,
+    )
+}
+/// Its CPU seconds unless the server was started with `--hard-seconds`:
+/// short, since an editor asks again at every change.
+const DEFAULT_HARD_SECONDS: u64 = 10;
+/// The largest answer of a worker the server takes: 8 MiB.
+const MAX_RESULT: u64 = 8 << 20;
+/// The largest message the server reads: 64 MiB. A longer one is passed
+/// over unread and answered with a parse error.
+const MAX_MESSAGE: u64 = 64 << 20;
+/// What the server keeps of a worker's standard error, for its own.
+const WORKER_STDERR: u64 = 64 * 1024;
+/// The check of a document, as a worker's job.
+const CHECK: &str = "$/check";
+
 /// Serve until the client sends `exit`, or input ends. Returns the process
-/// exit code: 0 if `shutdown` came first, as the protocol asks, else 1.
-pub fn serve() -> i32 {
+/// exit code: 0 if `shutdown` came first, as the protocol asks, else 1; or
+/// a usage error for arguments that are not the server's.
+pub fn serve(args: &[String]) -> Result<i32, String> {
+    let mut memory = None;
+    let mut seconds = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if let Some(value) = crate::flag_value("--hard-memory", arg, args, &mut index)? {
+            crate::once("--hard-memory", memory.is_some())?;
+            let bytes =
+                sarfarc::parse_bytes(&value).map_err(|e| format!("`--hard-memory`: {e}"))?;
+            let bytes = hard::at_least_min_memory(bytes, &value)?;
+            memory = Some(bytes);
+        } else if let Some(value) = crate::flag_value("--hard-seconds", arg, args, &mut index)? {
+            crate::once("--hard-seconds", seconds.is_some())?;
+            seconds = Some(crate::positive("--hard-seconds", &value, "seconds")?);
+        } else {
+            return Err(format!(
+                "unexpected argument `{arg}` (`sarfar lsp` takes `--hard-memory BYTES` and `--hard-seconds N`; see docs/editors.md)"
+            ));
+        }
+        index += 1;
+    }
+    let seconds = seconds.unwrap_or(DEFAULT_HARD_SECONDS);
     let stdin = io::stdin();
     let mut input = stdin.lock();
-    let mut server = Server::default();
+    let mut server = Server {
+        limits: Hard {
+            memory: Some(memory.unwrap_or_else(default_hard_memory)),
+            seconds: Some(seconds),
+            wall: Some(seconds.saturating_mul(hard::WALL_FACTOR)),
+            output: Some(MAX_RESULT),
+        },
+        ..Server::default()
+    };
     loop {
         match read_message(&mut input) {
-            Frame::End => return 1,
+            Frame::End => return Ok(1),
             Frame::Bad => send_error(Value::Null, PARSE_ERROR, "could not parse the message"),
             Frame::Message(message) => {
                 if let Some(code) = server.handle(&message) {
-                    return code;
+                    return Ok(code);
                 }
             }
         }
+    }
+}
+
+/// The worker of one check or one request (`sarfar __worker ...
+/// __lsp-check`): the open documents, the workspace's roots, and the
+/// request as JSON on standard input, `{"docs", "roots", "method",
+/// "params"}`, and one line on standard output: `{"result": ...}`, or
+/// `{"error": {...}}` for a request the server refuses. Returns the exit
+/// code: 0 when the answer was written whole.
+pub fn work() -> i32 {
+    let mut input = Vec::new();
+    if io::stdin().lock().read_to_end(&mut input).is_err() {
+        return 2;
+    }
+    let internal = || {
+        eprintln!(
+            "error: `{}` is internal: the language server starts its own workers",
+            hard::LSP_JOB
+        );
+        2
+    };
+    let Ok(job) = serde_json::from_slice::<Value>(&input) else {
+        return internal();
+    };
+    drop(input);
+    let (Some(docs), Some(method)) = (job["docs"].as_object(), job["method"].as_str()) else {
+        return internal();
+    };
+    let mut server = Server {
+        initialized: true,
+        ..Server::default()
+    };
+    for (uri, text) in docs {
+        let Some(text) = text.as_str() else {
+            return internal();
+        };
+        server.docs.insert(uri.clone(), text.to_string());
+        server
+            .keys
+            .insert(uri.clone(), resolve(Path::new(&uri_to_path(uri))));
+    }
+    server.roots = job["roots"]
+        .as_array()
+        .map(|roots| {
+            roots
+                .iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let params = &job["params"];
+    let answer = if method == CHECK {
+        let Some(uri) = params["uri"].as_str() else {
+            return internal();
+        };
+        let Some(text) = server.docs.get(uri) else {
+            return internal();
+        };
+        let (report, files) = check_source_open(&uri_to_path(uri), text, &server.others(uri));
+        json!({"result": {"report": report, "files": files}})
+    } else {
+        match server.answer(method, params) {
+            Some(Ok(result)) => json!({"result": result}),
+            Some(Err(why)) => json!({"error": {"code": REQUEST_FAILED, "message": why}}),
+            None => return internal(),
+        }
+    };
+    let mut out = io::stdout().lock();
+    match writeln!(out, "{answer}").and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(_) => 2,
     }
 }
 
@@ -82,6 +232,8 @@ struct Server {
     /// The workspace's root directories, from `initialize` (v0.57):
     /// `workspaceFolders`, else `rootUri`, else `rootPath`.
     roots: Vec<PathBuf>,
+    /// The hard limits of each worker this server starts.
+    limits: Hard,
 }
 
 impl Server {
@@ -120,20 +272,121 @@ impl Server {
                 self.shutting_down = true;
                 reply(id, Value::Null);
             }
-            "textDocument/hover" => reply(id, self.hover(params)),
-            "textDocument/formatting" => reply(id, self.format(params)),
-            "textDocument/definition" => reply(id, self.definition(params)),
-            "textDocument/completion" => reply(id, self.completion(params)),
-            "textDocument/documentSymbol" => reply(id, self.symbols(params)),
-            "textDocument/signatureHelp" => reply(id, self.signature_help(params)),
-            "workspace/symbol" => reply(id, self.workspace_symbols(params)),
-            "textDocument/references" => reply(id, self.references(params)),
-            "textDocument/prepareRename" => reply(id, self.prepare_rename(params)),
-            "textDocument/rename" => match self.rename(params) {
-                Ok(edit) => reply(id, edit),
-                Err(why) => send_error(id, REQUEST_FAILED, &why),
-            },
+            _ if DOCUMENT_METHODS.contains(&method) => self.answer_in_worker(id, method, params),
             _ => send_error(id, METHOD_NOT_FOUND, &format!("method not found: {method}")),
+        }
+    }
+
+    /// The answer to a request about the documents. Only a worker calls
+    /// this: it is where documents are parsed and checked.
+    fn answer(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
+        Some(match method {
+            "textDocument/hover" => Ok(self.hover(params)),
+            "textDocument/formatting" => Ok(self.format(params)),
+            "textDocument/definition" => Ok(self.definition(params)),
+            "textDocument/completion" => Ok(self.completion(params)),
+            "textDocument/documentSymbol" => Ok(self.symbols(params)),
+            "textDocument/signatureHelp" => Ok(self.signature_help(params)),
+            "workspace/symbol" => Ok(self.workspace_symbols(params)),
+            "textDocument/references" => Ok(self.references(params)),
+            "textDocument/prepareRename" => Ok(self.prepare_rename(params)),
+            "textDocument/rename" => self.rename(params),
+            _ => return None,
+        })
+    }
+
+    /// Start a worker for `method` and hand back what it wrote: one line,
+    /// `{"result": ...}` or `{"error": ...}`, checked to be one JSON value
+    /// without building it. `Err` when the worker was stopped or died.
+    fn worker(&self, method: &str, params: &Value) -> Result<String, hard::Stop> {
+        let roots: Vec<String> = self
+            .roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect();
+        let job = json!({
+            "docs": self.docs,
+            "roots": roots,
+            "method": method,
+            "params": params
+        });
+        let ended = hard::run(hard::Job {
+            args: vec![hard::LSP_JOB.to_string()],
+            hard: self.limits,
+            input: hard::Input::bytes(job.to_string().into_bytes()),
+            stdout: hard::Relay::Keep,
+            stdout_cap: self.limits.output,
+            stderr_cap: Some(WORKER_STDERR),
+            stderr_stops: false,
+        });
+        if !ended.stderr.is_empty() {
+            let _ = io::stderr().lock().write_all(&ended.stderr);
+        }
+        let what = if method == CHECK {
+            "the check of this document".to_string()
+        } else {
+            format!("`{method}`")
+        };
+        Err(match &ended.end {
+            hard::End::Exited(0) => {
+                let mut line = ended.stdout;
+                while line.last().is_some_and(|byte| *byte == b'\n') {
+                    line.pop();
+                }
+                let whole = line.first() == Some(&b'{')
+                    && !line.contains(&b'\n')
+                    && serde_json::from_slice::<serde::de::IgnoredAny>(&line).is_ok();
+                match String::from_utf8(line) {
+                    Ok(line) if whole => return Ok(line),
+                    _ => hard::exit_stop(&what, 0),
+                }
+            }
+            hard::End::Exited(code) => hard::exit_stop(&what, *code),
+            end => end
+                .stop(&what, &self.limits, hard::Reader::Lsp)
+                .unwrap_or_else(|| hard::exit_stop(&what, -1)),
+        })
+    }
+
+    /// Answer a request about the documents from a worker of its own. A
+    /// worker that was stopped answers `null`, as for a document that
+    /// does not parse (the document's diagnostics say why); a rename is
+    /// refused with the reason instead, since `null` would read as done.
+    fn answer_in_worker(&self, id: Value, method: &str, params: &Value) {
+        match self.worker(method, params) {
+            // `{"result": ...}` or `{"error": ...}` becomes the response,
+            // with its id, keys in the order every other message has them.
+            Ok(line) if line.starts_with("{\"error\"") => send_body(&format!(
+                "{},\"id\":{id},\"jsonrpc\":\"2.0\"}}",
+                &line[..line.len() - 1]
+            )),
+            Ok(line) => send_body(&format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",{}", &line[1..])),
+            Err(stop) if method == "textDocument/rename" => {
+                send_error(id, REQUEST_FAILED, &stop.message)
+            }
+            Err(_) => reply(id, Value::Null),
+        }
+    }
+
+    /// Check the document `uri` in a worker of its own. When the worker
+    /// was stopped or died, the report is the one diagnostic that says so,
+    /// at the document's first line.
+    fn check_in_worker(&self, uri: &str, path: &str) -> (Report, Vec<String>) {
+        let found = self.worker(CHECK, &json!({"uri": uri})).and_then(|line| {
+            let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+            let report = serde_json::from_value::<Report>(answer["result"]["report"].clone());
+            let files = serde_json::from_value::<Vec<String>>(answer["result"]["files"].clone());
+            match (report, files) {
+                (Ok(report), Ok(files)) => Ok((report, files)),
+                _ => Err(hard::exit_stop("the check of this document", 0)),
+            }
+        });
+        match found {
+            Ok(found) => found,
+            Err(stop) => (
+                Report::failure("", vec![stop.diagnostic(path)]),
+                vec![path.to_string()],
+            ),
         }
     }
 
@@ -207,7 +460,7 @@ impl Server {
             return;
         };
         let path = uri_to_path(uri);
-        let (report, files) = check_source_open(&path, text, &self.others(uri));
+        let (report, files) = self.check_in_worker(uri, &path);
         // An import that failed, or a package that could not be read
         // (v0.59), may work once another file is open or changed.
         let failed = report
@@ -820,7 +1073,10 @@ fn publish(uri: &str, diagnostics: Vec<Value>) {
 }
 
 fn send(message: &Value) {
-    let body = message.to_string();
+    send_body(&message.to_string());
+}
+
+fn send_body(body: &str) {
     let mut out = io::stdout().lock();
     let _ = write!(out, "Content-Length: {}\r\n\r\n{body}", body.len());
     let _ = out.flush();
@@ -856,6 +1112,14 @@ fn read_message(input: &mut impl BufRead) -> Frame {
     let Some(length) = length else {
         return Frame::Bad;
     };
+    // A message over the cap is read to its end and dropped, block by
+    // block, so the server holds none of it.
+    if length as u64 > MAX_MESSAGE {
+        return match io::copy(&mut input.take(length as u64), &mut io::sink()) {
+            Ok(read) if read == length as u64 => Frame::Bad,
+            _ => Frame::End,
+        };
+    }
     // Read what arrives rather than allocating `length` bytes up front, so a
     // huge length cannot abort the server.
     let mut body = Vec::new();

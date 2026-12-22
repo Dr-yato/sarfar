@@ -15,7 +15,10 @@
 │   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
 │   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
 │   │   ├── src/strict.rs      the strict first reading of an MCP request: a key written twice refused, the text of `arguments` kept (v0.78)
-│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs
+│   │   ├── src/hard.rs        hard limits and the worker process (v0.80): the limits and how `--strict` derives them, the supervisor that starts a worker, passes its output on within a cap, and watches the clock, every end of a worker as an exit code or `SFR-E0112` / `SFR-E0113`, and the `aborted` record of an audit log
+│   │   ├── src/os.rs          what a worker asks of the operating system, and the only `unsafe` code of the CLI (v0.80): `setrlimit`, `alarm`, `prctl` declared by hand, and the allocator that counts a worker's heap
+│   │   ├── src/scan.rs        finding a request's `id` and a tool's name in a line of JSON without building it, for the answer to a request whose worker was stopped (v0.80)
+│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs, tests/hard.rs, tests/hard_mcp.rs, tests/hard_lsp.rs (v0.80: each limit hit by a real program)
 │   ├── sarfar-bench           `cargo run --release -p sarfar-bench`, the benchmark runner (v0.49); tests/runner.rs, tests/smoke.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
