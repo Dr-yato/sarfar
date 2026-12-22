@@ -13,7 +13,7 @@ def one(r):
     code = (out / "code" / f"{r['task']}-sarfar-r{r['rep']}-a1.sfr").read_text()
     res = h.evaluate("sarfar", r["task"], code, t["cases"]["public"] + t["cases"]["hidden"], w)
     return r, all(x["status"] == "pass" for x in res), sorted({x["status"] for x in res})
-with cf.ThreadPoolExecutor(8) as ex:
+with cf.ThreadPoolExecutor(4) as ex:
     rows = list(ex.map(one, runs))
 was = sum(r["first_try_pass"] for r, _, _ in rows); now = sum(ok for _, ok, _ in rows)
 print(f"{out.name}: first attempts passing every test: {was}/{len(rows)} in the original run, {now}/{len(rows)} with {h.SARFAR}")

@@ -1,0 +1,2393 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "invoice_number": "ER-2026-0311",
+    "supplier": "B\u00fcrobedarf Klein",
+    "invoice_date": "2026-03-12",
+    "delivery_date": "2026-03-10",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "copy paper",
+      "tax_code": "V19",
+      "quantity": 10,
+      "unit_price": {
+       "amount": "4.20",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "reference books",
+      "tax_code": "V7",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "12.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "desk lamp",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "11.90",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-2026-0311",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "52.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "9.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.75",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "77.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "11.63",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "88.63",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "invoice_number": "AT-5521",
+    "supplier": "Maschinenbau Huber GmbH",
+    "invoice_date": "2026-05-04",
+    "delivery_date": "2026-04-30",
+    "tax_codes": [
+     {
+      "code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "spare parts",
+      "tax_code": "RC19",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "transport insurance",
+      "tax_code": "EX0",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "AT-5521",
+    "tax_lines": [
+     {
+      "tax_code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "base": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "85.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "base": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "475.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "85.50",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "475.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "tax once per code on the net total: 8.97 x 19% = 1.70; per line it would be 3 x 0.57 = 1.71",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "invoice_number": "ER-101",
+    "supplier": "Elektro Maier",
+    "invoice_date": "2026-02-03",
+    "delivery_date": "2026-02-02",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "USB cable",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "2.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "adapter",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "2.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "cable ties",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "2.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-101",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "8.97",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.70",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "8.97",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "1.70",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "10.67",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "tax taken out of the gross total once per code: 29.97 holds 4.79; per line it would be 3 x 1.60 = 4.80, base 25.17",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "invoice_number": "TS-88",
+    "supplier": "Tankstelle Ost",
+    "invoice_date": "2026-06-15",
+    "delivery_date": "2026-06-15",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "car wash",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "9.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "car wash",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "9.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "car wash",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "9.99",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "TS-88",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "25.18",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "4.79",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "25.18",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "4.79",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "29.97",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "half a cent rounds up: 1.50 x 7% = 0.105 -> 0.11 (banker's rounding gives 0.10)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "invoice_number": "ER-102",
+    "supplier": "Buchhandlung Roth",
+    "invoice_date": "2026-01-20",
+    "delivery_date": "2026-01-19",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "booklet",
+      "tax_code": "V7",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "1.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "shelf",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-102",
+    "tax_lines": [
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "1.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.90",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "11.50",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "2.01",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "13.51",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "net-priced and gross-priced lines on one code are rounded apart: 3.51 + 6.79 = 10.30 (one rounding over both gives 10.29)",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "invoice_number": "ER-103",
+    "supplier": "Werkstatt Lorenz",
+    "invoice_date": "2026-09-08",
+    "delivery_date": "2026-09-07",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "brake fluid",
+      "tax_code": "V19",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "6.15",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "fuel receipt",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "42.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-103",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "54.16",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "10.30",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "54.16",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "10.30",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "64.46",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "delivered 31 Dec 2020, invoiced 4 Jan 2021: the 16% and 5% in force on the delivery date apply, the last day included",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "invoice_number": "ER-2021-004",
+    "supplier": "Gro\u00dfhandel Berg",
+    "invoice_date": "2021-01-04",
+    "delivery_date": "2020-12-31",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "office chairs",
+      "tax_code": "V19",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "calendars",
+      "tax_code": "V7",
+      "quantity": 4,
+      "unit_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-2021-004",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "base": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "16.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "base": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "2.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "140.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "18.00",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "158.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "delivered 30 June 2020, invoiced 3 July 2020: still the old 19% and 7%",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "invoice_number": "ER-2020-0703",
+    "supplier": "Gro\u00dfhandel Berg",
+    "invoice_date": "2020-07-03",
+    "delivery_date": "2020-06-30",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "monitor",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "180.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "journals",
+      "tax_code": "V7",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "8.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-2020-0703",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "180.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "34.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "25.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.79",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "205.50",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "35.99",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "241.49",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "delivered on 1 July 2020, the first day of the 16% rate: 11.60 gross holds 1.60 at 16% (not 1.85 at 19%)",
+   "rules": [
+    "R2",
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "invoice_number": "TS-2020-17",
+    "supplier": "Tankstelle Ost",
+    "invoice_date": "2020-07-01",
+    "delivery_date": "2020-07-01",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "windscreen fluid",
+      "tax_code": "V19",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "5.80",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "map",
+      "tax_code": "V7",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "10.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "TS-2020-17",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "base": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "base": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "20.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "2.10",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "22.10",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a reverse-charge line keyed with its gross price holds no tax: base 238.00 + 61.50, tax 299.50 x 19% = 56.905 -> 56.91, not in the amount payable",
+   "rules": [
+    "R1",
+    "R7",
+    "R9",
+    "R11"
+   ],
+   "input": {
+    "invoice_number": "NL-7781",
+    "supplier": "Van Dijk Techniek B.V.",
+    "invoice_date": "2026-04-10",
+    "delivery_date": "2026-04-08",
+    "tax_codes": [
+     {
+      "code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "pump",
+      "tax_code": "RC19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "238.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "service",
+      "tax_code": "RC19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "61.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "NL-7781",
+    "tax_lines": [
+     {
+      "tax_code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "base": {
+       "amount": "299.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "56.91",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "299.50",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "56.91",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "299.50",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an exempt line keyed gross keeps its full amount as base; the standard gross line gives up 9.50",
+   "rules": [
+    "R1",
+    "R8",
+    "R9",
+    "R11"
+   ],
+   "input": {
+    "invoice_number": "TS-91",
+    "supplier": "Autohaus Weber",
+    "invoice_date": "2026-08-21",
+    "delivery_date": "2026-08-20",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "vehicle registration fee",
+      "tax_code": "EX0",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "35.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "inspection",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "59.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "TS-91",
+    "tax_lines": [
+     {
+      "tax_code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "base": {
+       "amount": "35.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "9.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "85.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "9.50",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "94.50",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "returned goods: negative quantities reduce the code, and a code with only a return of 1.50 at 7% has tax -0.11 (half away from zero)",
+   "rules": [
+    "R5",
+    "R7",
+    "R11"
+   ],
+   "input": {
+    "invoice_number": "ER-104",
+    "supplier": "Papier Schmidt",
+    "invoice_date": "2026-10-05",
+    "delivery_date": "2026-10-02",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "toner",
+      "tax_code": "V19",
+      "quantity": 5,
+      "unit_price": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "toner returned",
+      "tax_code": "V19",
+      "quantity": -1,
+      "unit_price": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "brochure returned",
+      "tax_code": "V7",
+      "quantity": -1,
+      "unit_price": {
+       "amount": "1.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-104",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "15.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "-1.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "-0.11",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "78.50",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "15.09",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "93.59",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a line with a tax code the table does not know rejects the invoice",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "invoice_number": "ER-105",
+    "supplier": "Elektro Maier",
+    "invoice_date": "2026-02-10",
+    "delivery_date": "2026-02-09",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "lamp",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "bulbs",
+      "tax_code": "V16",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "4.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a code whose only version ended before the delivery date rejects the invoice",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "invoice_number": "ER-106",
+    "supplier": "Gro\u00dfhandel Berg",
+    "invoice_date": "2021-02-12",
+    "delivery_date": "2021-02-10",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V5",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     }
+    ],
+    "items": [
+     {
+      "description": "coffee",
+      "tax_code": "V5",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "tax lines in the order the codes first appear on the invoice lines, not the order of the table",
+   "rules": [
+    "R10"
+   ],
+   "input": {
+    "invoice_number": "ER-107",
+    "supplier": "Kaufhaus Lenz",
+    "invoice_date": "2026-11-03",
+    "delivery_date": "2026-11-02",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "tea",
+      "tax_code": "V7",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "3.20",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "kettle",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "24.90",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "biscuits",
+      "tax_code": "V7",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "2.10",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "deposit fee",
+      "tax_code": "EX0",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-107",
+    "tax_lines": [
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "8.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "24.90",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "4.73",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "base": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "34.40",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "5.33",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "39.73",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a code whose lines cancel out is still listed, with base 0.00 and tax 0.00",
+   "rules": [
+    "R5",
+    "R10"
+   ],
+   "input": {
+    "invoice_number": "ER-108",
+    "supplier": "M\u00f6bel Kraus",
+    "invoice_date": "2026-07-14",
+    "delivery_date": "2026-07-13",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "chair",
+      "tax_code": "V19",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "chair returned",
+      "tax_code": "V19",
+      "quantity": -2,
+      "unit_price": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "cookbook",
+      "tax_code": "V7",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "19.80",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-108",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "base": {
+       "amount": "19.80",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.39",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "19.80",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "1.39",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "21.19",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two reverse-charge codes: each declared at its own rate (61.50 x 7% = 4.305 -> 4.31), nothing charged by the supplier",
+   "rules": [
+    "R1",
+    "R6",
+    "R7",
+    "R11"
+   ],
+   "input": {
+    "invoice_number": "FR-2209",
+    "supplier": "Librairie Martin SARL",
+    "invoice_date": "2026-03-30",
+    "delivery_date": "2026-03-27",
+    "tax_codes": [
+     {
+      "code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "RC7",
+      "kind": "reverse_charge",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "books",
+      "tax_code": "RC7",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "20.50",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "display stand",
+      "tax_code": "RC19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "posters",
+      "tax_code": "RC19",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "7.25",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "FR-2209",
+    "tax_lines": [
+     {
+      "tax_code": "RC7",
+      "kind": "reverse_charge",
+      "rate": "7",
+      "base": {
+       "amount": "61.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "4.31",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "RC19",
+      "kind": "reverse_charge",
+      "rate": "19",
+      "base": {
+       "amount": "133.50",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "25.37",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "195.00",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "29.68",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "195.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a full invoice of the second half of 2020: 16% and 5%, net and gross lines, a return and an exempt fee",
+   "rules": [
+    "R2",
+    "R5",
+    "R6",
+    "R8",
+    "R9",
+    "R10",
+    "R11"
+   ],
+   "input": {
+    "invoice_number": "ER-2020-1188",
+    "supplier": "B\u00fcrobedarf Klein",
+    "invoice_date": "2020-11-30",
+    "delivery_date": "2020-11-27",
+    "tax_codes": [
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V19",
+      "kind": "standard",
+      "rate": "19",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2007-01-01",
+      "valid_to": "2020-06-30"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "valid_from": "2020-07-01",
+      "valid_to": "2020-12-31"
+     },
+     {
+      "code": "V7",
+      "kind": "reduced",
+      "rate": "7",
+      "valid_from": "2021-01-01",
+      "valid_to": null
+     },
+     {
+      "code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "valid_from": "2007-01-01",
+      "valid_to": null
+     }
+    ],
+    "items": [
+     {
+      "description": "printer",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "249.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "paper",
+      "tax_code": "V19",
+      "quantity": 6,
+      "unit_price": {
+       "amount": "3.85",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "taxi receipt",
+      "tax_code": "V19",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "23.20",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "dictionary",
+      "tax_code": "V7",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "21.00",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "paper returned",
+      "tax_code": "V19",
+      "quantity": -1,
+      "unit_price": {
+       "amount": "3.85",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     },
+     {
+      "description": "postage",
+      "tax_code": "EX0",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "4.95",
+       "currency": "EUR"
+      },
+      "price_includes_tax": true
+     },
+     {
+      "description": "magazines",
+      "tax_code": "V7",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "4.15",
+       "currency": "EUR"
+      },
+      "price_includes_tax": false
+     }
+    ]
+   },
+   "expected": {
+    "invoice_number": "ER-2020-1188",
+    "tax_lines": [
+     {
+      "tax_code": "V19",
+      "kind": "standard",
+      "rate": "16",
+      "base": {
+       "amount": "288.25",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "46.12",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "V7",
+      "kind": "reduced",
+      "rate": "5",
+      "base": {
+       "amount": "28.30",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "1.42",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tax_code": "EX0",
+      "kind": "exempt",
+      "rate": "0",
+      "base": {
+       "amount": "4.95",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "net_total": {
+     "amount": "321.50",
+     "currency": "EUR"
+    },
+    "tax_charged": {
+     "amount": "47.54",
+     "currency": "EUR"
+    },
+    "reverse_charge_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "amount_payable": {
+     "amount": "369.04",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}

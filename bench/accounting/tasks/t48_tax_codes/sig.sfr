@@ -1,0 +1,39 @@
+struct TaxCode {
+    code: string,
+    kind: string,                 // "standard", "reduced", "exempt" or "reverse_charge"
+    rate: decimal,                // percent, such as 19
+    valid_from: date,             // first day of validity
+    valid_to: Option[date]        // last day of validity; None for the current version
+}
+
+struct InvoiceLine {
+    description: string,
+    tax_code: string,
+    quantity: int,                // negative for returned goods
+    unit_price: money[EUR],       // net, or gross when price_includes_tax
+    price_includes_tax: bool
+    invariant sign(unit_price) >= 0
+}
+
+struct TaxLine {
+    tax_code: string,
+    kind: string,
+    rate: decimal,                // the rate that applied
+    base: money[EUR],
+    tax: money[EUR]
+}
+
+struct InvoiceTax {
+    invoice_number: string,
+    tax_lines: [TaxLine],         // one for each tax code used, in the order the codes first appear on the lines
+    net_total: money[EUR],
+    tax_charged: money[EUR],      // the tax the supplier charges us
+    reverse_charge_tax: money[EUR],   // the tax we declare ourselves
+    amount_payable: money[EUR]    // what we pay the supplier
+}
+
+// The fields of the supplier invoice are the parameters.
+@entry
+invoice_tax(invoice_number: string, supplier: string, invoice_date: date, delivery_date: date, tax_codes: [TaxCode], items: [InvoiceLine]) -> Result[InvoiceTax, string] {
+    // your code
+}

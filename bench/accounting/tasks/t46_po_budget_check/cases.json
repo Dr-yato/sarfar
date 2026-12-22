@@ -1,0 +1,1703 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "po_number": "4500001234",
+    "order_date": "2026-03-10",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-04-15",
+      "quantity": 4,
+      "unit_price": {
+       "amount": "850.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "delivery_date": "2026-03-20",
+      "quantity": 10,
+      "unit_price": {
+       "amount": "12.50",
+       "currency": "EUR"
+      },
+      "discount_pct": "10"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "year": 2026,
+      "budget": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500001234",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "3400.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "112.50",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "3512.50",
+     "currency": "EUR"
+    },
+    "status": "released"
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "po_number": "4500001300",
+    "order_date": "2026-05-04",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "delivery_date": "2026-06-30",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "650.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "year": 2026,
+      "budget": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "9000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500001300",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "650.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "status": "tolerance"
+     }
+    ],
+    "total": {
+     "amount": "650.00",
+     "currency": "EUR"
+    },
+    "status": "approval"
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "two lines on one budget: each fits alone (1,500 and 1,000 of 2,000), together the second is 500.00 over, beyond the 400.00 tolerance",
+   "rules": [
+    "R4",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "po_number": "4500002001",
+    "order_date": "2026-02-02",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "3000",
+      "account_group": "IT-SW",
+      "delivery_date": "2026-03-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "3000",
+      "account_group": "IT-SW",
+      "delivery_date": "2026-03-15",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "3000",
+      "account_group": "IT-SW",
+      "year": 2026,
+      "budget": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002001",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "ordered in December 2026, delivered in January 2027: checked against the 2027 budget (2026 is used up)",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "po_number": "4500002002",
+    "order_date": "2026-12-10",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "delivery_date": "2027-01-15",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "year": 2026,
+      "budget": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "year": 2027,
+      "budget": {
+       "amount": "6000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002002",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "4800.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "2400.00",
+     "currency": "EUR"
+    },
+    "status": "released"
+   }
+  },
+  {
+   "why": "a line exactly at what is available is ok; with 0% tolerance a line one cent above it is over",
+   "rules": [
+    "R4",
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "po_number": "4500002003",
+    "order_date": "2026-06-01",
+    "tolerance_pct": "0",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "4100",
+      "account_group": "TRAVEL",
+      "delivery_date": "2026-06-20",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "740.25",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "4200",
+      "account_group": "TRAVEL",
+      "delivery_date": "2026-06-20",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "300.01",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "4100",
+      "account_group": "TRAVEL",
+      "year": 2026,
+      "budget": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "1759.75",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4200",
+      "account_group": "TRAVEL",
+      "year": 2026,
+      "budget": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "2700.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002003",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "740.25",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "740.25",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "300.01",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "1040.26",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "over the budget by exactly the tolerance (500.00 of 5% x 10,000.00) is still tolerance: order needs approval",
+   "rules": [
+    "R6",
+    "R8"
+   ],
+   "input": {
+    "po_number": "4500002004",
+    "order_date": "2026-07-07",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "delivery_date": "2026-08-31",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "year": 2026,
+      "budget": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "9200.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002004",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "status": "tolerance"
+     }
+    ],
+    "total": {
+     "amount": "800.00",
+     "currency": "EUR"
+    },
+    "status": "approval"
+   }
+  },
+  {
+   "why": "over the budget by one cent more than the tolerance is over: order blocked",
+   "rules": [
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "po_number": "4500002005",
+    "order_date": "2026-07-07",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "delivery_date": "2026-08-31",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "800.01",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "5200",
+      "account_group": "SERVICES",
+      "year": 2026,
+      "budget": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "9200.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002005",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "800.01",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "800.01",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "tolerance 2.5% of 10,001.00 = 250.025 rounds to 250.03, so a line 250.03 over the budget is still tolerance (half-even gives over)",
+   "rules": [
+    "R6",
+    "R9"
+   ],
+   "input": {
+    "po_number": "4500002006",
+    "order_date": "2026-04-01",
+    "tolerance_pct": "2.5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "7000",
+      "account_group": "LAB",
+      "delivery_date": "2026-04-30",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "250.03",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "7000",
+      "account_group": "LAB",
+      "year": 2026,
+      "budget": {
+       "amount": "10001.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "9001.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002006",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "250.03",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "status": "tolerance"
+     }
+    ],
+    "total": {
+     "amount": "250.03",
+     "currency": "EUR"
+    },
+    "status": "approval"
+   }
+  },
+  {
+   "why": "no budget for the delivery year, and none for that account group: both lines no budget with null available; order blocked",
+   "rules": [
+    "R2",
+    "R7",
+    "R10"
+   ],
+   "input": {
+    "po_number": "4500002007",
+    "order_date": "2026-11-20",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2027-02-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "999.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "4100",
+      "account_group": "FURNITURE",
+      "delivery_date": "2026-12-01",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 30,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-12-15",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002007",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "999.00",
+       "currency": "EUR"
+      },
+      "available": null,
+      "status": "no budget"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "available": null,
+      "status": "no budget"
+     },
+     {
+      "line": 30,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "1399.00",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "a line that is over still uses up the budget: the next small line on the same budget sees -1,000.00 available and is over too",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "po_number": "4500002008",
+    "order_date": "2026-09-09",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "8800",
+      "account_group": "EVENTS",
+      "delivery_date": "2026-10-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "8800",
+      "account_group": "EVENTS",
+      "delivery_date": "2026-10-02",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "8800",
+      "account_group": "EVENTS",
+      "year": 2026,
+      "budget": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002008",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "5100.00",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "line amount rounded per line: 3 x 33.35 less 50% = 50.025 -> 50.03, one cent above the 50.02 available with 0% tolerance (half-even gives 50.02, ok)",
+   "rules": [
+    "R1",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "po_number": "4500002009",
+    "order_date": "2026-01-12",
+    "tolerance_pct": "0",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "2100",
+      "account_group": "TOOLS",
+      "delivery_date": "2026-01-30",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "33.35",
+       "currency": "EUR"
+      },
+      "discount_pct": "50"
+     },
+     {
+      "line": 20,
+      "cost_center": "2200",
+      "account_group": "TOOLS",
+      "delivery_date": "2026-01-30",
+      "quantity": 7,
+      "unit_price": {
+       "amount": "14.99",
+       "currency": "EUR"
+      },
+      "discount_pct": "12.5"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "2100",
+      "account_group": "TOOLS",
+      "year": 2026,
+      "budget": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "49.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "2200",
+      "account_group": "TOOLS",
+      "year": 2026,
+      "budget": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002009",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "50.03",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "50.02",
+       "currency": "EUR"
+      },
+      "status": "over"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "91.81",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "141.84",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "what other orders have committed counts: only 200.00 is available, so 300.00 is 100.00 over, beyond the 90.00 tolerance",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "po_number": "4500002010",
+    "order_date": "2026-03-03",
+    "tolerance_pct": "3",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "3300",
+      "account_group": "MARKETING",
+      "delivery_date": "2026-03-31",
+      "quantity": 3,
+      "unit_price": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "3300",
+      "account_group": "MARKETING",
+      "year": 2026,
+      "budget": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002010",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "a budget already overspent beyond its tolerance: available is negative and even a small line is over",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "po_number": "4500002011",
+    "order_date": "2026-05-05",
+    "tolerance_pct": "10",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "9100",
+      "account_group": "CATERING",
+      "delivery_date": "2026-05-06",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "9100",
+      "account_group": "CATERING",
+      "year": 2026,
+      "budget": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002011",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "-200.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "0.50",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "a budget is one cost centre AND one account group: three lines on three budgets each fit, though they would not if pooled",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "po_number": "4500002012",
+    "order_date": "2026-08-08",
+    "tolerance_pct": "0",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-09-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "4200",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-09-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 30,
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "delivery_date": "2026-09-01",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4200",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "year": 2026,
+      "budget": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002012",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 30,
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "2700.00",
+     "currency": "EUR"
+    },
+    "status": "released"
+   }
+  },
+  {
+   "why": "lines in two delivery years on one cost centre and group: only lines of the same year use each other's budget",
+   "rules": [
+    "R2",
+    "R5"
+   ],
+   "input": {
+    "po_number": "4500002013",
+    "order_date": "2026-11-02",
+    "tolerance_pct": "5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "delivery_date": "2026-12-10",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "delivery_date": "2027-01-10",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 30,
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "delivery_date": "2026-12-20",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "year": 2026,
+      "budget": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "6100",
+      "account_group": "MAINT",
+      "year": 2027,
+      "budget": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002013",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 30,
+      "amount": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "1750.00",
+     "currency": "EUR"
+    },
+    "status": "released"
+   }
+  },
+  {
+   "why": "three lines walk one budget from ok to tolerance (7.5% = 150.00) to over",
+   "rules": [
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "po_number": "4500002014",
+    "order_date": "2026-10-10",
+    "tolerance_pct": "7.5",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "5500",
+      "account_group": "FLEET",
+      "delivery_date": "2026-10-31",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 20,
+      "cost_center": "5500",
+      "account_group": "FLEET",
+      "delivery_date": "2026-11-15",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 30,
+      "cost_center": "5500",
+      "account_group": "FLEET",
+      "delivery_date": "2026-11-30",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "5500",
+      "account_group": "FLEET",
+      "year": 2026,
+      "budget": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "750.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002014",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "status": "tolerance"
+     },
+     {
+      "line": 30,
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "-100.00",
+       "currency": "EUR"
+      },
+      "status": "over"
+     }
+    ],
+    "total": {
+     "amount": "1160.00",
+     "currency": "EUR"
+    },
+    "status": "blocked"
+   }
+  },
+  {
+   "why": "a larger order: ok, tolerance and ok lines on several budgets and a discount; no line over, so approval",
+   "rules": [
+    "R1",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "po_number": "4500002015",
+    "order_date": "2026-06-15",
+    "tolerance_pct": "4",
+    "lines": [
+     {
+      "line": 10,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-07-01",
+      "quantity": 12,
+      "unit_price": {
+       "amount": "189.90",
+       "currency": "EUR"
+      },
+      "discount_pct": "3"
+     },
+     {
+      "line": 20,
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "delivery_date": "2026-06-30",
+      "quantity": 40,
+      "unit_price": {
+       "amount": "4.79",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 30,
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-07-15",
+      "quantity": 2,
+      "unit_price": {
+       "amount": "1249.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "8"
+     },
+     {
+      "line": 40,
+      "cost_center": "4300",
+      "account_group": "IT-HW",
+      "delivery_date": "2026-07-01",
+      "quantity": 5,
+      "unit_price": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "discount_pct": "0"
+     },
+     {
+      "line": 50,
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "delivery_date": "2026-07-02",
+      "quantity": 1,
+      "unit_price": {
+       "amount": "24.95",
+       "currency": "EUR"
+      },
+      "discount_pct": "15"
+     }
+    ],
+    "budgets": [
+     {
+      "cost_center": "4100",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "6400.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4100",
+      "account_group": "OFFICE",
+      "year": 2026,
+      "budget": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "2650.25",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "cost_center": "4300",
+      "account_group": "IT-HW",
+      "year": 2026,
+      "budget": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "spent": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "committed": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "po_number": "4500002015",
+    "lines": [
+     {
+      "line": 10,
+      "amount": {
+       "amount": "2210.44",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "4100.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 20,
+      "amount": {
+       "amount": "191.60",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "229.75",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 30,
+      "amount": {
+       "amount": "2298.16",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "1889.56",
+       "currency": "EUR"
+      },
+      "status": "tolerance"
+     },
+     {
+      "line": 40,
+      "amount": {
+       "amount": "1550.00",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "5500.00",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     },
+     {
+      "line": 50,
+      "amount": {
+       "amount": "21.21",
+       "currency": "EUR"
+      },
+      "available": {
+       "amount": "38.15",
+       "currency": "EUR"
+      },
+      "status": "ok"
+     }
+    ],
+    "total": {
+     "amount": "6271.41",
+     "currency": "EUR"
+    },
+    "status": "approval"
+   }
+  }
+ ]
+}

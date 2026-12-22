@@ -1,0 +1,3238 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-1",
+      "posting_date": "2026-11-05",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-2",
+      "posting_date": "2026-11-20",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "2000.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "2000.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "8500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "2000.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "7000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "8000",
+      "currency": "USD",
+      "opening": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "2000.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-2000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "2000.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "2000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1220",
+      "balance": {
+       "amount": "800.00",
+       "currency": "GBP"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-800.00",
+       "currency": "GBP"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-7",
+      "posting_date": "2026-11-12",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6100",
+        "side": "D",
+        "amount": {
+         "amount": "250.00",
+         "currency": "GBP"
+        }
+       },
+       {
+        "account": "1220",
+        "side": "C",
+        "amount": {
+         "amount": "245.00",
+         "currency": "GBP"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a parked entry that does not balance is a draft: no rejection, and it is not in the figures or the count (sits on the reading that parked entries are not checked)",
+   "rules": [
+    "R1",
+    "R2",
+    "R8"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-10",
+      "posting_date": "2026-11-03",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "120.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "120.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-11",
+      "posting_date": "2026-11-04",
+      "status": "parked",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "999.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "99.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-12",
+      "posting_date": "2026-11-06",
+      "status": "parked",
+      "lines": [
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "40.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "40.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9880.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 1
+   }
+  },
+  {
+   "why": "entries of 31 October and 1 December are left out; those of 1 and 30 November are in",
+   "rules": [
+    "R1",
+    "R8"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-20",
+      "posting_date": "2026-10-31",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "11.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "11.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-21",
+      "posting_date": "2026-11-01",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "22.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "22.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-22",
+      "posting_date": "2026-11-30",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "33.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "33.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-23",
+      "posting_date": "2026-12-01",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "44.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "44.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "55.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9945.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "55.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "55.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "55.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "55.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "red storno: a negative debit lowers the account's debits (tempting: add 200.00 to its credits)",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-30",
+      "posting_date": "2026-11-05",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "1500.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-31",
+      "posting_date": "2026-11-09",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "-200.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "-200.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "8700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "a red storno line inside an entry: debits 500.00 and -200.00 balance a credit of 300.00 (tempting: compare sizes and reject)",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-35",
+      "posting_date": "2026-11-14",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "500.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "-200.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 1
+   }
+  },
+  {
+   "why": "one account in three currencies gives three rows, in order of currency code, and totals for each currency",
+   "rules": [
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1250",
+      "balance": {
+       "amount": "100.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "1250",
+      "balance": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-100.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-40",
+      "posting_date": "2026-11-10",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1250",
+        "side": "D",
+        "amount": {
+         "amount": "75.50",
+         "currency": "GBP"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "75.50",
+         "currency": "GBP"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-41",
+      "posting_date": "2026-11-11",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1250",
+        "side": "D",
+        "amount": {
+         "amount": "20.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "20.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1250",
+      "currency": "EUR",
+      "opening": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1250",
+      "currency": "GBP",
+      "opening": {
+       "amount": "0.00",
+       "currency": "GBP"
+      },
+      "debit": {
+       "amount": "75.50",
+       "currency": "GBP"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "GBP"
+      },
+      "closing": {
+       "amount": "75.50",
+       "currency": "GBP"
+      }
+     },
+     {
+      "account": "1250",
+      "currency": "USD",
+      "opening": {
+       "amount": "100.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "20.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "120.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-100.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-100.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "8000",
+      "currency": "GBP",
+      "opening": {
+       "amount": "0.00",
+       "currency": "GBP"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "GBP"
+      },
+      "credit": {
+       "amount": "75.50",
+       "currency": "GBP"
+      },
+      "closing": {
+       "amount": "-75.50",
+       "currency": "GBP"
+      }
+     },
+     {
+      "account": "8000",
+      "currency": "USD",
+      "opening": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "20.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-20.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "GBP",
+      "debit": {
+       "amount": "75.50",
+       "currency": "GBP"
+      },
+      "credit": {
+       "amount": "75.50",
+       "currency": "GBP"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "20.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "20.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "yen have no decimals: an entry in JPY posts and gets its own rows and totals",
+   "rules": [
+    "R3",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1260",
+      "balance": {
+       "amount": "250000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-250000",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-50",
+      "posting_date": "2026-11-18",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6300",
+        "side": "D",
+        "amount": {
+         "amount": "18500",
+         "currency": "JPY"
+        }
+       },
+       {
+        "account": "1260",
+        "side": "C",
+        "amount": {
+         "amount": "18500",
+         "currency": "JPY"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1260",
+      "currency": "JPY",
+      "opening": {
+       "amount": "250000",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "18500",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "231500",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "JPY",
+      "opening": {
+       "amount": "-250000",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "-250000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "6300",
+      "currency": "JPY",
+      "opening": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "18500",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "18500",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "JPY",
+      "debit": {
+       "amount": "18500",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "18500",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "posted_entries": 1
+   }
+  },
+  {
+   "why": "an entry with a USD debit and an EUR credit of the same figure is rejected: it does not balance in one currency",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-60",
+      "posting_date": "2026-11-02",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "10.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "10.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-61",
+      "posting_date": "2026-11-03",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "100.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "100.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "two entries a cent out in opposite directions: the currency totals agree, but each entry must balance: reject",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-70",
+      "posting_date": "2026-11-02",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "80.01",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "80.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-71",
+      "posting_date": "2026-11-03",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "19.99",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "20.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a posted entry that is one cent out on the last day of the period rejects the whole trial balance",
+   "rules": [
+    "R3",
+    "R1"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-75",
+      "posting_date": "2026-11-04",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "10.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "10.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-76",
+      "posting_date": "2026-11-30",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "45.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "6010",
+        "side": "D",
+        "amount": {
+         "amount": "5.01",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "50.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a zero opening balance without postings is left out; an account that moved and closes at zero stays in (tempting: drop zero closings)",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "1300",
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1400",
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-80",
+      "posting_date": "2026-11-07",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1400",
+        "side": "D",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-81",
+      "posting_date": "2026-11-21",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1200",
+        "side": "D",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1400",
+        "side": "C",
+        "amount": {
+         "amount": "300.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "10300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "1400",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "8000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "an account with an opening balance but no postings is listed with zero debits and credits; a currency with no postings has totals 0.00",
+   "rules": [
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1230",
+      "balance": {
+       "amount": "1200.00",
+       "currency": "CHF"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-1200.00",
+       "currency": "CHF"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-700.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-85",
+      "posting_date": "2026-11-16",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "65.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "65.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "65.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "635.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1230",
+      "currency": "CHF",
+      "opening": {
+       "amount": "1200.00",
+       "currency": "CHF"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      },
+      "closing": {
+       "amount": "1200.00",
+       "currency": "CHF"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "CHF",
+      "opening": {
+       "amount": "-1200.00",
+       "currency": "CHF"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      },
+      "closing": {
+       "amount": "-1200.00",
+       "currency": "CHF"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-700.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "65.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "65.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "CHF",
+      "debit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "CHF"
+      }
+     },
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "65.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "65.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "posted_entries": 1
+   }
+  },
+  {
+   "why": "debit and credit on the same account in one entry are both turnover, not netted",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-90",
+      "posting_date": "2026-11-25",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1200",
+        "side": "D",
+        "amount": {
+         "amount": "400.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "400.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-91",
+      "posting_date": "2026-11-26",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1200",
+        "side": "D",
+        "amount": {
+         "amount": "50.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "6000",
+        "side": "C",
+        "amount": {
+         "amount": "50.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "10050.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-5000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "rows come in order of account number, whatever the order of postings and openings; an overdrawn bank account turns to a credit balance",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30",
+    "opening_balances": [
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-95",
+      "posting_date": "2026-11-08",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "9000",
+        "side": "D",
+        "amount": {
+         "amount": "10.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "0400",
+        "side": "C",
+        "amount": {
+         "amount": "10.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-96",
+      "posting_date": "2026-11-09",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "1250.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "1250.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "0400",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "9000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "posted_entries": 2
+   }
+  },
+  {
+   "why": "a quarter in three currencies with a red storno, parked and out-of-period entries; the count is only the posted entries of the quarter (its parked entry does not balance)",
+   "rules": [
+    "R1",
+    "R2",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "period_start": "2026-07-01",
+    "period_end": "2026-09-30",
+    "opening_balances": [
+     {
+      "account": "1200",
+      "balance": {
+       "amount": "25000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "balance": {
+       "amount": "12000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "1260",
+      "balance": {
+       "amount": "900000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-25000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-12000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "3000",
+      "balance": {
+       "amount": "-900000",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "entries": [
+     {
+      "entry_number": "JE-100",
+      "posting_date": "2026-06-30",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "77.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "77.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-101",
+      "posting_date": "2026-07-01",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "1234.56",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1576",
+        "side": "D",
+        "amount": {
+         "amount": "234.57",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "C",
+        "amount": {
+         "amount": "1469.13",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-102",
+      "posting_date": "2026-08-15",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "3300.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "3300.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-103",
+      "posting_date": "2026-08-16",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "8000",
+        "side": "C",
+        "amount": {
+         "amount": "-300.00",
+         "currency": "USD"
+        }
+       },
+       {
+        "account": "1210",
+        "side": "D",
+        "amount": {
+         "amount": "-300.00",
+         "currency": "USD"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-104",
+      "posting_date": "2026-09-01",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6300",
+        "side": "D",
+        "amount": {
+         "amount": "48000",
+         "currency": "JPY"
+        }
+       },
+       {
+        "account": "1260",
+        "side": "C",
+        "amount": {
+         "amount": "48000",
+         "currency": "JPY"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-105",
+      "posting_date": "2026-09-29",
+      "status": "parked",
+      "lines": [
+       {
+        "account": "6000",
+        "side": "D",
+        "amount": {
+         "amount": "10.00",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-106",
+      "posting_date": "2026-09-30",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "1576",
+        "side": "C",
+        "amount": {
+         "amount": "234.57",
+         "currency": "EUR"
+        }
+       },
+       {
+        "account": "1200",
+        "side": "D",
+        "amount": {
+         "amount": "234.57",
+         "currency": "EUR"
+        }
+       }
+      ]
+     },
+     {
+      "entry_number": "JE-107",
+      "posting_date": "2026-10-01",
+      "status": "posted",
+      "lines": [
+       {
+        "account": "6300",
+        "side": "D",
+        "amount": {
+         "amount": "1000",
+         "currency": "JPY"
+        }
+       },
+       {
+        "account": "1260",
+        "side": "C",
+        "amount": {
+         "amount": "1000",
+         "currency": "JPY"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "account": "1200",
+      "currency": "EUR",
+      "opening": {
+       "amount": "25000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "234.57",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1469.13",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "23765.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "1210",
+      "currency": "USD",
+      "opening": {
+       "amount": "12000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "3000.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "15000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "1260",
+      "currency": "JPY",
+      "opening": {
+       "amount": "900000",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "48000",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "852000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "1576",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "234.57",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "234.57",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "-25000.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "-25000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "JPY",
+      "opening": {
+       "amount": "-900000",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "-900000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "3000",
+      "currency": "USD",
+      "opening": {
+       "amount": "-12000.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-12000.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "account": "6000",
+      "currency": "EUR",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "debit": {
+       "amount": "1234.56",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1234.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "account": "6300",
+      "currency": "JPY",
+      "opening": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "debit": {
+       "amount": "48000",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "0",
+       "currency": "JPY"
+      },
+      "closing": {
+       "amount": "48000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "account": "8000",
+      "currency": "USD",
+      "opening": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "debit": {
+       "amount": "0.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "3000.00",
+       "currency": "USD"
+      },
+      "closing": {
+       "amount": "-3000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "totals": [
+     {
+      "currency": "EUR",
+      "debit": {
+       "amount": "1703.70",
+       "currency": "EUR"
+      },
+      "credit": {
+       "amount": "1703.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "currency": "JPY",
+      "debit": {
+       "amount": "48000",
+       "currency": "JPY"
+      },
+      "credit": {
+       "amount": "48000",
+       "currency": "JPY"
+      }
+     },
+     {
+      "currency": "USD",
+      "debit": {
+       "amount": "3000.00",
+       "currency": "USD"
+      },
+      "credit": {
+       "amount": "3000.00",
+       "currency": "USD"
+      }
+     }
+    ],
+    "posted_entries": 5
+   }
+  }
+ ]
+}

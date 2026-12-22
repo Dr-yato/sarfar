@@ -1,0 +1,1900 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "customer": "C-1001",
+    "tax_id": "DE811234567",
+    "run_date": "2026-03-31",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-2",
+      "due_date": "2026-02-28",
+      "amount": {
+       "amount": "240.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-03-10",
+      "blocked": false
+     },
+     {
+      "document": "INV-1",
+      "due_date": "2026-03-10",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-1001",
+    "tax_id": "****4567",
+    "level": 2,
+    "items": [
+     {
+      "document": "INV-2",
+      "due_date": "2026-02-28",
+      "days_overdue": 31,
+      "open": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "level": 2
+     },
+     {
+      "document": "INV-1",
+      "due_date": "2026-03-10",
+      "days_overdue": 21,
+      "open": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "700.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "705.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "customer": "C-1002",
+    "tax_id": "ATU63987412",
+    "run_date": "2026-04-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-7",
+      "due_date": "2026-03-01",
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": true
+     },
+     {
+      "document": "INV-8",
+      "due_date": "2026-04-10",
+      "amount": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-1002",
+    "tax_id": "****7412",
+    "level": 0,
+    "items": [],
+    "open_total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "an item never dunned and 45 days overdue only gets level 1 (not 3), so no charge",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2001",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-10",
+      "due_date": "2026-03-31",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2001",
+    "tax_id": "****4567",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-10",
+      "due_date": "2026-03-31",
+      "days_overdue": 45,
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "last dunned exactly 14 days ago: dunned again (and capped at level 2); 13 days ago: left off the notice",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "customer": "C-2002",
+    "tax_id": "FR40303265045",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-11",
+      "due_date": "2026-04-01",
+      "amount": {
+       "amount": "410.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-05-01",
+      "blocked": false
+     },
+     {
+      "document": "INV-12",
+      "due_date": "2026-04-01",
+      "amount": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-05-02",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2002",
+    "tax_id": "****5045",
+    "level": 2,
+    "items": [
+     {
+      "document": "INV-11",
+      "due_date": "2026-04-01",
+      "days_overdue": 44,
+      "open": {
+       "amount": "410.00",
+       "currency": "EUR"
+      },
+      "level": 2
+     }
+    ],
+    "open_total": {
+     "amount": "410.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "415.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the minimum applies to the open amount: 100.00 with 95.00 paid is left off, open exactly 10.00 is dunned, 9.99 is left off",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "customer": "C-2003",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-13",
+      "due_date": "2026-04-20",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "95.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-14",
+      "due_date": "2026-04-20",
+      "amount": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-15",
+      "due_date": "2026-04-20",
+      "amount": {
+       "amount": "9.99",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2003",
+    "tax_id": "****4567",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-14",
+      "due_date": "2026-04-20",
+      "days_overdue": 25,
+      "open": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "10.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "levels 1, 2 and 2 on one notice: notice level 2 and its charge 5.00 once (not 10.00)",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2004",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-16",
+      "due_date": "2026-04-01",
+      "amount": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-17",
+      "due_date": "2026-03-20",
+      "amount": {
+       "amount": "275.50",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "25.50",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-04-20",
+      "blocked": false
+     },
+     {
+      "document": "INV-18",
+      "due_date": "2026-04-10",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-04-25",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2004",
+    "tax_id": "****4567",
+    "level": 2,
+    "items": [
+     {
+      "document": "INV-17",
+      "due_date": "2026-03-20",
+      "days_overdue": 56,
+      "open": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "level": 2
+     },
+     {
+      "document": "INV-16",
+      "due_date": "2026-04-01",
+      "days_overdue": 44,
+      "open": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     },
+     {
+      "document": "INV-18",
+      "due_date": "2026-04-10",
+      "days_overdue": 35,
+      "open": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "level": 2
+     }
+    ],
+    "open_total": {
+     "amount": "489.90",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "494.90",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "oldest due date first; two items with the same due date keep the order of the extract (INV-22 before INV-21)",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "customer": "C-2005",
+    "tax_id": "NL859300119B01",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-23",
+      "due_date": "2026-04-20",
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-22",
+      "due_date": "2026-04-05",
+      "amount": {
+       "amount": "70.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-20",
+      "due_date": "2026-03-30",
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-21",
+      "due_date": "2026-04-05",
+      "amount": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2005",
+    "tax_id": "****9B01",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-20",
+      "due_date": "2026-03-30",
+      "days_overdue": 46,
+      "open": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     },
+     {
+      "document": "INV-22",
+      "due_date": "2026-04-05",
+      "days_overdue": 40,
+      "open": {
+       "amount": "70.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     },
+     {
+      "document": "INV-21",
+      "due_date": "2026-04-05",
+      "days_overdue": 40,
+      "open": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     },
+     {
+      "document": "INV-23",
+      "due_date": "2026-04-20",
+      "days_overdue": 25,
+      "open": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "300.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly 10 days overdue reaches level 1, 9 days does not",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "customer": "C-2006",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-24",
+      "due_date": "2026-05-05",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-25",
+      "due_date": "2026-05-06",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2006",
+    "tax_id": "****4567",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-24",
+      "due_date": "2026-05-05",
+      "days_overdue": 10,
+      "open": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "500.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly 24 days reaches level 2; at 23 days an item last dunned at level 1 stays at 1 and is dunned again",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "customer": "C-2007",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-26",
+      "due_date": "2026-04-21",
+      "amount": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-04-30",
+      "blocked": false
+     },
+     {
+      "document": "INV-27",
+      "due_date": "2026-04-22",
+      "amount": {
+       "amount": "360.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-04-30",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2007",
+    "tax_id": "****4567",
+    "level": 2,
+    "items": [
+     {
+      "document": "INV-26",
+      "due_date": "2026-04-21",
+      "days_overdue": 24,
+      "open": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "level": 2
+     },
+     {
+      "document": "INV-27",
+      "due_date": "2026-04-22",
+      "days_overdue": 23,
+      "open": {
+       "amount": "360.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "1005.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "leap year: 2028-02-20 to 2028-03-01 is 10 days (level 1); 2028-02-21 is only 9",
+   "rules": [
+    "R2",
+    "R10"
+   ],
+   "input": {
+    "customer": "C-2008",
+    "tax_id": "DE298765432",
+    "run_date": "2028-03-01",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-28",
+      "due_date": "2028-02-20",
+      "amount": {
+       "amount": "199.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-29",
+      "due_date": "2028-02-21",
+      "amount": {
+       "amount": "199.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2008",
+    "tax_id": "****5432",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-28",
+      "due_date": "2028-02-20",
+      "days_overdue": 10,
+      "open": {
+       "amount": "199.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "199.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "199.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an item at the highest level stays at 3 and is dunned again after the interval; charge 15.00",
+   "rules": [
+    "R3",
+    "R4",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2009",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-30",
+      "due_date": "2026-02-24",
+      "amount": {
+       "amount": "1250.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "last_level": 3,
+      "last_dunned": "2026-04-15",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2009",
+    "tax_id": "****4567",
+    "level": 3,
+    "items": [
+     {
+      "document": "INV-30",
+      "due_date": "2026-02-24",
+      "days_overdue": 80,
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "level": 3
+     }
+    ],
+    "open_total": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "15.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "1015.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "every item was dunned within the interval or is blocked: no notice, level 0 and 0.00",
+   "rules": [
+    "R4",
+    "R5",
+    "R9"
+   ],
+   "input": {
+    "customer": "C-2010",
+    "tax_id": "ATU63987412",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-31",
+      "due_date": "2026-02-01",
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-05-08",
+      "blocked": false
+     },
+     {
+      "document": "INV-32",
+      "due_date": "2026-01-15",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-03-01",
+      "blocked": true
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2010",
+    "tax_id": "****7412",
+    "level": 0,
+    "items": [],
+    "open_total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a blocked item does not count for the notice level: the notice is level 1 without a charge",
+   "rules": [
+    "R5",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2011",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-33",
+      "due_date": "2026-01-15",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-03-01",
+      "blocked": true
+     },
+     {
+      "document": "INV-34",
+      "due_date": "2026-04-25",
+      "amount": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2011",
+    "tax_id": "****4567",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-34",
+      "due_date": "2026-04-25",
+      "days_overdue": 20,
+      "open": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "45.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "45.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an item due on the run date and one not yet due are not dunned; the one 12 days overdue is",
+   "rules": [
+    "R2",
+    "R9"
+   ],
+   "input": {
+    "customer": "C-2012",
+    "tax_id": "DE811234567",
+    "run_date": "2026-05-15",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-35",
+      "due_date": "2026-05-15",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-36",
+      "due_date": "2026-05-30",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-37",
+      "due_date": "2026-05-03",
+      "amount": {
+       "amount": "70.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2012",
+    "tax_id": "****4567",
+    "level": 1,
+    "items": [
+     {
+      "document": "INV-37",
+      "due_date": "2026-05-03",
+      "days_overdue": 12,
+      "open": {
+       "amount": "70.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "70.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "70.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a procedure with four levels and other charges: the notice takes the charge of level 3 (25.00), the top item's level",
+   "rules": [
+    "R3",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2013",
+    "tax_id": "FR40303265045",
+    "run_date": "2026-05-15",
+    "interval_days": 10,
+    "min_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 7,
+      "charge": {
+       "amount": "2.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 21,
+      "charge": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 42,
+      "charge": {
+       "amount": "25.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 4,
+      "days": 63,
+      "charge": {
+       "amount": "40.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-38",
+      "due_date": "2026-02-02",
+      "amount": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-04-20",
+      "blocked": false
+     },
+     {
+      "document": "INV-39",
+      "due_date": "2026-04-28",
+      "amount": {
+       "amount": "95.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2013",
+    "tax_id": "****5045",
+    "level": 3,
+    "items": [
+     {
+      "document": "INV-38",
+      "due_date": "2026-02-02",
+      "days_overdue": 102,
+      "open": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "level": 3
+     },
+     {
+      "document": "INV-39",
+      "due_date": "2026-04-28",
+      "days_overdue": 17,
+      "open": {
+       "amount": "95.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "405.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "25.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "430.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a full run: blocked, below the minimum, within the interval, capped and re-dunned items, out of due-date order",
+   "rules": [
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "customer": "C-2014",
+    "tax_id": "NL859300119B01",
+    "run_date": "2026-06-30",
+    "interval_days": 14,
+    "min_amount": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "levels": [
+     {
+      "level": 1,
+      "days": 10,
+      "charge": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 2,
+      "days": 24,
+      "charge": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "level": 3,
+      "days": 38,
+      "charge": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "items": [
+     {
+      "document": "INV-40",
+      "due_date": "2026-06-15",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-41",
+      "due_date": "2026-04-30",
+      "amount": {
+       "amount": "560.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-06-10",
+      "blocked": false
+     },
+     {
+      "document": "INV-42",
+      "due_date": "2026-05-20",
+      "amount": {
+       "amount": "88.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 1,
+      "last_dunned": "2026-06-20",
+      "blocked": false
+     },
+     {
+      "document": "INV-43",
+      "due_date": "2026-03-31",
+      "amount": {
+       "amount": "2300.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-05-31",
+      "blocked": false
+     },
+     {
+      "document": "INV-44",
+      "due_date": "2026-05-31",
+      "amount": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-45",
+      "due_date": "2026-04-30",
+      "amount": {
+       "amount": "730.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": true
+     },
+     {
+      "document": "INV-46",
+      "due_date": "2026-06-25",
+      "amount": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 0,
+      "last_dunned": null,
+      "blocked": false
+     },
+     {
+      "document": "INV-47",
+      "due_date": "2026-04-30",
+      "amount": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "last_level": 2,
+      "last_dunned": "2026-06-16",
+      "blocked": false
+     }
+    ]
+   },
+   "expected": {
+    "customer": "C-2014",
+    "tax_id": "****9B01",
+    "level": 3,
+    "items": [
+     {
+      "document": "INV-43",
+      "due_date": "2026-03-31",
+      "days_overdue": 91,
+      "open": {
+       "amount": "2300.00",
+       "currency": "EUR"
+      },
+      "level": 3
+     },
+     {
+      "document": "INV-41",
+      "due_date": "2026-04-30",
+      "days_overdue": 61,
+      "open": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "level": 2
+     },
+     {
+      "document": "INV-47",
+      "due_date": "2026-04-30",
+      "days_overdue": 61,
+      "open": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "level": 3
+     },
+     {
+      "document": "INV-40",
+      "due_date": "2026-06-15",
+      "days_overdue": 15,
+      "open": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "level": 1
+     }
+    ],
+    "open_total": {
+     "amount": "4125.00",
+     "currency": "EUR"
+    },
+    "charge": {
+     "amount": "15.00",
+     "currency": "EUR"
+    },
+    "total": {
+     "amount": "4140.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}

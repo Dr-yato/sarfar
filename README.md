@@ -28,7 +28,7 @@ Contracts are checks made on every run, not proofs. A rule is checked on the pat
 
 ## Evidence
 
-The project measured one thing: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from three write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md) and [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2 and 10 new banking tasks in round 3, written by the project.
+The project measured one thing: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from four write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md), [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md) and [RESULTS-ROUND4.md](bench/accounting/RESULTS-ROUND4.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2 and 10 new banking tasks in round 3 and 10 ERP tasks with JSON in and out in round 4 (Sonnet only), written by the project.
 
 **Python wins on writing the program.** Runs where every hidden test passed on the first try:
 
@@ -40,6 +40,7 @@ The project measured one thing: how well a model writes accounting programs in S
 | 2: 10 new tasks, Haiku 5.5, 50 runs | 49 | 37 (0.70) |
 | 3: 10 banking tasks, Sonnet 5.5, 50 runs | 50 | 48 (0.74) |
 | 3: 10 banking tasks, Haiku 5.5, 50 runs | 50 | 38 (0.74) |
+| 4: 10 ERP tasks with JSON in and out, Sonnet 5.5, 50 runs | 49 | 41 (0.78) |
 
 In round 1 all 77 failed first attempts in SARFAR were compile errors, and none was a money mistake. Most came from ownership rules, which v0.68, v0.69 and v0.72 then relaxed where they protected nothing. In round 3 Sonnet cost $0.022 per run in Python and $0.029 in SARFAR 0.74. With Haiku, Python is clearly ahead in round 3.
 
@@ -53,6 +54,7 @@ In round 1 all 77 failed first attempts in SARFAR were compile errors, and none 
 | 2: Haiku 5.5, 50 runs | 1 | 3 (0.70) |
 | 3: Sonnet 5.5, 50 runs | 0 | 0 (0.74) |
 | 3: Haiku 5.5, 50 runs | 0 | 2 (0.74) |
+| 4: Sonnet 5.5, 50 runs | 1 | 0 (0.78) |
 
 The write-ups go through each one. In round 2 all of Sonnet's are the same test of one task, and Haiku's three in SARFAR came from a decimal `/` that rounded silently, which v0.71 turned into a compile error. In round 3 both are slips in the logic that no language rule catches.
 
@@ -68,13 +70,25 @@ The write-ups go through each one. In round 2 all of Sonnet's are the same test 
 
 A Python `Decimal` carries no currency, so a Python program cannot notice a mixed currency. The six SARFAR misses on the 30 earlier tasks: five are one task where the program never reads the changed amount.
 
+**Round 4: wrong data in a JSON document.** In round 4 each program receives one JSON document and returns one. The 49 Python and 50 SARFAR 0.78 programs that passed every hidden test were run again on a document with one thing wrong (`probe_bad_json.py`, no model calls). A program can stop, return the same result as for the good document, or return a different result with no error:
+
+| One thing wrong in the document | Python: stopped / same / different | SARFAR 0.78: stopped / same / different |
+| --- | --- | --- |
+| An amount with a third decimal | 30 / 4 / 15 | 50 / 0 / 0 |
+| A field the shape does not declare | 0 / 49 / 0 | 50 / 0 / 0 |
+| A key written twice with two values | 44 / 0 / 5 | 50 / 0 / 0 |
+| An amount as the JSON number 1234567.89 where the shape says a string | 45 / 4 / 0 | 0 / 50 / 0 |
+| All 13 kinds together | 479 / 65 / 20 | 450 / 125 / 0 |
+
+No SARFAR program returned a different result for a wrong document; Python programs did 20 times. The Python card for this round tells the model how to validate (`parse_float=Decimal`, repeated keys, a third decimal), and with it Sonnet's Python programs stopped 85% of the cases on their own checks: the gap is much smaller than in round 3. On one kind SARFAR is the less strict language: it reads a JSON number exactly where the shape says a string, and returns the same result, where most Python programs refuse.
+
 **What this does not show.**
 
 - The tasks and the language cards were written by the project. The language changed between rounds in response to round 1, so later rounds are not a blind test of one fixed language.
-- Rounds 1 to 3 measured SARFAR 0.67, 0.70 and 0.74. Nothing measures v0.75 (`money[EUR]`), v0.76 (secret values), v0.77 (typed JSON) or v0.78 (calling a function).
+- Rounds 1 to 4 measured SARFAR 0.67, 0.70, 0.74 and 0.78. Round 4 ran with Sonnet only, and with a Python card that explains validation; a weaker model, or Python without that advice, was not measured.
 - The bad-data probe is not part of the task score: the tickets do not ask for those checks.
 - Contracts were not in the benchmark's declarations, so their effect is not measured. Round 3 says so.
-- Two models, 40 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
+- Two models, 50 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
 
 ## An example
 

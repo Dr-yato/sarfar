@@ -1,0 +1,94 @@
+struct Movement {
+    doc: string,                  // the document number
+    kind: string,                 // "receipt", "issue" or "invoice"
+    posted: date,                 // the posting date
+    quantity: int,                // units; for an invoice, the units of its receipt
+    amount: Option[money[EUR]],   // receipt: its value at the order price; invoice: the invoiced amount; issue: none
+    receipt: Option[string]       // invoice: the document number of its receipt; otherwise none
+    invariant quantity > 0
+}
+
+struct StockLine {
+    doc: string,
+    stock_change: money[EUR],         // what the movement changed in the stock value; negative for an issue
+    price_difference: money[EUR],     // what it put on the price difference account
+    quantity: int,                    // units in stock after the movement
+    value: money[EUR],                // stock value after the movement
+    average_price: Option[money[EUR]] // value / units after the movement; none when no units are left
+}
+
+struct StockValuation {
+    material: string,
+    lines: [StockLine],               // one per movement, by posting date, same date in the order of the document
+    issued: money[EUR],               // the value of all issues, positive
+    price_differences: money[EUR],    // the total put on the price difference account
+    closing_quantity: int,
+    closing_value: money[EUR]
+}
+
+// The fields of the document are the parameters.
+@entry
+value_stock(material: string, opening_quantity: int, opening_value: money[EUR], movements: [Movement]) -> Result[StockValuation, string] {
+    // Posting order: by date, and the same date in the order of the document (a stable insertion).
+    mut order: [int] := []
+    for i, m in &movements {
+        mut at := len(order)
+        while at > 0 && movements[order[at - 1]].posted > m.posted {
+            at = at - 1
+        }
+        mut next: [int] := []
+        for k, j in &order {
+            if k == at { next.push(i) }
+            next.push(j)
+        }
+        if at == len(order) { next.push(i) }
+        order = next
+    }
+
+    zero := money(0d, "EUR")
+    mut units := opening_quantity
+    mut value := opening_value
+    mut received_units: Map[string, int] := {}
+    mut received_value: Map[string, money[EUR]] := {}
+    mut lines: [StockLine] := []
+    mut issued := zero
+    mut differences := zero
+    for i in &order {
+        m := &movements[i]
+        mut change := zero
+        mut to_prd := zero
+        if m.kind == "receipt" {
+            change = clone(m.amount).expect("a receipt has an amount")
+            received_units.insert(m.doc, m.quantity)
+            received_value.insert(m.doc, change)
+            units = units + m.quantity
+        } else if m.kind == "issue" {
+            if m.quantity > units {
+                return Result.Err(error: "{m.doc}: issue of {m.quantity} units with {units} in stock")
+            }
+            out := prorate(value, m.quantity, units, Rounding.HalfUp)
+            change = zero - out
+            issued = issued + out
+            units = units - m.quantity
+        } else if m.kind == "invoice" {
+            r := clone(m.receipt).expect("an invoice names its receipt")
+            got_units := received_units.get(r).expect("the receipt is in the month")
+            got_value := received_value.get(r).expect("the receipt is in the month")
+            diff := clone(m.amount).expect("an invoice has an amount") - got_value
+            if units >= got_units {
+                change = diff
+            } else if units > 0 {
+                change = prorate(diff, units, got_units, Rounding.HalfUp)
+            }
+            to_prd = diff - change
+            differences = differences + to_prd
+        } else {
+            return Result.Err(error: "unknown kind {m.kind}")
+        }
+        value = value + change
+        avg: Option[money[EUR]] := if units > 0 { Option.Some(value: div(value, units, Rounding.HalfUp)) } else { Option.None }
+        lines.push(StockLine(doc: m.doc, stock_change: change, price_difference: to_prd, quantity: units, value: value, average_price: avg))
+    }
+    return Result.Ok(value: StockValuation(material: material, lines: lines, issued: issued, price_differences: differences,
+                                           closing_quantity: units, closing_value: value))
+}

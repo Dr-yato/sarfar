@@ -1,0 +1,113 @@
+struct Participant {
+    company: string,          // company code
+    name: string
+}
+
+struct IcItem {
+    item_number: string,
+    creditor: string,         // company code of the company that issued the item
+    debtor: string,           // company code of the company that owes it
+    due_date: date,
+    amount: money[EUR],       // negative for a credit note
+    paid: money[EUR],         // already paid outside the netting
+    disputed: bool
+}
+
+struct Position {
+    company: string,
+    receivables: money[EUR],
+    payables: money[EUR],
+    net: money[EUR]           // receivables less payables, positive when the company receives
+}
+
+struct Settlement {
+    payer: string,            // company code
+    payee: string,            // company code
+    amount: money[EUR]
+}
+
+struct NettingResult {
+    positions: [Position],      // in order of company code
+    settlements: [Settlement],  // in order of company code
+    netted_items: int,
+    paid_in: money[EUR],      // paid to the netting centre
+    paid_out: money[EUR]      // paid by the netting centre
+}
+
+is_netted(it: &IcItem, d: date, part: &Map[string, bool]) -> bool {
+    if it.disputed {
+        return false
+    }
+    if it.due_date > d {
+        return false
+    }
+    if !part.has(it.creditor) {
+        return false
+    }
+    if !part.has(it.debtor) {
+        return false
+    }
+    open: money[EUR] := it.amount - it.paid
+    if sign(open) == 0 {
+        return false
+    }
+    return true
+}
+
+// The fields of the netting request are the parameters.
+@entry
+net_intercompany(settlement_date: date, netting_centre: string, participants: [Participant], items: [IcItem]) -> NettingResult {
+    mut part: Map[string, bool] := {}
+    mut codes: [string] := []
+    for p in &participants {
+        c := p.company
+        if !part.has(c) {
+            part.insert(c, true)
+            codes.push(c)
+        }
+    }
+    sort(&mut codes)
+
+    mut count := 0
+    for it in &items {
+        if is_netted(it, settlement_date, &part) {
+            count = count + 1
+        }
+    }
+
+    mut positions: [Position] := []
+    mut settlements: [Settlement] := []
+    mut paid_in: money[EUR] := money(0d, "EUR")
+    mut paid_out: money[EUR] := money(0d, "EUR")
+
+    for c in &codes {
+        mut rec: money[EUR] := money(0d, "EUR")
+        mut pay: money[EUR] := money(0d, "EUR")
+        for it in &items {
+            if is_netted(it, settlement_date, &part) {
+                open: money[EUR] := it.amount - it.paid
+                if it.creditor == c {
+                    rec = rec + open
+                }
+                if it.debtor == c {
+                    pay = pay + open
+                }
+            }
+        }
+        net: money[EUR] := rec - pay
+        positions.push(Position(company: c, receivables: rec, payables: pay, net: net))
+        if c != netting_centre {
+            s := sign(net)
+            if s > 0 {
+                settlements.push(Settlement(payer: netting_centre, payee: c, amount: net))
+                paid_out = paid_out + net
+            } else if s < 0 {
+                amt: money[EUR] := abs(net)
+                settlements.push(Settlement(payer: c, payee: netting_centre, amount: amt))
+                paid_in = paid_in + amt
+            }
+        }
+    }
+
+    return NettingResult(positions: positions, settlements: settlements, netted_items: count, paid_in: paid_in, paid_out: paid_out)
+}

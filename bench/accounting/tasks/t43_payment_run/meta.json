@@ -1,0 +1,1 @@
+{"suite": "erp", "mode": "json", "function": "propose_payments", "secret_fields": ["iban"], "flag_tests": ["due on the next run date: it can still be paid on time then, so it waits; due the day before: paid now (boundary of the waiting rule)", "discount ending on the next run date waits for it; one ending the day before is taken now (boundary of the waiting rule)"]}

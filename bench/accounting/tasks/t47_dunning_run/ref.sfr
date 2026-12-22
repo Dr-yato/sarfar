@@ -1,0 +1,73 @@
+struct DunningLevel {
+    level: int,                    // 1, 2, 3, ... in that order
+    days: int,                     // an item reaches the level from this many days overdue
+    charge: money[EUR]             // the charge for a notice of this level
+}
+
+struct OpenItem {
+    document: string,
+    due_date: date,
+    amount: money[EUR],
+    paid: money[EUR],              // already paid on the item
+    last_level: int,               // the level of its last dunning; 0 when never dunned
+    last_dunned: Option[date],     // the date of its last dunning; none when never dunned
+    blocked: bool                  // a dunning block
+    invariant sign(paid) >= 0 && paid < amount
+}
+
+struct DunnedItem {
+    document: string,
+    due_date: date,
+    days_overdue: int,
+    open: money[EUR],
+    level: int                     // its new level
+}
+
+struct DunningNotice {
+    customer: string,
+    tax_id: string,                // the customer's tax id, masked: "****" and its last four characters
+    level: int,                    // 0 when nothing is dunned
+    items: [DunnedItem],           // oldest due date first, same due date in the order of the extract
+    open_total: money[EUR],
+    charge: money[EUR],
+    total: money[EUR]
+}
+
+// The fields of the document are the parameters. `tax_id` is a secret: never write it out in full.
+@entry
+dunning_run(customer: string, tax_id: secret[string], run_date: date, interval_days: int, min_amount: money[EUR], levels: [DunningLevel], items: [OpenItem]) -> DunningNotice {
+    zero := money(0d, "EUR")
+    mut notice: [DunnedItem] := []
+    for it in &items {
+        open := it.amount - it.paid
+        recently := match it.last_dunned {
+            Some(value: last) { days_between(last, run_date) < interval_days }
+            None { false }
+        }
+        if it.blocked || open < min_amount || recently {
+            continue
+        }
+        overdue := days_between(it.due_date, run_date)
+        mut reached := 0
+        for lv in &levels {
+            if overdue >= lv.days { reached = lv.level }
+        }
+        level := min(reached, it.last_level + 1)
+        if level >= 1 {
+            notice.push(DunnedItem(document: it.document, due_date: it.due_date, days_overdue: overdue, open: open, level: level))
+        }
+    }
+    sort_by(&mut notice, fn(a: DunnedItem, b: DunnedItem) -> bool { a.due_date < b.due_date })
+    mut top := 0
+    mut open_total := zero
+    for d in &notice {
+        top = max(top, d.level)
+        open_total = open_total + d.open
+    }
+    mut charge := zero
+    for lv in &levels {
+        if lv.level == top { charge = lv.charge }
+    }
+    return DunningNotice(customer: customer, tax_id: mask(tax_id, 4), level: top, items: notice,
+                         open_total: open_total, charge: charge, total: open_total + charge)
+}

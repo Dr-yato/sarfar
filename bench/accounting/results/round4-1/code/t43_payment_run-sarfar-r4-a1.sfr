@@ -1,0 +1,121 @@
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+id_key(s: string) -> int {
+    match parse_int(s) {
+        Ok(value) { return value }
+        Err(error) { return 0 }
+    }
+}
+
+supplier_first(a: Supplier, b: Supplier) -> bool {
+    ka := id_key(a.supplier_id)
+    kb := id_key(b.supplier_id)
+    if ka != kb {
+        return ka < kb
+    }
+    return a.supplier_id < b.supplier_id
+}
+
+pay_now(it: &OpenItem, run: date, next: date) -> bool {
+    if sign(it.amount) < 0 {
+        return true
+    }
+    mut can_wait := next <= it.due_date
+    match it.discount_until {
+        Some(value) {
+            if value >= run {
+                if next > value {
+                    can_wait = false
+                }
+            }
+        }
+        None { }
+    }
+    return !can_wait
+}
+
+item_discount(it: &OpenItem, run: date) -> money[EUR] {
+    zero: money[EUR] := money(0d, "EUR")
+    if sign(it.amount) <= 0 {
+        return zero
+    }
+    mut result: money[EUR] := zero
+    match it.discount_until {
+        Some(value) {
+            if value >= run {
+                result = mul(it.amount, it.discount_pct / 100d, Rounding.HalfUp)
+            }
+        }
+        None { }
+    }
+    return result
+}
+
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    mut sup := suppliers
+    sort_by(&mut sup, fn(a: Supplier, b: Supplier) -> bool { supplier_first(a, b) })
+    mut payments: [Payment] := []
+    mut grand: money[EUR] := money(0d, "EUR")
+    mut grand_disc: money[EUR] := money(0d, "EUR")
+    for s in &sup {
+        mut items: [PaidItem] := []
+        mut total: money[EUR] := money(0d, "EUR")
+        mut disc: money[EUR] := money(0d, "EUR")
+        for it in &open_items {
+            if it.supplier_id == s.supplier_id && !it.blocked {
+                if pay_now(it, run_date, next_run_date) {
+                    d: money[EUR] := item_discount(it, run_date)
+                    paid: money[EUR] := it.amount - d
+                    total = total + paid
+                    disc = disc + d
+                    items.push(PaidItem(document_number: it.document_number, amount: it.amount, discount: d, paid: paid))
+                }
+            }
+        }
+        if sign(total) > 0 {
+            account := mask(s.iban, 4)
+            grand = grand + total
+            grand_disc = grand_disc + disc
+            payments.push(Payment(supplier_id: s.supplier_id, name: s.name, account: account, items: items, discount: disc, amount: total))
+        }
+    }
+    return PaymentProposal(payments: payments, total: grand, discount_taken: grand_disc)
+}

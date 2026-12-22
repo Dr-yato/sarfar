@@ -1,0 +1,2088 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "rules": [],
+   "input": {
+    "material": "RM-100",
+    "opening_quantity": 100,
+    "opening_value": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 50,
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-09",
+      "quantity": 60,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-03-12",
+      "quantity": 50,
+      "amount": {
+       "amount": "550.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-100",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 150,
+      "value": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-600.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 90,
+      "value": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 90,
+      "value": {
+       "amount": "950.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.56",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "600.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 90,
+    "closing_value": {
+     "amount": "950.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "rules": [],
+   "input": {
+    "material": "RM-200",
+    "opening_quantity": 10,
+    "opening_value": {
+     "amount": "45.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GI-7",
+      "kind": "issue",
+      "posted": "2026-04-01",
+      "quantity": 10,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GR-8",
+      "kind": "receipt",
+      "posted": "2026-04-03",
+      "quantity": 20,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-9",
+      "kind": "issue",
+      "posted": "2026-04-06",
+      "quantity": 3,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-200",
+    "lines": [
+     {
+      "doc": "GI-7",
+      "stock_change": {
+       "amount": "-45.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 0,
+      "value": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "average_price": null
+     },
+     {
+      "doc": "GR-8",
+      "stock_change": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 20,
+      "value": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-9",
+      "stock_change": {
+       "amount": "-15.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 17,
+      "value": {
+       "amount": "85.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "60.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 17,
+    "closing_value": {
+     "amount": "85.00",
+     "currency": "EUR"
+    }
+   }
+  }
+ ],
+ "hidden": [
+  {
+   "why": "issues at value x units / stock, not at a rounded price: 100.00 x 3/7 = 42.86 (14.29 x 3 = 42.87 leaves a cent behind)",
+   "rules": [
+    "R3",
+    "R10"
+   ],
+   "input": {
+    "material": "RM-301",
+    "opening_quantity": 7,
+    "opening_value": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-05-04",
+      "quantity": 3,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GI-2",
+      "kind": "issue",
+      "posted": "2026-05-11",
+      "quantity": 4,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-301",
+    "lines": [
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-42.86",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 4,
+      "value": {
+       "amount": "57.14",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "14.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-2",
+      "stock_change": {
+       "amount": "-57.14",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 0,
+      "value": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "average_price": null
+     }
+    ],
+    "issued": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 0,
+    "closing_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "invoice after 70 of 100 received units were issued: 30/100 of the 60.00 difference to stock (18.00), 42.00 to price differences",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "material": "RM-302",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-05-02",
+      "quantity": 100,
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-05-05",
+      "quantity": 70,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-05-10",
+      "quantity": 100,
+      "amount": {
+       "amount": "1060.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-302",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 100,
+      "value": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-700.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 30,
+      "value": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "18.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "42.00",
+       "currency": "EUR"
+      },
+      "quantity": 30,
+      "value": {
+       "amount": "318.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "700.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "42.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 30,
+    "closing_value": {
+     "amount": "318.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a credit difference of -0.45 x 5/10 = -0.225 goes to stock as -0.23 (away from zero), the rest -0.22 to price differences",
+   "rules": [
+    "R5",
+    "R6",
+    "R10"
+   ],
+   "input": {
+    "material": "RM-303",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-5",
+      "kind": "receipt",
+      "posted": "2026-06-01",
+      "quantity": 10,
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-5",
+      "kind": "issue",
+      "posted": "2026-06-02",
+      "quantity": 5,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-5",
+      "kind": "invoice",
+      "posted": "2026-06-08",
+      "quantity": 10,
+      "amount": {
+       "amount": "49.55",
+       "currency": "EUR"
+      },
+      "receipt": "GR-5"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-303",
+    "lines": [
+     {
+      "doc": "GR-5",
+      "stock_change": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 10,
+      "value": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-5",
+      "stock_change": {
+       "amount": "-25.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 5,
+      "value": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-5",
+      "stock_change": {
+       "amount": "-0.23",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "-0.22",
+       "currency": "EUR"
+      },
+      "quantity": 5,
+      "value": {
+       "amount": "24.77",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "4.95",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "25.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "-0.22",
+     "currency": "EUR"
+    },
+    "closing_quantity": 5,
+    "closing_value": {
+     "amount": "24.77",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice entered after an issue but posted before it is processed first: all 40.00 to stock, and the issue is valued at the new average",
+   "rules": [
+    "R1",
+    "R4",
+    "R3"
+   ],
+   "input": {
+    "material": "RM-304",
+    "opening_quantity": 10,
+    "opening_value": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 40,
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-20",
+      "quantity": 30,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-03-10",
+      "quantity": 40,
+      "amount": {
+       "amount": "440.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-304",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "540.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-324.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 20,
+      "value": {
+       "amount": "216.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.80",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "324.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 20,
+    "closing_value": {
+     "amount": "216.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an issue of 16 units with 15 in stock rejects the month",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "material": "RM-305",
+    "opening_quantity": 5,
+    "opening_value": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-03",
+      "quantity": 10,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-05",
+      "quantity": 16,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "by posting date the issue comes before the receipt that is listed first, so 8 units are issued from 5: reject",
+   "rules": [
+    "R1",
+    "R7"
+   ],
+   "input": {
+    "material": "RM-306",
+    "opening_quantity": 5,
+    "opening_value": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-10",
+      "quantity": 20,
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-04",
+      "quantity": 8,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the whole stock is issued (allowed, no average price); the invoice then finds an empty stock and all 12.50 goes to price differences",
+   "rules": [
+    "R3",
+    "R5",
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "material": "RM-307",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-3",
+      "kind": "receipt",
+      "posted": "2026-07-02",
+      "quantity": 25,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-3",
+      "kind": "issue",
+      "posted": "2026-07-03",
+      "quantity": 25,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-3",
+      "kind": "invoice",
+      "posted": "2026-07-09",
+      "quantity": 25,
+      "amount": {
+       "amount": "262.50",
+       "currency": "EUR"
+      },
+      "receipt": "GR-3"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-307",
+    "lines": [
+     {
+      "doc": "GR-3",
+      "stock_change": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 25,
+      "value": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-3",
+      "stock_change": {
+       "amount": "-250.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 0,
+      "value": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "average_price": null
+     },
+     {
+      "doc": "IV-3",
+      "stock_change": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "12.50",
+       "currency": "EUR"
+      },
+      "quantity": 0,
+      "value": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "average_price": null
+     }
+    ],
+    "issued": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "12.50",
+     "currency": "EUR"
+    },
+    "closing_quantity": 0,
+    "closing_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "average 101.00 / 8 = 12.625 shows as 12.63, and an issue of one unit is 12.63 (half-even gives 12.62)",
+   "rules": [
+    "R3",
+    "R9",
+    "R10"
+   ],
+   "input": {
+    "material": "RM-308",
+    "opening_quantity": 4,
+    "opening_value": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-08-03",
+      "quantity": 4,
+      "amount": {
+       "amount": "51.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-08-04",
+      "quantity": 1,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-308",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "51.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 8,
+      "value": {
+       "amount": "101.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.63",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-12.63",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 7,
+      "value": {
+       "amount": "88.37",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.62",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "12.63",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 7,
+    "closing_value": {
+     "amount": "88.37",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the receipt's own units were partly issued, but the stock (70) still holds at least the 50 received: the whole difference goes to stock",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "material": "RM-309",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 50,
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-04",
+      "quantity": 40,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GR-2",
+      "kind": "receipt",
+      "posted": "2026-03-06",
+      "quantity": 60,
+      "amount": {
+       "amount": "660.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-03-09",
+      "quantity": 50,
+      "amount": {
+       "amount": "520.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-309",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-400.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 10,
+      "value": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GR-2",
+      "stock_change": {
+       "amount": "660.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 70,
+      "value": {
+       "amount": "760.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 70,
+      "value": {
+       "amount": "780.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "11.14",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "400.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 70,
+    "closing_value": {
+     "amount": "780.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "same posting date keeps the order of the document (an issue before a receipt on one day, a receipt before an issue on another), after the earlier receipt listed last is moved first",
+   "rules": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "material": "RM-310",
+    "opening_quantity": 10,
+    "opening_value": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-05",
+      "quantity": 5,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-05",
+      "quantity": 10,
+      "amount": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GR-2",
+      "kind": "receipt",
+      "posted": "2026-03-08",
+      "quantity": 10,
+      "amount": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-2",
+      "kind": "issue",
+      "posted": "2026-03-08",
+      "quantity": 12,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GR-0",
+      "kind": "receipt",
+      "posted": "2026-03-01",
+      "quantity": 5,
+      "amount": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-310",
+    "lines": [
+     {
+      "doc": "GR-0",
+      "stock_change": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 15,
+      "value": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "9.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-46.67",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 10,
+      "value": {
+       "amount": "93.33",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "9.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 20,
+      "value": {
+       "amount": "243.33",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GR-2",
+      "stock_change": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 30,
+      "value": {
+       "amount": "363.33",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-2",
+      "stock_change": {
+       "amount": "-145.33",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 18,
+      "value": {
+       "amount": "218.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.11",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "192.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 18,
+    "closing_value": {
+     "amount": "218.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice below the receipt value with the stock all there lowers the stock value by 15.00; the next issue uses the lower average",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "material": "RM-311",
+    "opening_quantity": 20,
+    "opening_value": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 30,
+      "amount": {
+       "amount": "330.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-03-05",
+      "quantity": 30,
+      "amount": {
+       "amount": "315.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-07",
+      "quantity": 25,
+      "amount": null,
+      "receipt": null
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-311",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "330.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "-15.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "515.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-257.50",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 25,
+      "value": {
+       "amount": "257.50",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.30",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "257.50",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 25,
+    "closing_value": {
+     "amount": "257.50",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two invoices with shares: -5.00 x 5/10 and 30.00 x 5/40; the price difference total keeps the signs (-2.50 + 26.25)",
+   "rules": [
+    "R5",
+    "R6",
+    "R11"
+   ],
+   "input": {
+    "material": "RM-312",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-1",
+      "kind": "receipt",
+      "posted": "2026-03-01",
+      "quantity": 40,
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GR-2",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 10,
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-1",
+      "kind": "issue",
+      "posted": "2026-03-03",
+      "quantity": 45,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-2",
+      "kind": "invoice",
+      "posted": "2026-03-04",
+      "quantity": 10,
+      "amount": {
+       "amount": "75.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-2"
+     },
+     {
+      "doc": "IV-1",
+      "kind": "invoice",
+      "posted": "2026-03-05",
+      "quantity": 40,
+      "amount": {
+       "amount": "230.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-1"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-312",
+    "lines": [
+     {
+      "doc": "GR-1",
+      "stock_change": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 40,
+      "value": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GR-2",
+      "stock_change": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "280.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-1",
+      "stock_change": {
+       "amount": "-252.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 5,
+      "value": {
+       "amount": "28.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-2",
+      "stock_change": {
+       "amount": "-2.50",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "-2.50",
+       "currency": "EUR"
+      },
+      "quantity": 5,
+      "value": {
+       "amount": "25.50",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-1",
+      "stock_change": {
+       "amount": "3.75",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "26.25",
+       "currency": "EUR"
+      },
+      "quantity": 5,
+      "value": {
+       "amount": "29.25",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "5.85",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "252.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "23.75",
+     "currency": "EUR"
+    },
+    "closing_quantity": 5,
+    "closing_value": {
+     "amount": "29.25",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "share of 0.20 x 1/8 = 0.025 goes to stock as 0.03 (half-even gives 0.02), 0.17 to price differences",
+   "rules": [
+    "R5",
+    "R10"
+   ],
+   "input": {
+    "material": "RM-313",
+    "opening_quantity": 0,
+    "opening_value": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-9",
+      "kind": "receipt",
+      "posted": "2026-09-01",
+      "quantity": 8,
+      "amount": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-9",
+      "kind": "issue",
+      "posted": "2026-09-02",
+      "quantity": 7,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-9",
+      "kind": "invoice",
+      "posted": "2026-09-03",
+      "quantity": 8,
+      "amount": {
+       "amount": "20.20",
+       "currency": "EUR"
+      },
+      "receipt": "GR-9"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-313",
+    "lines": [
+     {
+      "doc": "GR-9",
+      "stock_change": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 8,
+      "value": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "2.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-9",
+      "stock_change": {
+       "amount": "-17.50",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 1,
+      "value": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "2.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-9",
+      "stock_change": {
+       "amount": "0.03",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.17",
+       "currency": "EUR"
+      },
+      "quantity": 1,
+      "value": {
+       "amount": "2.53",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "2.53",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "17.50",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.17",
+     "currency": "EUR"
+    },
+    "closing_quantity": 1,
+    "closing_value": {
+     "amount": "2.53",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice equal to the receipt value changes nothing but is still listed with 0.00",
+   "rules": [
+    "R2",
+    "R4"
+   ],
+   "input": {
+    "material": "RM-314",
+    "opening_quantity": 3,
+    "opening_value": {
+     "amount": "31.50",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-4",
+      "kind": "receipt",
+      "posted": "2026-10-01",
+      "quantity": 6,
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "IV-4",
+      "kind": "invoice",
+      "posted": "2026-10-15",
+      "quantity": 6,
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-4"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-314",
+    "lines": [
+     {
+      "doc": "GR-4",
+      "stock_change": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 9,
+      "value": {
+       "amount": "91.50",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-4",
+      "stock_change": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 9,
+      "value": {
+       "amount": "91.50",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "10.17",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing_quantity": 9,
+    "closing_value": {
+     "amount": "91.50",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a full month: a late invoice posted between two issues takes a 50/80 share, and later issues use the new average",
+   "rules": [
+    "R1",
+    "R3",
+    "R4",
+    "R5",
+    "R11"
+   ],
+   "input": {
+    "material": "RM-315",
+    "opening_quantity": 120,
+    "opening_value": {
+     "amount": "1474.80",
+     "currency": "EUR"
+    },
+    "movements": [
+     {
+      "doc": "GR-11",
+      "kind": "receipt",
+      "posted": "2026-03-02",
+      "quantity": 80,
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-11",
+      "kind": "issue",
+      "posted": "2026-03-04",
+      "quantity": 150,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GI-12",
+      "kind": "issue",
+      "posted": "2026-03-12",
+      "quantity": 30,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "GR-12",
+      "kind": "receipt",
+      "posted": "2026-03-20",
+      "quantity": 100,
+      "amount": {
+       "amount": "1310.00",
+       "currency": "EUR"
+      },
+      "receipt": null
+     },
+     {
+      "doc": "GI-13",
+      "kind": "issue",
+      "posted": "2026-03-25",
+      "quantity": 33,
+      "amount": null,
+      "receipt": null
+     },
+     {
+      "doc": "IV-11",
+      "kind": "invoice",
+      "posted": "2026-03-08",
+      "quantity": 80,
+      "amount": {
+       "amount": "1036.00",
+       "currency": "EUR"
+      },
+      "receipt": "GR-11"
+     }
+    ]
+   },
+   "expected": {
+    "material": "RM-315",
+    "lines": [
+     {
+      "doc": "GR-11",
+      "stock_change": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 200,
+      "value": {
+       "amount": "2474.80",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-11",
+      "stock_change": {
+       "amount": "-1856.10",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "618.70",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "IV-11",
+      "stock_change": {
+       "amount": "22.50",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "13.50",
+       "currency": "EUR"
+      },
+      "quantity": 50,
+      "value": {
+       "amount": "641.20",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-12",
+      "stock_change": {
+       "amount": "-384.72",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 20,
+      "value": {
+       "amount": "256.48",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "12.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GR-12",
+      "stock_change": {
+       "amount": "1310.00",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 120,
+      "value": {
+       "amount": "1566.48",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "13.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "doc": "GI-13",
+      "stock_change": {
+       "amount": "-430.78",
+       "currency": "EUR"
+      },
+      "price_difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "quantity": 87,
+      "value": {
+       "amount": "1135.70",
+       "currency": "EUR"
+      },
+      "average_price": {
+       "amount": "13.05",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "issued": {
+     "amount": "2671.60",
+     "currency": "EUR"
+    },
+    "price_differences": {
+     "amount": "13.50",
+     "currency": "EUR"
+    },
+    "closing_quantity": 87,
+    "closing_value": {
+     "amount": "1135.70",
+     "currency": "EUR"
+    }
+   }
+  }
+ ]
+}

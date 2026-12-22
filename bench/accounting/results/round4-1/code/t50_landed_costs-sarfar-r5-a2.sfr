@@ -1,0 +1,128 @@
+struct ReceiptLine {
+    item: string,
+    quantity: int,                // pieces, above zero
+    unit_price: money[EUR],       // purchase price; 0.00 for a free sample
+    weight_kg: decimal            // gross weight of the whole line
+    invariant quantity > 0
+}
+
+struct Charge {
+    kind: string,                 // "freight", "insurance", "customs_duty" or "handling"
+    reference: string,            // the invoice or credit note
+    amount: money[EUR]            // negative for a credit note
+}
+
+struct LandedLine {
+    item: string,
+    quantity: int,
+    goods_value: money[EUR],
+    charges: money[EUR],          // its shares of all charges together
+    landed_cost: money[EUR],
+    unit_cost: decimal            // four decimal places
+}
+
+struct LandedCosts {
+    receipt_number: string,
+    storage: money[EUR],
+    lines: [LandedLine],          // in the order of the receipt
+    total_charges: money[EUR],
+    total_landed_cost: money[EUR]
+}
+
+share(total: money[EUR], weights: &[decimal]) -> Result[[money[EUR]], string] {
+    if amount(total) == 0d {
+        mut z: [money[EUR]] := []
+        for i in 0..len(weights) {
+            z.push(money(0d, "EUR"))
+        }
+        return Result.Ok(value: z)
+    }
+    if sum(weights) <= 0d {
+        return Result.Err(error: "no basis to spread a charge")
+    }
+    parts: [money[EUR]] := allocate(total, weights)
+    return Result.Ok(value: parts)
+}
+
+// The fields of the goods receipt are the parameters.
+@entry
+landed_costs(receipt_number: string, arrival_date: date, pickup_date: date, free_days: int, storage_fee_per_day: money[EUR], items: [ReceiptLine], charges: [Charge]) -> Result[LandedCosts, string] {
+    n := len(items)
+    if n == 0 {
+        return Result.Err(error: "receipt has no lines")
+    }
+    if pickup_date < arrival_date {
+        return Result.Err(error: "pickup before arrival")
+    }
+    if free_days < 0 {
+        return Result.Err(error: "negative free days")
+    }
+    if amount(storage_fee_per_day) < 0d {
+        return Result.Err(error: "negative storage fee")
+    }
+
+    mut freight: money[EUR] := money(0d, "EUR")
+    mut insurance: money[EUR] := money(0d, "EUR")
+    mut duty: money[EUR] := money(0d, "EUR")
+    mut handling: money[EUR] := money(0d, "EUR")
+    for c in &charges {
+        if c.kind == "freight" {
+            freight = freight + c.amount
+        } else if c.kind == "insurance" {
+            insurance = insurance + c.amount
+        } else if c.kind == "customs_duty" {
+            duty = duty + c.amount
+        } else if c.kind == "handling" {
+            handling = handling + c.amount
+        } else {
+            return Result.Err(error: "unknown charge kind")
+        }
+    }
+
+    days := days_between(arrival_date, pickup_date) + 1
+    mut chargeable := days - free_days
+    if chargeable < 0 {
+        chargeable = 0
+    }
+    storage: money[EUR] := storage_fee_per_day * chargeable
+
+    mut wt: [decimal] := []
+    mut val: [decimal] := []
+    mut qty: [decimal] := []
+    mut goods: [money[EUR]] := []
+    for l in &items {
+        if l.weight_kg < 0d {
+            return Result.Err(error: "negative weight")
+        }
+        if amount(l.unit_price) < 0d {
+            return Result.Err(error: "negative price")
+        }
+        g: money[EUR] := l.unit_price * l.quantity
+        goods.push(g)
+        wt.push(l.weight_kg)
+        val.push(amount(g))
+        qty.push(to_decimal(l.quantity))
+    }
+
+    s_freight := share(freight, &wt)?
+    s_storage := share(storage, &wt)?
+    s_ins := share(insurance, &val)?
+    s_duty := share(duty, &val)?
+    s_hand := share(handling, &qty)?
+
+    mut out: [LandedLine] := []
+    mut total_charges: money[EUR] := money(0d, "EUR")
+    mut total_landed: money[EUR] := money(0d, "EUR")
+    for i in 0..n {
+        t := &items[i]
+        ch: money[EUR] := s_freight[i] + s_storage[i] + s_ins[i] + s_duty[i] + s_hand[i]
+        g: money[EUR] := goods[i]
+        landed: money[EUR] := g + ch
+        uc := div(amount(landed), to_decimal(t.quantity), 4, Rounding.HalfUp)
+        total_charges = total_charges + ch
+        total_landed = total_landed + landed
+        out.push(LandedLine(item: t.item, quantity: t.quantity, goods_value: g, charges: ch, landed_cost: landed, unit_cost: uc))
+    }
+
+    return Result.Ok(value: LandedCosts(receipt_number: receipt_number, storage: storage, lines: out, total_charges: total_charges, total_landed_cost: total_landed))
+}

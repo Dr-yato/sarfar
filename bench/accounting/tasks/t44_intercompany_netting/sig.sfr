@@ -1,0 +1,41 @@
+struct Participant {
+    company: string,          // company code
+    name: string
+}
+
+struct IcItem {
+    item_number: string,
+    creditor: string,         // company code of the company that issued the item
+    debtor: string,           // company code of the company that owes it
+    due_date: date,
+    amount: money[EUR],       // negative for a credit note
+    paid: money[EUR],         // already paid outside the netting
+    disputed: bool
+}
+
+struct Position {
+    company: string,
+    receivables: money[EUR],
+    payables: money[EUR],
+    net: money[EUR]           // receivables less payables, positive when the company receives
+}
+
+struct Settlement {
+    payer: string,            // company code
+    payee: string,            // company code
+    amount: money[EUR]
+}
+
+struct NettingResult {
+    positions: [Position],      // in order of company code
+    settlements: [Settlement],  // in order of company code
+    netted_items: int,
+    paid_in: money[EUR],      // paid to the netting centre
+    paid_out: money[EUR]      // paid by the netting centre
+}
+
+// The fields of the netting request are the parameters.
+@entry
+net_intercompany(settlement_date: date, netting_centre: string, participants: [Participant], items: [IcItem]) -> NettingResult {
+    // your code
+}

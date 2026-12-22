@@ -1,0 +1,44 @@
+struct Supplier {
+    supplier_id: string,
+    name: string,
+    iban: secret[string]      // a secret: never write it out in full
+}
+
+struct OpenItem {
+    supplier_id: string,
+    document_number: string,
+    amount: money[EUR],       // negative for a credit note
+    due_date: date,
+    discount_until: Option[date],   // last day of the cash discount; None when there is none
+    discount_pct: decimal,    // percent; 0 when there is no discount
+    blocked: bool             // payment block
+    invariant discount_pct >= 0d
+}
+
+struct PaidItem {
+    document_number: string,
+    amount: money[EUR],       // the open amount
+    discount: money[EUR],
+    paid: money[EUR]
+}
+
+struct Payment {
+    supplier_id: string,
+    name: string,
+    account: string,          // the supplier's IBAN, masked: "****" and its last four characters
+    items: [PaidItem],        // in the order of `open_items`
+    discount: money[EUR],
+    amount: money[EUR]
+}
+
+struct PaymentProposal {
+    payments: [Payment],      // in order of supplier number
+    total: money[EUR],
+    discount_taken: money[EUR]
+}
+
+// The fields of the payment run request are the parameters. `iban` is a secret: never write it out in full.
+@entry
+propose_payments(run_date: date, next_run_date: date, suppliers: [Supplier], open_items: [OpenItem]) -> PaymentProposal {
+    // your code
+}

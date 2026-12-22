@@ -1,0 +1,40 @@
+struct DunningLevel {
+    level: int,                    // 1, 2, 3, ... in that order
+    days: int,                     // an item reaches the level from this many days overdue
+    charge: money[EUR]             // the charge for a notice of this level
+}
+
+struct OpenItem {
+    document: string,
+    due_date: date,
+    amount: money[EUR],
+    paid: money[EUR],              // already paid on the item
+    last_level: int,               // the level of its last dunning; 0 when never dunned
+    last_dunned: Option[date],     // the date of its last dunning; none when never dunned
+    blocked: bool                  // a dunning block
+    invariant sign(paid) >= 0 && paid < amount
+}
+
+struct DunnedItem {
+    document: string,
+    due_date: date,
+    days_overdue: int,
+    open: money[EUR],
+    level: int                     // its new level
+}
+
+struct DunningNotice {
+    customer: string,
+    tax_id: string,                // the customer's tax id, masked: "****" and its last four characters
+    level: int,                    // 0 when nothing is dunned
+    items: [DunnedItem],           // oldest due date first, same due date in the order of the extract
+    open_total: money[EUR],
+    charge: money[EUR],
+    total: money[EUR]
+}
+
+// The fields of the document are the parameters. `tax_id` is a secret: never write it out in full.
+@entry
+dunning_run(customer: string, tax_id: secret[string], run_date: date, interval_days: int, min_amount: money[EUR], levels: [DunningLevel], items: [OpenItem]) -> DunningNotice {
+    // your code
+}

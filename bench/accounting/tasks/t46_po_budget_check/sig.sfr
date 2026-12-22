@@ -1,0 +1,40 @@
+struct OrderLine {
+    line: int,                    // the line number
+    cost_center: string,
+    account_group: string,
+    delivery_date: date,
+    quantity: int,                // above zero
+    unit_price: money[EUR],
+    discount_pct: decimal         // percent, 0 to 100
+    invariant quantity > 0
+    invariant discount_pct >= 0d && discount_pct <= 100d
+}
+
+struct Budget {
+    cost_center: string,
+    account_group: string,
+    year: int,
+    budget: money[EUR],           // the budget of the year
+    spent: money[EUR],            // actual costs already posted
+    committed: money[EUR]         // committed by other open orders
+}
+
+struct LineCheck {
+    line: int,
+    amount: money[EUR],
+    available: Option[money[EUR]], // available before this line; none when there is no budget
+    status: string                 // "ok", "tolerance", "over" or "no budget"
+}
+
+struct BudgetCheck {
+    po_number: string,
+    lines: [LineCheck],            // in the order of the document
+    total: money[EUR],
+    status: string                 // "released", "approval" or "blocked"
+}
+
+// The fields of the document are the parameters.
+@entry
+check_po_budget(po_number: string, order_date: date, tolerance_pct: decimal, lines: [OrderLine], budgets: [Budget]) -> BudgetCheck {
+    // your code
+}

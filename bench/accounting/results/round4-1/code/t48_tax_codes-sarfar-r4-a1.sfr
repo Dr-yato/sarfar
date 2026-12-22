@@ -1,0 +1,124 @@
+struct TaxCode {
+    code: string,
+    kind: string,                 // "standard", "reduced", "exempt" or "reverse_charge"
+    rate: decimal,                // percent, such as 19
+    valid_from: date,             // first day of validity
+    valid_to: Option[date]        // last day of validity; None for the current version
+}
+
+struct InvoiceLine {
+    description: string,
+    tax_code: string,
+    quantity: int,                // negative for returned goods
+    unit_price: money[EUR],       // net, or gross when price_includes_tax
+    price_includes_tax: bool
+    invariant sign(unit_price) >= 0
+}
+
+struct TaxLine {
+    tax_code: string,
+    kind: string,
+    rate: decimal,                // the rate that applied
+    base: money[EUR],
+    tax: money[EUR]
+}
+
+struct InvoiceTax {
+    invoice_number: string,
+    tax_lines: [TaxLine],         // one for each tax code used, in the order the codes first appear on the lines
+    net_total: money[EUR],
+    tax_charged: money[EUR],      // the tax the supplier charges us
+    reverse_charge_tax: money[EUR],   // the tax we declare ourselves
+    amount_payable: money[EUR]    // what we pay the supplier
+}
+
+in_force(t: &TaxCode, d: date) -> bool {
+    if t.valid_from > d {
+        return false
+    }
+    mut ok := true
+    match t.valid_to {
+        Some(value) { ok = d <= value }
+        None { }
+    }
+    return ok
+}
+
+find_version(tax_codes: &[TaxCode], code: string, d: date) -> int {
+    for i, t in tax_codes {
+        if t.code == code && in_force(t, d) {
+            return i
+        }
+    }
+    return -1
+}
+
+// The fields of the supplier invoice are the parameters.
+@entry
+invoice_tax(invoice_number: string, supplier: string, invoice_date: date, delivery_date: date, tax_codes: [TaxCode], items: [InvoiceLine]) -> Result[InvoiceTax, string] {
+    mut codes: [string] := []
+    mut idxs: [int] := []
+    mut nets: [money[EUR]] := []
+    mut grosses: [money[EUR]] := []
+
+    for it in &items {
+        mut pos := -1
+        for i, c in &codes {
+            if c == it.tax_code {
+                pos = i
+            }
+        }
+        if pos < 0 {
+            v := find_version(&tax_codes, it.tax_code, delivery_date)
+            if v < 0 {
+                return Result.Err(error: "no tax code in force: {it.tax_code}")
+            }
+            push(&mut codes, it.tax_code)
+            push(&mut idxs, v)
+            push(&mut nets, money(0d, "EUR"))
+            push(&mut grosses, money(0d, "EUR"))
+            pos = len(codes) - 1
+        }
+        amt: money[EUR] := it.unit_price * it.quantity
+        if it.price_includes_tax {
+            grosses[pos] = grosses[pos] + amt
+        } else {
+            nets[pos] = nets[pos] + amt
+        }
+    }
+
+    mut lines: [TaxLine] := []
+    mut net_total: money[EUR] := money(0d, "EUR")
+    mut charged: money[EUR] := money(0d, "EUR")
+    mut rc: money[EUR] := money(0d, "EUR")
+
+    for i, c in &codes {
+        tc := &tax_codes[idxs[i]]
+        kind := tc.kind
+        rate := tc.rate
+        n: money[EUR] := nets[i]
+        g: money[EUR] := grosses[i]
+        mut base: money[EUR] := money(0d, "EUR")
+        mut tax: money[EUR] := money(0d, "EUR")
+        if kind == "standard" || kind == "reduced" {
+            tn: money[EUR] := prorate(n, rate, 100d, Rounding.HalfUp)
+            tg: money[EUR] := prorate(g, rate, 100d + rate, Rounding.HalfUp)
+            base = n + g - tg
+            tax = tn + tg
+            charged = charged + tax
+        } else if kind == "exempt" {
+            base = n + g
+        } else if kind == "reverse_charge" {
+            base = n + g
+            tax = prorate(base, rate, 100d, Rounding.HalfUp)
+            rc = rc + tax
+        } else {
+            return Result.Err(error: "unknown kind {kind}")
+        }
+        net_total = net_total + base
+        push(&mut lines, TaxLine(tax_code: c, kind: kind, rate: rate, base: base, tax: tax))
+    }
+
+    payable: money[EUR] := net_total + charged
+    return Result.Ok(value: InvoiceTax(invoice_number: invoice_number, tax_lines: lines, net_total: net_total, tax_charged: charged, reverse_charge_tax: rc, amount_payable: payable))
+}

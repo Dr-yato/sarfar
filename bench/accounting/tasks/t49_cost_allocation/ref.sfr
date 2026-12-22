@@ -1,0 +1,119 @@
+struct CostCentre {
+    code: string,
+    headcount: int,
+    square_metres: decimal,
+    pcs: int                      // number of PCs
+}
+
+struct Sender {
+    cost_centre: string,          // a service cost centre
+    key: string                   // "headcount", "square_metres" or "pcs"
+}
+
+struct CostPosting {
+    cost_centre: string,
+    posting_date: date,
+    amount: money[EUR]            // negative for credits and corrections
+}
+
+struct AllocationLine {
+    sender: string,
+    receiver: string,
+    amount: money[EUR]
+}
+
+struct CostCentreResult {
+    cost_centre: string,
+    own_costs: money[EUR],
+    received: money[EUR],
+    passed_on: money[EUR],
+    final_cost: money[EUR]
+}
+
+struct AllocationRun {
+    run_id: string,
+    allocations: [AllocationLine],        // step by step; within a step in the order of the cost centre list
+    cost_centres: [CostCentreResult]      // every cost centre, in the order of the list
+}
+
+// The figure of a cost centre for a key, as a decimal.
+key_figure(c: &CostCentre, key: string) -> Result[decimal, string] {
+    if key == "headcount" {
+        return Result.Ok(value: to_decimal(c.headcount))
+    }
+    if key == "square_metres" {
+        return Result.Ok(value: c.square_metres)
+    }
+    if key == "pcs" {
+        return Result.Ok(value: to_decimal(c.pcs))
+    }
+    return Result.Err(error: "unknown key " + key)
+}
+
+// The fields of the allocation run document are the parameters. `senders` are the steps, in order.
+@entry
+allocate_costs(run_id: string, period_from: date, period_to: date, cost_centres: [CostCentre], senders: [Sender], postings: [CostPosting]) -> Result[AllocationRun, string] {
+    zero := money(0d, "EUR")
+    mut own: Map[string, money[EUR]] := {}
+    mut got: Map[string, money[EUR]] := {}
+    mut gone: Map[string, money[EUR]] := {}
+    for c in &cost_centres {
+        own.insert(c.code, zero)
+        got.insert(c.code, zero)
+        gone.insert(c.code, zero)
+    }
+    for p in &postings {
+        if !own.has(p.cost_centre) {
+            return Result.Err(error: "posting for unknown cost centre " + p.cost_centre)
+        }
+        if p.posting_date >= period_from && p.posting_date <= period_to {
+            own.insert(p.cost_centre, own.get(p.cost_centre).unwrap_or(zero) + p.amount)
+        }
+    }
+    for s in &senders {
+        if !own.has(s.cost_centre) {
+            return Result.Err(error: "step for unknown cost centre " + s.cost_centre)
+        }
+    }
+    mut done: [string] := []
+    mut out: [AllocationLine] := []
+    for s in &senders {
+        done.push(s.cost_centre)
+        pool := own.get(s.cost_centre).unwrap_or(zero) + got.get(s.cost_centre).unwrap_or(zero)
+        mut names: [string] := []
+        mut weights: [decimal] := []
+        for c in &cost_centres {
+            w := key_figure(c, s.key)?
+            if !contains(done, c.code) && w > 0d {
+                names.push(c.code)
+                weights.push(w)
+            }
+        }
+        if len(names) == 0 {
+            return Result.Err(error: "nobody to pass the costs of " + s.cost_centre + " on to")
+        }
+        whole := sum(weights)
+        mut shares: [money[EUR]] := []
+        mut big := 0
+        for i, w in &weights {
+            shares.push(prorate(pool, w, whole, Rounding.HalfUp))
+            if w > weights[big] {
+                big = i
+            }
+        }
+        shares[big] = shares[big] + (pool - sum(shares, zero))
+        for i, n in &names {
+            out.push(AllocationLine(sender: s.cost_centre, receiver: n, amount: shares[i]))
+            got.insert(n, got.get(n).unwrap_or(zero) + shares[i])
+        }
+        gone.insert(s.cost_centre, pool)
+    }
+    mut result: [CostCentreResult] := []
+    for c in &cost_centres {
+        o := own.get(c.code).unwrap_or(zero)
+        r := got.get(c.code).unwrap_or(zero)
+        g := gone.get(c.code).unwrap_or(zero)
+        result.push(CostCentreResult(cost_centre: c.code, own_costs: o, received: r, passed_on: g, final_cost: o + r - g))
+    }
+    return Result.Ok(value: AllocationRun(run_id: run_id, allocations: out, cost_centres: result))
+}

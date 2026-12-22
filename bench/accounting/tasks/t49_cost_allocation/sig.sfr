@@ -1,0 +1,43 @@
+struct CostCentre {
+    code: string,
+    headcount: int,
+    square_metres: decimal,
+    pcs: int                      // number of PCs
+}
+
+struct Sender {
+    cost_centre: string,          // a service cost centre
+    key: string                   // "headcount", "square_metres" or "pcs"
+}
+
+struct CostPosting {
+    cost_centre: string,
+    posting_date: date,
+    amount: money[EUR]            // negative for credits and corrections
+}
+
+struct AllocationLine {
+    sender: string,
+    receiver: string,
+    amount: money[EUR]
+}
+
+struct CostCentreResult {
+    cost_centre: string,
+    own_costs: money[EUR],
+    received: money[EUR],
+    passed_on: money[EUR],
+    final_cost: money[EUR]
+}
+
+struct AllocationRun {
+    run_id: string,
+    allocations: [AllocationLine],        // step by step; within a step in the order of the cost centre list
+    cost_centres: [CostCentreResult]      // every cost centre, in the order of the list
+}
+
+// The fields of the allocation run document are the parameters. `senders` are the steps, in order.
+@entry
+allocate_costs(run_id: string, period_from: date, period_to: date, cost_centres: [CostCentre], senders: [Sender], postings: [CostPosting]) -> Result[AllocationRun, string] {
+    // your code
+}

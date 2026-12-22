@@ -1,0 +1,142 @@
+struct OpeningBalance {
+    account: string,
+    balance: money            // signed: a debit balance is positive, a credit balance negative
+}
+
+struct EntryLine {
+    account: string,
+    side: string,             // "D" for debit, "C" for credit
+    amount: money             // negative for a red storno
+}
+
+struct JournalEntry {
+    entry_number: string,
+    posting_date: date,
+    status: string,           // "posted" or "parked"
+    lines: [EntryLine]
+}
+
+struct TrialBalanceRow {
+    account: string,
+    currency: string,
+    opening: money,           // signed, as `OpeningBalance.balance`
+    debit: money,
+    credit: money,
+    closing: money            // signed
+}
+
+struct CurrencyTotal {
+    currency: string,
+    debit: money,
+    credit: money
+}
+
+struct TrialBalance {
+    rows: [TrialBalanceRow],
+    totals: [CurrencyTotal],
+    posted_entries: int
+}
+
+// One account in one currency while the trial balance is built.
+struct Slot {
+    account: string,
+    currency: string,
+    opening: money,
+    debit: money,
+    credit: money,
+    moved: bool
+}
+
+slot_index(slots: &[Slot], account: string, code: string) -> Option[int] {
+    for i, s in slots {
+        if s.account == account && s.currency == code {
+            return Option.Some(value: i)
+        }
+    }
+    return Option.None
+}
+
+goes_first(a: &Slot, b: &Slot) -> bool {
+    if a.account != b.account {
+        return a.account < b.account
+    }
+    return a.currency < b.currency
+}
+
+// The fields of the trial balance request are the parameters.
+@entry
+trial_balance(period_start: date, period_end: date, opening_balances: [OpeningBalance], entries: [JournalEntry]) -> Result[TrialBalance, string] {
+    mut slots: [Slot] := []
+    for o in &opening_balances {
+        code := currency(o.balance)
+        zero := money(0d, code)
+        slots.push(Slot(account: o.account, currency: code, opening: o.balance, debit: zero, credit: zero, moved: false))
+    }
+    mut posted := 0
+    for e in &entries {
+        if e.status != "posted" || e.posting_date < period_start || e.posting_date > period_end {
+            continue
+        }
+        if len(e.lines) == 0 {
+            continue
+        }
+        code := currency(e.lines[0].amount)
+        mut dr := money(0d, code)
+        mut cr := money(0d, code)
+        for l in &e.lines {
+            if currency(l.amount) != code {
+                return Result.Err(error: "entry {e.entry_number} mixes currencies")
+            }
+            if l.side == "D" {
+                dr = dr + l.amount
+            } else {
+                cr = cr + l.amount
+            }
+        }
+        if dr != cr {
+            return Result.Err(error: "entry {e.entry_number} does not balance")
+        }
+        posted = posted + 1
+        for l in &e.lines {
+            idx := match slot_index(&slots, l.account, code) {
+                Some(value) { value }
+                None {
+                    zero := money(0d, code)
+                    slots.push(Slot(account: l.account, currency: code, opening: zero, debit: zero, credit: zero, moved: false))
+                    len(slots) - 1
+                }
+            }
+            if l.side == "D" {
+                slots[idx].debit = slots[idx].debit + l.amount
+            } else {
+                slots[idx].credit = slots[idx].credit + l.amount
+            }
+            slots[idx].moved = true
+        }
+    }
+    sort_by(&mut slots, fn(a: Slot, b: Slot) -> bool { goes_first(&a, &b) })
+    mut rows: [TrialBalanceRow] := []
+    mut codes: [string] := []
+    mut tdr: Map[string, money] := {}
+    mut tcr: Map[string, money] := {}
+    for s in &slots {
+        if !s.moved && sign(s.opening) == 0 {
+            continue
+        }
+        rows.push(TrialBalanceRow(account: s.account, currency: s.currency, opening: s.opening, debit: s.debit,
+                                  credit: s.credit, closing: s.opening + s.debit - s.credit))
+        if !contains(codes, s.currency) {
+            codes.push(s.currency)
+            tdr.insert(s.currency, money(0d, s.currency))
+            tcr.insert(s.currency, money(0d, s.currency))
+        }
+        tdr.insert(s.currency, tdr.get(s.currency).unwrap_or(money(0d, s.currency)) + s.debit)
+        tcr.insert(s.currency, tcr.get(s.currency).unwrap_or(money(0d, s.currency)) + s.credit)
+    }
+    sort(&mut codes)
+    mut totals: [CurrencyTotal] := []
+    for c in &codes {
+        totals.push(CurrencyTotal(currency: c, debit: tdr.get(c).unwrap_or(money(0d, c)), credit: tcr.get(c).unwrap_or(money(0d, c))))
+    }
+    return Result.Ok(value: TrialBalance(rows: rows, totals: totals, posted_entries: posted))
+}

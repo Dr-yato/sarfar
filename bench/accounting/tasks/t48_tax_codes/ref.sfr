@@ -1,0 +1,96 @@
+struct TaxCode {
+    code: string,
+    kind: string,                 // "standard", "reduced", "exempt" or "reverse_charge"
+    rate: decimal,                // percent, such as 19
+    valid_from: date,             // first day of validity
+    valid_to: Option[date]        // last day of validity; None for the current version
+}
+
+struct InvoiceLine {
+    description: string,
+    tax_code: string,
+    quantity: int,                // negative for returned goods
+    unit_price: money[EUR],       // net, or gross when price_includes_tax
+    price_includes_tax: bool
+    invariant sign(unit_price) >= 0
+}
+
+struct TaxLine {
+    tax_code: string,
+    kind: string,
+    rate: decimal,                // the rate that applied
+    base: money[EUR],
+    tax: money[EUR]
+}
+
+struct InvoiceTax {
+    invoice_number: string,
+    tax_lines: [TaxLine],         // one for each tax code used, in the order the codes first appear on the lines
+    net_total: money[EUR],
+    tax_charged: money[EUR],      // the tax the supplier charges us
+    reverse_charge_tax: money[EUR],   // the tax we declare ourselves
+    amount_payable: money[EUR]    // what we pay the supplier
+}
+
+// The fields of the supplier invoice are the parameters.
+@entry
+invoice_tax(invoice_number: string, supplier: string, invoice_date: date, delivery_date: date, tax_codes: [TaxCode], items: [InvoiceLine]) -> Result[InvoiceTax, string] {
+    mut used: [string] := []
+    mut found: Map[string, TaxCode] := {}
+    mut net_priced: Map[string, money[EUR]] := {}
+    mut gross_priced: Map[string, money[EUR]] := {}
+    zero := money(0d, "EUR")
+    for l in &items {
+        c := l.tax_code
+        if !found.has(c) {
+            mut hit: Option[TaxCode] := Option.None
+            for t in &tax_codes {
+                if t.code == c && t.valid_from <= delivery_date {
+                    ends_ok := match t.valid_to {
+                        Some(value) { delivery_date <= value }
+                        None { true }
+                    }
+                    if ends_ok {
+                        hit = Option.Some(value: clone(t))
+                    }
+                }
+            }
+            match hit {
+                Some(value) { found.insert(c, value) }
+                None { return Result.Err(error: "no rate in force for tax code " + c) }
+            }
+            used.push(c)
+            net_priced.insert(c, zero)
+            gross_priced.insert(c, zero)
+        }
+        amt := l.unit_price * l.quantity
+        if l.price_includes_tax {
+            gross_priced.insert(c, gross_priced.get(c).unwrap_or(zero) + amt)
+        } else {
+            net_priced.insert(c, net_priced.get(c).unwrap_or(zero) + amt)
+        }
+    }
+    mut out: [TaxLine] := []
+    mut net_total := zero
+    mut charged := zero
+    mut rc := zero
+    for c in &used {
+        t := found.get(c).expect("known")
+        n := net_priced.get(c).unwrap_or(zero)
+        g := gross_priced.get(c).unwrap_or(zero)
+        mut base := n + g
+        mut tax := zero
+        if t.kind == "standard" || t.kind == "reduced" {
+            inside := prorate(g, t.rate, 100d + t.rate, Rounding.HalfUp)
+            base = n + g - inside
+            tax = prorate(n, t.rate, 100d, Rounding.HalfUp) + inside
+            charged = charged + tax
+        } else if t.kind == "reverse_charge" {
+            tax = prorate(base, t.rate, 100d, Rounding.HalfUp)
+            rc = rc + tax
+        }
+        net_total = net_total + base
+        out.push(TaxLine(tax_code: c, kind: t.kind, rate: t.rate, base: base, tax: tax))
+    }
+    return Result.Ok(value: InvoiceTax(invoice_number: invoice_number, tax_lines: out, net_total: net_total, tax_charged: charged, reverse_charge_tax: rc, amount_payable: net_total + charged))
+}
