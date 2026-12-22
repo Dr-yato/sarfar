@@ -993,12 +993,18 @@ impl Checker {
         let mut seen = Seen::default();
         let mut catch_all: Option<(String, Span)> = None;
         let mut all_return = true;
+        // A pattern with an error of its own covers nothing, and what is
+        // left uncovered because of it says nothing new (v0.81).
+        let mut wrong_pattern = false;
         for arm in arms {
             if let Some((name, at)) = &catch_all {
                 self.unreachable_arm(arm.span, name, *at);
             }
             let mut seeds = Vec::new();
+            let known = self.diagnostics.len();
             let shape = self.check_pattern(&arm.pattern, &ty, place, &mut seeds);
+            self.mistyped_fields(arm);
+            wrong_pattern |= self.diagnostics.len() > known;
             // An or-pattern counts as each of its alternatives (v0.42), and
             // one may repeat what an earlier one matched.
             let guarded = arm.guard.is_some();
@@ -1073,6 +1079,9 @@ impl Checker {
                 self.unreachable_arm(block.span, name, *at);
             }
             all_return &= self.check_branch(block, ret, Vec::new(), value);
+        }
+        if wrong_pattern && ty != Type::Error {
+            return all_return;
         }
         if else_arm.is_some() || ty == Type::Error {
             return all_return && ty != Type::Error;

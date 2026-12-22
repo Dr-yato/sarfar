@@ -458,7 +458,7 @@ fn a_match_expression_checks_its_arms_like_the_statement() {
     );
     assert_static(
         &with_shape(
-            "main {\n    s := Shape.Empty\n    x := match s {\n        Circle(radius) { 1 }\n        else { 0 }\n    }\n    echo(x)\n}\n",
+            "main {\n    s := Shape.Empty\n    x := match s {\n        Rect(width) { 1 }\n        else { 0 }\n    }\n    echo(x)\n}\n",
         ),
         "SFR-E0043",
     );

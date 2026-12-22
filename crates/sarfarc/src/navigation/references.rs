@@ -25,8 +25,9 @@
 //! renamed together with that method in every `impl` of the trait, so the
 //! impls still match the trait. `Circle(r)` in a pattern binds a local named
 //! like the field: renaming the field writes `Circle(radius: r)`, renaming
-//! the local `Circle(r: radius)`, in every alternative that binds it. A
-//! rename is refused when:
+//! the local `Circle(r: radius)`, in every alternative that binds it. In
+//! `Some(d)` (v0.81) `d` is the local alone, and only it is renamed.
+//! A rename is refused when:
 //!
 //! - the cursor is not on a name in code; or the name is `self`, a built-in,
 //!   declared in the prelude, or not declared by the program;
@@ -344,7 +345,7 @@ impl Unit {
                 _ => return,
             };
             let mut fields = Vec::new();
-            shorthands(pattern, &mut fields);
+            self.cx.field_names(pattern, &mut fields);
             for (field, span) in fields {
                 let local = names.iter().find(|(name, _)| *name == field);
                 spans.push((span, local.map(|(_, decl)| *decl)));
@@ -375,32 +376,34 @@ fn collect(tokens: &[Token], names: &[&str], out: &mut Vec<(String, Span)>) {
     }
 }
 
-/// Every `field` alone in `pattern`, in each alternative of an or-pattern.
-fn shorthands<'p>(pattern: &'p Pattern, out: &mut Vec<(&'p str, Span)>) {
-    match pattern {
-        Pattern::Fields { fields, .. } => {
-            for binding in fields {
-                if binding.is_shorthand() {
-                    out.push((&binding.field, binding.field_span));
-                } else {
-                    shorthands(&binding.pattern, out);
+impl Analysis {
+    /// Every `field` alone in `pattern`, in each alternative of an
+    /// or-pattern. `d` in `Some(d)` (v0.81) names no field.
+    fn field_names<'p>(&self, pattern: &'p Pattern, out: &mut Vec<(&'p str, Span)>) {
+        match pattern {
+            Pattern::Fields { name, span, fields } => {
+                let lone = self.lone_name(name, *span, fields);
+                for binding in fields {
+                    if !binding.is_shorthand() {
+                        self.field_names(&binding.pattern, out);
+                    } else if !lone {
+                        out.push((&binding.field, binding.field_span));
+                    }
                 }
             }
-        }
-        Pattern::Tuple { elems: parts, .. } | Pattern::Or { alts: parts, .. } => {
-            for part in parts {
-                shorthands(part, out);
+            Pattern::Tuple { elems: parts, .. } | Pattern::Or { alts: parts, .. } => {
+                for part in parts {
+                    self.field_names(part, out);
+                }
             }
+            Pattern::At { pattern, .. } => self.field_names(pattern, out),
+            Pattern::Name { .. }
+            | Pattern::Literal(_)
+            | Pattern::Range { .. }
+            | Pattern::Wildcard(_) => {}
         }
-        Pattern::At { pattern, .. } => shorthands(pattern, out),
-        Pattern::Name { .. }
-        | Pattern::Literal(_)
-        | Pattern::Range { .. }
-        | Pattern::Wildcard(_) => {}
     }
-}
 
-impl Analysis {
     /// The declarations renamed with `decl`: a trait's method goes with
     /// that method in every `impl` of the trait, and the other way round.
     fn rename_group(&self, decl: Span) -> Vec<Span> {

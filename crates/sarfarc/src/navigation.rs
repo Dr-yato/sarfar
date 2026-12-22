@@ -773,6 +773,11 @@ impl Analysis {
             return Some(here);
         }
         for binding in fields {
+            // `Some(d)` (v0.81): `d` is no field's name, only what
+            // the pattern binds or tests for.
+            if self.lone_name(name, span, fields) {
+                return inner(&binding.pattern);
+            }
             // `Circle(r)` binds `r`, and `r` is also the field's name.
             if contains(binding.field_span, pos) {
                 return Some(match &owner {
@@ -787,6 +792,22 @@ impl Analysis {
             }
         }
         None
+    }
+
+    /// Whether `fields`, the inside of the pattern `name(...)` at `span`,
+    /// is a lone name or `_` that stands for the one field of a variant
+    /// without being its name (v0.81), as the type checker decides.
+    fn lone_name(&self, name: &str, span: Span, fields: &[PatBinding]) -> bool {
+        let [binding] = fields else {
+            return false;
+        };
+        let Some(Type::Enum(enum_name, _)) = self.types.get(&span).map(Type::referent) else {
+            return false;
+        };
+        binding.stands_alone()
+            && self
+                .variant_decl(enum_name, name)
+                .is_some_and(|decl| matches!(&decl.fields[..], [one] if one.name != binding.field))
     }
 
     /// The declaration of the variant a name in a pattern stands for, when

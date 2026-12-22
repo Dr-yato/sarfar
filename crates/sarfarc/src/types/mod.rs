@@ -29,7 +29,10 @@ mod maps;
 mod method_values;
 mod methods;
 mod money;
+mod one_field;
+mod option_reads;
 mod patterns;
+mod reborrow;
 mod results;
 mod secrets;
 mod sets;
@@ -195,6 +198,13 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         result_hint: None,
         branch_hint: None,
         unit_patterns: HashSet::new(),
+        one_field: HashMap::new(),
+        near_fields: Vec::new(),
+        const_names: HashSet::new(),
+        variant_names: HashSet::new(),
+        reborrows: HashSet::new(),
+        read_options: HashSet::new(),
+        prelude_fns: HashSet::new(),
         consts: HashMap::new(),
         defaults: HashMap::new(),
         in_default: false,
@@ -275,7 +285,10 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         program,
         &cx.rewrites,
         &cx.unit_patterns,
+        &cx.one_field,
         &cx.lends,
+        &cx.reborrows,
+        &cx.read_options,
         &cx.read_borrows,
     );
     let lowered = cx.lower(&rewritten);
@@ -409,6 +422,26 @@ struct Checker {
     /// Names after `field:` in a pattern that are unit variants of the
     /// field's enum, by span (v0.31). Desugaring turns them into patterns.
     unit_patterns: HashSet<Span>,
+    /// The names in `Some(d)`, a pattern of a variant with one field that
+    /// names something else than that field, by span, with the field's name
+    /// (v0.81, `one_field.rs`). Desugaring writes `value: d`.
+    one_field: HashMap<Span, String>,
+    /// Names of that sort in the arm being checked that look like a
+    /// mistyped field name.
+    near_fields: Vec<one_field::NearField>,
+    /// The names of all constants and of all variants, as declared.
+    const_names: HashSet<String>,
+    variant_names: HashSet<String>,
+    /// Names of `&mut` borrows written as the argument that a built-in
+    /// takes as `&mut` (v0.81): `push(rows, v)` where `rows` is a
+    /// `&mut [T]`. Desugaring writes the `&mut`.
+    reborrows: HashSet<Span>,
+    /// `Option` and `Result` places that a method taking `self` whole only
+    /// copies, by span (v0.81): `l.paid.unwrap_or(zero)`.
+    /// Desugaring writes the `clone`.
+    read_options: HashSet<Span>,
+    /// The prelude's functions in this program (v0.81).
+    prelude_fns: HashSet<String>,
     /// Top-level constants and their types (v0.36).
     consts: HashMap<String, Type>,
     /// Parameter names of each `impl` function, by `Type.name` key, for
@@ -673,6 +706,9 @@ impl Checker {
                             .map(|b| (b.param.clone(), b.trait_name.clone()))
                             .collect();
                         self.headers.insert(func.name.clone(), header(func));
+                        if crate::prelude::in_prelude(func.name_span.start.line) {
+                            self.prelude_fns.insert(func.name.clone());
+                        }
                         // v0.75: a diagnostic about currencies names the
                         // parameter a value goes to.
                         self.param_names.insert(
@@ -693,6 +729,7 @@ impl Checker {
         }
         self.register_impls(program);
         self.register_constants(program);
+        self.note_names_that_test();
         // A test file declares tests itself; tests of an imported file do
         // not make the file that imports it one.
         let test_file = test_names
@@ -1603,7 +1640,13 @@ impl Checker {
                     Type::Decimal => Type::Decimal,
                     Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
-                    Type::Int | Type::Error => Type::Int,
+                    // An operand reported already says nothing about the
+                    // other one: its type is not `int`, it is unknown.
+                    Type::Error => {
+                        let _ = self.check_expr(right, None);
+                        return Type::Error;
+                    }
+                    Type::Int => Type::Int,
                     // v0.76: no arithmetic on a secret.
                     other @ Type::Secret(_) => {
                         let r = self.check_expr(right, None);
@@ -1646,7 +1689,13 @@ impl Checker {
                     Type::Decimal => Type::Decimal,
                     Type::Money(code) => return self.money_operand(op, left, right, span, code),
                     Type::Date => return self.date_operand(op, left, right, span),
-                    Type::Int | Type::Error => Type::Int,
+                    // An operand reported already says nothing about the
+                    // other one: its type is not `int`, it is unknown.
+                    Type::Error => {
+                        let _ = self.check_expr(right, None);
+                        return Type::Error;
+                    }
+                    Type::Int => Type::Int,
                     // v0.76: no arithmetic on a secret.
                     other @ Type::Secret(_) => {
                         let r = self.check_expr(right, None);
@@ -2163,7 +2212,7 @@ impl Checker {
 
 /// A function as its declaration starts, without the result:
 /// `post(acct: int, delta: money)`, or `note[T: Show](x: &T)` (v0.72).
-fn header(func: &Function) -> String {
+pub(crate) fn header(func: &Function) -> String {
     let params: Vec<String> = func
         .params
         .iter()

@@ -680,8 +680,9 @@ impl Checker {
                 Type::Bool
             }
             Builtin::Push | Builtin::Pop | Builtin::Sort | Builtin::Reverse => {
+                let reborrowed = self.reborrowed(&args[0]);
                 self.allow_borrow = true;
-                let ty = self.check_expr(&args[0], None);
+                let ty = self.check_expr(reborrowed.as_ref().unwrap_or(&args[0]), None);
                 self.allow_borrow = false;
                 let elem = match ty {
                     Type::RefMut(inner) => match *inner {
@@ -698,14 +699,19 @@ impl Checker {
                     },
                     Type::Error => None,
                     other => {
+                        // The whole call, to paste (v0.81).
+                        let place = match &args[0] {
+                            Expr::Borrow { expr, .. } => expr.as_ref(),
+                            other => other,
+                        };
+                        let mut written = vec![format!("&mut {}", expr_text(place))];
+                        written.extend(args[1..].iter().map(expr_text));
                         let fix = match &args[0] {
-                            Expr::Name { name: owner, .. } => {
-                                format!("Lend the array mutably: `{name}(&mut {owner}, ...)`.")
+                            _ if matches!(other.referent(), Type::Array(_))
+                                && place_parts(place).is_some() =>
+                            {
+                                self.lend_mut_fix(name, place, &written.join(", "))
                             }
-                            Expr::Borrow { expr, .. } => format!(
-                                "Lend it mutably: `&mut {}`.",
-                                crate::pretty::expr_text(expr)
-                            ),
                             _ => "Pass `&mut name` for a `mut` array.".into(),
                         };
                         self.emit(
@@ -789,6 +795,48 @@ impl Checker {
                 }
                 ret
             }
+        }
+    }
+
+    /// How to write the call `name(written)` of a built-in that changes the
+    /// array at `place`, given as a value (v0.81). What else keeps
+    /// the call from compiling is part of the fix: an array that is not
+    /// `mut`, or that is only lent for reading.
+    fn lend_mut_fix(&self, name: &str, place: &Expr, written: &str) -> String {
+        let call = format!("Lend the array mutably: `{name}({written})`.");
+        let Some((root, _, _)) = place_parts(place) else {
+            return call;
+        };
+        let Some(binding) = self.lookup_quiet(root) else {
+            return call;
+        };
+        match &binding.ty {
+            Type::Ref(inner) => {
+                if let Some(fix) = self.loop_borrow_fix(root, binding.span) {
+                    return format!("{fix} {call}");
+                }
+                format!("`{root}` is lent to be read only. Declare it as `{root}: &mut {inner}`, pass `&mut` where the function is called, and write `{name}({written})`.")
+            }
+            Type::RefMut(_) => call,
+            _ if binding.mutable || self.is_capture(root) => call,
+            _ => match self.loop_var_fix(root, binding.span) {
+                Some(fix) => format!("{call} {fix}"),
+                None => match self.copied_name(root, binding.span) {
+                    // A copy, such as a name in a `match` arm: the call goes
+                    // to the `mut` copy, and what was matched stays.
+                    Some(fresh) => {
+                        let text = expr_text(place);
+                        let rest = &text[root.len()..];
+                        let written = written.replacen(
+                            &format!("&mut {text}"),
+                            &format!("&mut {fresh}{rest}"),
+                            1,
+                        );
+                        format!("`{root}` is a copy that cannot change. Write `mut {fresh} := clone({root})` as the first line of the block that line {} opens, `{name}({written})` here, and `{fresh}` in place of `{root}` in all of it; what `{root}` was copied from stays as it is.", crate::sources::local_line(binding.span.start.line))
+                    }
+                    None => format!("{call} {}", self.declare_mut(root, binding.span)),
+                },
+            },
         }
     }
 

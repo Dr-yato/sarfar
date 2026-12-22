@@ -1,0 +1,10 @@
+decide(code: Option[string], approved: string) -> string {
+    return match code {
+        Some(approved) { "PAY" }
+        else { "hold" }
+    }
+}
+
+main {
+    echo(decide(Option.Some(value: "X"), "A"))
+}

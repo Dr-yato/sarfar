@@ -36,6 +36,41 @@ pub(crate) fn names_in(expr: &Expr) -> Vec<String> {
     walker.names
 }
 
+/// [`names_in`] of a `match` arm: its guard and its body (v0.81).
+pub(crate) fn names_in_arm(arm: &MatchArm) -> HashSet<String> {
+    let mut walker = Walker::default();
+    if let Some(guard) = &arm.guard {
+        walker.expr(guard);
+    }
+    walker.block(&arm.body);
+    walker.met
+}
+
+/// What a body is like, for the cost of checking it (v0.81).
+#[derive(Default)]
+pub(crate) struct Outline {
+    /// Its statements and expressions.
+    pub(crate) nodes: u64,
+    /// Every name in it: of a value, a function, a field, or a method.
+    pub(crate) mentions: HashSet<String>,
+}
+
+/// The [`Outline`] of a body and the clauses before it.
+pub(crate) fn outline(contracts: &[Contract], body: &Block) -> Outline {
+    let mut walker = Walker::default();
+    for clause in contracts {
+        walker.expr(&clause.cond);
+    }
+    walker.block(body);
+    let mut mentions = walker.met;
+    mentions.extend(walker.calls.into_iter().map(|call| call.name));
+    mentions.extend(walker.fields);
+    Outline {
+        nodes: walker.nodes,
+        mentions,
+    }
+}
+
 /// A call met by [`Walker`]: the callee's name and where it is written.
 struct CallSite {
     name: String,
@@ -52,6 +87,12 @@ struct Applied {
 #[derive(Default)]
 struct Walker {
     names: Vec<String>,
+    /// The same names, to find one.
+    met: HashSet<String>,
+    /// The fields and methods named after a dot.
+    fields: Vec<String>,
+    /// Statements and expressions met.
+    nodes: u64,
     /// Calls by name, function values named (`map(&xs, f)`), and the
     /// statements `echo` counts as.
     calls: Vec<CallSite>,
@@ -68,7 +109,8 @@ struct Walker {
 
 impl Walker {
     fn name(&mut self, name: &str) {
-        if !self.names.iter().any(|n| n == name) {
+        if !self.met.contains(name) {
+            self.met.insert(name.to_string());
             self.names.push(name.to_string());
         }
     }
@@ -86,6 +128,7 @@ impl Walker {
     }
 
     fn stmt(&mut self, stmt: &Stmt) {
+        self.nodes += 1;
         match stmt {
             Stmt::Let { name, init, .. } => {
                 self.binders.push(name.clone());
@@ -185,6 +228,10 @@ impl Walker {
     }
 
     fn expr(&mut self, expr: &Expr) {
+        self.nodes += 1;
+        if let Expr::Field { field, .. } = expr {
+            self.fields.push(field.clone());
+        }
         match expr {
             Expr::Int { .. }
             | Expr::Float { .. }

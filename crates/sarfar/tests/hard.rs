@@ -1167,6 +1167,8 @@ fn a_worker_that_dies_is_a_diagnostic_not_a_dead_command() {
         ("-TERM", "ended abnormally (signal 15, SIGTERM", true),
         ("-KILL", "ended abnormally (signal 9, SIGKILL", false),
     ] {
+        // The wait below is for this run's log, not the one before.
+        let _ = fs::remove_file(&log);
         let mut command = sarfar();
         command
             .args(["run", "--hard-seconds", "60", "--audit"])

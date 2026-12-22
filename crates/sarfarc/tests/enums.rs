@@ -248,7 +248,7 @@ main {
 fn bad_patterns_are_rejected() {
     for arms in [
         "Triangle {\n        }\n        else {\n        }",
-        "Circle(radius) {\n        }\n        else {\n        }",
+        "Rect(width) {\n        }\n        else {\n        }",
         "Empty {\n        }\n        Empty {\n        }\n        else {\n        }",
         "else {\n        }\n        Empty {\n        }",
     ] {

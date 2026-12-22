@@ -264,6 +264,13 @@ Typing rules of the eight changes described in `grammar.md` ("Less friction wher
 
 Hover shows `nothing` on a call of a function without a result, and its signature without `->`. Signature help shows a built-in called as a method with its own parameters, the first of which is the value before the dot, and completion after a dot offers the built-ins that take an array, a string, a number, or `money` first, each with the call it stands for.
 
+### The errors AI-written programs still make (v0.81)
+
+- **A lone name in a variant with one field.** `V(n)`, where the variant `V` has exactly one field `f` and `n` is not `f`, is typed as `V(f: n)`, and `V(_)` as `V(f: _)`. The names it refuses are listed in `grammar.md`.
+- **Names of a pattern with an error** have the error type, so their uses report nothing: also a name that two alternatives of an or-pattern bind at different types, or that only a later one binds. An arithmetic operator whose left operand has the error type checks the right one and reports nothing about the pair; until now it took the left one for an `int`.
+- **A `&mut` borrow passed on.** An argument that is the name of a `&mut T` binding, where a built-in or the prelude's `sort_by` takes `&mut T`, is typed as `&mut name`. A name of any other type is `SFR-E0008` as before.
+- **An `Option` or a `Result` read in place.** The first argument of `Option.unwrap_or`, `unwrap_or_else`, and `expect`, and of `Result`'s three and `ok`, as a method or a plain call, is typed as `clone(place)` when it is a field, an element, or the name of a borrow, and every type argument of its type is a copied type other than a function.
+
 ### Dates (v0.73)
 
 `date` is a built-in type, written like `money`: `date(y, m, d) -> date`, `parse_date(s) -> Result[date, string]`, and the readers `year`, `month`, `day`, `weekday`, `day_of_year`, `days_in_month` (`int`), `start_of_month` and `end_of_month` (`date`), with `is_leap_year(y: int) -> bool`. `MonthEnd` (`Clamp`, `Reject`) and `DayCount` (`Actual`, `Thirty360European`, `Thirty360BondBasis`, `Thirty360US`) are enums of the prelude, reserved and copied like `Rounding`. Every convention that could go two ways is an argument:

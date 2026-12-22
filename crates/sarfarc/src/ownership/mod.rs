@@ -26,6 +26,7 @@
 //! and is `SFR-E0030` only if the path reaches the next iteration.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, ErrorId, MAX_DIAGNOSTICS};
@@ -140,14 +141,58 @@ struct LoopMove {
     depth: u32,
     /// Where it goes among the diagnostics, so they stay in source order.
     order: usize,
+    /// What took the value, for the fix.
+    to: Taker,
 }
+
+/// What a value was moved into, for the fixes of `SFR-E0028` and
+/// `SFR-E0030` (v0.81).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Taker {
+    /// Argument `index` of a call of the declared function `callee`,
+    /// written as the name alone.
+    Param { callee: String, index: usize },
+    /// A closure that uses it.
+    Closure,
+    /// Anything else: a field, an element, another local, a loop.
+    Other,
+}
+
+/// One move of a value: where, and into what.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Taken {
+    pub(crate) span: Span,
+    pub(crate) to: Taker,
+}
+
+/// The moves behind one `SFR-E0028` or `SFR-E0030` (v0.81), for
+/// `lend_fix.rs`, which writes the fix.
+#[derive(Clone)]
+pub(crate) struct Blame {
+    /// The local or parameter that was moved.
+    pub(crate) name: String,
+    /// Every move that may have happened before the use, or the one move
+    /// in a loop.
+    pub(crate) moves: Vec<Taken>,
+    /// A name for a copy that nothing in scope has.
+    pub(crate) copy: String,
+}
+
+/// Moves remembered for one binding, at most: a use after more of them
+/// names the first few.
+const MAX_TAKEN: usize = 8;
+
+/// Whether a binding is live, `None`, or else the moves that took its
+/// value. Shared between the states of the paths, so that a state costs no
+/// more than one that only knew whether the value is there.
+type Moved = Option<Rc<[Taken]>>;
 
 /// The state of one path through a function body (v0.69): which bindings
 /// are live, the moves in loops still waiting, and whether the path has
 /// ended (`return`, `panic`, `break`, `continue`) before the point checked.
 #[derive(Clone)]
 struct PathState {
-    live: Vec<HashMap<String, bool>>,
+    live: Vec<HashMap<Rc<str>, Moved>>,
     pending: Vec<LoopMove>,
     ended: bool,
 }
@@ -163,17 +208,19 @@ struct LoopCx {
 
 struct Slot {
     ty: Type,
-    live: bool,
+    moved: Moved,
     /// `loop_depth` of the block that introduced this binding.
     intro_depth: u32,
 }
 
-pub fn check_moves(
+/// The diagnostics in source order, each with the moves behind it when it
+/// is about a moved value.
+pub(crate) fn check_moves(
     file: &str,
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
-) -> Vec<Diagnostic> {
+) -> Vec<(Diagnostic, Option<Blame>)> {
     let mut cx = Checker {
         looked_ahead: 0,
         file: file.to_string(),
@@ -205,6 +252,7 @@ pub fn check_moves(
             .collect(),
         closure_loan: false,
         pending: Vec::new(),
+        into: Taker::Other,
         ended: false,
         loops: Vec::new(),
         order: 0,
@@ -269,11 +317,11 @@ pub fn check_moves(
     // A move in a loop is reported when its path is known, but in the
     // place it has among the others.
     let mut diagnostics = cx.diagnostics;
-    diagnostics.sort_by_key(|(order, _)| *order);
+    diagnostics.sort_by_key(|(order, ..)| *order);
     diagnostics
         .into_iter()
         .take(MAX_DIAGNOSTICS)
-        .map(|(_, d)| d)
+        .map(|(_, d, blame)| (d, blame))
         .collect()
 }
 
@@ -288,8 +336,8 @@ struct Checker<'a> {
     source: String,
     types: &'a HashMap<Span, Type>,
     /// Each with its place in source order (v0.69).
-    diagnostics: Vec<(usize, Diagnostic)>,
-    scopes: Vec<HashMap<String, Slot>>,
+    diagnostics: Vec<(usize, Diagnostic, Option<Blame>)>,
+    scopes: Vec<HashMap<Rc<str>, Slot>>,
     loop_depth: u32,
     /// One entry per call whose arguments are being checked, innermost last.
     calls: Vec<CallCx>,
@@ -312,6 +360,9 @@ struct Checker<'a> {
     /// Moves in loops on the current path, not yet known to reach the next
     /// iteration (v0.69).
     pending: Vec<LoopMove>,
+    /// Set right before checking a name written as an argument of a
+    /// declared function (v0.81); `expr` consumes it.
+    into: Taker,
     /// The current path has ended: it left the function, or the loop's
     /// iteration (v0.69).
     ended: bool,
@@ -905,6 +956,7 @@ impl Checker<'_> {
 
     fn expr(&mut self, expr: &Expr, mode: Mode) {
         let site = self.move_site.take();
+        let into = std::mem::replace(&mut self.into, Taker::Other);
         match expr {
             Expr::Error { .. }
             | Expr::Int { .. }
@@ -936,7 +988,9 @@ impl Checker<'_> {
             }
             Expr::Name { name, span } => {
                 self.name_site = site;
+                self.into = into;
                 self.use_name(name, *span, mode);
+                self.into = Taker::Other;
                 self.name_site = None;
             }
             Expr::Clone { expr, .. } => match expr.as_ref() {
@@ -1107,7 +1161,15 @@ impl Checker<'_> {
                     *span,
                     Site::Arg { callee, index: i },
                 ),
-                _ => self.expr(arg, Mode::Move),
+                _ => {
+                    if let (Expr::Name { .. }, Some(callee)) = (arg, callee) {
+                        self.into = Taker::Param {
+                            callee: callee.to_string(),
+                            index: i,
+                        };
+                    }
+                    self.expr(arg, Mode::Move)
+                }
             }
         }
         if let Some(cx) = self.calls.pop() {
@@ -1300,23 +1362,23 @@ impl Checker<'_> {
 
     fn use_name(&mut self, name: &str, span: Span, mode: Mode) {
         let depth = self.loop_depth;
-        let Some((ty, live, intro)) = self
+        let Some((ty, moved, intro)) = self
             .lookup(name)
-            .map(|slot| (slot.ty.clone(), slot.live, slot.intro_depth))
+            .map(|slot| (slot.ty.clone(), slot.moved.clone(), slot.intro_depth))
         else {
             return;
         };
-        if !live {
+        if let Some(moves) = moved {
+            // `lend_fix.rs` writes the fix.
             self.emit(
                 ErrorId::UseAfterMove,
                 span,
                 format!("use of moved value `{name}`"),
-                Some(format!(
-                    "Clone it before the move with `clone({name})`, or pass `&{name}` to a function that borrows it."
-                )),
+                None,
                 Some(ty.to_string()),
                 Some("moved".into()),
             );
+            self.blame(name, moves.to_vec());
             return;
         }
         if let Some(holder) = self.loan_on(name, true) {
@@ -1440,6 +1502,11 @@ impl Checker<'_> {
         }
         // SFR-E0030 once the path is known to reach the next iteration
         // (v0.69).
+        let to = if self.capturing {
+            Taker::Closure
+        } else {
+            self.into.clone()
+        };
         if intro < depth {
             let order = self.next_order();
             self.pending.push(LoopMove {
@@ -1449,9 +1516,32 @@ impl Checker<'_> {
                 intro,
                 depth,
                 order,
+                to: to.clone(),
             });
         }
-        self.mark_moved(name);
+        self.set_moved(name, Some(Rc::new([Taken { span, to }])));
+    }
+
+    /// Attach what moved `name` to the diagnostic just emitted.
+    fn blame(&mut self, name: &str, moves: Vec<Taken>) {
+        let mut copy = format!("{name}_copy");
+        while self.resolve(&copy).is_some() || self.user_fns.contains(&copy) {
+            copy.push('_');
+        }
+        // Past the cap on diagnostics nothing was added, and the last one
+        // keeps the moves it has.
+        if let Some((_, diagnostic, blame @ None)) = self.diagnostics.last_mut() {
+            if diagnostic.id != ErrorId::UseAfterMove.code()
+                && diagnostic.id != ErrorId::MoveInLoop.code()
+            {
+                return;
+            }
+            *blame = Some(Blame {
+                name: name.to_string(),
+                moves,
+                copy,
+            });
+        }
     }
 
     /// Index of the scope that holds `name`.
@@ -1465,10 +1555,10 @@ impl Checker<'_> {
         let intro_depth = self.loop_depth;
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(
-                name.to_string(),
+                name.into(),
                 Slot {
                     ty,
-                    live: true,
+                    moved: None,
                     intro_depth,
                 },
             );
@@ -1476,18 +1566,13 @@ impl Checker<'_> {
     }
 
     fn reinit(&mut self, name: &str) {
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(slot) = scope.get_mut(name) {
-                slot.live = true;
-                return;
-            }
-        }
+        self.set_moved(name, None);
     }
 
-    fn mark_moved(&mut self, name: &str) {
+    fn set_moved(&mut self, name: &str, moved: Moved) {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(slot) = scope.get_mut(name) {
-                slot.live = false;
+                slot.moved = moved;
                 return;
             }
         }
@@ -1514,7 +1599,7 @@ impl Checker<'_> {
                 .map(|scope| {
                     scope
                         .iter()
-                        .map(|(name, slot)| (name.clone(), slot.live))
+                        .map(|(name, slot)| (name.clone(), slot.moved.clone()))
                         .collect()
                 })
                 .collect(),
@@ -1527,9 +1612,9 @@ impl Checker<'_> {
     /// has and the checker no longer has are ignored.
     fn restore(&mut self, snap: &PathState) {
         for (scope, saved) in self.scopes.iter_mut().zip(&snap.live) {
-            for (name, live) in saved {
+            for (name, moved) in saved {
                 if let Some(slot) = scope.get_mut(name) {
-                    slot.live = *live;
+                    slot.moved.clone_from(moved);
                 }
             }
         }
@@ -1625,12 +1710,15 @@ impl Checker<'_> {
                 ErrorId::MoveInLoop,
                 pending.span,
                 format!("cannot move `{name}` inside a loop; it was declared outside the loop"),
-                Some(format!(
-                    "Clone it on each use with `clone({name})`, borrow it with `&{name}`, move it once before the loop, or `return` right after the move."
-                )),
+                None,
                 Some(pending.ty.to_string()),
                 Some("moved inside a loop".into()),
             );
+            let moves = vec![Taken {
+                span: pending.span,
+                to: pending.to.clone(),
+            }];
+            self.blame(name, moves);
         }
     }
 
@@ -1672,6 +1760,7 @@ impl Checker<'_> {
             order,
             Diagnostic::new(&self.file, &self.source, id, span, message, suggestion)
                 .with_types(expected, actual),
+            None,
         ));
     }
 }
@@ -1692,12 +1781,7 @@ fn join(a: PathState, b: PathState) -> PathState {
         .zip(&b.live)
         .map(|(sa, sb)| {
             sa.iter()
-                .map(|(name, live)| {
-                    (
-                        name.clone(),
-                        *live && sb.get(name).copied().unwrap_or(false),
-                    )
-                })
+                .map(|(name, moved)| (name.clone(), join_moved(moved, sb.get(name))))
                 .collect()
         })
         .collect();
@@ -1711,6 +1795,19 @@ fn join(a: PathState, b: PathState) -> PathState {
         live,
         pending,
         ended: a.ended,
+    }
+}
+
+/// Live only where both paths left it live; else the moves of both.
+fn join_moved(a: &Moved, b: Option<&Moved>) -> Moved {
+    match (a, b) {
+        (Some(a), Some(Some(b))) if !Rc::ptr_eq(a, b) => {
+            let new = b.iter().filter(|one| !a.contains(one));
+            Some(a.iter().chain(new).take(MAX_TAKEN).cloned().collect())
+        }
+        (Some(a), _) => Some(a.clone()),
+        (None, Some(b)) => b.clone(),
+        (None, None) => Some(Rc::new([])),
     }
 }
 

@@ -1,0 +1,75 @@
+// Helpers that read a list, `Some(d)`, and two shapes with borrows that
+// first attempts at accounting programs keep writing (v0.81).
+
+struct Invoice {
+    number: string,
+    amount: money[EUR],
+    due: Option[date],
+    paid: Option[money[EUR]]
+}
+
+enum Posting {
+    Debit(amount: money[EUR]),
+    Credit(amount: money[EUR]),
+    Note(text: string)
+}
+
+// Only reads `weights`, so it borrows them: `&[decimal]`. Declared as
+// `[decimal]`, the first call would take the list, and the second one is
+// SFR-E0028, whose fix is this declaration.
+spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]] {
+    return allocate(total, weights)
+}
+
+// `paid` is an `Option` of a copied type: reading it through the borrow
+// `inv` takes nothing out of the invoice.
+open_amount(inv: &Invoice) -> money[EUR] {
+    return inv.amount - inv.paid.unwrap_or(money(0d, "EUR"))
+}
+
+// `Some` has one field, `value`. A name alone stands for it.
+is_late(inv: &Invoice, today: date) -> bool {
+    return match inv.due {
+        Some(d) { d < today }
+        None { false }
+    }
+}
+
+// `numbers` already is a `&mut` borrow: a built-in takes it as it is.
+collect_late(numbers: &mut [string], invoices: &[Invoice], today: date) {
+    for inv in invoices {
+        if is_late(inv, today) {
+            push(numbers, inv.number)
+        }
+    }
+    sort(numbers)
+}
+
+// `_` alone is any value of the one field.
+signed(p: Posting) -> money[EUR] {
+    return match p {
+        Debit(m) { m }
+        Credit(m) { -m }
+        Note(_) { money(0d, "EUR") }
+    }
+}
+
+main {
+    weights := [1.5d, 2.5d, 4d]
+    echo(spread(money(100.00d, "EUR"), weights))
+    echo(spread(money(9.99d, "EUR"), weights))
+
+    invoices := [Invoice(number: "R-2", amount: money(80.00d, "EUR"), due: Option.Some(value: date(2026, 11, 30)), paid: Option.Some(value: money(30.00d, "EUR"))), Invoice(number: "R-1", amount: money(20.00d, "EUR"), due: Option.Some(value: date(2026, 11, 1)), paid: Option.None), Invoice(number: "R-3", amount: money(5.00d, "EUR"), due: Option.None, paid: Option.None)]
+    for inv in &invoices {
+        echo("{inv.number}: {open_amount(inv)} open")
+    }
+    mut late: [string] := []
+    collect_late(&mut late, invoices, date(2026, 12, 22))
+    echo(late)
+
+    mut balance := money(0d, "EUR")
+    for p in [Posting.Debit(amount: money(12.50d, "EUR")), Posting.Note(text: "checked"), Posting.Credit(amount: money(2.50d, "EUR"))] {
+        balance = balance + signed(p)
+    }
+    echo(balance)
+}

@@ -1,0 +1,9 @@
+spread(total: money[EUR], weights: [decimal]) -> [money[EUR]] {
+    return allocate(total, weights)
+}
+
+main {
+    weights := [1d, 2d]
+    echo(spread(money(90.00d, "EUR"), weights))
+    echo(spread(money(9.00d, "EUR"), weights))
+}

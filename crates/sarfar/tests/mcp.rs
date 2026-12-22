@@ -543,6 +543,40 @@ fn check_reports_what_sarfar_check_reports() {
 }
 
 #[test]
+fn check_names_one_edit_for_the_errors_agents_make() {
+    // v0.81: the fix an agent reads is the text to write.
+    let mut server = Server::ready();
+    for (source, id, fix) in [
+        (
+            "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    echo(size(a))\n    echo(size(a))\n}\n",
+            "SFR-E0028",
+            "on line 1 write `size(xs: &[int]) -> int`",
+        ),
+        (
+            "main {\n    m: Map[int, int] := {}\n    mut m = m\n    echo(m)\n}\n",
+            "SFR-E0005",
+            "write `mut m: Map[int, int] := {}`. Then remove this line",
+        ),
+        (
+            "const LIMIT := 1\n\nmain {\n    match Option.Some(value: 1) {\n        Some(LIMIT) { echo(1) }\n        else { }\n    }\n}\n",
+            "SFR-E0043",
+            "`Some(value) if value == LIMIT`",
+        ),
+    ] {
+        let result = server.call("sarfar_check", json!({"source": source}));
+        assert_eq!(result["isError"], true);
+        let diagnostic = first_diagnostic(&result);
+        assert_eq!(diagnostic["id"], id);
+        let text = diagnostic["suggested_fix"].as_str().unwrap();
+        assert!(text.contains(fix), "{text}");
+    }
+    let accepted = "f(xs: &mut [int], o: &Option[int]) -> int {\n    push(xs, o.unwrap_or(0))\n    return match o {\n        Some(n) { n }\n        None { 0 }\n    }\n}\n\nmain {\n    mut xs := [1]\n    o := Option.Some(value: 4)\n    echo(f(&mut xs, o))\n    echo(xs)\n}\n";
+    let result = server.call("sarfar_run", json!({"source": accepted}));
+    assert_eq!(structured(&result)["stdout"], "4\n[1, 4]\n");
+    server.finish();
+}
+
+#[test]
 fn check_follows_a_return_to_the_end_of_its_path() {
     // v0.69: a value returned inside a loop is not moved for the paths that
     // go on, and a move that reaches the next iteration is still SFR-E0030.

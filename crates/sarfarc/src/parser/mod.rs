@@ -10,6 +10,7 @@ use crate::lexer::{Tk, Token, TokenKind, I64_MIN_MAGNITUDE};
 use crate::span::Span;
 
 mod items;
+mod let_fix;
 mod literals;
 mod stmts;
 mod values;
@@ -37,8 +38,12 @@ pub fn parse(file: &str, source: &str, mut tokens: Vec<Token>) -> ParseOutput {
         diagnostics: Vec::new(),
         depth: 0,
         aborted: false,
+        lets: Vec::new(),
     };
     let program = parser.parse_program();
+    if !parser.lets.is_empty() {
+        let_fix::write_fixes(source, &program, &parser.lets, &mut parser.diagnostics);
+    }
     ParseOutput {
         program,
         diagnostics: parser.diagnostics,
@@ -62,6 +67,8 @@ struct Parser<'a> {
     depth: u32,
     /// Set after `SFR-E0046`: parsing jumped to the end of the input.
     aborted: bool,
+    /// The bindings written with `=`, whose fixes are written at the end.
+    lets: Vec<let_fix::Pending>,
 }
 
 impl Parser<'_> {

@@ -152,7 +152,7 @@ impl Checker<'_> {
             let ty = self
                 .scopes
                 .get(a.scope)
-                .and_then(|scope| scope.get(name))
+                .and_then(|scope| scope.get(name.as_str()))
                 .map(|slot| slot.ty.referent().clone());
             match ty {
                 Some(Type::Array(elem)) if elem.is_copy() => {

@@ -18,7 +18,7 @@ the first partner pays USD 569.70
 `invoice.jsonl` holds one record per line (shown here as written; the hash is of the file's text, and `sarfar` is the version that wrote it):
 
 ```json
-{"record":"header","seq":1,"sarfar":"0.80.0","files":[{"file":"audited_invoice.sfr","sha256":"fffb8afa45a122da43ab152b5336ce3f87e7e20e02acffba472ba1576798d037"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true}
+{"record":"header","seq":1,"sarfar":"0.81.0","files":[{"file":"audited_invoice.sfr","sha256":"fffb8afa45a122da43ab152b5336ce3f87e7e20e02acffba472ba1576798d037"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true}
 {"record":"rounding","seq":2,"file":"audited_invoice.sfr","line":21,"function":"vat","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"251.6645","result":"251.66","difference":"-0.0045"}
 {"record":"split","seq":3,"file":"audited_invoice.sfr","line":35,"function":"main","currency":"EUR","amount":"1576.21","parts":3,"rule":"First","result":["525.41","525.40","525.40"]}
 {"record":"conversion","seq":4,"file":"audited_invoice.sfr","line":36,"function":"main","builtin":"convert","rule":"HalfEven","from":"EUR","to":"USD","amount":"525.41","rate":"1.0843","exact":"569.702063","result":"569.70","difference":"-0.002063"}
