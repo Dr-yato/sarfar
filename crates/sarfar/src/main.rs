@@ -336,7 +336,7 @@ COMMANDS:
         --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
         --max-request BYTES              The longest request line read (default 8M)
         --max-result BYTES               The largest tool result returned (default 16M)
-    build                                Not implemented in v0.80
+    build                                Not implemented in v0.81
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -345,7 +345,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.80
+    2    usage error, or a command that is not implemented in v0.81
     3    input/output error (missing file, unreadable path, scaffold conflict)
     4    call: the function returned the Err of its Result
     5    call: refused for what the caller passed (not an entry, or arguments refused)
@@ -358,9 +358,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.80");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.81");
     eprintln!(
-        "note: v0.80 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.81 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }

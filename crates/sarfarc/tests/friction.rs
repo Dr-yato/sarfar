@@ -744,7 +744,11 @@ main {
 }
 ";
     let d = only(immutable, "SFR-E0033");
-    assert!(fix(&d).contains("`mut xs := ...`"), "{}", fix(&d));
+    assert!(
+        fix(&d).contains("on line 2 write `mut xs := [1]`"),
+        "{}",
+        fix(&d)
+    );
     let shared = "\
 add(xs: &[int]) -> int {
     xs.push(1)

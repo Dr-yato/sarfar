@@ -245,7 +245,7 @@ impl Checker {
                 _ if !binding.mutable => {
                     let fix = match self.loop_var_fix(name, binding.span) {
                         Some(fix) if !fix.is_empty() => fix,
-                        _ => format!("Declare it with `mut {name} := ...`."),
+                        _ => self.declare_mut(name, binding.span),
                     };
                     self.emit(
                         ErrorId::BorrowMutability,
@@ -420,7 +420,18 @@ impl Checker {
         // fixed waits until the other arguments are checked (v0.45), so
         // `apply(fn(x) { x + 1 }, 41)` learns `T` from `41` first.
         let mut waiting = Vec::new();
+        // `sort_by(rows, f)` with `rows: &mut [T]` (v0.81).
+        let of_prelude = self.prelude_fns.contains(name);
+        let reborrowed: Vec<Option<Expr>> = args
+            .iter()
+            .enumerate()
+            .map(|(idx, arg)| match sig.params.get(idx) {
+                Some(Type::RefMut(_)) if of_prelude => self.reborrowed(arg),
+                _ => None,
+            })
+            .collect();
         for (idx, arg) in args.iter().enumerate() {
+            let arg = reborrowed[idx].as_ref().unwrap_or(arg);
             self.allow_borrow = true;
             if let Some(param) = sig.params.get(idx) {
                 if self.lambda_waits(arg, param, &subst) {
@@ -447,6 +458,7 @@ impl Checker {
             }
             self.allow_borrow = false;
         }
+        self.note_option_read(name, args);
         // An argument that already failed explains a type parameter nothing
         // fixed (v0.45): a closure still waiting for one gets the poison
         // type for it, not `SFR-E0069`, and the call no `SFR-E0048`.

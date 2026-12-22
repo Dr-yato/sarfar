@@ -161,6 +161,7 @@ fn fmt_bindings(bindings: &[PatBinding]) -> String {
         .iter()
         .map(|b| match &b.pattern {
             Pattern::Name { name, .. } if *name == b.field => b.field.clone(),
+            Pattern::Wildcard(_) if b.stands_alone() => "_".to_string(),
             pattern => format!("{}: {}", b.field, fmt_pattern(pattern, false)),
         })
         .collect::<Vec<_>>()

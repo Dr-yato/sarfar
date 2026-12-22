@@ -3642,6 +3642,43 @@ fn decimal_division_hovers_helps_and_reports_like_check() {
 }
 
 #[test]
+fn a_name_alone_in_a_variant_pattern_is_a_local_in_the_editor() {
+    // v0.81: `Circle(r)` for `Circle(radius: r)`.
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/lone.sfr";
+    let text = "enum Shape {\n    Circle(radius: int),\n    Empty\n}\n\nmain {\n    match Shape.Circle(radius: 2) {\n        Circle(r) { echo(r + 1) }\n        Empty { }\n    }\n}\n";
+    open(&mut client, uri, text);
+    assert_eq!(client.diagnostics_for(uri), Vec::<Value>::new());
+    for (needle, offset) in [("Circle(r)", 7), ("echo(r", 5)] {
+        let position = lsp_pos(text, needle, 0, offset);
+        let reply = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let shown = reply["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(shown.contains("int"), "{reply}");
+        let reply = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        assert_eq!(
+            reply["result"]["range"]["start"],
+            lsp_pos(text, "Circle(r)", 0, 7),
+            "{reply}"
+        );
+    }
+    // A name that would match everything is reported as `sarfar check` does.
+    let wrong = text.replace("Circle(r)", "Circle(Big)");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": wrong}]}),
+    );
+    let diagnostics = client.diagnostics_for(uri);
+    assert_eq!(diagnostics[0]["code"], "SFR-E0043");
+    client.finish();
+}
+
+#[test]
 fn the_shapes_of_v0_72_hover_complete_help_and_report_like_check() {
     // v0.72: a function without a result, built-ins as methods, lent
     // places, and a loop over a borrow, in the editor.

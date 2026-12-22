@@ -399,6 +399,7 @@ impl Parser<'_> {
                         diagnostics: Vec::new(),
                         depth: self.depth,
                         aborted: false,
+                        lets: Vec::new(),
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {
@@ -407,6 +408,11 @@ impl Parser<'_> {
                             Some("An interpolation contains exactly one expression.".into()),
                         );
                     }
+                    let before = self.diagnostics.len();
+                    self.lets.extend(sub.lets.drain(..).map(|mut binding| {
+                        binding.diagnostic += before;
+                        binding
+                    }));
                     self.diagnostics.append(&mut sub.diagnostics);
                     parts.push(StrPart::Expr(expr));
                     if sub.aborted {

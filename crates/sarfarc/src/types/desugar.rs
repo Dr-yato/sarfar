@@ -11,11 +11,15 @@ use crate::span::Span;
 /// Picks a new name for the callee of the call at a span, if it has one.
 pub(super) type Rename<'a> = &'a dyn Fn(Span, &str) -> Option<String>;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rewrite_program(
     program: &Program,
     calls: &HashMap<Span, Expr>,
     units: &HashSet<Span>,
+    one_field: &HashMap<Span, String>,
     lends: &HashSet<Span>,
+    reborrows: &HashSet<Span>,
+    read_options: &HashSet<Span>,
     reads: &HashSet<Span>,
 ) -> Program {
     let rw = Rewriter {
@@ -23,7 +27,10 @@ pub(super) fn rewrite_program(
         calls,
         rename: None,
         units: Some(units),
+        one_field: Some(one_field),
         lends: Some(lends),
+        reborrows: Some(reborrows),
+        read_options: Some(read_options),
         reads: Some(reads),
     };
     let mut items = Vec::with_capacity(program.items.len());
@@ -93,10 +100,18 @@ pub(super) struct Rewriter<'a> {
     /// Names in patterns that are unit variants (v0.31); see
     /// [`Rewriter::bindings`].
     units: Option<&'a HashSet<Span>>,
+    /// The names in `Some(d)` (v0.81), with the field each binds.
+    one_field: Option<&'a HashMap<Span, String>>,
     /// Places lent without a written `&` (v0.72), by span: a call
     /// argument where the parameter is `&T`, and the source of a `for`
     /// loop over a borrow. Each gets its `&` written here.
     lends: Option<&'a HashSet<Span>>,
+    /// Names of `&mut` borrows passed on without a written `&mut` to a
+    /// built-in that takes one (v0.81), by span.
+    reborrows: Option<&'a HashSet<Span>>,
+    /// Places holding an `Option` or a `Result` that the call they are
+    /// written in only copies (v0.81), by span.
+    read_options: Option<&'a HashSet<Span>>,
     /// `&place` arguments that a reading built-in reads (v0.72), by the
     /// span of the borrow.
     reads: Option<&'a HashSet<Span>>,
@@ -110,7 +125,10 @@ impl<'a> Rewriter<'a> {
             calls,
             rename: Some(rename),
             units: None,
+            one_field: None,
             lends: None,
+            reborrows: None,
+            read_options: None,
             reads: None,
         }
     }
@@ -133,12 +151,20 @@ impl<'a> Rewriter<'a> {
             }
         }
         let out = self.expr(expr);
-        let implicit = self.lends.is_some_and(|l| l.contains(&expr.span()));
+        let at = expr.span();
+        if place_parts(&out).is_some() && self.read_options.is_some_and(|r| r.contains(&at)) {
+            return Expr::Clone {
+                expr: Box::new(out),
+                span: at,
+            };
+        }
+        let mutable = self.reborrows.is_some_and(|r| r.contains(&at));
+        let implicit = mutable || self.lends.is_some_and(|l| l.contains(&at));
         if !implicit || matches!(out, Expr::Borrow { .. }) {
             return out;
         }
         Expr::Borrow {
-            mutable: false,
+            mutable,
             span: expr.span(),
             expr: Box::new(out),
         }
@@ -162,8 +188,13 @@ impl<'a> Rewriter<'a> {
                 fields: fields
                     .iter()
                     .map(|b| PatBinding {
+                        // `Some(d)` is `Some(value: d)` (v0.81).
+                        field: match self.one_field.and_then(|f| f.get(&b.field_span)) {
+                            Some(field) if b.stands_alone() => field.clone(),
+                            _ => b.field.clone(),
+                        },
+                        field_span: b.field_span,
                         pattern: self.pattern(&b.pattern),
-                        ..b.clone()
                     })
                     .collect(),
             },
@@ -287,7 +318,7 @@ impl<'a> Rewriter<'a> {
                 span,
             } => Stmt::LetTuple {
                 mutable: *mutable,
-                pattern: pattern.clone(),
+                pattern: self.pattern(pattern),
                 init: self.expr(init),
                 span: *span,
             },
@@ -330,7 +361,7 @@ impl<'a> Rewriter<'a> {
                 name: name.clone(),
                 name_span: *name_span,
                 index: index.clone(),
-                pattern: pattern.clone(),
+                pattern: pattern.as_ref().map(|p| self.pattern(p)),
                 iter: self.lent(iter),
                 body: self.block(body),
                 span: *span,

@@ -1,8 +1,9 @@
 //! Blocks and statements.
 
+use super::let_fix::Pending;
 use super::Parser;
 use crate::ast::*;
-use crate::diagnostics::ErrorId;
+use crate::diagnostics::{ErrorId, MAX_DIAGNOSTICS};
 use crate::lexer::{Tk, TokenKind};
 use crate::span::{Pos, Span};
 
@@ -224,7 +225,7 @@ impl Parser<'_> {
     fn parse_fields_pattern(&mut self) -> Pattern {
         let (name, span) = self.expect_ident();
         self.bump();
-        let fields = self.parse_pattern_bindings();
+        let fields = self.parse_pattern_bindings(&name);
         Pattern::Fields { name, span, fields }
     }
 
@@ -269,6 +270,33 @@ impl Parser<'_> {
         } else {
             None
         };
+        // `mut x = 1`, `x: int = 1`: one error, and the value is read, so
+        // nothing after it is reported (v0.81).
+        if self.at(Tk::Eq) {
+            let at = self.bump().span;
+            let known = self.diagnostics.len();
+            let init = self.parse_expr();
+            // Past the cap nothing is reported, and no fix is looked for.
+            if self.diagnostics.len() == known && known < MAX_DIAGNOSTICS {
+                // Which edit is right depends on where the name is bound:
+                // `let_fix.rs` writes it once the file is parsed.
+                self.error(at, "expected `:=` in a binding", None);
+                if self.diagnostics.len() > known {
+                    self.lets.push(Pending {
+                        name: name_span,
+                        diagnostic: known,
+                    });
+                }
+            }
+            return Stmt::Let {
+                mutable,
+                name,
+                name_span,
+                ty,
+                init,
+                span: Span::new(start, self.prev_span.end),
+            };
+        }
         if !self.eat(Tk::ColonEq) {
             self.error_here(
                 "expected `:=` in a binding",
@@ -800,7 +828,7 @@ impl Parser<'_> {
             if name == "_" {
                 Pattern::Wildcard(span)
             } else if !name.is_empty() && self.eat(Tk::LParen) {
-                let fields = self.parse_pattern_bindings();
+                let fields = self.parse_pattern_bindings(&name);
                 Pattern::Fields { name, span, fields }
             } else {
                 Pattern::Name { name, span }
@@ -835,10 +863,63 @@ impl Parser<'_> {
         None
     }
 
-    /// After `(` in a pattern: `field` or `field: pattern`, comma-separated.
-    pub(super) fn parse_pattern_bindings(&mut self) -> Vec<PatBinding> {
+    /// `Some(3)`, `Some((a, b))`, `Some(Paid(on))`, `Some(n @ 1..=9)` (v0.81): a pattern
+    /// where a field's name must come first. One error, which writes it
+    /// with the field, in place of one for every token after it. `None`
+    /// when a name, or `field:`, follows.
+    fn pattern_without_field(&mut self, owner: &str) -> Option<PatBinding> {
+        let nested = self.at(Tk::Ident)
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| matches!(t.kind, TokenKind::LParen | TokenKind::At));
+        let range = self.at(Tk::DotDot) || self.at(Tk::DotDotEq);
+        if !(nested || range || self.at(Tk::LParen) || self.literal_pattern_follows()) {
+            return None;
+        }
+        let known = self.diagnostics.len();
+        let start = self.peek().span;
+        let pattern = self.parse_pattern();
+        let span = start.merge(self.prev_span);
+        // The fields of the prelude's variants; others are declared where
+        // the parser does not look.
+        let field = match owner {
+            "Some" | "Ok" => "value",
+            "Err" => "error",
+            _ => "field",
+        };
+        if self.diagnostics.len() == known {
+            let text = crate::pretty::pattern_text(&pattern);
+            let whose = if field == "field" {
+                ", with the field's name as it is declared"
+            } else {
+                ""
+            };
+            self.error(
+                span,
+                format!("the pattern `{text}` needs the name of the field it is for"),
+                Some(format!("Write `{owner}({field}: {text})`{whose}.")),
+            );
+        }
+        Some(PatBinding {
+            field: field.to_string(),
+            field_span: start,
+            pattern,
+        })
+    }
+
+    /// After `owner(` in a pattern: `field` or `field: pattern`,
+    /// comma-separated.
+    pub(super) fn parse_pattern_bindings(&mut self, owner: &str) -> Vec<PatBinding> {
         let mut bindings = Vec::new();
         while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
+            if let Some(binding) = self.pattern_without_field(owner) {
+                bindings.push(binding);
+                if !self.eat(Tk::Comma) {
+                    break;
+                }
+                continue;
+            }
             let (field, field_span) = self.expect_ident();
             if field.is_empty() {
                 break;
@@ -848,6 +929,9 @@ impl Parser<'_> {
             // or-pattern, or `name @ pattern`.
             let pattern = if self.eat(Tk::Colon) {
                 self.parse_pattern()
+            } else if field == "_" {
+                // `Some(_)` (v0.81): any value of the one field.
+                Pattern::Wildcard(field_span)
             } else {
                 Pattern::Name {
                     name: field.clone(),

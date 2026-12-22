@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.80.0"
+        "sarfar 0.81.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -152,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.80"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.81"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -1494,6 +1494,56 @@ fn run_friction_example() {
         .output()
         .unwrap();
     assert!(fmt.status.success());
+}
+
+#[test]
+fn run_helpers_example() {
+    // v0.81: a helper that borrows the list it reads, `Some(d)`, a
+    // `&mut` borrow passed on to `push` and `sort`, and an `Option` of a
+    // copied type read through a borrow.
+    let file = workspace().join("examples").join("helpers.sfr");
+    let output = sarfar().arg("run").arg(&file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[EUR 18.75, EUR 31.25, EUR 50.00]\n[EUR 1.87, EUR 3.12, EUR 5.00]\nR-2: EUR 50.00 open\nR-1: EUR 20.00 open\nR-3: EUR 5.00 open\n[\"R-1\", \"R-2\"]\nEUR 10.00\n"
+    );
+    let fmt = sarfar()
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(fmt.status.success());
+}
+
+#[test]
+fn check_names_the_declaration_that_lends_a_list() {
+    let file = workspace()
+        .join("examples")
+        .join("errors")
+        .join("moved-into-a-helper.sfr");
+    let output = sarfar()
+        .arg("check")
+        .arg(&file)
+        .args(["--output", "json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["id"], "SFR-E0028");
+    let fix = "`spread` only reads `weights`, so let it be borrowed: on line 1 write `spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]]`. The calls stay as they are: each lends `weights`.";
+    assert_eq!(diagnostics[0]["suggested_fix"], fix);
+    let human = sarfar().arg("check").arg(&file).output().unwrap();
+    let text = String::from_utf8_lossy(&human.stdout).to_string()
+        + &String::from_utf8_lossy(&human.stderr);
+    assert!(text.contains(fix), "{text}");
 }
 
 #[test]

@@ -1040,7 +1040,11 @@ pub struct MatchArm {
 
 /// `field` binds the field to a local of the same name, and is held as
 /// `Pattern::Name` spanning the field itself. `field: pattern` (v0.31)
-/// matches the field against a pattern: a name renames it.
+/// matches the field against a pattern: a name renames it. Since v0.81
+/// `Some(d)`, a name alone in a variant with exactly one field,
+/// binds that field whatever its name is (`types/one_field.rs`): `field` is
+/// then the name as written, `d`. `_` alone is `Pattern::Wildcard` spanning
+/// the field itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatBinding {
     pub field: String,
@@ -1052,6 +1056,13 @@ impl PatBinding {
     /// `field` alone, without `: pattern`.
     pub fn is_shorthand(&self) -> bool {
         matches!(&self.pattern, Pattern::Name { span, .. } if *span == self.field_span)
+    }
+
+    /// Written without `field:`: a name, or `_` (v0.81). In a
+    /// variant with exactly one field it stands for that field's value.
+    pub fn stands_alone(&self) -> bool {
+        self.is_shorthand()
+            || matches!(&self.pattern, Pattern::Wildcard(span) if *span == self.field_span)
     }
 }
 

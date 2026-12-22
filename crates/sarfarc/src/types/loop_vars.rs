@@ -241,7 +241,7 @@ impl Checker {
     }
 
     /// `name2`, `name3`, ...: the first that names nothing in scope.
-    fn fresh_name(&self, name: &str) -> String {
+    pub(super) fn fresh_name(&self, name: &str) -> String {
         (2..)
             .map(|n| format!("{name}{n}"))
             .find(|candidate| {

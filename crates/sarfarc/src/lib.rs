@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.80.
+//! SARFAR compiler library (`sarfarc`) v0.81.
 //!
 //! Pipeline implemented here:
 //!
@@ -22,11 +22,13 @@ pub mod contracts;
 pub mod currency;
 pub mod date;
 pub mod decimal;
+mod declared;
 pub mod diagnostics;
 pub mod entry;
 pub mod exact;
 pub mod interpreter;
 pub mod json;
+mod lend_fix;
 pub mod lexer;
 pub mod lines;
 pub mod money;
@@ -1213,7 +1215,16 @@ fn compile_loaded(
     // The move checker reads the program with method calls rewritten (v0.14)
     // and trait methods as functions without bodies; the interpreter runs the
     // lowered one, where calls through a bound name the implementing type (v0.23).
-    let mut moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+    let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+    // The fix of a use after a move may be a parameter declared as a
+    // borrow, which is tried before it is named (v0.81).
+    let mut moves = lend_fix::write_fixes(&program, moves, &|edited| {
+        let typed = types::typecheck_tests(path, source, edited);
+        typed
+            .diagnostics
+            .is_empty()
+            .then(|| check_moves(path, source, &typed.program, &typed.types_by_span))
+    });
     // A contract clause that does input or output (v0.74) is reported with
     // the moves and `&mut` loans a clause may not make, each where it
     // stands in the source among them.

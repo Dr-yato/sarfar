@@ -26,6 +26,7 @@
 //! written as a pattern, for `SFR-E0044`.
 
 use super::generics::substitute;
+use super::one_field::Lone;
 use super::user_types::Fields;
 use super::{Checker, Seed};
 use crate::ast::*;
@@ -287,7 +288,7 @@ impl Checker {
         // Later passes test the variant by the type at its name.
         self.types_by_span.insert(span, ty.referent().clone());
         let shapes = match fields {
-            Some(fields) => self.check_field_patterns(name, &variant_fields, fields, seeds),
+            Some(fields) => self.check_variant_fields(name, &variant_fields, fields, seeds),
             None => {
                 self.unit_patterns.insert(span);
                 Vec::new()
@@ -339,6 +340,29 @@ impl Checker {
         );
     }
 
+    /// [`Self::check_field_patterns`] for a variant, where a lone name or
+    /// `_` stands for the one field of a variant that has one (v0.81
+    ///, `one_field.rs`).
+    fn check_variant_fields(
+        &mut self,
+        owner: &str,
+        fields: &Fields,
+        bindings: &[PatBinding],
+        seeds: &mut Vec<Seed>,
+    ) -> Vec<(String, Shape)> {
+        match self.lone_name(owner, fields, bindings, true) {
+            Lone::No => self.check_field_patterns(owner, fields, bindings, seeds),
+            Lone::Field(field, ty) => {
+                let shape = self.check_pattern(&bindings[0].pattern, &ty, Place::Field, seeds);
+                vec![(field, shape)]
+            }
+            Lone::Refused(field, binds) => {
+                let shape = self.bind_errors(&bindings[0].pattern, seeds);
+                vec![(field, if binds { Shape::Any } else { shape })]
+            }
+        }
+    }
+
     /// Check the field patterns of a variant or struct whose fields (with
     /// type arguments substituted) are `fields`. Pushes the locals they bind
     /// onto `seeds` and returns their shapes.
@@ -358,6 +382,8 @@ impl Checker {
                     let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
                     let fix = if names.is_empty() {
                         format!("`{owner}` has no fields. Write the pattern as `{owner}`.")
+                    } else if let [(field, ty)] = &fields[..] {
+                        super::one_field::one_field_fix(owner, field, ty, bindings)
                     } else {
                         format!(
                             "Its fields are: {}. Rename with `field: name`.",
@@ -400,15 +426,38 @@ impl Checker {
     ) -> Vec<Shape> {
         let mut shapes = Vec::new();
         let mut first: Option<Vec<Seed>> = None;
+        let mut unclear: Vec<Seed> = Vec::new();
         for alt in alts {
             let mut own = Vec::new();
             shapes.push(self.check_pattern(alt, ty, place, &mut own));
             match &first {
                 None => first = Some(own),
-                Some(first) => self.same_bindings(first, &own, alt.span()),
+                Some(first) => {
+                    self.same_bindings(first, &own, alt.span());
+                    // What the alternatives do not agree on was reported;
+                    // in the arm its type is unknown, so the uses of the
+                    // name report nothing more.
+                    for seed in own {
+                        match first.iter().find(|f| f.name == seed.name) {
+                            Some(f) if f.ty == seed.ty => {}
+                            _ if unclear.iter().any(|u| u.name == seed.name) => {}
+                            _ => unclear.push(Seed {
+                                ty: Type::Error,
+                                ..seed
+                            }),
+                        }
+                    }
+                }
             }
         }
-        seeds.extend(first.unwrap_or_default());
+        let mut agreed = first.unwrap_or_default();
+        for seed in unclear {
+            match agreed.iter_mut().find(|f| f.name == seed.name) {
+                Some(f) => f.ty = Type::Error,
+                None => agreed.push(seed),
+            }
+        }
+        seeds.extend(agreed);
         shapes
     }
 
@@ -598,7 +647,7 @@ impl Checker {
     ) -> Shape {
         self.types_by_span.insert(span, ty.referent().clone());
         if let Some(variant_fields) = self.pattern_variant_fields(ty, name) {
-            let shapes = self.check_field_patterns(name, &variant_fields, fields, seeds);
+            let shapes = self.check_variant_fields(name, &variant_fields, fields, seeds);
             return Shape::Variant(name.to_string(), shapes);
         }
         if let Some((struct_name, struct_fields)) = self.pattern_struct_fields(ty) {
@@ -701,7 +750,7 @@ impl Checker {
     }
 
     /// True when `ty` is an enum with a variant `name` that has no fields.
-    fn unit_variant(&self, ty: &Type, name: &str) -> bool {
+    pub(super) fn unit_variant(&self, ty: &Type, name: &str) -> bool {
         match ty.referent() {
             Type::Enum(enum_name, _) => self.enums.get(enum_name).is_some_and(|variants| {
                 variants
@@ -897,6 +946,7 @@ impl Checker {
         mutable: bool,
         seeds: &mut Vec<Seed>,
     ) {
+        let mut lone = Lone::No;
         let found = match ty.referent() {
             Type::Error => None,
             Type::Dyn(_) => {
@@ -933,6 +983,7 @@ impl Checker {
                             })
                             .unwrap_or_default();
                         if others.is_empty() {
+                            lone = self.lone_name(name, &variant_fields, fields, false);
                             Some(variant_fields)
                         } else {
                             let text = pattern_text(pattern);
@@ -960,6 +1011,28 @@ impl Checker {
         };
         // Later passes tell a struct from a variant by the type at its name.
         self.types_by_span.insert(span, ty.referent().clone());
+        match lone {
+            Lone::No => {}
+            // A bare name in `for` and `:=` always binds.
+            Lone::Field(_, ty) => {
+                let part = &fields[0].pattern;
+                // `Box(None) := b` tests for a variant.
+                if fields[0].is_shorthand() && self.unit_variant(&ty, &fields[0].field) {
+                    let text = pattern_text(part);
+                    self.emit(
+                        ErrorId::RefutablePattern,
+                        part.span(),
+                        format!("a pattern in `for` or `:=` must match every value, and `{text}` is one variant of `{}`", ty.referent()),
+                        Some("Bind a name here, or use `match`, with an arm for this pattern and one for the other values.".into()),
+                        Some("a pattern that matches every value".into()),
+                        Some(text),
+                    );
+                    return self.destructure_errors(pattern, mutable, seeds);
+                }
+                return self.destructure_part(part, &ty, mutable, seeds);
+            }
+            Lone::Refused(..) => return self.destructure_errors(pattern, mutable, seeds),
+        }
         // Each field is taken out once.
         self.fields_once(name, fields);
         for binding in fields {

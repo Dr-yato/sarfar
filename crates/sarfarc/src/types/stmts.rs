@@ -7,7 +7,7 @@ use super::currency::{Declared, Place};
 use super::loop_vars::LoopHead;
 use super::{Checker, Seed};
 use crate::ast::*;
-use crate::diagnostics::ErrorId;
+use crate::diagnostics::{ErrorId, MAX_DIAGNOSTICS};
 use crate::span::Span;
 
 impl Checker {
@@ -908,9 +908,7 @@ impl Checker {
         let fix = match self.loop_var_fix(name, declared) {
             Some(fix) if fix.is_empty() => return,
             Some(fix) => fix,
-            None => format!(
-                "Declare it with `mut`, for example `mut {name} := ...`, then assign with `=`."
-            ),
+            None => self.declare_mut(name, declared),
         };
         self.emit(
             ErrorId::ImmutableAssign,
@@ -920,6 +918,71 @@ impl Checker {
             None,
             None,
         );
+    }
+
+    /// How to make `name`, bound at `declared`, one that can change (v0.81
+    ///): the edit, and where it goes. A parameter and a name that
+    /// a pattern binds are never `mut`: they are copied into a local.
+    pub(super) fn declare_mut(&self, name: &str, declared: Span) -> String {
+        // Past the cap nothing is reported, and the source is not read
+        // again for each.
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            return String::new();
+        }
+        match self.copied_name(name, declared) {
+            // At the start of its block, not here: in a loop inside it, a
+            // copy made here would start again on every round.
+            Some(fresh) => format!(
+                "Copy it into a `mut` local: write `mut {fresh} := clone({name})` as the first line of the block that binds `{name}`, which line {} opens, and use `{fresh}` in place of `{name}` in all of it.",
+                crate::sources::local_line(declared.start.line)
+            ),
+            None => self.declared_mut_or_param(name, declared),
+        }
+    }
+
+    /// A name for a `mut` copy of `name`, when only a copy can change: one
+    /// that a pattern or a closure's parameters bind. `None` for a local
+    /// that can be declared `mut`, a parameter, and a name of another file.
+    pub(super) fn copied_name(&self, name: &str, declared: Span) -> Option<String> {
+        let (line, column) = (declared.start.line, declared.start.column);
+        let local = !crate::sources::in_main_file(line)
+            || crate::declared::declaration(&self.source, line, column).is_some()
+            || self.own_param(name, declared).is_some();
+        (!local).then(|| self.fresh_name(name))
+    }
+
+    /// The type of `name` when it is a parameter of the function being
+    /// checked, outside closures.
+    fn own_param(&self, name: &str, declared: Span) -> Option<&Type> {
+        self.param_scope
+            .filter(|_| self.lambdas.borrow().is_empty())
+            .and_then(|scope| self.scopes[scope].get(name))
+            .filter(|binding| binding.span == declared)
+            .map(|binding| &binding.ty)
+    }
+
+    fn declared_mut_or_param(&self, name: &str, declared: Span) -> String {
+        if let Some(ty) = self.own_param(name, declared) {
+            // What moves may have been meant to change for the caller.
+            let caller = if ty.is_copy() || name == "self" {
+                String::new()
+            } else {
+                format!(
+                    " To change the caller's value instead, declare the parameter `{name}: &mut {ty}` and pass it as `&mut`."
+                )
+            };
+            return format!(
+                "`{name}` is a parameter, which cannot be declared `mut`. Write `mut {name} := {name}` as the first line of the function's body: it then changes a value of its own.{caller}"
+            );
+        }
+        if !crate::sources::in_main_file(declared.start.line) {
+            return format!("Declare it with `mut {name} := ...`.");
+        }
+        let (line, column) = (declared.start.line, declared.start.column);
+        format!(
+            "Declare it with `mut`: {}.",
+            crate::declared::add_mut(&self.source, line, column, name)
+        )
     }
 
     /// `SFR-E0033` for writing through `name`, declared at `declared`.

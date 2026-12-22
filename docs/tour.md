@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.80.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.81.0.
 
 ## Language tour
 
@@ -4025,7 +4025,7 @@ error[SFR-E0028]: use of moved value `titles`
   |
   = expected type: [string]
   = actual type: moved
-  = suggested fix: Clone it before the move with `clone(titles)`, or pass `&titles` to a function that borrows it.
+  = suggested fix: `titles` is moved on line 3. Write `clone(titles)` there in place of `titles`: a copy is moved, and `titles` stays.
   = docs: docs/diagnostics.md#sfr-e0028
 ```
 
@@ -4250,7 +4250,7 @@ error[SFR-E0028]: use of moved value `seen`
    |
    = expected type: [int]
    = actual type: moved
-   = suggested fix: Clone it before the move with `clone(seen)`, or pass `&seen` to a function that borrows it.
+   = suggested fix: `how_many` only reads `seen`, so let it be borrowed: on line 1 write `how_many(xs: &[int]) -> int`. The calls stay as they are: each lends `seen`.
    = docs: docs/diagnostics.md#sfr-e0028
 ```
 
@@ -5549,7 +5549,7 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-{"record":"header","seq":1,"sarfar":"0.80.0","files":[{"file":"calling.sfr","sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true,"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"}}}
+{"record":"header","seq":1,"sarfar":"0.81.0","files":[{"file":"calling.sfr","sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864},"strict":true,"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"}}}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5644,3 +5644,82 @@ $ sarfar mcp --hard-memory 128M < mcp-stopped.jsonl 2>/dev/null | tail -n 2
 The stopped call is a tool result in the shape of `sarfar_run`, with `exit_code` 6 and the one diagnostic. The language server works the same way for each check and each request about a document, so a document that makes the checker run away costs one worker, not the editor's session.
 
 What this is: a resource boundary and a crash boundary. What it is not: a sandbox. A worker has the files, the environment, and the rights of the process that started it; what a program may reach is still decided by the capability checks, and a hostile program belongs in a container as well. On Linux the kernel enforces the memory and CPU limits; on macOS the kernel enforces CPU time and the worker's own allocator the memory limit; on Windows the allocator enforces memory and the supervisor's clock the time. The whole design, the guarantees, and what an operator adds are in [docs/security.md](security.md), "Two layers of limits".
+
+### Fewer compile errors that protect nothing
+
+Programs written by AI models kept failing to compile on a few shapes where no money was at risk. Since v0.81 those compile, or their error names the one line to write. The wrong program beside each is still refused. [`examples/helpers.sfr`](../examples/helpers.sfr) has them together:
+
+```sfr
+// Only reads `weights`, so it borrows them: `&[decimal]`.
+spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]] {
+    return allocate(total, weights)
+}
+
+// `paid` is an `Option` of a copied type: read through the borrow.
+open_amount(inv: &Invoice) -> money[EUR] {
+    return inv.amount - inv.paid.unwrap_or(money(0d, "EUR"))
+}
+
+is_late(inv: &Invoice, today: date) -> bool {
+    return match inv.due {
+        Some(d) { d < today }        // the one field, `Some(value: d)`
+        None { false }
+    }
+}
+
+collect_late(numbers: &mut [string], invoices: &[Invoice], today: date) {
+    for inv in invoices {
+        if is_late(inv, today) {
+            push(numbers, inv.number)    // already a `&mut` borrow
+        }
+    }
+    sort(numbers)
+}
+```
+
+```console
+$ sarfar run examples/helpers.sfr
+[EUR 18.75, EUR 31.25, EUR 50.00]
+[EUR 1.87, EUR 3.12, EUR 5.00]
+R-2: EUR 50.00 open
+R-1: EUR 20.00 open
+R-3: EUR 5.00 open
+["R-1", "R-2"]
+EUR 10.00
+```
+
+**The fix names the edit.** A list handed to a function by value moves, as always. When the function only reads it, the repair is its declaration, not a copy, and the error says so. The checker has tried that declaration, with every call of the function, before it names it:
+
+```console
+$ sarfar check examples/errors/moved-into-a-helper.sfr
+error[SFR-E0028]: use of moved value `weights`
+  --> examples/errors/moved-into-a-helper.sfr:8:38
+  |
+8 |     echo(spread(money(9.00d, "EUR"), weights))
+  |                                      ^^^^^^^
+  |
+  = expected type: [decimal]
+  = actual type: moved
+  = suggested fix: `spread` only reads `weights`, so let it be borrowed: on line 1 write `spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]]`. The calls stay as they are: each lends `weights`.
+  = docs: docs/diagnostics.md#sfr-e0028
+```
+
+Where a borrow would not compile, the fix is the `clone` and the line it goes on. An assignment to a binding without `mut`, and `mut x = x`, name the declaration to write.
+
+**`Some(d)` binds, it does not compare.** A name alone stands for the one field of a variant that has exactly one. A name that is taken already is refused, because the pattern would accept any value and read as a test for one, as in [`approved.sfr`](../scripts/readme-files/approved.sfr):
+
+```console
+$ sarfar check approved.sfr
+error[SFR-E0043]: `approved` is a name in scope already: alone inside `Some(...)` it would bind any value, not test for the value of `approved`
+  --> approved.sfr:3:14
+  |
+3 |         Some(approved) { "PAY" }
+  |              ^^^^^^^^
+  |
+  = expected type: value
+  = actual type: approved
+  = suggested fix: To test for the value of `approved`, compare it in the arm's guard: `Some(value) if value == approved`. To bind the field under this name on purpose, hiding the other one: `Some(value: approved)`.
+  = docs: docs/diagnostics.md#sfr-e0043
+```
+
+A variant with two or more fields, and a struct, still name each field. The rules are in [docs/grammar.md](grammar.md) ("A name alone for the one field") and [docs/memory-safety.md](memory-safety.md) ("Borrows passed on, and options read in place").
