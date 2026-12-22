@@ -70,3 +70,14 @@ Measured 2026-12-11T23:08:33Z at commit 35413bc554eda76564518df0b682540cef5b0682
 - The programs are small and were written for this suite. They are not real applications, and they do not measure memory use, compile time, or start-up on their own.
 
 These results say how long these eight programs took on this machine, on this day, in SARFAR's interpreter and in optimized Rust. They do not say SARFAR is fast or slow in general, and they compare it with no language but Rust.
+
+## Against Python
+
+Measured on 2026-12-22 on the same shared 12-CPU Linux machine, SARFAR v0.80.0 (release build) and CPython 3.12.3, 11 runs each, median (min to max) of the wall time with start-up included. The programs are `bench/loops.sfr` and `bench/fib.sfr` and the same algorithms in `bench/python/`; both print the same result. Nothing else ran on purpose, but the machine was not idle.
+
+| Program | Size | SARFAR | Python | SARFAR / Python |
+| --- | ---: | ---: | ---: | ---: |
+| loops | 10,000 | 756 ms (718 to 798) | 56 ms (51 to 59) | 14x |
+| fib | 29 | 1108 ms (1066 to 1343) | 57 ms (55 to 65) | 19x |
+
+So today's interpreter is slower than Python at integer loops and at calls. It looks variables up by name while it runs, which a compiler has no need to do. This is the baseline that the speed work of `roadmap.md` is measured against. Two programs do not describe a language; the other six have no Python version yet.

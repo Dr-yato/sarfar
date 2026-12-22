@@ -4,6 +4,8 @@ v0.1 is a front end plus a temporary tree-walking interpreter. Phases below are 
 
 Nothing here is a schedule. It is the order of the technical work.
 
+**Direction (2026-12-22).** SARFAR is a language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. Money logic, the only goal since 2026-12-13, stays its strongest and best measured field, and is no longer the limit of it. Three goals decide what is built: secure (a person's rule beats an agent's code), made for agents (an agent can discover, call, and repair a program), and fast (native speed, which is not reached: the interpreter is slower than Python at plain calls and loops). The next work, in order: speed, serving `@entry` functions over HTTP, databases, and trust (a tamper-evident audit log, approvals, a sandbox). The rule for a language feature stays: it is added when one of these goals needs it, and a claim about speed or safety is made only with a measurement in this repository.
+
 ## Language and compiler
 
 ### 1. Compiler project
