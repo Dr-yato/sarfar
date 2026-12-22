@@ -275,6 +275,10 @@ pub enum CallStatus {
     /// The file, or the arguments' file or standard input, could not be
     /// read (`SFR-E0024`, v0.78); nothing ran. Exit code 3.
     CannotBeRead,
+    /// The worker process that did the call was stopped by a hard limit
+    /// or ended abnormally (`SFR-E0112`, `SFR-E0113`, v0.80): whatever it
+    /// had computed went with it, and no result is reported. Exit code 6.
+    Stopped,
 }
 
 /// The result of a call (v0.78). Human output and JSON are two
@@ -318,10 +322,21 @@ impl CallReport {
         }
     }
 
+    /// A call whose worker process was stopped by a hard limit or ended
+    /// abnormally (v0.80): no result, and the one diagnostic of the
+    /// process that started the worker.
+    pub fn worker_ended(function: &str, diagnostics: Vec<Diagnostic>) -> CallReport {
+        CallReport {
+            status: CallStatus::Stopped,
+            ..CallReport::cannot_be_read(function, diagnostics)
+        }
+    }
+
     /// The process exit code of `sarfar call`.
     pub fn exit_code(&self) -> i32 {
         match self.status {
             CallStatus::Returned => 0,
+            CallStatus::Stopped => 6,
             CallStatus::ReturnedErr => 4,
             CallStatus::Refused => 5,
             CallStatus::CannotBeRead => 3,

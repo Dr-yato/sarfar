@@ -1,6 +1,6 @@
 # Command line
 
-| Command | What it does in v0.79 |
+| Command | What it does in v0.80 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18), and so are environment variables (v0.67); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -11,10 +11,12 @@
 | `sarfar lock` | Write the package's `sarfar.lock` again, after a dependency changed; `check`, `run`, and `test` write a missing one when they succeed and the package has a dependency (v0.59; since v0.63 only then). See [docs/packages.md](packages.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), to list symbols and find the type, declaration, and uses at a position (v0.57), and to call an entry and list the entries (v0.78). Setup: [docs/mcp.md](mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.79.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.80.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
-**Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error · `4` `call`: the function returned the `Err` of its `Result` · `5` `call`: refused for what the caller passed.
+**Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error · `4` `call`: the function returned the `Err` of its `Result` · `5` `call`: refused for what the caller passed · `6` the command's worker process was stopped by a hard limit or ended abnormally (`SFR-E0112`, `SFR-E0113`, v0.80).
+
+**Hard limits (v0.80).** `run`, `call`, `check`, `test`, `fmt`, and `audit summarize` take `--hard-memory BYTES` (at least 128M), `--hard-seconds N` (CPU time), `--hard-wall-seconds N` (elapsed time), and `--hard-output BYTES`. With any of them, and always under `--strict` (which `fmt` and `audit summarize` take for this alone), the command's work is done by a worker process under those limits, and the command itself only passes its output on and reports how the worker ended; its exit code and output are the worker's, byte for byte, when the worker ended by itself. `sarfar mcp` (`--hard-memory`, `--hard-seconds`, `--max-request`, `--max-result`) and `sarfar lsp` (`--hard-memory`, `--hard-seconds`) always work that way. See [docs/security.md](security.md), "Two layers of limits".
 
 A call (v0.78, [docs/calling.md](calling.md)) prints the result alone, as `to_json` writes it:
 

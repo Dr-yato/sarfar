@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"readme","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    mut ledger := \"0123456789abcdef\"\n    while true {\n        ledger = ledger + ledger\n    }\n}\n","max_memory":4294967296}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"still here\")\n}\n"}}}

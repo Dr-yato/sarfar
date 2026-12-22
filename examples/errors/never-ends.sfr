@@ -1,0 +1,26 @@
+// A posting loop whose balance never reaches its target: the program is
+// well typed and never ends. No step limit is given below, so only the
+// hard limits of a worker process stop it (docs/security.md, "Two layers
+// of limits"):
+//
+//     sarfar run --hard-seconds 1 examples/errors/never-ends.sfr
+//
+// stops with SFR-E0112 and exit code 4 after one second of CPU time.
+// `sarfar run --strict` gives it both layers: the counted step limit
+// stops it first, at the same step on every machine (SFR-E0064).
+
+main {
+    target := money(100.00d, "EUR")
+    mut balance := money(0.01d, "EUR")
+    mut postings := 0
+    // An odd number of cents plus two cents is never 100.00: the
+    // comparison should have been `<`.
+    while balance != target {
+        balance = balance + money(0.02d, "EUR")
+        if balance > target {
+            balance = balance - target
+        }
+        postings = postings + 1
+    }
+    echo("posted {postings} entries")
+}

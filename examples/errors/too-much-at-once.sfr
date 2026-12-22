@@ -1,0 +1,20 @@
+// A fee report that keeps a line for every one of four million postings
+// in memory at once, where a running total would do. The program is
+// well typed, and with enough memory it ends by itself; the hard limits
+// of a worker process stop it when it takes more than it was given
+// (docs/security.md, "Two layers of limits"):
+//
+//     sarfar run --hard-memory 128M examples/errors/too-much-at-once.sfr
+//
+// stops with SFR-E0112 and exit code 6. With `--audit FILE` the log ends
+// with the record of the process that started the worker, `aborted`.
+
+main {
+    fee := mul(money(19.99d, "EUR"), 0.19d, Rounding.HalfUp)
+    echo("the fee is {fee}")
+    mut lines := [fee]
+    repeat 4000000 {
+        push(&mut lines, fee)
+    }
+    echo("{len(&lines)} lines")
+}

@@ -2242,7 +2242,14 @@ fn paths_are_relative_to_root_and_a_test_run_that_did_not_start_says_so() {
     assert_eq!(test_tool["name"], "sarfar_test");
     assert_eq!(
         test_tool["outputSchema"]["properties"]["status"]["enum"],
-        json!(["ran", "cannot_be_read", "does_not_check", "does_not_start"])
+        json!([
+            "ran",
+            "cannot_be_read",
+            "does_not_check",
+            "does_not_start",
+            // A call whose worker process was stopped (hard limits).
+            "stopped"
+        ])
     );
     server.finish();
     let _ = fs::remove_dir_all(root);

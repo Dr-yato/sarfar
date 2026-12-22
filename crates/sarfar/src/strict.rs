@@ -36,8 +36,12 @@ impl Node {
     fn duplicate_at(&self, path: &str) -> Option<(String, String)> {
         match self {
             Node::Object(members, _) => {
-                for (i, (key, _)) in members.iter().enumerate() {
-                    if members[..i].iter().any(|(k, _)| k == key) {
+                // Each key is looked up once (v0.80): comparing it with
+                // every key before it took time in the square of their
+                // number, minutes for a request of a few megabytes.
+                let mut seen = std::collections::HashSet::with_capacity(members.len());
+                for (key, _) in members {
+                    if !seen.insert(key.as_str()) {
                         return Some((key.clone(), path.to_string()));
                     }
                 }
