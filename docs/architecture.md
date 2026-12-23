@@ -46,6 +46,7 @@
 │       │   ├── json.rs        typed JSON (v0.77): the shapes a call reads or writes, the strict decoder, and the encoder; json/tests.rs has its unit tests, the round-trip property, and the fuzz run
 │       │   ├── entry.rs       calling a function (v0.78): the code written for a call of an `@entry` function, its report, what a refusal means, and the JSON Schemas of `sarfar_entries`; types/entry.rs checks the marks
 │       │   ├── audit.rs       the audit log (v0.79): its records, the recorder that writes them under their caps, and `sarfar audit summarize`
+│       │   ├── chain.rs       the hash chain of an audit log, its seal and key, and `sarfar audit verify` (v0.82)
 │       │   ├── exact.rs       exact values of roundings for the audit log, as decimals or fractions, and the scaled sums of `summarize` (v0.79)
 │       │   ├── review.rs      the review of `sarfar check --strict` (v0.79): contracts, entries, conventions chosen, `amount` calls, doorways of exact arithmetic, limits
 │       │   ├── contracts.rs   what a contract clause reaches: input and output, function values, and the order of constants an invariant reads (v0.74)
@@ -64,7 +65,7 @@
 │   ├── json_invoice.sfr           an invoice file in, its totals and the VAT of each rate out, both JSON (v0.77); data/invoice.json and data/invoice-wrong.json are its documents
 │   ├── contracts              five benchmark programs with their contracts, and a copy of each with one mistake (v0.74)
 │   └── errors                 programs that intentionally fail
-├── scripts                    ci.sh (the CI checks, run locally), check_readme.py (re-runs the console transcripts of the README and of the Markdown files in docs/), readme-files/ (the files they use) (v0.48), json_vectors.py (writes data/json-vectors.txt and compares a binary's `from_json` with Python's `json` module, v0.77)
+├── scripts                    ci.sh (the CI checks, run locally), verify_audit_log.py (checks an audit log without SARFAR, v0.82), check_readme.py (re-runs the console transcripts of the README and of the Markdown files in docs/), readme-files/ (the files they use) (v0.48), json_vectors.py (writes data/json-vectors.txt and compares a binary's `from_json` with Python's `json` module, v0.77)
 ├── CONTRIBUTING.md
 ├── LICENSE, LICENSE-MIT, LICENSE-APACHE
 └── README.md
