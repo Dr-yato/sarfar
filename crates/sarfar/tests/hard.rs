@@ -124,6 +124,37 @@ const PRINT: &str =
 /// A program that waits for a line of input.
 const WAIT: &str = "main {\n    line := read_line()\n    echo(\"read {line}\")\n}\n";
 
+/// The log at `log` of a stopped command: one chain that holds up to its
+/// last record, which is `last` (a record without its hash) and whose hash
+/// is the seal the command gave: `stderr`'s last line, or the report's
+/// `audit_seal`.
+fn assert_ends_with(log: &Path, last: &str, ended: &Ended) {
+    let text = fs::read(log).unwrap();
+    let seal = match ended.stderr.lines().last() {
+        Some(line) => line
+            .strip_prefix("audit seal: ")
+            .unwrap_or_else(|| panic!("no seal at the end of {}", ended.stderr))
+            .to_string(),
+        None => serde_json::from_slice::<serde_json::Value>(&ended.stdout).unwrap()["audit_seal"]
+            .as_str()
+            .expect("a seal in the report")
+            .to_string(),
+    };
+    let found = sarfarc::chain::verify(&text[..], None, Some(&seal)).unwrap();
+    assert_eq!(
+        found.status,
+        sarfarc::chain::ChainStatus::Incomplete,
+        "{found:?}"
+    );
+    assert_eq!(found.seal_matches, Some(true));
+    let text = String::from_utf8(text).unwrap();
+    let line = text.lines().last().unwrap();
+    assert_eq!(
+        line,
+        format!("{},\"hash\":\"{seal}\"}}", last.strip_suffix('}').unwrap())
+    );
+}
+
 /// The one hard-limit diagnostic of a stopped command, in human form.
 fn assert_stopped(ended: &Ended, id: &str, says: &[&str]) {
     assert_eq!(ended.code, Some(6), "stderr={}", ended.stderr);
@@ -359,9 +390,10 @@ fn the_hard_memory_limit_stops_a_program_that_allocates_without_end() {
         ],
     );
     assert_eq!(ended.out(), "the fee is EUR 3.80\n");
-    assert_eq!(
-        fs::read_to_string(&log).unwrap().lines().last().unwrap(),
-        "{\"record\":\"aborted\",\"seq\":3,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}"
+    assert_ends_with(
+        &log,
+        "{\"record\":\"aborted\",\"seq\":3,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}",
+        &ended,
     );
     // With the limit raised as the fix says, the program gets further: a
     // counted limit, set below what the raised hard limit allows, is what
@@ -644,9 +676,10 @@ fn the_audit_log_of_a_stopped_run_ends_with_the_supervisors_record() {
     assert_eq!(lines.len(), 3, "{text}");
     assert!(lines[0].starts_with("{\"record\":\"header\",\"seq\":1,\"sarfar\""));
     assert!(lines[1].starts_with("{\"record\":\"rounding\",\"seq\":2,"));
-    assert_eq!(
-        lines[2],
-        "{\"record\":\"aborted\",\"seq\":3,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}"
+    assert_ends_with(
+        &log,
+        "{\"record\":\"aborted\",\"seq\":3,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}",
+        &ended,
     );
     // Nothing of the program's is in the supervisor's record, and every
     // line is a record.
@@ -688,10 +721,10 @@ fn the_audit_log_of_a_stopped_run_ends_with_the_supervisors_record() {
             .arg(&log)
             .arg(&spin));
         assert_eq!(ended.code, Some(6), "{}", ended.stderr);
-        let text = fs::read_to_string(&log).unwrap();
-        assert_eq!(
-            text.lines().last().unwrap(),
-            format!("{{\"record\":\"aborted\",\"seq\":2,\"reason\":\"{reason}\",\"diagnostic\":\"SFR-E0112\"}}")
+        assert_ends_with(
+            &log,
+            &format!("{{\"record\":\"aborted\",\"seq\":2,\"reason\":\"{reason}\",\"diagnostic\":\"SFR-E0112\"}}"),
+            &ended,
         );
     }
     let print = program(&dir, "print.sfr", PRINT);
@@ -700,9 +733,11 @@ fn the_audit_log_of_a_stopped_run_ends_with_the_supervisors_record() {
         .arg(&log)
         .arg(&print));
     assert_eq!(ended.code, Some(6));
-    assert!(fs::read_to_string(&log)
-        .unwrap()
-        .ends_with("\"reason\":\"output\",\"diagnostic\":\"SFR-E0112\"}\n"));
+    assert_ends_with(
+        &log,
+        "{\"record\":\"aborted\",\"seq\":2,\"reason\":\"output\",\"diagnostic\":\"SFR-E0112\"}",
+        &ended,
+    );
     // The supervisor ends only a log this run began. A worker that is
     // stopped before it opens its log (here, while it checks a source
     // too large for its memory) leaves an older log at that path as it
@@ -716,6 +751,7 @@ fn the_audit_log_of_a_stopped_run_ends_with_the_supervisors_record() {
         .arg(&large));
     assert_stopped(&ended, "SFR-E0112", &["hard memory limit"]);
     assert_eq!(fs::read_to_string(&log).unwrap(), old);
+    assert!(!ended.stderr.contains("audit seal"), "{}", ended.stderr);
     // With no file there, the record is the whole log, which the
     // summary reads as a run that was stopped before it began.
     let fresh = dir.join("fresh.jsonl");
@@ -724,10 +760,12 @@ fn the_audit_log_of_a_stopped_run_ends_with_the_supervisors_record() {
         .arg(&fresh)
         .arg(&large));
     assert_eq!(ended.code, Some(6));
-    assert_eq!(
-        fs::read_to_string(&fresh).unwrap(),
-        "{\"record\":\"aborted\",\"seq\":1,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}\n"
+    assert_ends_with(
+        &fresh,
+        "{\"record\":\"aborted\",\"seq\":1,\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\",\"chain\":\"sha256-v1\"}",
+        &ended,
     );
+    assert_eq!(fs::read_to_string(&fresh).unwrap().lines().count(), 1);
     let summary = run(sarfar().args(["audit", "summarize"]).arg(&fresh));
     assert_eq!(summary.code, Some(0), "{}", summary.stderr);
     assert!(summary.out().contains("status: incomplete (SFR-E0112)"));
@@ -1167,7 +1205,8 @@ fn a_worker_that_dies_is_a_diagnostic_not_a_dead_command() {
         ("-TERM", "ended abnormally (signal 15, SIGTERM", true),
         ("-KILL", "ended abnormally (signal 9, SIGKILL", false),
     ] {
-        // The wait below is for this run's log, not the one before.
+        // Not the log of the signal before: its length would end the wait
+        // below before this worker has opened its own.
         let _ = fs::remove_file(&log);
         let mut command = sarfar();
         command
@@ -1207,9 +1246,10 @@ fn a_worker_that_dies_is_a_diagnostic_not_a_dead_command() {
         }
         // No core file was left, and the log says the worker crashed.
         assert!(!dir.join("core").exists());
-        assert_eq!(
-            fs::read_to_string(&log).unwrap().lines().last().unwrap(),
-            "{\"record\":\"aborted\",\"seq\":2,\"reason\":\"crashed\",\"diagnostic\":\"SFR-E0113\"}"
+        assert_ends_with(
+            &log,
+            "{\"record\":\"aborted\",\"seq\":2,\"reason\":\"crashed\",\"diagnostic\":\"SFR-E0113\"}",
+            &ended,
         );
     }
     fs::remove_dir_all(dir).unwrap();
@@ -1545,9 +1585,10 @@ fn a_call_whose_worker_is_stopped_reports_it_in_the_calls_shapes() {
         text.starts_with("{\"record\":\"header\",\"seq\":1,"),
         "{text}"
     );
-    assert!(
-        text.ends_with("{\"record\":\"aborted\",\"seq\":2,\"reason\":\"cpu_time\",\"diagnostic\":\"SFR-E0112\"}\n"),
-        "{text}"
+    assert_ends_with(
+        &log,
+        "{\"record\":\"aborted\",\"seq\":2,\"reason\":\"cpu_time\",\"diagnostic\":\"SFR-E0112\"}",
+        &ended,
     );
     fs::remove_dir_all(dir).unwrap();
 }

@@ -82,9 +82,16 @@ pub struct SourceMap {
     /// Every import that loaded (v0.76): the importing file, the file it
     /// names, and the span of the `import`, by load index.
     imports: Vec<(usize, usize, Span)>,
+    /// The package of the main file and its dependencies, if it is in one.
+    package: Option<Graph>,
 }
 
 impl SourceMap {
+    /// The package the main file is in, with its dependencies.
+    pub fn package(&self) -> Option<&Graph> {
+        self.package.as_ref()
+    }
+
     /// Every import that loaded, as (importing file, imported file, span
     /// of the `import`), by load index (v0.76).
     pub fn import_edges(&self) -> &[(usize, usize, Span)] {
@@ -265,6 +272,7 @@ pub fn load_with(
             files: vec![(path.to_string(), String::new())],
             namespaces: Namespaces::default(),
             imports: Vec::new(),
+            package: None,
         };
         let diagnostic = too_much_source(path, "", Span::point(1, 1), source.len() as u64, limit);
         return (Err(vec![diagnostic]), map);
@@ -273,6 +281,7 @@ pub fn load_with(
         files: vec![(path.to_string(), source.to_string())],
         namespaces: Namespaces::default(),
         imports: Vec::new(),
+        package: None,
     };
     // The package the main file is in (v0.59), and its dependencies. A
     // manifest that cannot be used stops the load: nothing in the package
@@ -282,6 +291,7 @@ pub fn load_with(
         Some(Ok(graph)) => Some(graph),
         Some(Err(diagnostics)) => return (Err(diagnostics), map),
     };
+    map.package = graph.clone();
     // The package each loaded file belongs to, by index into the graph.
     let mut owners: Vec<usize> = vec![0];
     // Each file loaded, by resolved path, with its load index.
@@ -619,7 +629,7 @@ fn queue(
     }
     let text = match buffer {
         Some(text) => text,
-        None => std::fs::read_to_string(&target).map_err(|_| {
+        None => crate::paths::read_text(&target).map_err(|_| {
             fail(
                 format!("cannot import `{}`: not a readable text file", import.path),
                 "Import a `.sfr` source file.",

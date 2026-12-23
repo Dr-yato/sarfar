@@ -303,7 +303,10 @@ pub struct CallReport {
     /// The records of the call's audit log, when it was asked for in the
     /// report (`"audit": true` of `sarfar_call`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub audit: Vec<crate::audit::AuditRecord>,
+    pub audit: Vec<crate::chain::ChainedRecord>,
+    /// The hash of the last record of the call's audit log, its seal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit_seal: Option<String>,
 }
 
 impl CallReport {
@@ -319,6 +322,7 @@ impl CallReport {
             diagnostics,
             capabilities: Vec::new(),
             audit: Vec::new(),
+            audit_seal: None,
         }
     }
 

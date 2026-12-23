@@ -2,18 +2,21 @@
 //! event, in order, written by the interpreter, never by the program.
 //! `docs/audit.md` is the schema. Records carry no time and no value of
 //! the environment, so the same program and inputs give the same bytes.
+//! Each line ends in a hash that chains it to the one before
+//! ([`crate::chain`]).
 //!
 //! [`summarize`] reads a log back and adds up its roundings: per rule, per
 //! currency, and the largest single difference, all exactly.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chain::{next_line, AuditKey, Chain, ChainStatus, ChainedRecord, Checker, Line};
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::exact::{Ratio, Scaled, Sum};
-use crate::run_options::{AuditOptions, AuditTo, Imports, RunOptions};
+use crate::run_options::{Access, AuditOptions, AuditTo, EnvAccess, Imports, RunOptions};
 use crate::sources::{file_index, local_line};
 use crate::span::Span;
 
@@ -46,9 +49,17 @@ pub enum AuditRecord {
     Header {
         seq: u64,
         sarfar: String,
+        /// How the log's lines are chained ([`Chain::name`]); absent in the
+        /// logs of v0.79 and v0.80, which are not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain: Option<String>,
         files: Vec<SourceHash>,
         limits: AuditLimits,
         strict: bool,
+        /// What the program may reach: the grants of the run, narrowed to
+        /// what the program declares.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access: Option<AuditAccess>,
         /// For a call of an `@entry` function (`sarfar call`, `sarfar_call`):
         /// the function and the length and SHA-256 of the arguments'
         /// text, never the arguments, which may hold secrets.
@@ -233,6 +244,9 @@ pub enum AuditRecord {
         seq: u64,
         reason: String,
         diagnostic: String,
+        /// As for the header, when this record is the whole log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain: Option<String>,
     },
 }
 
@@ -241,6 +255,10 @@ pub enum AuditRecord {
 pub struct CallHeader {
     pub function: String,
     pub arguments: TextHash,
+    /// Whether decimals and amounts of the result are written as JSON
+    /// numbers (`--numbers`).
+    #[serde(default)]
+    pub numbers: bool,
 }
 
 /// The length in bytes and the SHA-256 of a text, without the text.
@@ -259,11 +277,33 @@ impl TextHash {
     }
 }
 
-/// A source file of the program and the SHA-256 of its text.
+/// A source file of the program, its length, and the SHA-256 of its text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceHash {
     pub file: String,
+    /// Absent in the logs of v0.79 and v0.80.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
     pub sha256: String,
+}
+
+/// What a program may reach, as the header records it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditAccess {
+    /// `null` for nothing, `"*"` for every path, or the directories,
+    /// named as the log names files.
+    pub read: Option<Granted>,
+    pub write: Option<Granted>,
+    /// `null`, `"*"`, or the names of the variables.
+    pub env: Option<Granted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Granted {
+    /// `"*"`.
+    All(String),
+    These(Vec<String>),
 }
 
 /// The limits of a run, as the header records them; `null` for none.
@@ -274,6 +314,22 @@ pub struct AuditLimits {
     pub max_output: Option<u64>,
     pub max_records: u64,
     pub max_bytes: u64,
+    /// The most bytes of source the run takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_source: Option<u64>,
+    /// The hard limits of the run's worker process, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard: Option<AuditHardLimits>,
+}
+
+/// The hard limits of a run's worker process, as the header records them:
+/// `null` for one that is off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditHardLimits {
+    pub hard_memory: Option<u64>,
+    pub hard_seconds: Option<u64>,
+    pub hard_wall_seconds: Option<u64>,
+    pub hard_output: Option<u64>,
 }
 
 /// The longest text of the program's own a record holds whole (v0.79):
@@ -429,12 +485,23 @@ pub(crate) enum Refused {
 enum Sink {
     /// The file and how many bytes it holds.
     File(std::fs::File, u64),
-    Report(Vec<AuditRecord>),
+    Report(Vec<ChainedRecord>),
+}
+
+/// What a recorder hands back at the end of the run.
+pub(crate) struct Finished {
+    /// The records of a log kept for the report.
+    pub records: Vec<ChainedRecord>,
+    /// The hash of the last record written.
+    pub seal: Option<String>,
+    /// The diagnostic of a log that could not be finished.
+    pub failed: Option<Box<Diagnostic>>,
 }
 
 /// Writes the log of one run.
 pub(crate) struct Recorder {
     sink: Sink,
+    chain: Chain,
     /// The program's files in load order, as diagnostics name them.
     files: Vec<String>,
     max_records: u64,
@@ -460,7 +527,7 @@ impl Recorder {
         audit: &AuditOptions,
         options: &RunOptions,
         files: &[(String, String)],
-        function: Option<&str>,
+        call: Option<(&str, bool)>,
     ) -> Result<Recorder, Box<Diagnostic>> {
         let sink = match &audit.to {
             AuditTo::Report => Sink::Report(Vec::new()),
@@ -486,6 +553,14 @@ impl Recorder {
                         )));
                     }
                 }
+                // Nor the file that holds the log's key.
+                if crate::paths::withheld(file) {
+                    return Err(Box::new(cannot_write(
+                        path,
+                        file,
+                        "it is the file with the key of the log",
+                    )));
+                }
                 match std::fs::File::create(file) {
                     Ok(handle) => Sink::File(handle, 0),
                     Err(err) => return Err(Box::new(cannot_write(path, file, &err.to_string()))),
@@ -495,6 +570,7 @@ impl Recorder {
         let shown = shown_files(path, files, &options.imports);
         let mut recorder = Recorder {
             sink,
+            chain: Chain::after(None, options.audit_key.clone()),
             files: shown.clone(),
             max_records: audit.max_records,
             max_bytes: audit.max_bytes,
@@ -511,12 +587,14 @@ impl Recorder {
             .zip(shown)
             .map(|((_, text), file)| SourceHash {
                 file,
+                bytes: Some(text.len() as u64),
                 sha256: crate::package::sha256_hex(text.as_bytes()),
             })
             .collect();
         let header = AuditRecord::Header {
             seq: recorder.next_seq(),
             sarfar: crate::VERSION.to_string(),
+            chain: Some(Chain::name(options.audit_key.as_ref())),
             files: hashes,
             limits: AuditLimits {
                 max_steps: options.max_steps,
@@ -524,11 +602,15 @@ impl Recorder {
                 max_output: options.max_output,
                 max_records: audit.max_records,
                 max_bytes: audit.max_bytes,
+                max_source: Some(options.max_source.unwrap_or(crate::sources::DEFAULT_SOURCE)),
+                hard: options.audit_hard.clone(),
             },
             strict: options.strict,
-            call: function.map(|function| CallHeader {
+            access: Some(access_of(path, options)),
+            call: call.map(|(function, numbers)| CallHeader {
                 function: function.to_string(),
                 arguments: TextHash::of(options.entry_arguments.as_deref().unwrap_or("")),
+                numbers,
             }),
         };
         if let Err(err) = recorder.write(header) {
@@ -546,33 +628,35 @@ impl Recorder {
     }
 
     fn write(&mut self, record: AuditRecord) -> Result<(), String> {
-        let line = line_of(&record)?;
-        self.write_line(record, &line)
+        let (line, hash) = self.chain.line(&record)?;
+        self.write_line(record, &line, hash)
     }
 
-    fn write_line(&mut self, record: AuditRecord, line: &str) -> Result<(), String> {
+    /// Write `line`, the chain's next, for `record`. The chain goes on from
+    /// it only when all of it was written.
+    fn write_line(&mut self, record: AuditRecord, line: &str, hash: String) -> Result<(), String> {
         match &mut self.sink {
-            Sink::Report(records) => {
-                records.push(record);
-                Ok(())
-            }
+            Sink::Report(records) => records.push(ChainedRecord {
+                record,
+                hash: hash.clone(),
+            }),
             Sink::File(file, len) => {
                 // One write per record, so a run that is killed leaves
                 // whole records behind. A write that fails part way is
                 // cut back off (v0.79): the log never ends in half a line
-                // that the process could remove.
-                match file.write_all(line.as_bytes()) {
-                    Ok(()) => {
-                        *len += line.len() as u64;
-                        Ok(())
-                    }
-                    Err(err) => {
-                        let _ = file.set_len(*len);
-                        Err(err.to_string())
-                    }
+                // that the process could remove, and the next record is
+                // written where that one would have been.
+                if let Err(err) = file.write_all(line.as_bytes()) {
+                    use std::io::Seek;
+                    let _ = file.set_len(*len);
+                    let _ = file.seek(std::io::SeekFrom::Start(*len));
+                    return Err(err.to_string());
                 }
+                *len += line.len() as u64;
             }
         }
+        self.chain.wrote(hash);
+        Ok(())
     }
 
     /// The file and line of a span of the loaded program.
@@ -768,11 +852,12 @@ impl Recorder {
                 }
             }
         };
-        let line = line_of(&record).map_err(Refused::Write)?;
+        let (line, hash) = self.chain.line(&record).map_err(Refused::Write)?;
         if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
             return self.full(true);
         }
-        self.write_line(record, &line).map_err(Refused::Write)?;
+        self.write_line(record, &line, hash)
+            .map_err(Refused::Write)?;
         self.seq = seq;
         self.events += 1;
         self.bytes += line.len() as u64;
@@ -833,7 +918,7 @@ impl Recorder {
         steps_over: u64,
         memory_peak: u64,
         result: Option<&str>,
-    ) -> (Vec<AuditRecord>, Option<Box<Diagnostic>>) {
+    ) -> Finished {
         let returned = result;
         let mut passed = std::mem::take(&mut self.passed);
         passed.sort_by_key(|p| (p.0.start.line, p.0.start.column));
@@ -860,16 +945,22 @@ impl Recorder {
                 }
             }
         }
+        // A pass count that could not be written: the log says that it was
+        // stopped by that, never that the run ended with a whole log.
+        let diagnostic_of_end = match &result {
+            Err(_) => Some(ErrorId::AuditLog.code()),
+            Ok(()) => diagnostic,
+        };
         let seq = self.next_seq();
         let end = AuditRecord::End {
             seq,
-            status: if diagnostic.is_some() {
+            status: if diagnostic_of_end.is_some() {
                 "stopped"
             } else {
                 "finished"
             }
             .to_string(),
-            diagnostic: diagnostic.map(str::to_string),
+            diagnostic: diagnostic_of_end.map(str::to_string),
             steps,
             steps_over,
             memory_peak,
@@ -881,12 +972,18 @@ impl Recorder {
         // The records written so far are handed back whatever happens
         // (limits: a strict run that stopped at a cap returned none of
         // them over MCP).
+        let seal = Some(self.chain.seal().to_string());
+        let finished = |records, failed| Finished {
+            records,
+            seal,
+            failed,
+        };
         let records = match &mut self.sink {
             Sink::Report(records) => std::mem::take(records),
             Sink::File(..) => Vec::new(),
         };
         if let Err(err) = result {
-            return (records, Some(Box::new(Diagnostic::new(
+            return finished(records, Some(Box::new(Diagnostic::new(
                 path,
                 "",
                 ErrorId::AuditLog,
@@ -911,7 +1008,7 @@ impl Recorder {
                     format!("--audit-max-records {}", cap.saturating_mul(2)),
                 )
             };
-            return (
+            return finished(
                 records,
                 Some(Box::new(Diagnostic::new(
                     path,
@@ -923,7 +1020,7 @@ impl Recorder {
                 ))),
             );
         }
-        (records, None)
+        finished(records, None)
     }
 
     /// Write an event record within the caps, as [`Recorder::event`]
@@ -937,11 +1034,12 @@ impl Recorder {
         if self.events >= self.max_records {
             return self.full(false);
         }
-        let line = line_of(&record).map_err(Refused::Write)?;
+        let (line, hash) = self.chain.line(&record).map_err(Refused::Write)?;
         if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
             return self.full(true);
         }
-        self.write_line(record, &line).map_err(Refused::Write)?;
+        self.write_line(record, &line, hash)
+            .map_err(Refused::Write)?;
         self.seq += 1;
         self.events += 1;
         self.bytes += line.len() as u64;
@@ -949,10 +1047,33 @@ impl Recorder {
     }
 }
 
-fn line_of(record: &AuditRecord) -> Result<String, String> {
-    let mut line = serde_json::to_string(record).map_err(|e| e.to_string())?;
-    line.push('\n');
-    Ok(line)
+/// What the header says the program may reach. A directory is named as the
+/// log names files, relative to the directory of the file that was run, so
+/// a grant shows no path of the host above the program either.
+fn access_of(path: &str, options: &RunOptions) -> AuditAccess {
+    let base = base_of(path, &options.imports);
+    let dirs = |access: &Access| match access {
+        Access::Denied => None,
+        Access::Everywhere => Some(Granted::All("*".to_string())),
+        Access::Under(dirs) => Some(Granted::These(
+            dirs.iter()
+                .map(|dir| match shown_under(base.as_deref(), dir) {
+                    Some(shown) if shown.is_empty() => ".".to_string(),
+                    Some(shown) => shown,
+                    None => name_of(dir),
+                })
+                .collect(),
+        )),
+    };
+    AuditAccess {
+        read: dirs(&options.read),
+        write: dirs(&options.write),
+        env: match &options.env {
+            EnvAccess::Denied => None,
+            EnvAccess::All => Some(Granted::All("*".to_string())),
+            EnvAccess::Names(names) => Some(Granted::These(names.clone())),
+        },
+    }
 }
 
 /// The program's files as the log names them (v0.79): relative to the
@@ -983,30 +1104,39 @@ pub(crate) fn review_paths(path: &str, files: &[String], imports: &Imports) -> V
 }
 
 fn shown_paths(path: &str, files: &[String], imports: &Imports) -> Vec<String> {
-    let real = |p: &Path| crate::paths::canonicalize(p).ok();
-    let base = match imports {
-        Imports::Under(root) => real(root),
-        _ => real(Path::new(path)).and_then(|main| main.parent().map(Path::to_path_buf)),
-    };
+    let base = base_of(path, imports);
     files
         .iter()
         .enumerate()
         .map(|(i, file)| {
-            let name = || {
-                Path::new(file)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| file.clone())
-            };
+            let file = Path::new(file);
             if i == 0 {
-                return name();
+                return name_of(file);
             }
-            match (&base, real(Path::new(file))) {
-                (Some(base), Some(real)) => relative(base, &real).unwrap_or_else(name),
-                _ => name(),
-            }
+            shown_under(base.as_deref(), file).unwrap_or_else(|| name_of(file))
         })
         .collect()
+}
+
+/// The directory the log names files from, resolved.
+fn base_of(path: &str, imports: &Imports) -> Option<PathBuf> {
+    let real = |p: &Path| crate::paths::canonicalize(p).ok();
+    match imports {
+        Imports::Under(root) => real(root),
+        _ => real(Path::new(path)).and_then(|main| main.parent().map(Path::to_path_buf)),
+    }
+}
+
+/// `file` relative to `base`; `None` when one cannot be resolved.
+fn shown_under(base: Option<&Path>, file: &Path) -> Option<String> {
+    relative(base?, &crate::paths::canonicalize(file).ok()?)
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or(file.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// `path` relative to the directory `base`, both resolved, with `/`.
@@ -1090,6 +1220,12 @@ pub struct Summary {
     /// Roundings whose difference is `unknown` (v0.79): counted, not in
     /// the sums.
     pub unmeasured: u64,
+    /// Whether the log's hash chain holds: `intact`, `not_chained` (a log
+    /// of v0.79 or v0.80), or `not_checked` (its key was not given). An
+    /// altered log has no summary.
+    pub chain: ChainStatus,
+    /// The hash the chain ends in, when it was checked.
+    pub seal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1127,6 +1263,13 @@ pub struct Largest {
 /// Read a log, one JSON record per line, and add up its roundings. A line
 /// that is not a record is an error naming its line.
 pub fn summarize(text: &str) -> Result<Summary, String> {
+    summarize_from(text.as_bytes(), None)
+}
+
+/// [`summarize`] for a log read a line at a time, with the key of its
+/// chain when it has one. The chain is checked along the way: an altered
+/// log is an error naming its first line that does not hold, never a sum.
+pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<Summary, String> {
     let mut summary = Summary {
         records: 0,
         roundings: 0,
@@ -1143,6 +1286,8 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
         reason: None,
         dropped: 0,
         unmeasured: 0,
+        chain: ChainStatus::NotChained,
+        seal: None,
     };
     let mut sums: Vec<(Option<String>, u64, Sum, Sum)> = Vec::new();
     let mut largest: Option<(Scaled, Largest)> = None;
@@ -1151,7 +1296,26 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
     // worker's records, after its `end` too, or alone when the worker was
     // stopped before it wrote its header.
     let mut aborted = false;
-    for (index, line) in text.lines().enumerate() {
+    let mut checker = Checker::new(key, None);
+    let mut buffer = Vec::new();
+    for index in 0.. {
+        let how = next_line(&mut log, &mut buffer).map_err(|err| err.to_string())?;
+        if how == Line::None {
+            break;
+        }
+        checker.feed(&buffer, &how);
+        if let Some((line, why)) = checker.altered() {
+            return Err(format!("line {line}: the log was altered: {why}"));
+        }
+        if checker.unfinished() {
+            summary.reason = Some("unfinished_line".to_string());
+            break;
+        }
+        if how == Line::TooLong {
+            return Err(format!("line {}: longer than any audit record", index + 1));
+        }
+        let line = std::str::from_utf8(&buffer)
+            .map_err(|_| format!("line {}: not an audit record: not UTF-8", index + 1))?;
         if line.trim().is_empty() {
             continue;
         }
@@ -1315,6 +1479,13 @@ pub fn summarize(text: &str) -> Result<Summary, String> {
             ));
         }
     }
+    let checked = checker.finish();
+    summary.chain = match checked.status {
+        // Whether the log is whole is `status`; this is about its chain.
+        ChainStatus::Incomplete => ChainStatus::Intact,
+        status => status,
+    };
+    summary.seal = checked.seal;
     summary.by_rule.sort_by(|a, b| a.rule.cmp(&b.rule));
     sums.sort_by(|a, b| match (&a.0, &b.0) {
         (Some(x), Some(y)) => x.cmp(y),
@@ -1371,6 +1542,13 @@ impl Summary {
                 self.dropped
             ));
         }
+        out.push_str(&match (self.chain, &self.seal) {
+            (ChainStatus::Intact, Some(seal)) => format!("chain: intact, seal {seal}\n"),
+            (ChainStatus::NotChecked, _) => {
+                "chain: NOT CHECKED (`sarfar audit verify FILE` says why)\n".to_string()
+            }
+            _ => "chain: none: whether the log was changed cannot be told\n".to_string(),
+        });
         if self.unmeasured > 0 {
             out.push_str(&format!(
                 "{} not in the sums: the exact value was too long to record\n",
@@ -1421,7 +1599,7 @@ impl Summary {
 }
 
 /// What an `aborted` record's `reason` means, in words.
-fn aborted_reason(reason: &str) -> String {
+pub(crate) fn aborted_reason(reason: &str) -> String {
     match reason {
         "memory" => "the worker process passed its hard memory limit".to_string(),
         "cpu_time" => "the worker process passed its hard CPU time limit".to_string(),
@@ -1433,6 +1611,8 @@ fn aborted_reason(reason: &str) -> String {
         }
         "lost" => "how the worker process ended is not known".to_string(),
         "not_started" => "the worker process could not be started".to_string(),
+        // No `aborted` record: what a reader of the log found.
+        "unfinished_line" => "the last line is not finished".to_string(),
         // A log is data: a reason this version does not know is named
         // by its letters, digits, and `_` only, and cut short.
         other => format!(

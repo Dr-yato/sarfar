@@ -23,11 +23,107 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// `path` resolved as `std::fs::canonicalize` resolves it (absolute, with
 /// `.`, `..` and symbolic links resolved), then [`simplified`].
 pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     path.canonicalize().map(simplified)
+}
+
+/// Whether `real`, resolved, is the file `log`: the same path (without
+/// regard to case on Windows and macOS, whose file systems usually ignore
+/// it), or on Unix the same device and inode, which a hard link shares.
+pub(crate) fn same_file(real: &Path, log: &Path) -> bool {
+    if real == log {
+        return true;
+    }
+    if cfg!(any(windows, target_os = "macos"))
+        && real.to_string_lossy().to_lowercase() == log.to_string_lossy().to_lowercase()
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(real), std::fs::metadata(log)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
+}
+
+/// The files this process gives to no program, resolved.
+static WITHHELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Withhold `file` from every program this process runs, checks, or reads
+/// about from now on: `read_file` and `write_file` refuse it whatever the
+/// grants, and no import, manifest, or lock is read from it, so no snippet
+/// of it is shown either. For the key of the audit logs
+/// ([`crate::chain::AuditKey`]). For the whole process, not for one run: a
+/// server's client chooses the options of each request, and must not
+/// choose this.
+pub fn withhold(file: &Path) {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let mut all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
+    if !all.contains(&real) {
+        all.push(real);
+    }
+}
+
+/// Texts no file is read for that holds one: the keys themselves. A key's
+/// file that was renamed while the process runs (how a key is rotated),
+/// or a copy of it, is another path and may be another file.
+static WITHHELD_BYTES: Mutex<Vec<std::sync::Arc<[u8]>>> = Mutex::new(Vec::new());
+
+/// Withhold every file that holds `bytes` ([`withhold`]).
+pub fn withhold_bytes(bytes: &std::sync::Arc<[u8]>) {
+    let mut all = WITHHELD_BYTES
+        .lock()
+        .unwrap_or_else(|broken| broken.into_inner());
+    if !bytes.is_empty() && !all.contains(bytes) {
+        all.push(bytes.clone());
+    }
+}
+
+/// Whether `text` holds bytes that are withheld ([`withhold_bytes`]).
+pub fn holds_withheld(text: &[u8]) -> bool {
+    let all = WITHHELD_BYTES
+        .lock()
+        .unwrap_or_else(|broken| broken.into_inner());
+    all.iter()
+        .any(|kept| text.windows(kept.len()).any(|part| part == &**kept))
+}
+
+/// The error of a file that holds the host's key.
+fn key_refused() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "it holds the host's key for its audit logs",
+    )
+}
+
+/// Whether `file` was withheld ([`withhold`]), under this or any other
+/// name of it.
+pub fn withheld(file: &Path) -> bool {
+    let all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
+    if all.is_empty() {
+        return false;
+    }
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    all.iter().any(|kept| same_file(&real, kept))
+}
+
+/// The text of `file`, unless it is withheld.
+pub fn read_text(file: &Path) -> io::Result<String> {
+    if withheld(file) {
+        return Err(key_refused());
+    }
+    let text = std::fs::read_to_string(file)?;
+    if holds_withheld(text.as_bytes()) {
+        return Err(key_refused());
+    }
+    Ok(text)
 }
 
 /// `path` without a Windows verbatim prefix that it does not need, by

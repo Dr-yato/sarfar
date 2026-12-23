@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.81.
+//! SARFAR compiler library (`sarfarc`) v0.82.
 //!
 //! Pipeline implemented here:
 //!
@@ -17,6 +17,7 @@ pub mod ast;
 pub mod audit;
 pub mod builtins;
 pub mod capabilities;
+pub mod chain;
 pub mod check;
 pub mod contracts;
 pub mod currency;
@@ -318,10 +319,10 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         recorder.as_mut(),
     );
     let mut diagnostics = compiled.map.fix_all(exec.diagnostics);
-    let mut records = Vec::new();
+    let (mut records, mut seal) = (Vec::new(), None);
     if let Some(recorder) = recorder {
         let id = diagnostics.first().map(|d| d.id.clone());
-        let (kept, failed) = recorder.finish(
+        let log = recorder.finish(
             path,
             id.as_deref(),
             exec.steps,
@@ -329,8 +330,9 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
             exec.memory_peak,
             None,
         );
-        records = kept;
-        if let Some(diagnostic) = failed {
+        records = log.records;
+        seal = log.seal;
+        if let Some(diagnostic) = log.failed {
             diagnostics.push(*diagnostic);
         }
     }
@@ -339,7 +341,8 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     } else {
         Report::failure(exec.stdout, diagnostics)
     };
-    report.audit = records;
+    report.audit = records.into();
+    report.audit_seal = seal.map(Box::new);
     report.with_capabilities(listed)
 }
 
@@ -407,6 +410,7 @@ fn call_here(
         diagnostics,
         capabilities: Vec::new(),
         audit: Vec::new(),
+        audit_seal: None,
     };
     // Under `--strict` a call takes the defaults of a strict run (limits).
     let strict_options;
@@ -523,7 +527,7 @@ fn call_here(
                 .files()
                 .map(|(file, text, _)| (file.to_string(), text.to_string()))
                 .collect();
-            match audit::Recorder::start(path, audit, &run, &files, Some(function)) {
+            match audit::Recorder::start(path, audit, &run, &files, Some((function, numbers))) {
                 Ok(recorder) => Some(recorder),
                 Err(diagnostic) => {
                     let mut out = report(CallStatus::CannotBeRead, vec![*diagnostic]);
@@ -555,7 +559,7 @@ fn call_here(
     };
     if let Some(recorder) = recorder {
         let id = stop.as_ref().map(|d| d.id.clone());
-        let (kept, failed) = recorder.finish(
+        let log = recorder.finish(
             path,
             id.as_deref(),
             exec.steps,
@@ -563,8 +567,9 @@ fn call_here(
             exec.memory_peak,
             returned.as_deref(),
         );
-        out.audit = kept;
-        if let (Some(diagnostic), None) = (failed, &stop) {
+        out.audit = log.records;
+        out.audit_seal = log.seal;
+        if let (Some(diagnostic), None) = (log.failed, &stop) {
             // The log could not take the call's last records: under
             // `--strict` the call does not count as returned.
             stop = Some(*diagnostic);
@@ -849,7 +854,7 @@ fn read_test_files(found: Vec<(std::path::PathBuf, Option<String>)>) -> Vec<Test
             let file = path.display().to_string();
             let source = match problem {
                 Some(problem) => Err(problem),
-                None => match std::fs::read_to_string(&path) {
+                None => match paths::read_text(&path) {
                     Ok(source) if !declares_tests(&file, &source) => return None,
                     Ok(_) if path.to_str().is_none() => {
                         Err("the path is not valid UTF-8; rename it to test it".to_string())
@@ -1131,7 +1136,9 @@ fn source_limit(strict: Option<&RunOptions>) -> u64 {
     }
 }
 
-/// [`sources::load_with`] under the source limit of the call (limits).
+/// [`sources::load_with`] under the source limit of the call (limits), and
+/// under strict mode with the package's dependencies as `sarfar.lock`
+/// records them.
 fn load_limited(
     path: &str,
     source: &str,
@@ -1139,9 +1146,24 @@ fn load_limited(
     open: &dyn Fn(&std::path::Path) -> Option<String>,
     strict: Option<&RunOptions>,
 ) -> (Result<Program, Vec<Diagnostic>>, sources::SourceMap) {
-    sources::with_source_limit(source_limit(strict), || {
+    let (loaded, map) = sources::with_source_limit(source_limit(strict), || {
         sources::load_with(path, source, imports, open)
-    })
+    });
+    // Under strict mode the dependencies of a package are the ones its
+    // lock records, or nothing goes on: said alone, before what may be
+    // wrong with code nobody locked. Asked here, where every strict check,
+    // run, call, and test loads its program.
+    if let (Some(_), Some(graph)) = (strict, map.package()) {
+        let loaded_files: Vec<(&str, &str)> = map
+            .files()
+            .skip(1)
+            .map(|(file, text, _)| (file, text))
+            .collect();
+        if let Some(problem) = package::lock_problem(graph, &loaded_files) {
+            return (Err(vec![problem]), map);
+        }
+    }
+    (loaded, map)
 }
 
 /// Load the program and its imports (v0.20), read as `imports` says (v0.44)

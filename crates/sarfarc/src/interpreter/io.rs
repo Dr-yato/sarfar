@@ -608,7 +608,7 @@ impl Vm<'_> {
         // resolved.
         if let Some(log) = &self.guarded {
             if let Ok(real) = resolve(&target, need) {
-                if same_file(&real, log) {
+                if crate::paths::same_file(&real, log) {
                     return Err(format!(
                         "permission denied: `{path}` is this run's audit log, which the program can never {}",
                         match need {
@@ -618,6 +618,17 @@ impl Vm<'_> {
                     ));
                 }
             }
+        }
+        // The file with the host's key for its audit logs, in this run or
+        // any other: withheld in the same way.
+        if resolve(&target, need).is_ok_and(|real| crate::paths::withheld(&real)) {
+            return Err(format!(
+                "permission denied: `{path}` holds the host's key for its audit logs, which no program can {}",
+                match need {
+                    Need::Read => "read",
+                    Need::Write => "write",
+                }
+            ));
         }
         let roots = match access {
             Access::Denied => return Err(denied()),
@@ -639,28 +650,6 @@ impl Vm<'_> {
             Err(denied())
         }
     }
-}
-
-/// Whether `real`, resolved, is the file `log`: the same path (without
-/// regard to case on Windows and macOS, whose file systems usually ignore
-/// it), or on Unix the same device and inode, which a hard link shares.
-fn same_file(real: &Path, log: &Path) -> bool {
-    if real == log {
-        return true;
-    }
-    if cfg!(any(windows, target_os = "macos"))
-        && real.to_string_lossy().to_lowercase() == log.to_string_lossy().to_lowercase()
-    {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(a), Ok(b)) = (fs::metadata(real), fs::metadata(log)) {
-            return a.dev() == b.dev() && a.ino() == b.ino();
-        }
-    }
-    false
 }
 
 /// The canonical path a read or write would touch. A file being written may
@@ -718,6 +707,12 @@ fn read_regular_file(real: &Path, shown: &str) -> Result<String, String> {
     file.take(MAX_READ_BYTES)
         .read_to_string(&mut text)
         .map_err(|e| io_error(shown, Need::Read, &e))?;
+    // A copy of the key's file, or the file itself after it was renamed.
+    if crate::paths::holds_withheld(text.as_bytes()) {
+        return Err(format!(
+            "permission denied: `{shown}` holds the host's key for its audit logs, which no program can read"
+        ));
+    }
     Ok(text)
 }
 

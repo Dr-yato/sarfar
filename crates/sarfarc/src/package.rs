@@ -13,7 +13,7 @@
 //! (`SFR-E0084`), and the lock is computed by [`lock_entries`], written by
 //! [`render_lock`], and compared by [`check_lock`].
 
-mod sha256;
+pub(crate) mod sha256;
 mod toml;
 
 use std::collections::HashMap;
@@ -408,7 +408,7 @@ impl Graph {
         shown: &str,
         within: Option<&Path>,
     ) -> Result<Graph, Vec<Diagnostic>> {
-        let text = std::fs::read_to_string(manifest)
+        let text = crate::paths::read_text(manifest)
             .map_err(|err| vec![io_diagnostic(shown, &err.to_string())])?;
         let parsed = Manifest::parse(shown, &text)?;
         let dir = manifest.parent().filter(|d| !d.as_os_str().is_empty());
@@ -477,7 +477,7 @@ impl Graph {
                     None => {
                         let file = target.join(MANIFEST);
                         let shown = show(&file, within);
-                        let Ok(text) = std::fs::read_to_string(&file) else {
+                        let Ok(text) = crate::paths::read_text(&file) else {
                             errors.push(fail(
                                 format!("dependency `{name}`, `{written}`, is not a package: it has no sarfar.toml"),
                                 format!("Add a sarfar.toml to `{written}` with `[package]`, `name = \"{name}\"`, and `version = \"0.1.0\"`, or point `path` at the package's root."),
@@ -645,6 +645,11 @@ pub struct LockEntry {
 
 /// The lock of `graph`: every dependency, direct or not, sorted by name.
 pub fn lock_entries(graph: &Graph) -> Vec<LockEntry> {
+    entries_with(graph, &|_| None)
+}
+
+/// [`lock_entries`] with the text of a file from `held` when it has it.
+fn entries_with(graph: &Graph, held: &dyn Fn(&Path) -> Option<Vec<u8>>) -> Vec<LockEntry> {
     let root = &graph.root().root;
     let mut entries: Vec<LockEntry> = graph.packages[1..]
         .iter()
@@ -652,7 +657,7 @@ pub fn lock_entries(graph: &Graph) -> Vec<LockEntry> {
             name: package.name.clone(),
             version: package.version.clone(),
             path: relative_path(root, &package.root),
-            hash: package_hash(&package.root),
+            hash: hash_with(&package.root, held),
         })
         .collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -668,6 +673,11 @@ pub fn lock_entries(graph: &Graph) -> Vec<LockEntry> {
 /// read counts as the text `unreadable`. It notices changes; it is not a
 /// signature (see `docs/packages.md`).
 pub fn package_hash(dir: &Path) -> String {
+    hash_with(dir, &|_| None)
+}
+
+/// [`package_hash`] with the text of a file from `held` when it has it.
+fn hash_with(dir: &Path, held: &dyn Fn(&Path) -> Option<Vec<u8>>) -> String {
     let mut files: Vec<(String, PathBuf)> = package_files(dir)
         .into_iter()
         .map(|(path, _)| (relative_path(dir, &path), path))
@@ -676,7 +686,9 @@ pub fn package_hash(dir: &Path) -> String {
     files.sort();
     let mut hash = sha256::Sha256::new();
     for (name, path) in files {
-        let bytes = std::fs::read(&path).unwrap_or_else(|_| b"unreadable".to_vec());
+        let bytes = held(&path)
+            .or_else(|| std::fs::read(&path).ok())
+            .unwrap_or_else(|| b"unreadable".to_vec());
         let text = crlf_to_lf(&bytes);
         hash.update(name.as_bytes());
         hash.update(&[0]);
@@ -859,7 +871,7 @@ pub enum LockCheck {
 /// Compare the lock at `file` with `entries`, as [`lock_entries`] gives
 /// them now. Reads `file` and nothing else.
 pub fn check_lock(file: &Path, entries: &[LockEntry]) -> LockCheck {
-    let Ok(text) = std::fs::read_to_string(file) else {
+    let Ok(text) = crate::paths::read_text(file) else {
         return if file.exists() {
             LockCheck::Stale(vec![format!("{LOCK} cannot be read")])
         } else {
@@ -911,6 +923,102 @@ pub fn check_lock(file: &Path, entries: &[LockEntry]) -> LockCheck {
     } else {
         LockCheck::Stale(changes)
     }
+}
+
+/// Why a strict command refuses the package `graph` before it has loaded a
+/// file: its lock is missing or does not match the dependencies on disk.
+pub fn strict_lock(graph: &Graph) -> Option<Diagnostic> {
+    lock_problem(graph, &[])
+}
+
+/// Why a strict command refuses the package `graph` with the files it
+/// loaded (each imported file by its resolved path, with its text): its
+/// lock is missing, does not match its dependencies, or does not cover a
+/// file that was loaded from one (`SFR-E0123`). `None` when the
+/// dependencies are the ones the lock records, or there is none to lock.
+///
+/// The hashes are made of the texts as they were loaded, not of the files
+/// read again, so what is compared with the lock is what would run.
+pub(crate) fn lock_problem(graph: &Graph, loaded: &[(&str, &str)]) -> Option<Diagnostic> {
+    let root = graph.root();
+    let texts: HashMap<&Path, &str> = loaded
+        .iter()
+        .map(|(file, text)| (Path::new(*file), *text))
+        .collect();
+    let held = |file: &Path| {
+        let real = canonicalize(file).ok()?;
+        texts
+            .get(real.as_path())
+            .map(|text| text.as_bytes().to_vec())
+    };
+    let entries = entries_with(graph, &held);
+    let manifest = &root.manifest_file;
+    let shown = Path::new(manifest).with_file_name(LOCK);
+    let shown = shown.display();
+    let refuse = |message: String, fix: String| {
+        Some(Diagnostic::new(
+            manifest,
+            "",
+            ErrorId::NotLocked,
+            Span::point(1, 1),
+            message,
+            Some(fix),
+        ))
+    };
+    match check_lock(&root.root.join(LOCK), &entries) {
+        LockCheck::Missing if entries.is_empty() => return None,
+        LockCheck::Missing => {
+            return refuse(
+                format!(
+                    "the package `{}` has dependencies and no `{shown}`: strict mode runs only dependencies that are locked, so nothing ran",
+                    root.name
+                ),
+                format!("Have a person review the dependencies, then run `sarfar lock` in the directory of `{manifest}`: it writes `{shown}`, which records them as they are now."),
+            );
+        }
+        LockCheck::Stale(changes) => {
+            return refuse(
+                format!(
+                    "the dependencies of the package `{}` are not the ones `{shown}` records: {}; strict mode runs only dependencies that are locked, so nothing ran",
+                    root.name,
+                    changes.join("; ")
+                ),
+                format!("Restore the dependency as it was locked; or have a person review the change, then run `sarfar lock` in the directory of `{manifest}`, which records the dependencies as they are now."),
+            );
+        }
+        LockCheck::Current => {}
+    }
+    // The lock covers a dependency's `.sfr` files outside hidden
+    // directories, links to directories, and packages inside it. An import
+    // can name others: a program that loaded one ran code no lock saw.
+    let covered: std::collections::HashSet<PathBuf> = graph.packages[1..]
+        .iter()
+        .flat_map(|package| package_files(&package.root))
+        .filter_map(|(file, _)| canonicalize(&file).ok())
+        .collect();
+    for (file, _) in loaded {
+        let file = Path::new(*file);
+        // The package a file is in is the one with the nearest root.
+        let owner = graph
+            .packages
+            .iter()
+            .filter(|package| file.starts_with(&package.root))
+            .max_by_key(|package| package.root.components().count());
+        let Some(owner) = owner.filter(|owner| owner.root != root.root) else {
+            continue;
+        };
+        if !covered.contains(file) {
+            let inside = relative_path(&owner.root, file);
+            return refuse(
+                format!(
+                    "the program imports `{inside}` of the dependency `{}`, which `{shown}` does not cover: a lock covers a package's `.sfr` files, except in hidden directories and in packages inside it; nothing ran",
+                    owner.name
+                ),
+                format!("Move `{inside}` to a `.sfr` file in a directory of `{}` that is not hidden and is not a package of its own, import it from there, have a person review it, and run `sarfar lock` in the directory of `{manifest}`.", owner.name),
+            );
+        }
+    }
+    None
 }
 
 /// What a command says about `sarfar.lock` (v0.59): in human output a

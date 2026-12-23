@@ -237,6 +237,9 @@ pub enum ErrorId {
     /// Reported by the process that started the worker, never by the
     /// interpreter.
     HardLimit,
+    /// Under strict mode, the dependencies of the package are not the ones
+    /// its `sarfar.lock` records, or it has no lock: nothing runs.
+    NotLocked,
     /// The worker process of a command or of a `sarfar mcp` call ended
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
@@ -354,6 +357,7 @@ impl ErrorId {
         ErrorId::EntryArguments,
         ErrorId::HardLimit,
         ErrorId::WorkerEnded,
+        ErrorId::NotLocked,
     ];
 
     pub fn code(self) -> &'static str {
@@ -467,6 +471,7 @@ impl ErrorId {
             ErrorId::EntryArguments => "SFR-E0122",
             ErrorId::HardLimit => "SFR-E0112",
             ErrorId::WorkerEnded => "SFR-E0113",
+            ErrorId::NotLocked => "SFR-E0123",
         }
     }
 
@@ -581,6 +586,7 @@ impl ErrorId {
             ErrorId::EntryArguments => "sfr-e0122",
             ErrorId::HardLimit => "sfr-e0112",
             ErrorId::WorkerEnded => "sfr-e0113",
+            ErrorId::NotLocked => "sfr-e0123",
         }
     }
 
@@ -680,7 +686,7 @@ impl ErrorId {
             | ErrorId::EnvNotGranted
             | ErrorId::RevealNotDeclared => Category::Capability,
             ErrorId::SecretShown | ErrorId::MaskTooMuch => Category::Secret,
-            ErrorId::Manifest | ErrorId::Dependency => Category::Package,
+            ErrorId::Manifest | ErrorId::Dependency | ErrorId::NotLocked => Category::Package,
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
             ErrorId::MemoryLimit | ErrorId::OutputLimit | ErrorId::HardLimit => Category::Limit,
             ErrorId::AuditLog => Category::Audit,
@@ -897,8 +903,12 @@ pub struct Report {
     pub lock: Option<Box<LockNote>>,
     /// The audit records of a run that asked for them in the report
     /// (v0.79, [`crate::AuditTo::Report`]). Left out when there are none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub audit: Vec<crate::audit::AuditRecord>,
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub audit: Box<[crate::chain::ChainedRecord]>,
+    /// The hash of the last record of the run's audit log, its seal, for
+    /// the host to keep away from the log. Left out without a log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_seal: Option<Box<String>>,
     /// What a reviewer reads before running the program (v0.79): given by
     /// a strict check of a program that checks. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -913,7 +923,8 @@ impl Report {
             diagnostics: Vec::new(),
             capabilities: Vec::new(),
             lock: None,
-            audit: Vec::new(),
+            audit: Box::default(),
+            audit_seal: None,
             review: None,
         }
     }
@@ -925,7 +936,8 @@ impl Report {
             diagnostics,
             capabilities: Vec::new(),
             lock: None,
-            audit: Vec::new(),
+            audit: Box::default(),
+            audit_seal: None,
             review: None,
         }
     }
@@ -1085,7 +1097,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 109);
+        assert_eq!(seen.len(), 110);
     }
 
     #[test]
