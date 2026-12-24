@@ -1,0 +1,93 @@
+// Values of every kind made and dropped in loops, in sizes that go up and
+// down, while one list grows: each time the interpreter measures its memory is
+// then a new peak, so the peak tells when it measured, which depends on what
+// every value and every scope before was counted as.
+
+struct Part {
+    id: int,
+    name: string,
+    next: Option[int]
+}
+
+enum Shape {
+    Dot,
+    Line(from: int, to: int),
+    Path(points: [(int, int)])
+}
+
+scoped(n: int, xs: &[int]) -> int {
+    a := n
+    {
+        b := a + 1
+        c := (a, b)
+        if n > 0 && n % 5 != 0 {
+            d := scoped(n - 1, &xs)
+            return d + c.1
+        }
+    }
+    return len(xs)
+}
+
+wide(n: int) -> int {
+    return n + 1
+}
+
+shape(i: int) -> Shape {
+    if i % 3 == 0 {
+        return Shape.Dot
+    }
+    if i % 3 == 1 {
+        return Shape.Line(from: i, to: i * 2)
+    }
+    mut points: [(int, int)] := []
+    repeat i % 7 {
+        points.push((i, len(points)))
+    }
+    return Shape.Path(points: points)
+}
+
+main {
+    mut total := 0
+    mut keep: [string] := []
+    ones := [1, 2, 3]
+    for i in 1..=40 {
+        size := i * 7 % 11
+        mut words: [string] := []
+        for j in 0..size {
+            words.push("{i}/{j}")
+        }
+        count := len(words)
+        f := fn(n: int) -> int { n + i + count }
+        g := fn(n: int) -> int { f(f(n)) }
+        total = total + g(size)
+        h := wide
+        total = total + h(count)
+        parts := map(&words, fn(w) { Part(id: len(w), name: clone(w), next: Option.Some(value: i)) })
+        mut table := {i: size}
+        for part in &parts {
+            table.insert(part.id * 10 + size, part.id)
+        }
+        seen := {size, i, i + 1}
+        total = total + table.len() + seen.len()
+        match shape(i) {
+            Dot {
+                keep.push(join(words, "+"))
+            }
+            Line(from, to) {
+                total = total + to - from
+            }
+            Path(points) {
+                pair := (points, clone(ones))
+                (all, _) := pair
+                total = total + len(all)
+            }
+        }
+        total = total + scoped(size, &ones)
+        keep.push("{i}")
+        due := 1.5d * 3d
+        price := split(money(due, "EUR"), size + 1, Leftover.First)
+        total = total + len(price)
+    }
+    echo(total)
+    echo(len(keep))
+}
