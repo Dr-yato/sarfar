@@ -88,16 +88,27 @@ If a change would drop the Rust implementation or alter a core form in `docs/gra
 
 ## Benchmarks
 
-`bench/` holds the benchmark suite (v0.49). Each `bench/<name>.sfr` takes its size as an argument and prints one line, a checksum; `bench/rust/<name>.rs` does the same work in idiomatic Rust and prints the same line; `bench/suite.json` records the sizes and the checksums. Run the suite from the repository root, with nothing else busy on the machine:
+`bench/` holds the benchmark suite (v0.49). Each `bench/<name>.sfr` takes its size as an argument and prints one line, a checksum; `bench/rust/<name>.rs` does the same work in idiomatic Rust and prints the same line, and `bench/python/<name>.py` does it in ordinary Python, standard library only (`match.py` needs Python 3.10); `bench/suite.json` records the sizes and the checksums. Run the suite from the repository root, with nothing else busy on the machine:
 
 ```sh
 cargo run --release -p sarfar-bench
 ```
 
-It builds `target/release/sarfar` and the Rust programs (`rustc -C opt-level=3 -C codegen-units=1`), checks every checksum at two sizes in both languages, then makes 2 untimed warmup runs and 10 timed runs of each program in each language, checking each one again. A wrong or failed run stops it, and it writes nothing. Otherwise it writes `bench/results/<date>-<commit>.json` and a markdown table beside it. `--check` builds and checks without timing; `--render FILE` prints the table of a results file. The timed suite is not part of `cargo test`; a smoke test there runs each program at its tiny size. CI (`scripts/ci.sh`) runs those smoke tests and `sarfar-bench`'s own tests, and builds the runner with the minimum Rust version, but it never times the suite.
+It builds `target/release/sarfar` and the Rust programs (`rustc -C opt-level=3 -C codegen-units=1`), checks every checksum at two sizes in both languages, then makes 2 untimed warmup runs and 10 timed runs of each program in each language, checking each one again. A wrong or failed run stops it, and it writes nothing. Otherwise it writes `bench/results/<date>-<commit>.json` and a markdown table beside it. `--check` builds and checks without timing; `--render FILE` prints the table of a results file. The timed suite is not part of `cargo test`; a smoke test there runs each program at its tiny size, the Python ones where a Python 3.10 or later is found. CI (`scripts/ci.sh`) runs those smoke tests and `sarfar-bench`'s own tests, and builds the runner with the minimum Rust version, but it never times the suite.
+
+Two more options measure SARFAR against something else in the same run:
+
+```sh
+cargo run --release -p sarfar-bench -- --baseline /path/to/earlier/sarfar --python python3
+```
+
+- `--baseline PATH` also runs an earlier `sarfar` binary, and reports baseline / SARFAR: how many times faster than it the measured one is. Build it from the tag of its version (`cargo build --release -p sarfar`), so that anyone can build it again. It has to run today's `bench/*.sfr`.
+- `--python PATH` also runs `bench/python/` with that interpreter (a path, or a command such as `python3`), and reports SARFAR / Python.
+
+With either, everything is checked first as before, and then for each program SARFAR, the baseline, Rust, and Python take turns, one run each, so that a busy moment on the machine falls on all of them. The results file records both versions, and a wrong or failed run of any of them stops the suite. Without them the run is what it was: SARFAR's runs, then Rust's.
 
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
-- A program, its size, or its checksum is part of the suite: change the SARFAR and Rust versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
+- A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
 ## Rules that keep the tree honest
 

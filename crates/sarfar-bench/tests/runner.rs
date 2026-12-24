@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use sarfar_bench::{
     changed_paths, check_output, cpu_model, markdown, os_pretty_name, parse_args, parse_loadavg,
-    result_stem, run_suite, utc_timestamp, verify_suite, BenchError, Exec, Git, Implementation,
-    Machine, Options, Outcome, Results, Settings, Suite, Timing, Toolchain,
+    python_is_new_enough, result_stem, run_suite, utc_timestamp, verify_suite, BenchError, Exec,
+    Git, Implementation, Lineup, Machine, Options, Outcome, Results, Settings, Suite, Timing,
+    Toolchain,
 };
 
 const SUITE: &str = r#"{
@@ -199,7 +200,7 @@ fn no_samples_give_no_timing() {
 fn every_checksum_is_verified_before_anything_is_timed() {
     // Both sizes of both implementations of both programs: 8 checks.
     let mut exec = FakeExec::new();
-    verify_suite(&mut exec, &suite(), &mut |_| {}).unwrap();
+    verify_suite(&mut exec, &suite(), Lineup::default(), &mut |_| {}).unwrap();
     assert_eq!(exec.calls.len(), 8);
     for size in [5, 1000] {
         for implementation in [Implementation::Sarfar, Implementation::Rust] {
@@ -216,8 +217,14 @@ fn every_checksum_is_verified_before_anything_is_timed() {
         warmups: 2,
         runs: 5,
     };
-    let err = run_suite(&mut exec, &suite(), &settings, &mut |_| {})
-        .expect_err("a wrong checksum must stop the suite");
+    let err = run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .expect_err("a wrong checksum must stop the suite");
     assert!(matches!(err, BenchError::Mismatch { .. }));
     assert_eq!(exec.calls.len(), 8, "nothing may be timed after a mismatch");
 }
@@ -232,8 +239,14 @@ fn a_wrong_result_during_the_timed_runs_discards_the_suite() {
     // timed runs. The second timed run prints a wrong result.
     let mut exec = FakeExec::new();
     exec.wrong = Some(8 + 2);
-    let err = run_suite(&mut exec, &suite(), &settings, &mut |_| {})
-        .expect_err("a wrong result in a timed run must be refused");
+    let err = run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .expect_err("a wrong result in a timed run must be refused");
     match err {
         BenchError::Mismatch {
             program, actual, ..
@@ -261,7 +274,14 @@ fn warmups_are_not_timed_and_the_ratio_compares_medians() {
         .times(Implementation::Rust, "alpha", &[1, 1, 900, 900, 3, 1, 2])
         .times(Implementation::Sarfar, "beta", &[1, 1, 900, 900, 8, 8, 8])
         .times(Implementation::Rust, "beta", &[1, 1, 900, 900, 2, 4, 6]);
-    let results = run_suite(&mut exec, &suite(), &settings, &mut |_| {}).unwrap();
+    let results = run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(results.len(), 2);
 
     let alpha = &results[0];
@@ -288,6 +308,118 @@ fn warmups_are_not_timed_and_the_ratio_compares_medians() {
         .all(|(_, program, size)| *size == if program == "alpha" { 1000 } else { 20 }));
 }
 
+const EVERYONE: Lineup = Lineup {
+    baseline: true,
+    python: true,
+};
+
+#[test]
+fn a_baseline_and_python_are_checked_too() {
+    let mut exec = FakeExec::new();
+    verify_suite(&mut exec, &suite(), EVERYONE, &mut |_| {}).unwrap();
+    // Two programs, two sizes, four implementations.
+    assert_eq!(exec.calls.len(), 16);
+    let first: Vec<Implementation> = exec.calls[..4].iter().map(|call| call.0).collect();
+    assert_eq!(
+        first,
+        [
+            Implementation::Sarfar,
+            Implementation::Baseline,
+            Implementation::Rust,
+            Implementation::Python
+        ]
+    );
+
+    // Python's last check fails: nothing is timed.
+    let mut exec = FakeExec::new();
+    exec.wrong = Some(15);
+    let settings = Settings {
+        warmups: 0,
+        runs: 1,
+    };
+    let err = run_suite(&mut exec, &suite(), EVERYONE, &settings, &mut |_| {}).unwrap_err();
+    assert!(err.to_string().contains("Python `beta`"), "{err}");
+    assert_eq!(exec.calls.len(), 16);
+}
+
+#[test]
+fn with_a_baseline_or_python_the_implementations_take_turns() {
+    let settings = Settings {
+        warmups: 1,
+        runs: 2,
+    };
+    for (lineup, each) in [
+        (EVERYONE, 4),
+        (
+            Lineup {
+                baseline: true,
+                python: false,
+            },
+            3,
+        ),
+        (
+            Lineup {
+                baseline: false,
+                python: true,
+            },
+            3,
+        ),
+    ] {
+        let order = lineup.implementations();
+        assert_eq!(order.len(), each);
+        let mut exec = FakeExec::new();
+        run_suite(&mut exec, &suite(), lineup, &settings, &mut |_| {}).unwrap();
+        let checks = 2 * 2 * each;
+        let timed: Vec<(Implementation, &str)> = exec.calls[checks..]
+            .iter()
+            .map(|(implementation, program, _)| (*implementation, program.as_str()))
+            .collect();
+        let expected: Vec<(Implementation, &str)> = ["alpha", "beta"]
+            .into_iter()
+            .flat_map(|program| {
+                let order = &order;
+                (0..3).flat_map(move |_| order.iter().map(move |i| (*i, program)))
+            })
+            .collect();
+        assert_eq!(timed, expected);
+    }
+
+    // Without either, SARFAR's runs all come before Rust's, as before v0.83.
+    let mut exec = FakeExec::new();
+    run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .unwrap();
+    let alpha: Vec<Implementation> = exec.calls[8..14].iter().map(|call| call.0).collect();
+    assert_eq!(
+        alpha,
+        [[Implementation::Sarfar; 3], [Implementation::Rust; 3]].concat()
+    );
+}
+
+#[test]
+fn a_wrong_timed_run_of_the_baseline_or_python_discards_the_suite() {
+    let settings = Settings {
+        warmups: 0,
+        runs: 2,
+    };
+    for (turn, name) in [(1, "baseline SARFAR"), (3, "Python")] {
+        let mut exec = FakeExec::new();
+        exec.wrong = Some(16 + turn);
+        let err = run_suite(&mut exec, &suite(), EVERYONE, &settings, &mut |_| {}).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains(&format!("wrong result: {name} `alpha`")),
+            "{message}"
+        );
+        assert_eq!(exec.calls.len(), 16 + turn + 1, "nothing runs after it");
+    }
+}
+
 #[test]
 fn no_timed_runs_is_an_error() {
     let mut exec = FakeExec::new();
@@ -295,7 +427,14 @@ fn no_timed_runs_is_an_error() {
         warmups: 1,
         runs: 0,
     };
-    let err = run_suite(&mut exec, &suite(), &settings, &mut |_| {}).unwrap_err();
+    let err = run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert!(matches!(err, BenchError::NoRuns));
 }
 
@@ -334,7 +473,14 @@ fn results() -> Results {
         .times(Implementation::Rust, "alpha", &[1, 1, 1, 1, 5, 4, 6])
         .times(Implementation::Sarfar, "beta", &[1, 1, 1, 1, 90, 80, 86])
         .times(Implementation::Rust, "beta", &[1, 1, 1, 1, 20, 18, 30]);
-    let programs = run_suite(&mut exec, &suite(), &settings, &mut |_| {}).unwrap();
+    let programs = run_suite(
+        &mut exec,
+        &suite(),
+        Lineup::default(),
+        &settings,
+        &mut |_| {},
+    )
+    .unwrap();
     Results {
         format: 1,
         date: "2026-12-11T22:50:00Z".into(),
@@ -356,6 +502,10 @@ fn results() -> Results {
             sarfar: "sarfar 0.46.0".into(),
             sarfar_build: "cargo build --release -p sarfar".into(),
             rust_flags: vec!["-C".into(), "opt-level=3".into()],
+            baseline: None,
+            baseline_build: None,
+            python: None,
+            python_command: None,
         },
         settings,
         programs,
@@ -459,6 +609,118 @@ Measured 2026-12-11T22:50:00Z at commit 35413bc554eda76564518df0b682540cef5b0682
     );
 }
 
+/// [`results`] of format 2, with an earlier binary and Python as well.
+fn results_of_everyone() -> Results {
+    let mut results = results();
+    let mut exec = FakeExec::new()
+        .times(Implementation::Sarfar, "alpha", &[1, 1, 1, 1, 100, 90, 110])
+        .times(
+            Implementation::Baseline,
+            "alpha",
+            &[1, 1, 1, 1, 250, 240, 260],
+        )
+        .times(Implementation::Rust, "alpha", &[1, 1, 1, 1, 5, 4, 6])
+        .times(Implementation::Python, "alpha", &[1, 1, 1, 1, 50, 45, 55])
+        .times(Implementation::Sarfar, "beta", &[1, 1, 1, 1, 20, 20, 20])
+        .times(Implementation::Baseline, "beta", &[1, 1, 1, 1, 18, 18, 18])
+        .times(Implementation::Rust, "beta", &[1, 1, 1, 1, 2, 2, 2])
+        .times(Implementation::Python, "beta", &[1, 1, 1, 1, 80, 80, 80]);
+    results.programs = run_suite(
+        &mut exec,
+        &suite(),
+        EVERYONE,
+        &results.settings,
+        &mut |_| {},
+    )
+    .unwrap();
+    results.format = 2;
+    results.toolchain.baseline = Some("sarfar 0.45.0".into());
+    results.toolchain.baseline_build = Some("given as /old/sarfar".into());
+    results.toolchain.python = Some("Python 3.13.1".into());
+    results.toolchain.python_command = Some("python3".into());
+    results
+}
+
+#[test]
+fn the_markdown_table_with_a_baseline_and_python() {
+    let results = results_of_everyone();
+    let table = markdown(&results);
+    let (_, table) = table.split_once("- SARFAR: ").unwrap();
+    assert_eq!(
+        table,
+        "\
+ sarfar 0.46.0, the interpreter, built with `cargo build --release -p sarfar`
+- Baseline: sarfar 0.45.0, given as /old/sarfar
+- Rust: rustc 1.100.1 (20ddd0171 2026-11-25), `rustc -C opt-level=3`
+- Python: Python 3.13.1, `python3 bench/python/<name>.py`
+- Runs: 2 warmups, then 3 timed runs of each program in each implementation, in turn (SARFAR, baseline, Rust, Python); wall time of the whole process
+
+| Program | Exercises | Size | SARFAR median (min to max) | Baseline median (min to max) | Rust median (min to max) | Python median (min to max) | SARFAR / Rust | SARFAR / Python | Baseline / SARFAR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| alpha | loops | 1,000 | 100 ms (90 to 110) | 250 ms (240 to 260) | 5.00 ms (4.00 to 6.00) | 50.0 ms (45.0 to 55.0) | 20x | 2.0x | 2.5x |
+| beta | strings | 20 | 20.0 ms (20.0 to 20.0) | 18.0 ms (18.0 to 18.0) | 2.00 ms (2.00 to 2.00) | 80.0 ms (80.0 to 80.0) | 10x | 0.25x | 0.90x |
+"
+    );
+    let text = serde_json::to_string(&results).unwrap();
+    assert_eq!(serde_json::from_str::<Results>(&text).unwrap(), results);
+}
+
+#[test]
+fn each_new_column_shows_only_what_was_measured() {
+    let mut results = results_of_everyone();
+    for p in &mut results.programs {
+        p.baseline = None;
+        p.baseline_over_sarfar = None;
+    }
+    results.toolchain.baseline = None;
+    let table = markdown(&results);
+    assert!(!table.to_lowercase().contains("baseline"), "{table}");
+    assert!(table.contains("| SARFAR / Rust | SARFAR / Python |\n"));
+    assert!(table.contains("in turn (SARFAR, Rust, Python)"));
+
+    let mut results = results_of_everyone();
+    for p in &mut results.programs {
+        p.python = None;
+        p.sarfar_over_python = None;
+    }
+    results.toolchain.python = None;
+    let table = markdown(&results);
+    assert!(!table.contains("Python"), "{table}");
+    assert!(table.contains("| SARFAR / Rust | Baseline / SARFAR |\n"));
+    assert!(table.contains("in turn (SARFAR, baseline, Rust)"));
+}
+
+#[test]
+fn the_results_json_with_a_baseline_and_python() {
+    let value = serde_json::to_value(results_of_everyone()).unwrap();
+    assert_eq!(value["format"], 2);
+    assert_eq!(value["toolchain"]["baseline"], "sarfar 0.45.0");
+    assert_eq!(value["toolchain"]["baseline_build"], "given as /old/sarfar");
+    assert_eq!(value["toolchain"]["python"], "Python 3.13.1");
+    assert_eq!(value["toolchain"]["python_command"], "python3");
+    let alpha = &value["programs"][0];
+    assert_eq!(alpha["baseline"]["median_ms"], 250.0);
+    assert_eq!(
+        alpha["python"]["samples_ms"],
+        serde_json::json!([50.0, 45.0, 55.0])
+    );
+    assert_eq!(alpha["ratio"], 20.0);
+    assert_eq!(alpha["sarfar_over_python"], 2.0);
+    assert_eq!(alpha["baseline_over_sarfar"], 2.5);
+}
+
+/// The results published before v0.83 render as they were committed.
+#[test]
+fn committed_results_of_format_1_render_as_committed() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/results");
+    let stem = dir.join("2026-12-11-35413bc");
+    let json = std::fs::read_to_string(stem.with_extension("json")).unwrap();
+    let md = std::fs::read_to_string(stem.with_extension("md")).unwrap();
+    let results: Results = serde_json::from_str(&json).unwrap();
+    assert_eq!(results.format, 1);
+    assert_eq!(markdown(&results), md.replace("\r\n", "\n"));
+}
+
 #[test]
 fn the_result_file_is_named_by_date_and_short_commit() {
     assert_eq!(result_stem(&results()), "2026-12-11-35413bc");
@@ -489,6 +751,22 @@ fn the_os_name_comes_from_os_release() {
         Some("Plain")
     );
     assert_eq!(os_pretty_name("NAME=x\n"), None);
+}
+
+#[test]
+fn python_3_10_is_the_oldest_accepted() {
+    for version in ["Python 3.10.0", "Python 3.13.18", "Python 3.14.0rc1"] {
+        assert!(python_is_new_enough(version), "{version}");
+    }
+    for version in [
+        "Python 3.9.21",
+        "Python 2.7.18",
+        "Python 4.0",
+        "unknown",
+        "",
+    ] {
+        assert!(!python_is_new_enough(version), "{version}");
+    }
 }
 
 #[test]
@@ -541,6 +819,8 @@ fn default_options_are_the_published_settings() {
                 runs: 10,
             },
             sarfar: None,
+            baseline: None,
+            python: None,
             out: None,
             render: None,
             check_only: false,
@@ -581,6 +861,22 @@ fn options_are_parsed_and_bad_ones_refused() {
         Some(std::path::Path::new("bench/results/x.json"))
     );
 
+    let options = parse_args(&args(&["--python", "python3", "--baseline=/old/sarfar"])).unwrap();
+    assert_eq!(
+        options.python.as_deref(),
+        Some(std::path::Path::new("python3"))
+    );
+    assert_eq!(
+        options.baseline.as_deref(),
+        Some(std::path::Path::new("/old/sarfar"))
+    );
+    assert_eq!(options.sarfar, None);
+    for flag in ["--python", "--baseline"] {
+        assert!(parse_args(&args(&[flag])).is_err());
+        assert!(parse_args(&args(&[&format!("{flag}=")])).is_err());
+        assert!(parse_args(&args(&[flag, "a", flag, "b"])).is_err());
+    }
+
     assert!(parse_args(&args(&["--runs", "0"])).is_err());
     assert!(parse_args(&args(&["--runs", "many"])).is_err());
     assert!(parse_args(&args(&["--runs"])).is_err());
@@ -614,12 +910,16 @@ fn process_runs_are_timed_and_their_output_and_status_kept() {
     };
     // A stand-in for `sarfar` that prints its arguments and working directory.
     script(&dir.join("sarfar"), "echo \"$@\"; pwd >&2");
+    script(&dir.join("old"), "echo \"old $@\"");
+    script(&dir.join("python"), "echo \"python $@\"");
     script(&dir.join("rust/alpha"), "echo \"size $1\"");
     script(&dir.join("rust/beta"), "echo partial; exit 3");
 
     let mut exec = ProcessExec {
         root: dir.clone(),
         sarfar: dir.join("sarfar"),
+        baseline: Some(dir.join("old")),
+        python: Some(dir.join("python")),
         rust_bin: dir.join("rust"),
     };
     let out = exec.run(Implementation::Sarfar, "alpha", 5).unwrap();
@@ -639,6 +939,15 @@ fn process_runs_are_timed_and_their_output_and_status_kept() {
     assert!(!out.success);
     assert!(check_output("beta", Implementation::Rust, 20, "partial", &out).is_err());
 
+    let out = exec.run(Implementation::Baseline, "alpha", 5).unwrap();
+    assert_eq!(out.stdout, "old run bench/alpha.sfr -- 5\n");
+    let out = exec.run(Implementation::Python, "alpha", 5).unwrap();
+    assert_eq!(out.stdout, "python bench/python/alpha.py 5\n");
+
     assert!(exec.run(Implementation::Rust, "gamma", 1).is_err());
+    exec.baseline = None;
+    exec.python = None;
+    assert!(exec.run(Implementation::Baseline, "alpha", 5).is_err());
+    assert!(exec.run(Implementation::Python, "alpha", 5).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

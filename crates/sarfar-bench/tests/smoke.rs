@@ -1,12 +1,14 @@
 //! v0.49: every program of `bench/` still runs and prints its checksum, at
 //! the tiny smoke size from `bench/suite.json`, so the suite keeps working as
 //! the language changes. This runs the interpreter in process, in whatever
-//! profile `cargo test` built; it times nothing.
+//! profile `cargo test` built; it times nothing. The Python counterparts run
+//! too, where there is a Python 3.10 or later.
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
-use sarfar_bench::Suite;
+use sarfar_bench::{python_is_new_enough, Suite};
 use sarfarc::{render_human, run_source_with, RunOptions};
 
 fn bench_dir() -> PathBuf {
@@ -90,6 +92,70 @@ fn every_program_has_a_rust_counterpart_and_defaults_to_its_benchmark_size() {
         assert!(
             rs.contains(&format!("bench/{}.sfr", program.name)),
             "rust/{}.rs should name its SARFAR program",
+            program.name
+        );
+    }
+}
+
+/// Skipped where there is no Python 3.10, which `bench/python/match.py`
+/// needs; CI's Linux and macOS have one.
+#[test]
+fn every_python_program_prints_its_checksum_at_the_smoke_size() {
+    let python = ["python3", "python"].into_iter().find(|name| {
+        Command::new(name)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && python_is_new_enough(String::from_utf8_lossy(&output.stdout).trim())
+            })
+    });
+    let Some(python) = python else {
+        eprintln!("skipped: no Python 3.10 or later");
+        return;
+    };
+    for program in suite().programs {
+        let output = Command::new(python)
+            .arg(bench_dir().join(format!("python/{}.py", program.name)))
+            .arg(program.smoke_size.to_string())
+            .stdin(Stdio::null())
+            .output()
+            .expect("Python starts");
+        assert!(
+            output.status.success(),
+            "python/{}.py failed:\n{}",
+            program.name,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            program.smoke_checksum,
+            "python/{}.py at size {}",
+            program.name,
+            program.smoke_size
+        );
+    }
+}
+
+#[test]
+fn every_program_has_a_python_counterpart_that_defaults_to_its_benchmark_size() {
+    for program in suite().programs {
+        let py = fs::read_to_string(bench_dir().join(format!("python/{}.py", program.name)))
+            .expect("the Python counterpart exists");
+        let default = format!(
+            "int(sys.argv[1]) if len(sys.argv) > 1 else {}",
+            program.size
+        );
+        assert!(
+            py.contains(&default),
+            "python/{}.py should default to {}",
+            program.name,
+            program.size
+        );
+        assert!(
+            py.contains(&format!("bench/{}.sfr", program.name)),
+            "python/{}.py should name its SARFAR program",
             program.name
         );
     }
