@@ -9,10 +9,11 @@ Usage, from the repository root, with nothing else busy on the machine:
 
 Standard library only. It starts the server on a free port of this machine,
 with the program examples/calling.sfr, and sends `POST /call/vat` with the
-same small arguments again and again. Each client is a process of its own that
-opens a connection, sends one request, reads the whole answer, and only then
-sends the next (a closed loop), so the time of a request is what a client on
-this machine waits, the connection included. Every answer is compared with the
+same small arguments again and again, and `GET /health`, which makes no call.
+Each client is a process of its own that opens a connection, sends one request,
+reads the whole answer, and only then sends the next (a closed loop), so the
+time of a request is what a client on this machine waits, the connection
+included. Every answer is compared with the
 expected result; one that differs stops the run, and nothing is written.
 
 The clients run on the same machine as the server and take some of its time.
@@ -45,7 +46,12 @@ RESULT = {"amount": "19.00", "currency": "EUR"}
 CLIENTS = [1, 4, 16]
 
 
-def request(port):
+HEALTH = "GET /health"
+
+
+def request(port, what="call"):
+    if what == HEALTH:
+        return f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode()
     return (
         f"POST /call/vat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {len(ARGUMENTS)}\r\n\r\n{ARGUMENTS}"
@@ -59,12 +65,14 @@ def once(port, text):
         while chunk := link.recv(65536):
             answer += chunk
     head, _, body = answer.partition(b"\r\n\r\n")
-    if not head.startswith(b"HTTP/1.1 200 ") or json.loads(body)["result"] != RESULT:
+    expected = {"ok": True} if text.startswith(HEALTH.encode()) else RESULT
+    found = json.loads(body)
+    if not head.startswith(b"HTTP/1.1 200 ") or found.get("result", found) != expected:
         raise SystemExit(f"a wrong answer: {answer.decode(errors='replace')}")
 
 
-def client(port, start, seconds, pause, out):
-    text = request(port)
+def client(port, start, seconds, pause, out, what):
+    text = request(port, what)
     times = []
     while time.time() < start:
         time.sleep(0.001)
@@ -78,11 +86,11 @@ def client(port, start, seconds, pause, out):
     out.put(times)
 
 
-def load(port, clients, seconds, pause):
+def load(port, clients, seconds, pause, what="call"):
     out = multiprocessing.Queue()
     start = time.time() + 0.3
     workers = [
-        multiprocessing.Process(target=client, args=(port, start, seconds, pause, out))
+        multiprocessing.Process(target=client, args=(port, start, seconds, pause, out, what))
         for _ in range(clients)
     ]
     for worker in workers:
@@ -225,6 +233,9 @@ def main():
             row(f"{what}, 20 ms between requests", 1, load(port, 1, args.seconds, 0.02), True)
             for clients in CLIENTS:
                 row(what, clients, load(port, clients, args.seconds, 0))
+            if ready:
+                row("`GET /health`, a request that makes no call", 1, load(port, 1, args.seconds, 0, HEALTH))
+
         serve(binary, ready, work)
     results["load_end"] = " ".join(f"{x:.2f}" for x in os.getloadavg())
     text = table(results)
