@@ -31,6 +31,7 @@ mod dates;
 mod decimals;
 mod floats;
 mod format;
+mod hot;
 mod io;
 pub use io::output_lost;
 mod json;
@@ -388,6 +389,7 @@ impl Prepared {
                         params: Vec::new(),
                         code: compile_block(&body.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
+                        ..CompiledFn::default()
                     });
                 }
                 // A test runs like `main`: `?` stops it, `return` is not allowed.
@@ -399,6 +401,7 @@ impl Prepared {
                         params: Vec::new(),
                         code: compile_block(&test.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
+                        ..CompiledFn::default()
                     });
                 }
                 // `impl` blocks were rewritten into functions by the type checker.
@@ -417,6 +420,7 @@ impl Prepared {
                 params: Vec::new(),
                 code: compile_constants(&consts, types, checks, &user_fns, &lambdas),
                 ensures: None,
+                ..CompiledFn::default()
             });
             funcs.len() - 1
         });
@@ -469,8 +473,24 @@ impl Prepared {
         missed.sort_by_key(|span| (span.start.line, span.start.column));
         let unchecked = missed.first().copied();
         let holder_name = checks.names.borrow_mut().id(json::HOLDER);
+        let var_names = checks.names.take().into_list();
+        // The fast paths (v0.83), once every function has its position.
+        let linked = hot::Program {
+            funcs: &names,
+            shapes: &shapes,
+            checked: &|name| invariants.contains_key(name),
+        };
+        for func in &mut funcs {
+            func.fast = hot::link(&func.code, &linked);
+            func.entry_bytes = hot::entry_bytes(&func.params, &var_names);
+            func.simple_params = func
+                .params
+                .iter()
+                .enumerate()
+                .all(|(i, var)| var.at as usize == i);
+        }
         Prepared {
-            var_names: checks.names.take().into_list(),
+            var_names,
             holder_name,
             unchecked,
             funcs,
@@ -617,12 +637,20 @@ impl Prepared {
     }
 }
 
+#[derive(Default)]
 struct CompiledFn {
     name: String,
     params: Vec<Var>,
     code: Vec<Op>,
     /// How its `ensures` clauses are checked when it returns (v0.74).
     ensures: Option<Ensures>,
+    /// What the run may do in one go, for each op of `code` (v0.83).
+    fast: hot::Fast,
+    /// What a call adds to the memory estimate.
+    entry_bytes: u64,
+    /// Whether each parameter is the variable of its own position, as it
+    /// is unless two have one name.
+    simple_params: bool,
 }
 
 struct Frame {
@@ -713,38 +741,48 @@ impl<'a> Vm<'a> {
             self.budget.measured(now);
         }
         loop {
-            let frame_idx = self.frames.len() - 1;
-            let func = self.frames[frame_idx].func;
-            let ip = self.frames[frame_idx].ip;
-            if ip >= self.funcs[func].code.len() {
-                if self.frames.len() == 1 {
-                    return Ok(());
-                }
-                let span = Span::point(1, 1);
-                return Err(self.internal(span, "function finished without returning"));
-            }
-            // The op is read where it is, never copied (v0.79): copying a
-            // literal of eight megabytes on every run of it was work no
-            // step paid for.
-            let funcs: &'a [CompiledFn] = self.funcs;
-            let op: &'a Op = &funcs[func].code[ip];
-            self.frames[frame_idx].ip = ip + 1;
-            if self.budget.on {
-                let alloc = Alloc::of(op);
-                let (frames, scopes) = (self.frames.len(), self.scopes.len());
-                self.step(op)?;
-                self.account(alloc, frames, scopes, func, ip)?;
-            } else {
-                self.step(op)?;
-            }
-            self.steps += 1;
-            // Checked after every op (v0.79): once `N` steps are spent no
-            // further op runs, loop or not. A program that ends at the
-            // `N`th step ends.
-            if self.steps >= self.max_steps && !self.finished() {
-                self.check_steps(frame_idx, ip)?;
+            // As far as the fast paths go, then one op (v0.83).
+            self.run_hot();
+            if self.run_op()? {
+                return Ok(());
             }
         }
+    }
+
+    /// Run the next op, and count it. `true` when the program has ended.
+    fn run_op(&mut self) -> Rt<bool> {
+        let frame_idx = self.frames.len() - 1;
+        let func = self.frames[frame_idx].func;
+        let ip = self.frames[frame_idx].ip;
+        if ip >= self.funcs[func].code.len() {
+            if self.frames.len() == 1 {
+                return Ok(true);
+            }
+            let span = Span::point(1, 1);
+            return Err(self.internal(span, "function finished without returning"));
+        }
+        // The op is read where it is, never copied (v0.79): copying a
+        // literal of eight megabytes on every run of it was work no
+        // step paid for.
+        let funcs: &'a [CompiledFn] = self.funcs;
+        let op: &'a Op = &funcs[func].code[ip];
+        self.frames[frame_idx].ip = ip + 1;
+        if self.budget.on {
+            let alloc = Alloc::of(op);
+            let (frames, scopes) = (self.frames.len(), self.scopes.len());
+            self.step(op)?;
+            self.account(alloc, frames, scopes, func, ip)?;
+        } else {
+            self.step(op)?;
+        }
+        self.steps += 1;
+        // Checked after every op (v0.79): once `N` steps are spent no
+        // further op runs, loop or not. A program that ends at the
+        // `N`th step ends.
+        if self.steps >= self.max_steps && !self.finished() {
+            self.check_steps(frame_idx, ip)?;
+        }
+        Ok(false)
     }
 
     /// Where the running code stopped at the step limit, when the op that
@@ -1753,6 +1791,20 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    /// Which `return` a broken `ensures` points at, when the one at `span`
+    /// runs (v0.74). The method the compiler writes for a default method an
+    /// `impl` leaves out (v0.29) only passes on what the default returned:
+    /// then it is that one's.
+    #[inline(always)]
+    fn note_return(&mut self, span: Span) -> Span {
+        let span = match self.returned {
+            Some(real) if crate::prelude::in_prelude(span.start.line) => real,
+            _ => span,
+        };
+        self.returned = Some(span);
+        span
+    }
+
     fn ret(&mut self, span: Span) -> Rt<()> {
         if self.frames.len() == 1 {
             return Err(self.diag(
@@ -1764,14 +1816,7 @@ impl<'a> Vm<'a> {
         }
         let value = self.pop(span)?;
         let frame = self.pop_frame().expect("frame");
-        // The method the compiler writes for a default method an `impl`
-        // leaves out (v0.29) only passes on what the default returned:
-        // that `return` is the one a broken `ensures` points at (v0.74).
-        let span = match self.returned {
-            Some(real) if crate::prelude::in_prelude(span.start.line) => real,
-            _ => span,
-        };
-        self.returned = Some(span);
+        let span = self.note_return(span);
         // The function's `ensures` clauses (v0.74) take the frame's place:
         // the value goes back to the caller once they hold.
         let funcs: &'a [CompiledFn] = self.funcs;

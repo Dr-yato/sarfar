@@ -149,6 +149,7 @@ pub(super) fn compile_function(
         params: param_vars,
         code: compiler.code,
         ensures: None,
+        ..CompiledFn::default()
     };
     if !has_ensures {
         return (body, None);
@@ -167,6 +168,7 @@ pub(super) fn compile_function(
         params: vars,
         code: checker.code,
         ensures: None,
+        ..CompiledFn::default()
     };
     (body, Some((checker, kept_in)))
 }
@@ -203,6 +205,7 @@ pub(super) fn compile_invariants(
         params: Vec::new(),
         code: compiler.code,
         ensures: None,
+        ..CompiledFn::default()
     };
     (compiled, slot, read)
 }
@@ -1605,6 +1608,7 @@ impl<'a> Compiler<'a> {
             params,
             code: inner.code,
             ensures: None,
+            ..CompiledFn::default()
         };
         let mut lambdas = self.lambdas.borrow_mut();
         lambdas.push(compiled);
