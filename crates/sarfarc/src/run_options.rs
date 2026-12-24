@@ -90,6 +90,10 @@ pub struct RunOptions {
     /// The hard limits of the worker process the run is done in, for the
     /// log's header: whoever starts the worker sets them.
     pub audit_hard: Option<crate::audit::AuditHardLimits>,
+    /// What the host calls the request a call answers, for the header of
+    /// the call's audit log (`sarfar serve`: the client's `X-Request-Id`).
+    /// The caller has made sure that it is short and printable.
+    pub request: Option<String>,
 }
 
 /// Where the audit log of a run goes, and how many event records it may
@@ -219,6 +223,10 @@ pub enum Imports {
     /// Every `import` is `SFR-E0051` and nothing is read. `sarfar mcp`
     /// without a `root`.
     Denied,
+    /// From the texts of a program that loaded before, and never from a
+    /// file. Where declared directories start and how files are named is as
+    /// for [`Imports::FileDir`]. The calls of `sarfar serve`.
+    Snapshot(std::sync::Arc<crate::sources::Snapshot>),
 }
 
 /// Standard input for a run.

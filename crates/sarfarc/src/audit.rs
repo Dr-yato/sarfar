@@ -259,6 +259,11 @@ pub struct CallHeader {
     /// numbers (`--numbers`).
     #[serde(default)]
     pub numbers: bool,
+    /// What the client of `sarfar serve` called its request, when it named
+    /// it with a short plain `X-Request-Id`. The client's word, nothing
+    /// that was checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// The length in bytes and the SHA-256 of a text, without the text.
@@ -553,8 +558,9 @@ impl Recorder {
                         )));
                     }
                 }
-                // Nor the file that holds the log's key.
-                if crate::paths::withheld(file) {
+                // Nor the file that holds the log's key. (The directory of
+                // a server's logs is where a call's own log goes.)
+                if crate::paths::withheld(file) == Some(crate::paths::Withheld::Key) {
                     return Err(Box::new(cannot_write(
                         path,
                         file,
@@ -611,6 +617,7 @@ impl Recorder {
                 function: function.to_string(),
                 arguments: TextHash::of(options.entry_arguments.as_deref().unwrap_or("")),
                 numbers,
+                request: options.request.clone(),
             }),
         };
         if let Err(err) = recorder.write(header) {

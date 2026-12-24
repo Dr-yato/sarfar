@@ -391,17 +391,13 @@ pub fn call_source_too_large(
     })
 }
 
-fn call_here(
-    path: &str,
-    source: &str,
+/// The report of a call of `function` with nothing in it yet.
+fn call_report(
     function: &str,
-    arguments: &str,
-    size: u64,
-    options: &RunOptions,
-    numbers: bool,
+    status: entry::CallStatus,
+    diagnostics: Vec<Diagnostic>,
 ) -> entry::CallReport {
-    use entry::{CallReport, CallStatus};
-    let report = |status, diagnostics: Vec<Diagnostic>| CallReport {
+    entry::CallReport {
         ok: false,
         status,
         function: entry::shown_name(function),
@@ -411,7 +407,55 @@ fn call_here(
         capabilities: Vec::new(),
         audit: Vec::new(),
         audit_seal: None,
-    };
+    }
+}
+
+fn call_here(
+    path: &str,
+    source: &str,
+    function: &str,
+    arguments: &str,
+    size: u64,
+    options: &RunOptions,
+    numbers: bool,
+) -> entry::CallReport {
+    match prepare_call(path, source, function, size, options, numbers) {
+        Ok(ready) => ready.call(path, source, arguments, options),
+        Err(report) => *report,
+    }
+}
+
+/// A call of one entry that is ready but for its arguments: the program
+/// checked with the code written for the call, and the grants compared
+/// with what it declares. Nothing of the program has run.
+struct ReadyCall {
+    function: String,
+    numbers: bool,
+    func: ast::Function,
+    driver: entry::Driver,
+    returns_result: bool,
+    map: sources::SourceMap,
+    program: Program,
+    types: std::collections::HashMap<Span, Type>,
+    checks: currency::CurrencyChecks,
+    json: json::Codecs,
+    listed: Vec<Capability>,
+    /// The options of the run, its grants narrowed to what is declared.
+    granted: RunOptions,
+}
+
+/// Everything of a call that does not depend on its arguments but for
+/// their `size`. The error is the call's report.
+fn prepare_call(
+    path: &str,
+    source: &str,
+    function: &str,
+    size: u64,
+    options: &RunOptions,
+    numbers: bool,
+) -> Result<ReadyCall, Box<entry::CallReport>> {
+    use entry::CallStatus;
+    let report = |status, diagnostics| Box::new(call_report(function, status, diagnostics));
     // Under `--strict` a call takes the defaults of a strict run (limits).
     let strict_options;
     let options = if options.strict {
@@ -424,7 +468,7 @@ fn call_here(
     let (loaded, map) = load_limited(path, source, &options.imports, &|_| None, strict);
     let program = match loaded {
         Ok(program) => program,
-        Err(diagnostics) => return report(CallStatus::DoesNotCheck, diagnostics),
+        Err(diagnostics) => return Err(report(CallStatus::DoesNotCheck, diagnostics)),
     };
     // Only an entry of the file named: never a function of a file it
     // imports, a method, or anything the prelude declares.
@@ -440,7 +484,7 @@ fn call_here(
     });
     let Some(func) = found else {
         let diag = map.fix(entry::not_an_entry(path, source, &program, function));
-        return report(CallStatus::Refused, vec![diag]);
+        return Err(report(CallStatus::Refused, vec![diag]));
     };
     // Too much to read: refused before anything is compiled or read.
     if size > MAX_ARGUMENT_BYTES as u64 {
@@ -454,7 +498,7 @@ fn call_here(
             ),
             Some("Pass less data in one call: split the work into several calls.".into()),
         ));
-        return report(CallStatus::Refused, vec![diag]);
+        return Err(report(CallStatus::Refused, vec![diag]));
     }
     // A mark that cannot be called is reported by the checker; no code is
     // written for it.
@@ -490,7 +534,7 @@ fn call_here(
             let shown = if own.is_empty() { diagnostics } else { own };
             let mut out = report(CallStatus::DoesNotCheck, shown);
             out.capabilities = listed;
-            return out;
+            return Err(out);
         }
     };
     let (Some(driver), Some(sig)) = (driver, compiled.entries.iter().find(|e| e.name == function))
@@ -503,91 +547,139 @@ fn call_here(
             format!("`{function}` checked, but its call could not be written"),
             None,
         ));
-        return report(CallStatus::DoesNotCheck, vec![diag]);
+        return Err(report(CallStatus::DoesNotCheck, vec![diag]));
     };
     let granted = match capabilities::grant(path, source, &compiled.declared, options) {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => {
             let mut out = report(CallStatus::DoesNotStart, diagnostics);
             out.capabilities = listed;
-            return out;
+            return Err(out);
         }
     };
-    let run = RunOptions {
-        stream: false,
-        entry_arguments: Some(arguments.to_string()),
-        ..granted
-    };
-    // The audit log of a call (limits): its header names the function and
-    // the length and SHA-256 of the arguments, never the arguments, and
-    // its `end` the result's, never the result: either may hold secrets.
-    let mut recorder = match &run.audit {
-        Some(audit) => {
-            let files: Vec<(String, String)> = map
-                .files()
-                .map(|(file, text, _)| (file.to_string(), text.to_string()))
-                .collect();
-            match audit::Recorder::start(path, audit, &run, &files, Some((function, numbers))) {
-                Ok(recorder) => Some(recorder),
-                Err(diagnostic) => {
-                    let mut out = report(CallStatus::CannotBeRead, vec![*diagnostic]);
-                    out.capabilities = listed;
-                    return out;
+    let returns_result = sig.returns_result;
+    Ok(ReadyCall {
+        function: function.to_string(),
+        numbers,
+        func,
+        driver,
+        returns_result,
+        map: compiled.map,
+        program,
+        types,
+        checks,
+        json,
+        listed,
+        granted,
+    })
+}
+
+impl ReadyCall {
+    /// Make the call with `arguments`. Its audit log, and what the host
+    /// calls the request, are those of `asked`: they may only be known
+    /// now.
+    fn call(
+        self,
+        path: &str,
+        source: &str,
+        arguments: &str,
+        asked: &RunOptions,
+    ) -> entry::CallReport {
+        use entry::CallStatus;
+        let ReadyCall {
+            function,
+            numbers,
+            func,
+            driver,
+            returns_result,
+            map,
+            program,
+            types,
+            checks,
+            json,
+            listed,
+            granted,
+        } = self;
+        let function = function.as_str();
+        let report = |status, diagnostics| call_report(function, status, diagnostics);
+        let run = RunOptions {
+            stream: false,
+            entry_arguments: Some(arguments.to_string()),
+            audit: asked.audit.clone(),
+            request: asked.request.clone(),
+            ..granted
+        };
+        // The audit log of a call (limits): its header names the function and
+        // the length and SHA-256 of the arguments, never the arguments, and
+        // its `end` the result's, never the result: either may hold secrets.
+        let mut recorder = match &run.audit {
+            Some(audit) => {
+                let files: Vec<(String, String)> = map
+                    .files()
+                    .map(|(file, text, _)| (file.to_string(), text.to_string()))
+                    .collect();
+                match audit::Recorder::start(path, audit, &run, &files, Some((function, numbers))) {
+                    Ok(recorder) => Some(recorder),
+                    Err(diagnostic) => {
+                        let mut out = report(CallStatus::CannotBeRead, vec![*diagnostic]);
+                        out.capabilities = listed;
+                        return out;
+                    }
                 }
             }
-        }
-        None => None,
-    };
-    let exec = interpreter::execute_entry(
-        path,
-        source,
-        &program,
-        &types,
-        &checks,
-        &json,
-        &run,
-        recorder.as_mut(),
-    );
-    let mut out = report(CallStatus::Returned, Vec::new());
-    out.stdout = exec.stdout;
-    out.capabilities = listed;
-    let mut stop = exec.diagnostics.into_iter().next();
-    let returned = if stop.is_none() {
-        Some(exec.result.unwrap_or_else(|| "null".to_string()))
-    } else {
-        None
-    };
-    if let Some(recorder) = recorder {
-        let id = stop.as_ref().map(|d| d.id.clone());
-        let log = recorder.finish(
+            None => None,
+        };
+        let exec = interpreter::execute_entry(
             path,
-            id.as_deref(),
-            exec.steps,
-            exec.steps_over,
-            exec.memory_peak,
-            returned.as_deref(),
+            source,
+            &program,
+            &types,
+            &checks,
+            &json,
+            &run,
+            recorder.as_mut(),
         );
-        out.audit = log.records;
-        out.audit_seal = log.seal;
-        if let (Some(diagnostic), None) = (log.failed, &stop) {
-            // The log could not take the call's last records: under
-            // `--strict` the call does not count as returned.
-            stop = Some(*diagnostic);
+        let mut out = report(CallStatus::Returned, Vec::new());
+        out.stdout = exec.stdout;
+        out.capabilities = listed;
+        let mut stop = exec.diagnostics.into_iter().next();
+        let returned = if stop.is_none() {
+            Some(exec.result.unwrap_or_else(|| "null".to_string()))
+        } else {
+            None
+        };
+        if let Some(recorder) = recorder {
+            let id = stop.as_ref().map(|d| d.id.clone());
+            let log = recorder.finish(
+                path,
+                id.as_deref(),
+                exec.steps,
+                exec.steps_over,
+                exec.memory_peak,
+                returned.as_deref(),
+            );
+            out.audit = log.records;
+            out.audit_seal = log.seal;
+            if let (Some(diagnostic), None) = (log.failed, &stop) {
+                // The log could not take the call's last records: under
+                // `--strict` the call does not count as returned.
+                stop = Some(*diagnostic);
+            }
         }
+        let Some(diag) = stop else {
+            let result = returned.unwrap_or_else(|| "null".to_string());
+            if returns_result && result.starts_with("{\"Err\":") {
+                out.status = CallStatus::ReturnedErr;
+            }
+            out.ok = true;
+            out.result = Some(result);
+            return out;
+        };
+        let (status, diag) = entry::classify(path, source, &func, &driver, diag);
+        out.status = status;
+        out.diagnostics = vec![map.fix(diag)];
+        out
     }
-    let Some(diag) = stop else {
-        let result = returned.unwrap_or_else(|| "null".to_string());
-        if sig.returns_result && result.starts_with("{\"Err\":") {
-            out.status = CallStatus::ReturnedErr;
-        }
-        out.ok = true;
-        out.result = Some(result);
-        return out;
-    };
-    let (status, diag) = entry::classify(path, source, &func, &driver, diag);
-    out.status = status;
-    out.diagnostics = vec![map.fix(diag)];
-    out
 }
 
 /// The `@entry` functions of the file at `path` (v0.78), with the
@@ -610,25 +702,7 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
         match compiled.result {
             Ok(_) => entry::EntriesReport {
                 ok: true,
-                // Types as the file writes them (v0.78): a name an
-                // import list brings in, `Q` for `(P as Q)`, not `lib.P`.
-                entries: compiled
-                    .entries
-                    .iter()
-                    .filter(|e| sources::in_main_file(e.name_span.start.line))
-                    .map(|e| {
-                        let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
-                        let mut info = entry::EntryInfo::of(e, path);
-                        info.signature = named(&info.signature);
-                        for param in &mut info.parameters {
-                            param.ty = named(&param.ty);
-                        }
-                        if let Some(result) = &mut info.result {
-                            result.ty = named(&result.ty);
-                        }
-                        info
-                    })
-                    .collect(),
+                entries: entries_of(&compiled, path),
                 diagnostics: Vec::new(),
             },
             Err(diagnostics) => entry::EntriesReport {
@@ -637,6 +711,140 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
                 diagnostics,
             },
         }
+    })
+}
+
+/// The entries of the file at `path` itself, in a program that checked,
+/// with types as the file writes them (v0.78): a name an import list
+/// brings in, `Q` for `(P as Q)`, not `lib.P`.
+fn entries_of(compiled: &Compilation, path: &str) -> Vec<entry::EntryInfo> {
+    compiled
+        .entries
+        .iter()
+        .filter(|e| sources::in_main_file(e.name_span.start.line))
+        .map(|e| {
+            let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
+            let mut info = entry::EntryInfo::of(e, path);
+            info.signature = named(&info.signature);
+            for param in &mut info.parameters {
+                param.ty = named(&param.ty);
+            }
+            if let Some(result) = &mut info.result {
+                result.ty = named(&result.ty);
+            }
+            info
+        })
+        .collect()
+}
+
+/// A program that may be served: it checks, it has an entry, and the
+/// grants cover what it declares ([`load_service`]).
+#[derive(Debug, Clone)]
+pub struct Service {
+    pub entries: Vec<entry::EntryInfo>,
+    /// The program as it was checked. Every call is made of it
+    /// ([`call_when_asked`]), never of its files again.
+    pub snapshot: sources::Snapshot,
+}
+
+/// Load and check the program at `path` once, for `sarfar serve`: like
+/// [`entries_source_with`], and refused too when it has no entry
+/// (`SFR-E0121`) or declares what `options` do not grant (`SFR-E0076`),
+/// so that what every call would be refused for is said before the first.
+pub fn load_service(
+    path: &str,
+    source: &str,
+    options: &RunOptions,
+) -> Result<Service, Vec<Diagnostic>> {
+    on_compiler_stack(|| {
+        let strict_options = options.with_strict_defaults();
+        let options = &strict_options;
+        let strict = options.strict.then_some(options);
+        let compiled = with_call_limit(options, || {
+            compile_as(
+                path,
+                source,
+                Mode::Tests,
+                &options.imports,
+                &|_| None,
+                strict,
+            )
+        });
+        let entries = entries_of(&compiled, path);
+        compiled.result?;
+        if entries.is_empty() {
+            return Err(vec![Diagnostic::new(
+                path,
+                source,
+                diagnostics::ErrorId::NotAnEntry,
+                Span::point(1, 1),
+                "this file has no entry, so there is nothing to serve".to_string(),
+                Some("Write `@entry` on the line before each top-level function that a client may call (docs/calling.md).".to_string()),
+            )]);
+        }
+        capabilities::grant(path, source, &compiled.declared, options)?;
+        Ok(Service {
+            entries,
+            snapshot: compiled.map.snapshot(),
+        })
+    })
+}
+
+/// What a client asks of a service: one call ([`call_when_asked`]).
+#[derive(Debug, Clone)]
+pub struct Asked {
+    pub function: String,
+    /// The JSON text of the arguments.
+    pub arguments: String,
+    /// Where this call's audit log goes.
+    pub audit: Option<AuditOptions>,
+    /// What the client calls its request ([`RunOptions::request`]).
+    pub request: Option<String>,
+}
+
+/// Make one call of the program in `snapshot` ([`load_service`]), whose
+/// request may come later: with `likely`, the program is made ready for a
+/// call of that entry first, then `ask` waits for the request. A request
+/// for another entry is answered in the same way, only later, since the
+/// program is then made ready again. The report is the one
+/// [`call_source_with`] gives for the same files. `None` when `ask` has no
+/// request, or its own report when that says why there is no call.
+pub fn call_when_asked(
+    snapshot: std::sync::Arc<sources::Snapshot>,
+    likely: Option<&str>,
+    options: &RunOptions,
+    numbers: bool,
+    ask: impl FnOnce() -> Option<Result<Asked, entry::CallReport>> + Send,
+) -> Option<entry::CallReport> {
+    on_compiler_stack(|| {
+        let mut options = options.clone();
+        options.imports = Imports::Snapshot(snapshot.clone());
+        let (path, source) = snapshot.main();
+        let prepare = |function: &str, size: u64, options: &RunOptions| {
+            with_call_limit(options, || {
+                prepare_call(path, source, function, size, options, numbers)
+            })
+        };
+        let ready = likely.map(|function| (function, prepare(function, 0, &options)));
+        let asked = match ask()? {
+            Ok(asked) => asked,
+            Err(report) => return Some(report),
+        };
+        options.audit = asked.audit;
+        options.request = asked.request;
+        let size = asked.arguments.len() as u64;
+        let ready = match ready {
+            Some((function, ready))
+                if function == asked.function && size <= MAX_ARGUMENT_BYTES as u64 =>
+            {
+                ready
+            }
+            _ => prepare(&asked.function, size, &options),
+        };
+        Some(match ready {
+            Ok(ready) => ready.call(path, source, &asked.arguments, &options),
+            Err(report) => *report,
+        })
     })
 }
 

@@ -1825,6 +1825,7 @@ impl Args {
                 declared: Vec::new(),
                 files_dir,
                 entry_arguments: None,
+                request: None,
             },
         })
     }
