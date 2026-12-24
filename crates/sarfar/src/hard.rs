@@ -25,6 +25,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -53,6 +54,11 @@ pub const WORKER_ARG: &str = "__worker";
 /// The worker of one request line of `sarfar mcp`: the line on standard
 /// input, its reply on standard output.
 pub const REQUEST_JOB: &str = "__request";
+/// The worker of one call of `sarfar serve`: the program, then the call, on
+/// standard input, its answer on standard output.
+pub const SERVE_JOB: &str = "__serve-call";
+/// The worker that checks the program `sarfar serve` is to serve.
+pub const SERVE_LOAD_JOB: &str = "__serve-load";
 /// The worker of one check of the language server.
 pub const LSP_JOB: &str = "__lsp-check";
 
@@ -302,6 +308,8 @@ pub enum End {
     WriteFailed(String),
     /// It could not be started: nothing ran.
     NotStarted(String),
+    /// The process that started it is ending, and stopped it.
+    Cancelled,
     /// It was started, and then the supervisor could not watch it or
     /// learn how it ended: it may have done some or all of its work.
     Lost(String),
@@ -386,26 +394,46 @@ pub const STDERR_KEPT: u64 = 16 << 20;
 /// before it goes on without them.
 const AFTER_KILL: Duration = Duration::from_secs(5);
 
-/// Run one worker to its end. Returns when the worker has ended and been
-/// reaped: at the latest shortly after its wall-clock limit, when it has
-/// one.
-pub fn run(job: Job) -> Ended {
-    let failed = |problem: String| Ended {
-        end: End::NotStarted(problem),
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        finished: false,
-    };
+/// A worker that was started, and may still wait for its work.
+pub struct Worker {
+    child: Child,
+    /// Pieces of its standard input, written by a thread of their own: a
+    /// worker that does not read cannot block the supervisor. The input
+    /// ends when this is dropped. `None` when it inherited its input.
+    feed: Option<mpsc::Sender<std::sync::Arc<Vec<u8>>>>,
+    /// When its elapsed time began.
+    began: Instant,
+}
+
+/// How to watch a worker ([`Worker::watch`]): the fields of a [`Job`]
+/// that are not about its start.
+pub struct Watch {
+    pub hard: Hard,
+    pub stdout: Relay,
+    pub stdout_cap: Option<u64>,
+    pub stderr_cap: Option<u64>,
+    pub stderr_stops: bool,
+    /// Set when this process is ending: the worker is then stopped.
+    pub cancel: Option<&'static AtomicBool>,
+}
+
+/// How soon a worker is stopped after its `cancel` was set.
+const CANCEL_EVERY: Duration = Duration::from_millis(50);
+
+/// Start a worker for the job `args` under `limits`. Its input is this
+/// process's own, or with `fed` what [`Worker::give`] gives it. With
+/// `apart` it is put into a process group of its own (Unix), so that a
+/// Ctrl-C meant for this process does not end it. The error says why
+/// nothing was started.
+pub fn start(
+    args: &[String],
+    limits: WorkerLimits,
+    fed: bool,
+    apart: bool,
+) -> Result<Worker, String> {
     os::await_children();
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(err) => {
-            return failed(format!(
-                "the path of the `sarfar` binary is not known ({err})"
-            ))
-        }
-    };
-    let limits = job.hard.worker_limits();
+    let exe = std::env::current_exe()
+        .map_err(|err| format!("the path of the `sarfar` binary is not known ({err})"))?;
     let mut command = Command::new(exe);
     command
         .arg(WORKER_ARG)
@@ -413,42 +441,148 @@ pub fn run(job: Job) -> Ended {
         .arg(limits.cpu_seconds.to_string())
         .arg(limits.wall_seconds.to_string())
         .arg(std::process::id().to_string())
-        .args(&job.args)
-        .stdin(match job.input {
-            Input::Inherit => Stdio::inherit(),
-            Input::Bytes(_) => Stdio::piped(),
+        .args(args)
+        .stdin(if fed {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let started = Instant::now();
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) => return failed(err.to_string()),
+    #[cfg(unix)]
+    if apart {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    #[cfg(not(unix))]
+    let _ = apart;
+    let began = Instant::now();
+    let mut child = {
+        // One at a time: `spawn` makes the pipes and then the process, and
+        // where a pipe cannot be made closed-on-exec in one step (macOS), a
+        // worker started in between by another thread would hold an end of
+        // it open, so its reader would wait for that worker's end too.
+        static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = STARTING.lock().unwrap_or_else(|broken| broken.into_inner());
+        command.spawn().map_err(|err| err.to_string())?
     };
-    // A thread the system refuses is an error to report, never a panic
-    // of the supervisor: the worker is stopped and reaped first.
-    let mut threads = Ok(());
-    let mut thread = |work: Box<dyn FnOnce() + Send>| {
-        if threads.is_ok() {
-            threads = std::thread::Builder::new()
-                .name("sarfar-supervisor".into())
-                .spawn(work)
-                .map(|_| ())
-                .map_err(|err| format!("a thread to watch it could not be started: {err}"));
-        }
-    };
-    // The worker's input, written from a thread of its own: a worker that
-    // does not read cannot block the supervisor.
-    if let (Input::Bytes(pieces), Some(mut stdin)) = (job.input, child.stdin.take()) {
-        thread(Box::new(move || {
+    let mut feed = None;
+    if let Some(mut stdin) = child.stdin.take() {
+        let (send, pieces) = mpsc::channel::<std::sync::Arc<Vec<u8>>>();
+        let fed = supervisor_thread(Box::new(move || {
             for piece in pieces {
                 // A worker that ended early closes the pipe: nothing to do.
-                if stdin.write_all(&piece).is_err() {
+                if stdin
+                    .write_all(&piece)
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
                     break;
                 }
             }
         }));
+        if let Err(problem) = fed {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(problem);
+        }
+        feed = Some(send);
     }
+    Ok(Worker { child, feed, began })
+}
+
+/// Start a thread that helps to watch a worker. A thread the system
+/// refuses is an error to report, never a panic of the supervisor.
+fn supervisor_thread(work: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("sarfar-supervisor".into())
+        .spawn(work)
+        .map(|_| ())
+        .map_err(|err| format!("a thread to watch it could not be started: {err}"))
+}
+
+/// Run one worker to its end. Returns when the worker has ended and been
+/// reaped: at the latest shortly after its wall-clock limit, when it has
+/// one.
+pub fn run(job: Job) -> Ended {
+    let fed = matches!(job.input, Input::Bytes(_));
+    let worker = match start(&job.args, job.hard.worker_limits(), fed, false) {
+        Ok(worker) => worker,
+        Err(problem) => return Ended::with(End::NotStarted(problem)),
+    };
+    if let Input::Bytes(pieces) = job.input {
+        for piece in pieces {
+            worker.give(piece);
+        }
+    }
+    worker.watch(Watch {
+        hard: job.hard,
+        stdout: job.stdout,
+        stdout_cap: job.stdout_cap,
+        stderr_cap: job.stderr_cap,
+        stderr_stops: job.stderr_stops,
+        cancel: None,
+    })
+}
+
+impl Ended {
+    /// A worker that left nothing behind but how it ended.
+    fn with(end: End) -> Ended {
+        Ended {
+            end,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            finished: false,
+        }
+    }
+}
+
+impl Worker {
+    /// Write `piece` to the worker's standard input, after what it was
+    /// given before.
+    pub fn give(&self, piece: std::sync::Arc<Vec<u8>>) {
+        if let Some(feed) = &self.feed {
+            let _ = feed.send(piece);
+        }
+    }
+
+    /// Whether the worker is still there; one that is not is reaped.
+    pub fn lives(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Its work comes now: its elapsed time begins.
+    pub fn begin(&mut self) {
+        self.began = Instant::now();
+    }
+
+    /// End a worker whose work never came.
+    pub fn dismiss(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Give the worker no more input, and watch it to its end, as [`run`]
+    /// does.
+    pub fn watch(self, job: Watch) -> Ended {
+        let Worker {
+            mut child,
+            feed,
+            began,
+        } = self;
+        drop(feed);
+        watch(&mut child, began, job)
+    }
+}
+
+/// [`Worker::watch`].
+fn watch(child: &mut Child, started: Instant, job: Watch) -> Ended {
+    // A thread the system refuses: the worker is stopped and reaped first.
+    let mut threads = Ok(());
+    let mut thread = |work: Box<dyn FnOnce() + Send>| {
+        if threads.is_ok() {
+            threads = supervisor_thread(work);
+        }
+    };
     let (events, inbox) = mpsc::channel();
     let mut readers = 0;
     if let Some(stdout) = child.stdout.take() {
@@ -470,12 +604,7 @@ pub fn run(job: Job) -> Ended {
     if let Err(problem) = threads {
         let _ = child.kill();
         let _ = child.wait();
-        return Ended {
-            end: End::Lost(problem),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            finished: false,
-        };
+        return Ended::with(End::Lost(problem));
     }
     // Where the kernel does not count the worker's CPU time, the
     // supervisor's clock stands in: a worker cannot use more CPU seconds
@@ -502,11 +631,28 @@ pub fn run(job: Job) -> Ended {
         // After the worker was stopped its pipes close at once; should
         // one not, the supervisor still goes on.
         let until = give_up.or(deadline);
-        let event = match until {
-            None => inbox
+        // Looked at now and then: the worker is stopped soon after this
+        // process was asked to end.
+        let cancelled = job
+            .cancel
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+        let event = match (until, job.cancel) {
+            _ if cancelled && stopped.is_none() => Ok(Event::Broken(End::Cancelled)),
+            (None, None) => inbox
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-            Some(until) => inbox.recv_timeout(until.saturating_duration_since(Instant::now())),
+            (Some(until), None) => {
+                inbox.recv_timeout(until.saturating_duration_since(Instant::now()))
+            }
+            (until, Some(_)) => {
+                let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+                let wait = left.map_or(CANCEL_EVERY, |left| left.min(CANCEL_EVERY));
+                match inbox.recv_timeout(wait) {
+                    // Only a look, not the deadline.
+                    Err(mpsc::RecvTimeoutError::Timeout) if left != Some(wait) => continue,
+                    event => event,
+                }
+            }
         };
         let stop = match event {
             Ok(Event::Done(stream, bytes)) => {
@@ -536,7 +682,7 @@ pub fn run(job: Job) -> Ended {
             }
         }
     }
-    let status = wait(&mut child, deadline, &timed_out, &mut stopped);
+    let status = wait(child, deadline, &timed_out, &mut stopped);
     let [stdout, stderr] = kept;
     let end = match (stopped, status) {
         (Some(end), _) => end,
@@ -686,6 +832,9 @@ pub enum Reader {
     Mcp,
     /// An editor: the fix names the language server's flag.
     Lsp,
+    /// A client of `sarfar serve`: the fix names the server's flag, which
+    /// only its operator can change.
+    Serve,
 }
 
 impl End {
@@ -699,6 +848,9 @@ impl End {
                 Reader::Cli => format!("raise the limit: `{flag} {doubled}`"),
                 Reader::Mcp => format!(
                     "ask the server's operator to raise the limit: `sarfar mcp {flag} {doubled}`"
+                ),
+                Reader::Serve => format!(
+                    "ask the server's operator to raise the limit: `sarfar serve {flag} {doubled}`"
                 ),
                 Reader::Lsp => format!(
                     "start the language server with a higher limit: `sarfar lsp {flag} {doubled}`"
@@ -786,6 +938,10 @@ impl End {
                         "A program that waits for input that never comes ends here, and so does one whose output is not read, or that runs on a busy machine. Give it its input, read its output, check that every loop ends, or {}.",
                         raise("--hard-wall-seconds", hard.wall)
                     ),
+                    Reader::Serve => format!(
+                        "The work took too long, or the machine is busy. Send less in one call, or {}.",
+                        raise("--hard-wall-seconds", hard.wall)
+                    ),
                     // The servers have one flag for both times: the
                     // elapsed time follows from the CPU seconds.
                     Reader::Mcp | Reader::Lsp => format!(
@@ -843,6 +999,14 @@ impl End {
                     problem.chars().take(200).collect::<String>()
                 ),
                 fix: "Make room where the output goes, then run the command again; what is there already is not all of it.".to_string(),
+            },
+            End::Cancelled => Stop {
+                id: ErrorId::WorkerEnded,
+                reason: "server_ended",
+                message: format!(
+                    "the server was asked to end while {what} ran, so its worker process was stopped; its work was not finished"
+                ),
+                fix: "Look at what the program changes (the files it writes, its audit log) before you send the call again: it may have done some of its work.".to_string(),
             },
             End::Lost(problem) => Stop {
                 id: ErrorId::WorkerEnded,
@@ -1216,6 +1380,12 @@ mod tests {
                 "Make room",
             ),
             (
+                End::Cancelled,
+                "SFR-E0113",
+                "server_ended",
+                "before you send the call again",
+            ),
+            (
                 End::Lost("gone".into()),
                 "SFR-E0113",
                 "lost",
@@ -1244,6 +1414,8 @@ mod tests {
         assert!(mcp.fix.contains("`sarfar mcp --hard-memory 2147483648`"));
         let lsp = End::CpuTime.stop("x", &hard, Reader::Lsp).unwrap();
         assert!(lsp.fix.contains("`sarfar lsp --hard-seconds 10`"));
+        let serve = End::WallClock.stop("x", &hard, Reader::Serve).unwrap();
+        assert!(serve.fix.contains("`sarfar serve --hard-wall-seconds 20`"));
         assert_eq!(exit_stop("x", 101).id.code(), "SFR-E0113");
         assert_eq!(exit_stop("x", 101).reason, "crashed");
         let setup = exit_stop("x", os::SETUP_EXIT);

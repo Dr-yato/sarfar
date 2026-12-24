@@ -9,10 +9,12 @@
 #![deny(unsafe_code)]
 
 mod hard;
+mod http;
 mod lsp;
 mod mcp;
 mod os;
 mod scan;
+mod serve;
 mod strict;
 mod uri;
 
@@ -110,6 +112,8 @@ fn main() -> ExitCode {
             hard::enter_worker(&args[1..]).and_then(|rest| match rest[0].as_str() {
                 hard::REQUEST_JOB if rest.len() == 1 => Ok(mcp::work()),
                 hard::LSP_JOB if rest.len() == 1 => Ok(lsp::work()),
+                hard::SERVE_JOB if rest.len() == 1 => Ok(serve::work_call()),
+                hard::SERVE_LOAD_JOB if rest.len() == 1 => Ok(serve::work_load()),
                 _ => dispatch(rest),
             })
         }
@@ -226,6 +230,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "new" => cmd_new(&args[1..]),
         "lsp" => lsp::serve(&args[1..]),
         "mcp" => mcp::serve(&args[1..]),
+        "serve" => serve::serve(&args[1..]),
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
         "call" => cmd_call(&args[1..]),

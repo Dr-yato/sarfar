@@ -1,0 +1,381 @@
+//! The workers of `sarfar serve`: the one that checks the program before
+//! the server listens, and the one that makes a call. What they are told
+//! comes on their standard input, never on their command line.
+
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use sarfarc::audit::AuditHardLimits;
+use sarfarc::chain::AuditKey;
+use sarfarc::diagnostics::ErrorId;
+use sarfarc::entry::{CallReport, CallStatus, EntriesReport};
+use sarfarc::paths::{withhold, withhold_bytes, Withheld};
+use sarfarc::sources::Snapshot;
+use sarfarc::{
+    io_diagnostic, render_human, Access, Asked, AuditOptions, AuditTo, Diagnostic, EnvAccess,
+    RunOptions, Span,
+};
+
+use super::openapi::openapi;
+use crate::{hard, os, scan};
+
+/// What a file or directory grant is, on the way to a worker.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Grant {
+    Denied,
+    All,
+    These(Vec<String>),
+}
+
+impl Grant {
+    pub fn of(access: &Access) -> Grant {
+        match access {
+            Access::Denied => Grant::Denied,
+            Access::Everywhere => Grant::All,
+            // As the command line gave them: text.
+            Access::Under(dirs) => Grant::These(
+                dirs.iter()
+                    .map(|dir| dir.to_string_lossy().into_owned())
+                    .collect(),
+            ),
+        }
+    }
+
+    fn access(&self) -> Access {
+        match self {
+            Grant::Denied => Access::Denied,
+            Grant::All => Access::Everywhere,
+            Grant::These(dirs) => Access::Under(dirs.iter().map(PathBuf::from).collect()),
+        }
+    }
+}
+
+/// A file no program may see, and what it holds.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SecretFile {
+    pub file: String,
+    /// The key in hexadecimal digits, or the token.
+    pub holds: String,
+}
+
+/// What every worker of a server is told first, on its standard input:
+/// the command line of the server as data, and the program. The key and
+/// the token are in it so that the worker can withhold them, and nowhere
+/// else: not on its command line, not in its environment.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Terms {
+    pub file: String,
+    pub numbers: bool,
+    pub private_errors: bool,
+    pub strict: bool,
+    pub max_steps: Option<u64>,
+    pub max_memory: Option<u64>,
+    pub max_output: Option<u64>,
+    pub max_source: Option<u64>,
+    pub read: Grant,
+    pub write: Grant,
+    pub env: Grant,
+    pub hard: Option<AuditHardLimits>,
+    pub audit_dir: Option<String>,
+    pub audit_records: u64,
+    pub audit_bytes: u64,
+    pub audit_key: Option<SecretFile>,
+    pub token: Option<SecretFile>,
+    /// The program; absent for the worker that loads it.
+    pub snapshot: Option<Snapshot>,
+}
+
+/// One call, as its worker is told it: a line, then the body.
+#[derive(Serialize, Deserialize)]
+pub struct Ask {
+    pub entry: String,
+    /// The file of the call's audit log.
+    pub audit: Option<String>,
+    /// The client's `X-Request-Id`.
+    pub request: Option<String>,
+    pub wall_seconds: u64,
+}
+
+impl Terms {
+    /// The options of a call, and before anything of the program is read:
+    /// from here on this process gives no program the key, the token, or
+    /// the logs of other calls.
+    fn enter(&self) -> Result<RunOptions, String> {
+        let audit_key = match &self.audit_key {
+            Some(key) => Some(AuditKey::from_hex(&key.holds, Path::new(&key.file))?),
+            None => None,
+        };
+        if let Some(token) = &self.token {
+            withhold(Path::new(&token.file), Withheld::Token);
+            withhold_bytes(&Arc::from(token.holds.as_bytes()), Withheld::Token);
+        }
+        if let Some(dir) = &self.audit_dir {
+            withhold(Path::new(dir), Withheld::Logs);
+        }
+        Ok(RunOptions {
+            read: self.read.access(),
+            write: self.write.access(),
+            env: match &self.env {
+                Grant::Denied => EnvAccess::Denied,
+                Grant::All => EnvAccess::All,
+                Grant::These(names) => EnvAccess::Names(names.clone()),
+            },
+            max_steps: self.max_steps,
+            max_memory: self.max_memory,
+            max_output: self.max_output,
+            max_source: self.max_source,
+            strict: self.strict,
+            audit_key,
+            audit_hard: self.hard.clone(),
+            ..RunOptions::default()
+        })
+    }
+}
+
+/// `value` as one line of JSON.
+pub fn line(value: &impl Serialize) -> Vec<u8> {
+    let mut text = serde_json::to_vec(value).unwrap_or_default();
+    text.push(b'\n');
+    text
+}
+
+/// Read one line of JSON from standard input. `None` when there is none.
+fn read_line<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Option<T> {
+    let mut text = Vec::new();
+    input.read_until(b'\n', &mut text).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
+fn internal(job: &str) -> i32 {
+    eprintln!("error: `{job}` is internal: `sarfar serve` starts its own workers");
+    2
+}
+
+/// What the worker that checked the program answers.
+#[derive(Serialize, Deserialize)]
+pub struct Loaded {
+    /// Not empty: the program is not served.
+    pub diagnostics: Vec<Diagnostic>,
+    pub names: Vec<String>,
+    /// The body of `GET /entries`.
+    pub entries: String,
+    /// The body of `GET /openapi.json`.
+    pub openapi: String,
+    pub snapshot: Option<Snapshot>,
+}
+
+/// `sarfar __worker ... __serve-load`: check the program named by the
+/// [`Terms`] on standard input, and write a [`Loaded`].
+pub fn work_load() -> i32 {
+    let mut input = std::io::stdin().lock();
+    let Some(terms) = read_line::<Terms>(&mut input) else {
+        return internal(hard::SERVE_LOAD_JOB);
+    };
+    let Ok(options) = terms.enter() else {
+        return internal(hard::SERVE_LOAD_JOB);
+    };
+    let service = sarfarc::paths::read_text(Path::new(&terms.file))
+        .map_err(|err| vec![io_diagnostic(&terms.file, &err.to_string())])
+        .and_then(|source| sarfarc::load_service(&terms.file, &source, &options));
+    let loaded = match service {
+        Err(diagnostics) => Loaded {
+            diagnostics,
+            names: Vec::new(),
+            entries: String::new(),
+            openapi: String::new(),
+            snapshot: None,
+        },
+        Ok(service) => {
+            let openapi = openapi(&service.entries, &service.snapshot, terms.token.is_some());
+            Loaded {
+                names: service.entries.iter().map(|e| e.name.clone()).collect(),
+                openapi: format!("{openapi:#}\n"),
+                entries: serde_json::to_string_pretty(&EntriesReport {
+                    ok: true,
+                    entries: service.entries,
+                    diagnostics: Vec::new(),
+                })
+                .map_or_else(|_| "null".to_string(), |text| text + "\n"),
+                diagnostics: Vec::new(),
+                snapshot: Some(service.snapshot),
+            }
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    match out.write_all(&line(&loaded)).and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// The HTTP status of a call's report. 503 says that nothing ran, so the
+/// call can be sent again; 500 that the program ran, or may have.
+fn http_status(report: &CallReport, body_is_json: bool) -> u16 {
+    match report.status {
+        CallStatus::Returned | CallStatus::ReturnedErr => 200,
+        CallStatus::Refused if report.diagnostics[0].id == ErrorId::NotAnEntry.code() => 404,
+        CallStatus::Refused if body_is_json => 422,
+        CallStatus::Refused => 400,
+        CallStatus::Failed | CallStatus::Stopped => 500,
+        // The program was checked, and its grants compared, when the server
+        // started: what is missing now (the directory of the logs, a
+        // granted directory) went away since.
+        CallStatus::DoesNotCheck | CallStatus::DoesNotStart | CallStatus::CannotBeRead => 503,
+    }
+}
+
+/// Every status [`http_status`] gives.
+const CALL_STATUSES: [u16; 6] = [200, 400, 404, 422, 500, 503];
+
+/// `report` for a client that is not to see how the program works
+/// (`--private-errors`), and what the server's log says in its place: what
+/// the program printed, and the diagnostics of a call that failed. What a
+/// caller did wrong it is still told, but not in which file.
+pub fn made_private(report: &mut CallReport) -> String {
+    let mut log = std::mem::take(&mut report.stdout);
+    if !log.is_empty() && !log.ends_with('\n') {
+        log.push('\n');
+    }
+    report.capabilities.clear();
+    if !report.ok && report.status != CallStatus::Refused {
+        log.push_str(&render_human(&report.diagnostics));
+        for diagnostic in &mut report.diagnostics {
+            diagnostic.message =
+                "the call failed; the log of the server says why, under the id of this call"
+                    .to_string();
+            diagnostic.suggested_fix = Some(
+                "Give the operator of the server the `Sarfar-Call` header of this answer."
+                    .to_string(),
+            );
+            diagnostic.snippet = String::new();
+            diagnostic.span = Span::point(1, 1);
+            diagnostic.expected_type = None;
+            diagnostic.actual_type = None;
+            diagnostic.missing_case = None;
+        }
+    }
+    for diagnostic in &mut report.diagnostics {
+        diagnostic.file.clear();
+    }
+    log
+}
+
+/// `sarfar __worker ... __serve-call`: on standard input the [`Terms`], a
+/// line with the entry that is likely to be called, and, whenever it
+/// comes, an [`Ask`] with the body of the request after it. On standard
+/// output a line with the HTTP status, the call's own status, and the seal
+/// of its log or `-`; then the report. A worker whose input ends without
+/// an `Ask` ends too, so none outlives its server for long.
+pub fn work_call() -> i32 {
+    let mut input = std::io::stdin().lock();
+    let Some(terms) = read_line::<Terms>(&mut input) else {
+        return internal(hard::SERVE_JOB);
+    };
+    let (Ok(options), Some(snapshot)) = (terms.enter(), terms.snapshot.clone()) else {
+        return internal(hard::SERVE_JOB);
+    };
+    let likely: Option<String> = read_line(&mut input).unwrap_or_default();
+    drop(input);
+    let mut body_is_json = false;
+    let report = sarfarc::call_when_asked(
+        Arc::new(snapshot),
+        likely.as_deref(),
+        &options,
+        terms.numbers,
+        || {
+            let mut input = std::io::stdin().lock();
+            let ask: Ask = read_line(&mut input)?;
+            // Its time runs from now on.
+            os::wall_alarm(ask.wall_seconds);
+            let mut body = Vec::new();
+            let broken = |message: String| {
+                let mut diagnostic = io_diagnostic("<request body>", &message);
+                diagnostic.suggested_fix =
+                    Some("Send the arguments as UTF-8 JSON text.".to_string());
+                CallReport::cannot_be_read(&ask.entry, vec![diagnostic])
+            };
+            if let Err(err) = input.read_to_end(&mut body) {
+                return Some(Err(broken(err.to_string())));
+            }
+            body_is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&body).is_ok();
+            let arguments = match String::from_utf8(body) {
+                Ok(text) => text,
+                Err(err) => {
+                    return Some(Err(broken(format!(
+                        "the body is not UTF-8 (the byte at offset {})",
+                        err.utf8_error().valid_up_to()
+                    ))))
+                }
+            };
+            Some(Ok(Asked {
+                arguments,
+                audit: ask.audit.map(|file| AuditOptions {
+                    to: AuditTo::File(PathBuf::from(file)),
+                    max_records: terms.audit_records,
+                    max_bytes: terms.audit_bytes,
+                }),
+                request: ask.request,
+                function: ask.entry,
+            }))
+        },
+    );
+    let Some(mut report) = report else {
+        return 0;
+    };
+    let http = match report.diagnostics.first() {
+        // The one file a call reads is its body.
+        Some(diagnostic) if diagnostic.file == "<request body>" => 400,
+        _ => http_status(&report, body_is_json),
+    };
+    if terms.private_errors {
+        eprint!("{}", made_private(&mut report));
+    }
+    let head = format!(
+        "{http} {} {}\n",
+        status_word(report.status),
+        report.audit_seal.as_deref().unwrap_or("-")
+    );
+    let mut out = std::io::stdout().lock();
+    let written = out
+        .write_all(head.as_bytes())
+        .and_then(|()| out.write_all(report_body(&report).as_bytes()))
+        .and_then(|()| out.flush());
+    match written {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// The body of a call's answer: byte for byte what `sarfar call --output
+/// json` prints.
+pub fn report_body(report: &CallReport) -> String {
+    crate::call_json(report, None, None, None, true) + "\n"
+}
+
+/// A call's status as its report writes it.
+pub fn status_word(status: CallStatus) -> String {
+    serde_json::to_value(status)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// What a worker wrote, taken apart: the HTTP status, the call's status,
+/// the seal, and the body. `None` when it is anything but a whole answer.
+pub fn worker_answer(mut bytes: Vec<u8>) -> Option<(u16, String, Option<String>, Vec<u8>)> {
+    let end = bytes.iter().take(256).position(|byte| *byte == b'\n')?;
+    let head = std::str::from_utf8(&bytes[..end]).ok()?.to_string();
+    let mut words = head.split(' ');
+    let (http, status, seal) = (words.next()?, words.next()?, words.next()?);
+    let http = http.parse().ok().filter(|n| CALL_STATUSES.contains(n))?;
+    let seal = match seal {
+        "-" => None,
+        seal => Some(sarfarc::chain::parse_seal(seal)?),
+    };
+    bytes.drain(..=end);
+    let whole = bytes.first() == Some(&b'{') && scan::whole_value(&bytes);
+    whole.then(|| (http, status.to_string(), seal, bytes))
+}
