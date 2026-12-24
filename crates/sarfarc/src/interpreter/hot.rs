@@ -765,11 +765,10 @@ impl<'a> Vm<'a> {
                             }
                             _ => leave!(),
                         };
-                        let mut next = self.slots.len();
                         let mut bytes = SCOPE_BYTES + table_room(1) as u64 * SLOT_BYTES;
-                        for var in position.iter().map(|(var, _)| *var).chain([var]) {
+                        let vars = position.iter().map(|(var, _)| *var).chain([var]);
+                        for (next, var) in (self.slots.len()..).zip(vars) {
                             check!(self.at(var.at) == next);
-                            next += 1;
                             let name = self.name_of(var).len() as u64;
                             bytes += VALUE_BYTES + BINDING_BYTES + name;
                         }
