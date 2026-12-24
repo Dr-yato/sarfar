@@ -1135,9 +1135,11 @@ impl<'a> Vm<'a> {
                             let frame = &self.frames[depth];
                             (frame.scope_base, frame.stack_base)
                         };
-                        self.pop_frame();
+                        self.leave_frame(depth);
                         self.truncate_scopes(scopes);
-                        self.stack.truncate(stack);
+                        if self.stack.len() > stack {
+                            self.stack.truncate(stack);
+                        }
                         self.stack.push(value);
                         self.spend(1, 0);
                         continue 'frame;
@@ -1159,13 +1161,22 @@ impl<'a> Vm<'a> {
             bound: params.len(),
         });
         let from = self.stack.len() - argc;
-        for (value, var) in self.stack.drain(from..).zip(&params[params.len() - argc..]) {
-            self.slots.push(Slot {
-                value: Some(value),
-                name: var.name,
-                mutable: false,
-                bound: true,
-            });
+        let slot = |value: Value, var: &Var| Slot {
+            value: Some(value),
+            name: var.name,
+            mutable: false,
+            bound: true,
+        };
+        let vars = &params[params.len() - argc..];
+        if let [var] = vars {
+            // One argument, as most calls have, needs no list of them.
+            if let Some(value) = self.stack.pop() {
+                self.slots.push(slot(value, var));
+            }
+        } else {
+            let values = self.stack.drain(from..).zip(vars);
+            self.slots
+                .extend(values.map(|(value, var)| slot(value, var)));
         }
         let frame = Frame {
             func,

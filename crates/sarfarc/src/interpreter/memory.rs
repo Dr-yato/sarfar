@@ -38,8 +38,17 @@ impl Vm<'_> {
         self.slots.get(at).filter(|slot| slot.bound)
     }
 
+    /// Leave the running frame, which is the one after `depth - 1` others,
+    /// for the fast paths: nothing of it is needed any more.
+    #[inline(always)]
+    pub(super) fn leave_frame(&mut self, depth: usize) {
+        self.frames.truncate(depth);
+        self.base = self.frames[depth - 1].base;
+    }
+
     /// Start running the code of `frame`, whose variables begin after
     /// every one there is.
+    #[inline(always)]
     pub(super) fn push_frame(&mut self, frame: Frame) {
         self.base = frame.base;
         self.frames.push(frame);
@@ -70,6 +79,7 @@ impl Vm<'_> {
     }
 
     /// Drop every scope from `len` on.
+    #[inline(always)]
     pub(super) fn truncate_scopes(&mut self, len: usize) {
         if let Some(scope) = self.scopes.get(len) {
             let start = scope.start;

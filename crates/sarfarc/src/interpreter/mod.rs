@@ -264,6 +264,8 @@ struct Prepared {
     /// count, and the number of the one [`json::HOLDER`] is.
     var_names: Vec<Name>,
     holder_name: u32,
+    /// The shapes of [`builtins::PRELUDE_VARIANTS`].
+    variants: [Option<Rc<Shape>>; 4],
 }
 
 /// How the invariants of a struct are checked (v0.74): the hidden function
@@ -426,7 +428,7 @@ impl Prepared {
         });
         let displays = shape_displays(program);
         let owners = shape_owners(program);
-        let shapes = struct_fields(program)
+        let shapes: HashMap<String, Rc<Shape>> = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
@@ -492,6 +494,7 @@ impl Prepared {
         Prepared {
             var_names,
             holder_name,
+            variants: builtins::PRELUDE_VARIANTS.map(|name| shapes.get(name).cloned()),
             unchecked,
             funcs,
             names,
@@ -559,6 +562,7 @@ impl Prepared {
             base: 0,
             var_names: &self.var_names,
             holder_name: self.holder_name,
+            variants: &self.variants,
             tuple_shapes: HashMap::new(),
             stack: Vec::new(),
             stdout: String::new(),
@@ -699,6 +703,7 @@ struct Vm<'a> {
     base: usize,
     var_names: &'a [Name],
     holder_name: u32,
+    variants: &'a [Option<Rc<Shape>>; 4],
     /// The shape of a tuple of each size made so far (v0.79): every
     /// tuple of a size shares one.
     tuple_shapes: HashMap<usize, Rc<Shape>>,

@@ -6,6 +6,11 @@ use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
 
+/// The variants the built-ins return, whose shapes are found once for a
+/// program (v0.83).
+pub(super) const PRELUDE_VARIANTS: [&str; 4] =
+    ["Option.Some", "Option.None", "Result.Ok", "Result.Err"];
+
 impl Vm<'_> {
     pub(super) fn builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<()> {
         // `len` and `contains` of a range, `step`, and `to_array` (v0.58).
@@ -600,10 +605,13 @@ impl Vm<'_> {
 
     /// A value of a prelude variant, such as `Option.Some(value: 3)`.
     pub(super) fn variant(&self, key: &str, fields: Vec<Value>, span: Span) -> Rt<Value> {
-        let shape =
-            self.shapes.get(key).cloned().ok_or_else(|| {
-                self.internal(span, &format!("prelude variant `{key}` is missing"))
-            })?;
+        let known = PRELUDE_VARIANTS.iter().position(|name| *name == key);
+        let shape = match known {
+            Some(at) => self.variants[at].clone(),
+            None => self.shapes.get(key).cloned(),
+        };
+        let shape = shape
+            .ok_or_else(|| self.internal(span, &format!("prelude variant `{key}` is missing")))?;
         Ok(Value::Struct {
             shape,
             fields: Fields(fields),
