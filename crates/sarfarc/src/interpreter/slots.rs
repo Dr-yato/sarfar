@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::value::Value;
+use super::value::{Name, Value};
 
 /// A variable, as an op names it: where it lives, and its name's number, for
 /// messages and for the memory count.
@@ -52,8 +52,8 @@ impl Var {
 /// Every name a variable of the program has, each once.
 #[derive(Default)]
 pub(super) struct Names {
-    ids: HashMap<Rc<str>, u32>,
-    list: Vec<Rc<str>>,
+    ids: HashMap<String, u32>,
+    list: Vec<Name>,
 }
 
 impl Names {
@@ -62,13 +62,12 @@ impl Names {
             return id;
         }
         let id = self.list.len() as u32;
-        let name: Rc<str> = name.into();
-        self.ids.insert(Rc::clone(&name), id);
-        self.list.push(name);
+        self.ids.insert(name.to_string(), id);
+        self.list.push(Rc::new(name.to_string()));
         id
     }
 
-    pub(super) fn into_list(self) -> Vec<Rc<str>> {
+    pub(super) fn into_list(self) -> Vec<Name> {
         self.list
     }
 }

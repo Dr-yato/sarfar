@@ -249,7 +249,7 @@ impl Vm<'_> {
                 };
                 let m = m.map_err(|e| self.money_error(e, what, span))?;
                 if let Some(rounding) = rounding {
-                    self.money_rounded(span, what, rounding, exact(amount), m)?;
+                    self.money_rounded(span, what, rounding, || exact(amount), m)?;
                 }
                 Value::Money(m)
             }
@@ -404,7 +404,7 @@ impl Vm<'_> {
                     } else {
                         exact(m.amount()).div(&exact(by))
                     };
-                    self.money_rounded(span, what, rounding, unrounded, result)?;
+                    self.money_rounded(span, what, rounding, || unrounded, result)?;
                 }
                 Value::Money(result)
             }
@@ -441,7 +441,7 @@ impl Vm<'_> {
                 let result = result.map_err(|e| self.money_error(e, what, span))?;
                 if let (true, Some((part, whole))) = (self.audited(), share) {
                     let unrounded = exact(m.amount()).mul(&part).div(&whole);
-                    self.money_rounded(span, what, rounding, unrounded, result)?;
+                    self.money_rounded(span, what, rounding, || unrounded, result)?;
                 }
                 Value::Money(result)
             }
@@ -477,7 +477,7 @@ impl Vm<'_> {
                     .round_to(places, rounding)
                     .map_err(|e| self.money_error(e, what, span))?;
                 if self.audited() {
-                    self.money_rounded(span, what, rounding, exact(m.amount()), rounded)?;
+                    self.money_rounded(span, what, rounding, || exact(m.amount()), rounded)?;
                 }
                 Value::Money(rounded)
             }
@@ -492,7 +492,7 @@ impl Vm<'_> {
         span: Span,
         builtin: &'static str,
         rule: Rounding,
-        unrounded: Ratio,
+        unrounded: impl FnOnce() -> Ratio,
         result: Money,
     ) -> Rt<()> {
         if !self.audited() {
@@ -504,7 +504,7 @@ impl Vm<'_> {
             rule,
             true,
             Some(result.code()),
-            unrounded,
+            unrounded(),
             exact(result.amount()),
             result.amount().to_text(),
         )

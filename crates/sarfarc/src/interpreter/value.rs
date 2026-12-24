@@ -73,7 +73,7 @@ pub(super) enum Value {
     /// A calendar day (v0.73). Copied.
     Date(crate::date::Date),
     /// `a..b`, `a..=b`, or a stepped range (v0.58). Copied.
-    Range(super::ranges::RangeVal),
+    Range(Box<super::ranges::RangeVal>),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -97,8 +97,8 @@ pub(super) enum Value {
     /// it exists, so the path stays in bounds and its keys stay in the map.
     Ref {
         slot: usize,
-        name: Rc<str>,
-        path: Vec<RefStep>,
+        name: Name,
+        path: Steps,
     },
     /// A secret value (v0.76): `secret(v)`. Only `reveal` takes it out;
     /// every rendering of a value writes it as [`SECRET_MARK`], and the
@@ -109,6 +109,55 @@ pub(super) enum Value {
 /// How a secret is written wherever the interpreter or a tool renders a
 /// value for a person: a diagnostic, a test report, `redact` (v0.76).
 pub(crate) const SECRET_MARK: &str = "<secret>";
+
+/// A variable's name, shared by everything that mentions it. One pointer
+/// wide, so that a loan is no larger than other values (v0.83).
+pub(super) type Name = Rc<String>;
+
+/// A loan's path inside its owner: nothing for the variable itself, which
+/// is what most loans lend (v0.83).
+#[derive(Default)]
+// Boxed on purpose: a loan must fit in a value.
+#[allow(clippy::box_collection)]
+pub(super) struct Steps(Option<Box<Vec<RefStep>>>);
+
+impl Steps {
+    pub(super) fn push(&mut self, step: RefStep) {
+        self.0.get_or_insert_with(Box::default).push(step);
+    }
+
+    /// The steps it has room for, which the memory count includes.
+    pub(super) fn capacity(&self) -> usize {
+        self.0.as_ref().map_or(0, |steps| steps.capacity())
+    }
+}
+
+impl Clone for Steps {
+    fn clone(&self) -> Steps {
+        Steps::from(&self[..])
+    }
+}
+
+impl From<&[RefStep]> for Steps {
+    fn from(steps: &[RefStep]) -> Steps {
+        if steps.is_empty() {
+            Steps(None)
+        } else {
+            Steps(Some(Box::new(steps.to_vec())))
+        }
+    }
+}
+
+impl Deref for Steps {
+    type Target = [RefStep];
+
+    fn deref(&self) -> &[RefStep] {
+        match &self.0 {
+            Some(steps) => steps,
+            None => &[],
+        }
+    }
+}
 
 /// One step of a loan's path inside its owner.
 #[derive(Debug, Clone, PartialEq)]
@@ -248,7 +297,7 @@ impl Clone for Value {
             Value::Decimal(d) => return Value::Decimal(*d),
             Value::Money(m) => return Value::Money(*m),
             Value::Date(d) => return Value::Date(*d),
-            Value::Range(r) => return Value::Range(*r),
+            Value::Range(r) => return Value::Range(r.clone()),
             Value::Str(text) => return Value::Str(text.clone()),
             Value::Func(closure) => return Value::Func(Rc::clone(closure)),
             Value::Ref { slot, name, path } => {
@@ -270,7 +319,7 @@ impl Clone for Value {
                     Value::Decimal(d) => done.push(Value::Decimal(*d)),
                     Value::Money(m) => done.push(Value::Money(*m)),
                     Value::Date(d) => done.push(Value::Date(*d)),
-                    Value::Range(r) => done.push(Value::Range(*r)),
+                    Value::Range(r) => done.push(Value::Range(r.clone())),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),

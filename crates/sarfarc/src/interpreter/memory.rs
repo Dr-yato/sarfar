@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::ops::PathOp;
 use super::slots::{table_room, Scope, Slot, Var};
-use super::value::{RefStep, Shape, Value};
+use super::value::{Name, RefStep, Shape, Steps, Value};
 use super::{Frame, Rt, Vm};
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -19,7 +19,7 @@ impl Vm<'_> {
     }
 
     /// What the program calls the variable.
-    pub(super) fn name_of(&self, var: Var) -> &Rc<str> {
+    pub(super) fn name_of(&self, var: Var) -> &Name {
         &self.var_names[var.name as usize]
     }
 
@@ -28,7 +28,7 @@ impl Vm<'_> {
     fn slot_named(&self, name: &str) -> Option<usize> {
         (self.base..self.slots.len()).rev().find(|&at| {
             let slot = &self.slots[at];
-            slot.bound && *self.var_names[slot.name as usize] == *name
+            slot.bound && self.var_names[slot.name as usize].as_str() == name
         })
     }
 
@@ -88,11 +88,11 @@ impl Vm<'_> {
     /// path as long as the recursion is deep, and every use of it follows
     /// the path: a step per 16 of its steps is charged (v0.79, second
     /// review: at a depth of 44,000 a use cost 400 µs for one step).
-    pub(super) fn owner(&mut self, var: Var) -> (usize, Rc<str>, Vec<RefStep>) {
+    pub(super) fn owner(&mut self, var: Var) -> (usize, Name, Steps) {
         let at = self.slot_of(var);
         let found = match self.slots.get(at).and_then(|slot| slot.value.as_ref()) {
             Some(Value::Ref { slot, name, path }) => (*slot, Rc::clone(name), path.clone()),
-            _ => (at, Rc::clone(self.name_of(var)), Vec::new()),
+            _ => (at, Rc::clone(self.name_of(var)), Steps::default()),
         };
         self.charge_steps(path_cost(&found.2));
         found
@@ -171,7 +171,7 @@ impl Vm<'_> {
 
     /// Where an assignment to `var` writes: the owner (and element) when `var`
     /// is a loan. Writing through `&mut` skips the `mut` check; the checker allowed it.
-    pub(super) fn writable(&mut self, var: Var, span: Span) -> Rt<(usize, Rc<str>, Vec<RefStep>)> {
+    pub(super) fn writable(&mut self, var: Var, span: Span) -> Rt<(usize, Name, Steps)> {
         let at = self.slot_of(var);
         let Some(slot) = self.bound_slot(at) else {
             let name = self.name_of(var);
@@ -189,7 +189,7 @@ impl Vm<'_> {
                 Some(format!("Declare it with `mut {name} := ...`.")),
             ));
         }
-        Ok((at, Rc::clone(name), Vec::new()))
+        Ok((at, Rc::clone(name), Steps::default()))
     }
 
     pub(super) fn assign(&mut self, var: Var, value: Value, span: Span) -> Rt<()> {
@@ -226,7 +226,7 @@ impl Vm<'_> {
         indexes: &[i64],
         value: Value,
         span: Span,
-    ) -> Rt<(usize, Rc<str>, Vec<RefStep>, usize)> {
+    ) -> Rt<(usize, Name, Steps, usize)> {
         let (slot, owner, mut resolved) = self.writable(var, span)?;
         let base = resolved.len();
         self.resolve_path(slot, &owner, &mut resolved, path, indexes, span)?;
@@ -260,7 +260,7 @@ impl Vm<'_> {
         &self,
         slot: usize,
         owner: &str,
-        resolved: &mut Vec<RefStep>,
+        resolved: &mut Steps,
         path: &[PathOp],
         indexes: &[i64],
         span: Span,

@@ -55,8 +55,8 @@ use ranges::RangeVal;
 use record::Alloc;
 use slots::{Names, Scope, Slot, Var};
 use value::{
-    debug_short, display_short, keys_weight, values_equal, weight, Closure, Fields, MapKey,
-    RefStep, Shape, Unequal, Value,
+    debug_short, display_short, keys_weight, values_equal, weight, Closure, Fields, MapKey, Name,
+    RefStep, Shape, Steps, Unequal, Value,
 };
 
 /// Default number of nested SARFAR calls the interpreter will run.
@@ -262,7 +262,7 @@ struct Prepared {
     unchecked: Option<Span>,
     /// The names of the variables (v0.83), for messages and for the memory
     /// count, and the number of the one [`json::HOLDER`] is.
-    var_names: Vec<Rc<str>>,
+    var_names: Vec<Name>,
     holder_name: u32,
 }
 
@@ -697,7 +697,7 @@ struct Vm<'a> {
     slots: Vec<Slot>,
     /// Where the running frame's variables begin in `slots`.
     base: usize,
-    var_names: &'a [Rc<str>],
+    var_names: &'a [Name],
     holder_name: u32,
     /// The shape of a tuple of each size made so far (v0.79): every
     /// tuple of a size shares one.
@@ -1393,7 +1393,7 @@ impl<'a> Vm<'a> {
                 let end = self.pop_int(span)?;
                 let start = self.pop_int(span)?;
                 self.stack
-                    .push(Value::Range(RangeVal::new(start, end, inclusive)));
+                    .push(Value::Range(Box::new(RangeVal::new(start, end, inclusive))));
             }
             Op::For {
                 var,
@@ -1974,10 +1974,10 @@ impl<'a> Vm<'a> {
             ));
         };
         let shape = shape.clone();
-        let owner: Rc<str> = owner.into();
+        let owner: Name = Rc::new(owner.to_string());
         for (field, var) in &invariant.fields {
             let at = self.field_slot(&shape, field, span)?;
-            let mut path = path.to_vec();
+            let mut path = Steps::from(path);
             path.push(RefStep::At(at));
             self.bind(
                 *var,

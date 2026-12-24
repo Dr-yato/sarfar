@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::slots::Var;
-use super::value::{MapKey, RefStep, Value};
+use super::value::{MapKey, Name, Steps, Value};
 use crate::ast::*;
 use crate::span::Span;
 
@@ -409,8 +409,8 @@ pub(super) enum Loop {
     /// `for v in &mut xs`: iterate the owner in place, lending each element.
     ForLoan {
         slot: usize,
-        owner: Rc<str>,
-        path: Vec<RefStep>,
+        owner: Name,
+        path: Steps,
         len: usize,
         index: usize,
         var: Var,

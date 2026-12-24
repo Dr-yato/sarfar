@@ -53,7 +53,7 @@ impl Vm<'_> {
                         "to_fixed",
                         rule,
                         rounding.is_some(),
-                        super::record::exact(given),
+                        || super::record::exact(given),
                         shown,
                     )?;
                 }

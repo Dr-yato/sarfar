@@ -194,7 +194,10 @@ fn dec_overflow(error: DecError) -> MoneyError {
 
 /// An exact amount of one currency. Derived `PartialEq` compares amount and
 /// currency; [`Money::compare`] refuses two currencies.
+///
+/// Laid out for 8-byte places, like [`Dec`] (v0.83).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, packed(8))]
 pub struct Money {
     units: i128,
     currency: &'static Currency,
@@ -421,7 +424,8 @@ impl Money {
     /// Order within one currency.
     pub fn compare(self, other: Money) -> MoneyResult<Ordering> {
         self.same_currency(other)?;
-        Ok(self.units.cmp(&other.units))
+        let (mine, theirs) = (self.units, other.units);
+        Ok(mine.cmp(&theirs))
     }
 
     /// `rate` units of `to` for each unit of this currency: the exact

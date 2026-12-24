@@ -22,7 +22,7 @@ use super::ops::Loop;
 use super::slots::{table_room, Var};
 use std::cell::Cell;
 
-use super::value::{MapKey, Value};
+use super::value::{MapKey, Name, Value};
 
 thread_local! {
     /// How many counts this thread has made: each numbers its marks.
@@ -130,7 +130,7 @@ impl Budget {
 pub(super) const LOOP_BYTES: u64 = 160;
 
 /// The names and the path a loop's state holds besides itself.
-fn loop_names(state: &Loop, names: &[std::rc::Rc<str>]) -> u64 {
+fn loop_names(state: &Loop, names: &[Name]) -> u64 {
     let text = |name: &str| {
         if name.is_empty() {
             0

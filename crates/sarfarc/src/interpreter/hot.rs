@@ -29,9 +29,10 @@ use super::budget::{
 };
 use super::ops::{Loop, Op, PathOp};
 use super::slots::{table_room, Scope, Slot, Var};
-use super::value::{weight, Fields, RefStep, Shape, Value};
+use super::value::{display_value, weight, Fields, Name, RefStep, Shape, Steps, Value};
 use super::{CompiledFn, Frame, FrameKind, Vm};
-use crate::ast::BinOp;
+use crate::ast::{BinOp, Builtin};
+use crate::span::Span;
 
 /// A place in the code, or a variable's (see [`Var::at`]).
 type At = u32;
@@ -90,10 +91,23 @@ pub(super) enum Hot {
     IsVariant(At, u32),
     /// Write the element at the index below the value on the stack.
     SetElement(At),
+    /// Text (v0.83): push the one at a position in [`Links::texts`], or add
+    /// it to the text on the stack (2), or add the value on the stack to
+    /// the text below it (2).
+    Str(u32),
+    Text(u32),
+    Show,
+    /// Lend a variable, or what it lends.
+    Borrow(At),
+    /// The length of a variable (2), and `push`.
+    Len(At),
+    Push,
     /// Build the struct or variant at a position in [`Links::made`].
     Make(u32),
     /// Call a function of the program, by its position.
     Call(u32),
+    /// Call the function value below its arguments.
+    CallValue(u32),
     Return,
 }
 
@@ -102,6 +116,7 @@ pub(super) enum Hot {
 pub(super) struct Links {
     paths: Vec<Path>,
     made: Vec<Made>,
+    texts: Vec<String>,
 }
 
 /// The fields that lead to a part of a value, and how many ops read it.
@@ -191,6 +206,14 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
                     (_, Some(to)) => Hot::TestVarVar(op, a, b, to),
                     _ => Hot::VarVar(op, a, b),
                 };
+            }
+            if let Some(Op::Builtin {
+                which: Builtin::Len,
+                argc: 1,
+                ..
+            }) = ops.get(1)
+            {
+                return Hot::Len(a);
             }
             let fields: Vec<String> = ops[1..]
                 .iter()
@@ -308,14 +331,29 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             Some(&func) => Hot::Call(func as u32),
             None => Hot::No,
         },
+        Op::CallValue { argc, .. } => Hot::CallValue(*argc as u32),
         Op::Return { .. } => Hot::Return,
+        Op::Str(text) => {
+            links.texts.push(text.clone());
+            let id = links.texts.len() as u32 - 1;
+            match ops.get(1) {
+                Some(Op::Concat { .. }) => Hot::Text(id),
+                _ => Hot::Str(id),
+            }
+        }
+        Op::Stringify { .. } if matches!(ops.get(1), Some(Op::Concat { .. })) => Hot::Show,
+        Op::Borrow { var, path, .. } if path.is_empty() => Hot::Borrow(var.at),
+        Op::Builtin {
+            which: Builtin::Push,
+            ..
+        } => Hot::Push,
         _ => Hot::No,
     }
 }
 
 /// What entering a function adds to the memory estimate: its frame, its
 /// scope, and its parameters.
-pub(super) fn entry_bytes(params: &[Var], names: &[Rc<str>]) -> u64 {
+pub(super) fn entry_bytes(params: &[Var], names: &[Name]) -> u64 {
     let bound: u64 = params
         .iter()
         .map(|var| BINDING_BYTES + names[var.name as usize].len() as u64)
@@ -378,7 +416,7 @@ impl<'a> Vm<'a> {
     fn value_of_var(&self, at: At) -> Option<&Value> {
         match self.slots.get(self.at(at))?.value.as_ref()? {
             Value::Ref { slot, path, .. } => {
-                if path.len() >= 16 || path.iter().any(|step| matches!(step, RefStep::Key(_))) {
+                if !short(path) {
                     return None;
                 }
                 self.value_at(*slot, path)
@@ -387,12 +425,36 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// `a op b` of the two values on top of the stack.
     #[inline(always)]
-    fn ints(&self) -> Option<(i64, i64)> {
+    fn compute_top(&self, op: BinOp) -> Option<Value> {
         match &self.stack[..] {
-            [.., Value::Int(a), Value::Int(b)] => Some((*a, *b)),
+            [.., Value::Int(a), Value::Int(b)] => self.compute(op, *a, *b),
+            [.., a, b] => self.compute_other(op, a, b),
             _ => None,
         }
+    }
+
+    /// `a op b` of numbers that are not `int`s, or a comparison of texts.
+    #[inline(never)]
+    fn compute_other(&self, op: BinOp, a: &Value, b: &Value) -> Option<Value> {
+        if let (Value::Str(a), Value::Str(b)) = (a, b) {
+            return Some(Value::Bool(match op {
+                BinOp::Eq => a == b,
+                BinOp::NotEq => a != b,
+                BinOp::Lt => a < b,
+                BinOp::LtEq => a <= b,
+                BinOp::Gt => a > b,
+                BinOp::GtEq => a >= b,
+                _ => return None,
+            }));
+        }
+        if !(plain(a) && plain(b)) {
+            return None;
+        }
+        // An error is found again, and reported, by the op.
+        self.binary(op, a.clone(), b.clone(), Span::point(1, 1))
+            .ok()
     }
 
     #[inline(always)]
@@ -497,8 +559,7 @@ impl<'a> Vm<'a> {
                         ip += 1;
                     }
                     Hot::Binary(op) => {
-                        let (a, b) = need!(self.ints());
-                        let value = need!(self.compute(op, a, b));
+                        let value = need!(self.compute_top(op));
                         check!(self.spare(1, VALUE_BYTES));
                         self.stack.pop();
                         self.replace_top(value);
@@ -576,8 +637,9 @@ impl<'a> Vm<'a> {
                         ip += 4;
                     }
                     Hot::Test(op, to) => {
-                        let (a, b) = need!(self.ints());
-                        let holds = need!(holds(op, a, b));
+                        let Some(Value::Bool(holds)) = self.compute_top(op) else {
+                            leave!()
+                        };
                         check!(self.spare(2, VALUE_BYTES));
                         self.stack.truncate(self.stack.len() - 2);
                         self.spend(2, VALUE_BYTES);
@@ -679,30 +741,43 @@ impl<'a> Vm<'a> {
                         ip += 1;
                     }
                     Hot::Turn => {
+                        let mut position = None;
                         let (var, value) = match self.frames[depth].loops.last() {
                             Some(Loop::Range { current, var, .. }) => (*var, Value::Int(*current)),
                             Some(Loop::For {
                                 items,
                                 index,
                                 var,
-                                index_var: None,
-                                ..
+                                index_var,
+                                keys,
                             }) => {
                                 let item = need!(items.get(*index));
                                 check!(plain(item) || !self.metered());
+                                if let Some(var) = index_var {
+                                    let at = match keys {
+                                        Some(keys) => need!(keys.get(*index)).clone(),
+                                        None => Value::Int(*index as i64),
+                                    };
+                                    check!(plain(&at) || !self.metered());
+                                    position = Some((*var, at));
+                                }
                                 (*var, item.clone())
                             }
                             _ => leave!(),
                         };
-                        check!(self.at(var.at) == self.slots.len());
-                        let name = self.name_of(var).len() as u64;
-                        let bytes = SCOPE_BYTES
-                            + VALUE_BYTES
-                            + BINDING_BYTES
-                            + name
-                            + table_room(1) as u64 * SLOT_BYTES;
+                        let mut next = self.slots.len();
+                        let mut bytes = SCOPE_BYTES + table_room(1) as u64 * SLOT_BYTES;
+                        for var in position.iter().map(|(var, _)| *var).chain([var]) {
+                            check!(self.at(var.at) == next);
+                            next += 1;
+                            let name = self.name_of(var).len() as u64;
+                            bytes += VALUE_BYTES + BINDING_BYTES + name;
+                        }
                         check!(self.spare(2, bytes));
                         self.push_scope();
+                        if let Some((var, at)) = position {
+                            self.push_slot(var, at, false);
+                        }
                         self.push_slot(var, value, false);
                         self.spend(2, bytes);
                         ip += 2;
@@ -844,6 +919,137 @@ impl<'a> Vm<'a> {
                         self.spend(1, 0);
                         ip += 1;
                     }
+                    Hot::Str(id) => {
+                        let text = &links.texts[id as usize];
+                        let steps = 1 + text.len() as u64 / 1024;
+                        let bytes = VALUE_BYTES + budget::text_bytes(text);
+                        check!(self.has_room(1) && self.spare(steps, bytes));
+                        self.stack.push(Value::Str(text.clone()));
+                        self.spend(steps, bytes);
+                        ip += 1;
+                    }
+                    Hot::Text(id) => {
+                        let text = &links.texts[id as usize];
+                        let steps = 2 + text.len() as u64 / 1024;
+                        check!(self.has_room(1));
+                        let spare = self.max_steps - self.steps;
+                        let due = self.budget.on;
+                        let Some(Value::Str(whole)) = self.stack.last() else {
+                            leave!()
+                        };
+                        check!(steps < spare);
+                        let part = VALUE_BYTES + budget::text_bytes(text);
+                        if due {
+                            // The room it may grow to, at the most.
+                            let room = (whole.capacity() * 2).max(whole.len() + text.len() + 8);
+                            let most = part + VALUE_BYTES + BLOCK_BYTES + room as u64;
+                            check!(self.spare(steps, most));
+                        }
+                        let Some(Value::Str(whole)) = self.stack.last_mut() else {
+                            leave!()
+                        };
+                        whole.push_str(text);
+                        let bytes = if due {
+                            let room = (whole.capacity() - whole.len()) as u64;
+                            part + VALUE_BYTES + budget::text_bytes(whole) + room
+                        } else {
+                            0
+                        };
+                        self.spend(steps, bytes);
+                        ip += 2;
+                    }
+                    Hot::Show => {
+                        check!(!self.metered());
+                        let [.., Value::Str(whole), value] = &mut self.stack[..] else {
+                            leave!()
+                        };
+                        match value {
+                            Value::Str(text) => whole.push_str(text),
+                            Value::Int(n) => push_int(whole, *n),
+                            Value::Bool(b) => whole.push_str(if *b { "true" } else { "false" }),
+                            Value::Decimal(d) => whole.push_str(&d.to_text()),
+                            Value::Money(_) | Value::Date(_) => {
+                                whole.push_str(&display_value(value))
+                            }
+                            _ => leave!(),
+                        }
+                        self.stack.pop();
+                        self.spend(2, 0);
+                        ip += 2;
+                    }
+                    Hot::Borrow(var) => {
+                        check!(self.has_room(1));
+                        let at = self.at(var);
+                        let lent = match need!(self.slots.get(at)) {
+                            Slot {
+                                value: Some(Value::Ref { slot, name, path }),
+                                ..
+                            } => {
+                                check!(short(path));
+                                Value::Ref {
+                                    slot: *slot,
+                                    name: Rc::clone(name),
+                                    path: path.clone(),
+                                }
+                            }
+                            slot => Value::Ref {
+                                slot: at,
+                                name: Rc::clone(&self.var_names[slot.name as usize]),
+                                path: Steps::default(),
+                            },
+                        };
+                        let bytes = if self.budget.on {
+                            budget::size(&lent).0
+                        } else {
+                            0
+                        };
+                        check!(self.spare(1, bytes));
+                        self.stack.push(lent);
+                        self.spend(1, bytes);
+                        ip += 1;
+                    }
+                    Hot::Len(at) => {
+                        let value = need!(self.value_of_var(at));
+                        let len = match value {
+                            Value::Array(items) => items.len(),
+                            Value::Str(text) if !self.metered() => text.chars().count(),
+                            _ => leave!(),
+                        };
+                        check!(self.has_room(1));
+                        let (steps, bytes) = need!(self.whole_cost(value, 2));
+                        let bytes = bytes + VALUE_BYTES;
+                        check!(self.spare(steps, bytes));
+                        self.stack.push(Value::Int(need!(i64::try_from(len).ok())));
+                        self.spend(steps, bytes);
+                        ip += 2;
+                    }
+                    Hot::Push => {
+                        let [.., Value::Ref { slot, path, .. }, _] = &self.stack[..] else {
+                            leave!()
+                        };
+                        check!(path.is_empty());
+                        let owner = *slot;
+                        let Some(Slot {
+                            value: Some(Value::Array(items)),
+                            ..
+                        }) = self.slots.get(owner)
+                        else {
+                            leave!()
+                        };
+                        let (len, room) = (items.len(), items.capacity());
+                        // The room it may grow by, at the most.
+                        let most = if len < room { 0 } else { room.max(4) as u64 };
+                        check!(self.spare(1, VALUE_BYTES + most * VALUE_BYTES));
+                        let value = need!(self.stack.pop());
+                        let Some(Value::Array(items)) = &mut self.slots[owner].value else {
+                            leave!()
+                        };
+                        items.push(value);
+                        let grown = (items.capacity() - room) as u64;
+                        self.replace_top(Value::Int(len as i64 + 1));
+                        self.spend(1, VALUE_BYTES + grown * VALUE_BYTES);
+                        ip += 1;
+                    }
                     Hot::Make(made) => {
                         let made = &links.made[made as usize];
                         let bytes = VALUE_BYTES + BLOCK_BYTES;
@@ -876,33 +1082,46 @@ impl<'a> Vm<'a> {
                         check!(target.simple_params && target.params.len() == argc);
                         check!(depth < self.limit as usize);
                         check!(self.spare(1, target.entry_bytes));
-                        let from = need!(self.stack.len().checked_sub(argc));
+                        check!(self.stack.len() >= argc);
                         self.frames[depth].ip = ip + 1;
                         let base = self.slots.len();
-                        self.scopes.push(Scope {
-                            start: base,
-                            bound: argc,
-                        });
-                        for (value, var) in self.stack.drain(from..).zip(&target.params) {
+                        self.enter(callee as usize, base, argc, span);
+                        self.spend(1, target.entry_bytes);
+                        continue 'frame;
+                    }
+                    Hot::CallValue(argc) => {
+                        let Op::CallValue { span, .. } = func.code[ip] else {
+                            leave!()
+                        };
+                        let argc = argc as usize;
+                        let from = need!(self.stack.len().checked_sub(argc + 1));
+                        let Value::Func(closure) = &self.stack[from] else {
+                            leave!()
+                        };
+                        let target = &funcs[closure.func];
+                        let captured = closure.captured.len();
+                        check!(target.simple_params && target.params.len() == captured + argc);
+                        check!(depth < self.limit as usize);
+                        // Each call copies what the closure captured.
+                        check!(!self.metered() || closure.captured.iter().all(plain));
+                        let bytes = target.entry_bytes + captured as u64 * VALUE_BYTES;
+                        check!(self.spare(1, bytes));
+                        self.frames[depth].ip = ip + 1;
+                        let base = self.slots.len();
+                        let closure = Rc::clone(closure);
+                        for (value, var) in closure.captured.iter().zip(&target.params) {
                             self.slots.push(Slot {
-                                value: Some(value),
+                                value: Some(value.clone()),
                                 name: var.name,
                                 mutable: false,
                                 bound: true,
                             });
                         }
-                        let frame = Frame {
-                            func: callee as usize,
-                            ip: 0,
-                            scope_base: self.scopes.len() - 1,
-                            base,
-                            stack_base: self.stack.len(),
-                            loops: Vec::new(),
-                            call_span: Some(span),
-                            kind: FrameKind::Code,
-                        };
-                        self.push_frame(frame);
-                        self.spend(1, target.entry_bytes);
+                        self.enter(closure.func, base, argc, span);
+                        self.stack.pop();
+                        self.spend(1, bytes);
+                        // The frame begins below the function value.
+                        self.frames[depth + 1].stack_base = self.stack.len();
                         continue 'frame;
                     }
                     Hot::Return => {
@@ -926,6 +1145,39 @@ impl<'a> Vm<'a> {
                 }
             }
         }
+    }
+
+    /// Push the frame of the function at `func`, whose variables begin at
+    /// `base`, where what a closure captured is by now, and move its last
+    /// `argc` arguments there from the stack.
+    #[inline(always)]
+    fn enter(&mut self, func: usize, base: usize, argc: usize, span: Span) {
+        let funcs: &'a [CompiledFn] = self.funcs;
+        let params = &funcs[func].params;
+        self.scopes.push(Scope {
+            start: base,
+            bound: params.len(),
+        });
+        let from = self.stack.len() - argc;
+        for (value, var) in self.stack.drain(from..).zip(&params[params.len() - argc..]) {
+            self.slots.push(Slot {
+                value: Some(value),
+                name: var.name,
+                mutable: false,
+                bound: true,
+            });
+        }
+        let frame = Frame {
+            func,
+            ip: 0,
+            scope_base: self.scopes.len() - 1,
+            base,
+            stack_base: self.stack.len(),
+            loops: Vec::new(),
+            call_span: Some(span),
+            kind: FrameKind::Code,
+        };
+        self.push_frame(frame);
     }
 
     /// Whether steps or memory are counted for what is copied: then only
@@ -1036,6 +1288,31 @@ impl<'a> Vm<'a> {
     fn load_other(&mut self, at: At) -> bool {
         self.load(at)
     }
+}
+
+/// Whether a loan's path costs no steps to follow.
+#[inline(always)]
+fn short(path: &[RefStep]) -> bool {
+    path.is_empty() || path.len() < 16 && path.iter().all(|step| matches!(step, RefStep::At(_)))
+}
+
+/// Add the text of `n` to `text`.
+fn push_int(text: &mut String, n: i64) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    let mut left = n.unsigned_abs();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (left % 10) as u8;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        text.push('-');
+    }
+    text.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
 }
 
 /// The part of `value` that `fields` lead to.
