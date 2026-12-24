@@ -1,0 +1,148 @@
+// Everything else a run is made of: `dyn` calls with defaults that call
+// back, methods as values, generics, or-, range, and `@` patterns, `?`
+// through several frames, constants at depth, tuples and struct updates,
+// strings, sets, ranges, floats, and amounts.
+
+const LIMITS := [1, 10, 100]
+
+const NAMES := {"one": 1, "ten": 10}
+
+trait Node {
+    value(self: &Self) -> int
+
+    children(self: &Self) -> int {
+        return 0
+    }
+
+    total(self: &Self) -> int {
+        return self.value() + self.children()
+    }
+}
+
+struct Leaf {
+    n: int
+}
+
+struct Branch {
+    label: string,
+    nodes: [dyn Node]
+}
+
+struct Pair[A, B] {
+    left: A,
+    right: B
+}
+
+impl Node for Leaf {
+    value(self: &Leaf) -> int {
+        return self.n
+    }
+}
+
+impl Node for Branch {
+    value(self: &Branch) -> int {
+        return len(self.label)
+    }
+
+    children(self: &Branch) -> int {
+        mut sum := 0
+        for n in &self.nodes {
+            sum = sum + n.total()
+        }
+        return sum
+    }
+}
+
+struct Counter {
+    n: int
+}
+
+impl Counter {
+    next(self: &mut Counter, by: int) -> int {
+        self.n = self.n + by
+        return self.n
+    }
+}
+
+flip[A, B](p: Pair[A, B]) -> Pair[B, A] {
+    Pair(left, right) := p
+    return Pair(left: right, right: left)
+}
+
+classify(n: int, o: Option[(int, string)]) -> string {
+    return match (n, o) {
+        (0 | 1, None) { "small" }
+        (n @ 2..=9, None) | (n, Some(value: (1..=3, _))) if n % 2 == 0 { "even {n}" }
+        (_, Some(value: whole @ (k, "key"))) { "{k} in {whole}" }
+        (n, Some(value: (_, name))) if len(name) > n { name }
+        (..0, _) { "negative" }
+        (n, _) { "other {n}" }
+    }
+}
+
+third(words: &[string]) -> Option[string] {
+    at := position(&words, fn(w) { len(w) == 3 || w == "c" })?
+    return Option.Some(value: upper(words[at]))
+}
+
+number(words: &[string]) -> Result[int, string] {
+    word := third(&words).ok_or("no third word")?
+    n := parse_int(replace(word, "N", ""))?
+    return Result.Ok(value: n * LIMITS[1])
+}
+
+ackermann(m: int, n: int) -> int {
+    limit := LIMITS[2]
+    if m == 0 {
+        return min(n + 1, limit)
+    }
+    if n == 0 {
+        return ackermann(m - 1, 1)
+    }
+    return ackermann(m - 1, ackermann(m, n - 1))
+}
+
+main {
+    inner := Branch(label: "in", nodes: [Leaf(n: 5), Leaf(n: 6)])
+    tree: dyn Node := Branch(label: "root", nodes: [Leaf(n: 1), inner, Leaf(n: 2)])
+    echo(tree.total())
+    mut c := Counter(n: 0)
+    ones := [1, 2, 3]
+    echo(map(&ones, c.next))
+    echo(c)
+    echo(flip(Pair(left: "a", right: (1, 2.5))))
+    options: [Option[(int, string)]] := [Option.None, Option.Some(value: (2, "x")), Option.Some(value: (7, "key")), Option.Some(value: (7, "long"))]
+    for n in [-3, 1, 4, 5] {
+        for o in &options {
+            echo(classify(n, clone(o)))
+        }
+    }
+    for words in [["a", "b", "n12"], ["a"], ["a", "b", "c"]] {
+        echo(number(&words))
+    }
+    echo(ackermann(2, 3))
+    big := if NAMES.get("ten") == Option.Some(value: 10) && !(LIMITS[0] == 2) || false { "yes" } else { "no" }
+    echo(big)
+    mut tags := {"b", "a"}
+    tags.insert("c")
+    tags.remove("b")
+    echo("{tags} {tags.has("a")}")
+    for t in tags {
+        echo(t)
+    }
+    evens := 0..=10
+    for i in step(evens, 5) {
+        echo(i)
+    }
+    text := "añb,c"
+    echo("{find(text, "b")} {len(text)} {split(text, ",")} {-3 / 2} {-3 % 2} {7.5 / 2.0}")
+    bill := money(100.01d, "EUR")
+    rate := 1.19d
+    echo("{rate * 100d} {rate / 4d} {parse_int("12")? + 1}")
+    parts := split(bill, 3, Leftover.First)
+    echo("{parts} {mul(bill, 0.19d, Rounding.HalfUp)} {sum(parts) == bill}")
+    echo(allocate(bill, [1, 2, 4]))
+    mut grid := [[0, 0, 0], [0, 0, 0]]
+    grid[1][2] = 7
+    echo(grid)
+}
