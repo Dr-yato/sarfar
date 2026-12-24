@@ -205,7 +205,7 @@ impl Vm<'_> {
                 };
                 let items = match self.pop(span)? {
                     Value::Array(items) => items,
-                    Value::Ref { scope, name, path } => match self.value_at(scope, &name, &path) {
+                    Value::Ref { slot, path, .. } => match self.value_at(slot, &path) {
                         Some(Value::Array(items)) => items.clone(),
                         _ => return Err(self.internal(span, "sum of a loan that is not an array")),
                     },
@@ -365,13 +365,13 @@ impl Vm<'_> {
 
     /// The array a `&mut` loan on top of the stack points at.
     pub(super) fn loaned_array(&mut self, span: Span) -> Rt<&mut Vec<Value>> {
-        let Value::Ref { scope, name, path } = self.pop(span)? else {
+        let Value::Ref { slot, name, path } = self.pop(span)? else {
             return Err(self.internal(span, "mutating built-in without a loan"));
         };
-        if !matches!(self.value_at(scope, &name, &path), Some(Value::Array(_))) {
+        if !matches!(self.value_at(slot, &path), Some(Value::Array(_))) {
             return Err(self.internal(span, &format!("loan of `{name}` is not a live array")));
         }
-        match self.value_at_mut(scope, &name, &path) {
+        match self.value_at_mut(slot, &path) {
             Some(Value::Array(items)) => Ok(items),
             _ => unreachable!("checked just above"),
         }
@@ -386,8 +386,8 @@ impl Vm<'_> {
         // a second line of defence, should the checker ever let one by.
         if which == Builtin::Sort {
             let secret = match self.stack.last() {
-                Some(Value::Ref { scope, name, path }) => matches!(
-                    self.value_at(*scope, name, path),
+                Some(Value::Ref { slot, path, .. }) => matches!(
+                    self.value_at(*slot, path),
                     Some(Value::Array(items)) if items.iter().any(super::value::holds_secret)
                 ),
                 _ => false,

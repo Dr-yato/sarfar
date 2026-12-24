@@ -89,15 +89,15 @@ pub(super) enum Value {
     /// A function value (v0.25): a declared function, or a closure with the
     /// values it captured. Immutable, so copies share it.
     Func(Rc<Closure>),
-    /// A loan of the binding `name` in `scopes[scope]`, or of the part at
-    /// `path` inside it (array elements and struct fields by position, map
+    /// A loan of the variable in `slots[slot]`, which the program calls
+    /// `name`, or of the part at `path` inside it (array elements and struct fields by position, map
     /// values by key). Only ever stored in a parameter slot, a borrow local,
     /// or a `&mut` loop variable. The borrow checker guarantees the owner's
     /// scope outlives the loan and that no one else touches the owner while
     /// it exists, so the path stays in bounds and its keys stay in the map.
     Ref {
-        scope: usize,
-        name: String,
+        slot: usize,
+        name: Rc<str>,
         path: Vec<RefStep>,
     },
     /// A secret value (v0.76): `secret(v)`. Only `reveal` takes it out;
@@ -239,6 +239,27 @@ impl Clone for Value {
     /// Deep copy. Children are copied in order onto `done`, then each parent
     /// collects its last `n` results.
     fn clone(&self) -> Value {
+        // A value with nothing inside it needs no stack of its own (v0.83):
+        // most copies are of numbers.
+        match self {
+            Value::Int(n) => return Value::Int(*n),
+            Value::Bool(b) => return Value::Bool(*b),
+            Value::Float(x) => return Value::Float(*x),
+            Value::Decimal(d) => return Value::Decimal(*d),
+            Value::Money(m) => return Value::Money(*m),
+            Value::Date(d) => return Value::Date(*d),
+            Value::Range(r) => return Value::Range(*r),
+            Value::Str(text) => return Value::Str(text.clone()),
+            Value::Func(closure) => return Value::Func(Rc::clone(closure)),
+            Value::Ref { slot, name, path } => {
+                return Value::Ref {
+                    slot: *slot,
+                    name: Rc::clone(name),
+                    path: path.clone(),
+                }
+            }
+            _ => {}
+        }
         let mut tasks = vec![CloneTask::Visit(self)];
         let mut done: Vec<Value> = Vec::new();
         while let Some(task) = tasks.pop() {
@@ -254,9 +275,9 @@ impl Clone for Value {
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
                     Value::Set(set) => done.push(Value::Set(set.clone())),
-                    Value::Ref { scope, name, path } => done.push(Value::Ref {
-                        scope: *scope,
-                        name: name.clone(),
+                    Value::Ref { slot, name, path } => done.push(Value::Ref {
+                        slot: *slot,
+                        name: Rc::clone(name),
                         path: path.clone(),
                     }),
                     Value::Array(items) => {

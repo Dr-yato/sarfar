@@ -319,9 +319,10 @@ impl Vm<'_> {
 
     /// A variable bound: its name and slot (the value was counted where
     /// it was made).
-    pub(super) fn account_binding(&mut self, name: &str, slots_added: usize) {
+    pub(super) fn account_binding(&mut self, name: u32, slots_added: usize) {
+        let name = self.var_names[name as usize].len() as u64;
         self.budget
-            .add(BINDING_BYTES + slots_added as u64 * SLOT_BYTES + name.len() as u64);
+            .add(BINDING_BYTES + slots_added as u64 * SLOT_BYTES + name);
     }
 
     /// Measure everything; above the limit, stop. `builtin` names a
@@ -505,7 +506,7 @@ impl Vm<'_> {
     fn arg(&self, argc: usize, i: usize) -> Option<&Value> {
         let at = self.stack.len().checked_sub(argc)? + i;
         match self.stack.get(at)? {
-            Value::Ref { scope, name, path } => self.value_at(*scope, name, path),
+            Value::Ref { slot, path, .. } => self.value_at(*slot, path),
             other => Some(other),
         }
     }

@@ -72,7 +72,7 @@ impl Vm<'_> {
     ) -> Rt<R> {
         match receiver {
             Value::Set(mut set) => Ok(work(&mut set)),
-            Value::Ref { scope, name, path } => match self.value_at_mut(scope, &name, &path) {
+            Value::Ref { slot, name, path } => match self.value_at_mut(slot, &path) {
                 Some(Value::Set(set)) => Ok(work(set)),
                 _ => Err(self.internal(span, &format!("loan of `{name}` is not a live set"))),
             },

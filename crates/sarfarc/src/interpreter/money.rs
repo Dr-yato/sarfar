@@ -109,8 +109,8 @@ impl Vm<'_> {
             return Err(self.internal(span, "a currency check found no value"));
         };
         let value = match top {
-            Value::Ref { scope, name, path } => self
-                .value_at(*scope, name, path)
+            Value::Ref { slot, path, .. } => self
+                .value_at(*slot, path)
                 .ok_or_else(|| self.internal(span, "a loan outlived its owner"))?,
             other => other,
         };
@@ -136,7 +136,7 @@ impl Vm<'_> {
             return Ok(());
         };
         let value = match top {
-            Value::Ref { scope, name, path } => match self.value_at(*scope, name, path) {
+            Value::Ref { slot, path, .. } => match self.value_at(*slot, path) {
                 Some(value) => value,
                 None => return Ok(()),
             },

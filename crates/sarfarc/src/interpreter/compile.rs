@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::ops::{Clause, Op, PathOp};
+use super::slots::{Names, Var};
 use super::CompiledFn;
 use crate::ast::*;
 use crate::span::Span;
@@ -38,6 +39,18 @@ pub(super) struct Checks<'a> {
     /// call. A call without one does not run.
     pub(super) json: &'a crate::json::Codecs,
     pub(super) emitted: RefCell<HashSet<Span>>,
+    /// The names of the variables (v0.83).
+    pub(super) names: RefCell<Names>,
+    /// The constants (v0.36), each with its place among them, in the order
+    /// they are computed.
+    pub(super) consts: HashMap<String, u32>,
+}
+
+/// The variables of one block being compiled (v0.83): each name with its
+/// place, and the first place the block's own variables may take.
+struct OpenBlock {
+    vars: HashMap<u32, u32>,
+    start: u32,
 }
 
 struct Compiler<'a> {
@@ -57,10 +70,15 @@ struct Compiler<'a> {
     /// is numbered by its index here, not by its span: lowering may copy a
     /// function, and with it each closure inside, for several types.
     lambdas: &'a RefCell<Vec<CompiledFn>>,
+    /// The blocks open here, innermost last, with the variables they have
+    /// bound so far, and the next free place in the frame (v0.83).
+    blocks: Vec<OpenBlock>,
+    next: u32,
 }
 
 /// A function, and the hidden function that checks its `ensures` clauses
-/// when it has any (v0.74).
+/// when it has any (v0.74), with the variables of the function that keep
+/// what the hidden one gets after `result`.
 ///
 /// The `requires` clauses run first, in the function's own frame, where
 /// the parameters are; then each parameter an `ensures` names is copied
@@ -74,18 +92,10 @@ pub(super) fn compile_function(
     checks: &Checks,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
-) -> (CompiledFn, Option<CompiledFn>) {
-    let mut compiler = Compiler {
-        code: Vec::new(),
-        types,
-        checks,
-        user_fns,
-        in_main: false,
-        depth: 0,
-        loops: Vec::new(),
-        lambdas,
-    };
+) -> (CompiledFn, Option<(CompiledFn, Vec<Var>)>) {
+    let mut compiler = Compiler::new(types, checks, user_fns, false, lambdas);
     let params: Vec<String> = func.params.iter().map(|param| param.name.clone()).collect();
+    let param_vars = compiler.params(&params);
     // A copy lowering made for one type, `describe<Tag>`, is the function
     // the program declares.
     let owner = func
@@ -109,12 +119,13 @@ pub(super) fn compile_function(
         .cloned()
         .collect();
     let has_ensures = of_kind(ContractKind::Ensures).next().is_some();
+    let mut kept_in = Vec::new();
     if has_ensures {
         for name in &kept {
-            compiler.code.push(Op::Snapshot {
-                name: name.clone(),
-                into: crate::contracts::old_slot(name),
-            });
+            let var = compiler.var(name);
+            let into = compiler.declare(&crate::contracts::old_slot(name));
+            compiler.code.push(Op::Snapshot { var, into });
+            kept_in.push(into);
         }
     }
     compiler.block(&func.body);
@@ -135,87 +146,73 @@ pub(super) fn compile_function(
     }
     let body = CompiledFn {
         name: func.name.clone(),
-        params,
+        params: param_vars,
         code: compiler.code,
         ensures: None,
     };
     if !has_ensures {
         return (body, None);
     }
-    let mut checker = Compiler {
-        code: Vec::new(),
-        types,
-        checks,
-        user_fns,
-        in_main: false,
-        depth: 0,
-        loops: Vec::new(),
-        lambdas,
-    };
+    let mut checker = Compiler::new(types, checks, user_fns, false, lambdas);
     let mut names = vec![RESULT.to_string()];
     names.extend(kept.iter().cloned());
+    let vars = checker.params(&names);
     for clause in of_kind(ContractKind::Ensures) {
         checker.clause(clause, &owner, &names);
     }
-    checker.code.push(Op::ContractDone { slot: RESULT });
+    let slot = checker.var(RESULT);
+    checker.code.push(Op::ContractDone { slot });
     let checker = CompiledFn {
         name: format!("<ensures {}>", func.name),
-        params: names,
+        params: vars,
         code: checker.code,
         ensures: None,
     };
-    (body, Some(checker))
+    (body, Some((checker, kept_in)))
 }
 
 /// The hidden function that checks the invariants of a struct (v0.74),
-/// and the fields its clauses name: the interpreter binds each to a loan
-/// of that field of the value being checked.
+/// the variable that holds the value it checks, and the fields its clauses
+/// name: the interpreter binds each to a loan of that field of the value.
 pub(super) fn compile_invariants(
     decl: &StructDecl,
     types: &HashMap<Span, Type>,
     checks: &Checks,
     user_fns: &HashSet<String>,
     lambdas: &RefCell<Vec<CompiledFn>>,
-) -> (CompiledFn, Vec<String>) {
-    let mut compiler = Compiler {
-        code: Vec::new(),
-        types,
-        checks,
-        user_fns,
-        in_main: false,
-        depth: 0,
-        loops: Vec::new(),
-        lambdas,
-    };
+) -> (CompiledFn, Var, Vec<(String, Var)>) {
+    let mut compiler = Compiler::new(types, checks, user_fns, false, lambdas);
     let fields: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
     let mut named: Vec<String> = Vec::new();
     for clause in &decl.invariants {
         named.extend(crate::contracts::names_in(&clause.cond));
+    }
+    compiler.open_block();
+    let slot = compiler.declare(crate::contracts::SELF_SLOT);
+    let read: Vec<(String, Var)> = fields
+        .iter()
+        .filter(|field| named.contains(field))
+        .map(|field| (field.clone(), compiler.declare(field)))
+        .collect();
+    for clause in &decl.invariants {
         compiler.clause(clause, declared_name(&decl.name), &fields);
     }
-    compiler.code.push(Op::ContractDone {
-        slot: crate::contracts::SELF_SLOT,
-    });
-    let read: Vec<String> = fields.into_iter().filter(|f| named.contains(f)).collect();
+    compiler.code.push(Op::ContractDone { slot });
     let compiled = CompiledFn {
         name: format!("<invariant {}>", decl.name),
         params: Vec::new(),
         code: compiler.code,
         ensures: None,
     };
-    (compiled, read)
+    (compiled, slot, read)
 }
 
-/// The code that computes every constant (v0.36), each after the constants
-/// it uses, binding each to its slot in the outermost scope.
-pub(super) fn compile_constants(
-    consts: &[&ConstDecl],
+/// The constants in the order they are computed (v0.36): each after the
+/// constants it uses. Each lives at its position here (v0.83).
+pub(super) fn constant_order<'a>(
+    consts: &[&'a ConstDecl],
     needs: &HashMap<String, Vec<(String, String)>>,
-    types: &HashMap<Span, Type>,
-    checks: &Checks,
-    user_fns: &HashSet<String>,
-    lambdas: &RefCell<Vec<CompiledFn>>,
-) -> Vec<Op> {
+) -> Vec<&'a ConstDecl> {
     fn visit<'a>(
         decl: &'a ConstDecl,
         by_slot: &HashMap<String, &'a ConstDecl>,
@@ -247,20 +244,26 @@ pub(super) fn compile_constants(
     for decl in consts {
         visit(decl, &by_slot, needs, &mut seen, &mut order);
     }
-    let mut compiler = Compiler {
-        code: Vec::new(),
-        types,
-        checks,
-        user_fns,
-        in_main: true,
-        depth: 0,
-        loops: Vec::new(),
-        lambdas,
-    };
+    order
+}
+
+/// The code that computes every constant (v0.36), binding each to its slot
+/// in the outermost scope.
+pub(super) fn compile_constants(
+    order: &[&ConstDecl],
+    types: &HashMap<Span, Type>,
+    checks: &Checks,
+    user_fns: &HashSet<String>,
+    lambdas: &RefCell<Vec<CompiledFn>>,
+) -> Vec<Op> {
+    let mut compiler = Compiler::new(types, checks, user_fns, true, lambdas);
+    // The frame that computes them begins where they do.
+    compiler.next = order.len() as u32;
     for decl in order {
         compiler.expr(&decl.init, Use::Move);
+        let var = compiler.var(&const_slot(&decl.name));
         compiler.code.push(Op::Bind {
-            name: const_slot(&decl.name),
+            var,
             mutable: false,
         });
     }
@@ -326,16 +329,7 @@ pub(super) fn compile_block(
     in_main: bool,
     lambdas: &RefCell<Vec<CompiledFn>>,
 ) -> Vec<Op> {
-    let mut compiler = Compiler {
-        code: Vec::new(),
-        types,
-        checks,
-        user_fns,
-        in_main,
-        depth: 0,
-        loops: Vec::new(),
-        lambdas,
-    };
+    let mut compiler = Compiler::new(types, checks, user_fns, in_main, lambdas);
     compiler.block(block);
     compiler.code
 }
@@ -347,7 +341,86 @@ fn is_place(expr: &Expr) -> bool {
     place_parts(expr).is_some()
 }
 
-impl Compiler<'_> {
+impl<'a> Compiler<'a> {
+    fn new(
+        types: &'a HashMap<Span, Type>,
+        checks: &'a Checks<'a>,
+        user_fns: &'a HashSet<String>,
+        in_main: bool,
+        lambdas: &'a RefCell<Vec<CompiledFn>>,
+    ) -> Compiler<'a> {
+        Compiler {
+            code: Vec::new(),
+            depth: 0,
+            loops: Vec::new(),
+            types,
+            checks,
+            user_fns,
+            in_main,
+            lambdas,
+            blocks: Vec::new(),
+            next: 0,
+        }
+    }
+
+    fn name_id(&self, name: &str) -> u32 {
+        self.checks.names.borrow_mut().id(name)
+    }
+
+    fn open_block(&mut self) {
+        self.blocks.push(OpenBlock {
+            vars: HashMap::new(),
+            start: self.next,
+        });
+    }
+
+    fn close_block(&mut self) {
+        if let Some(block) = self.blocks.pop() {
+            self.next = block.start;
+        }
+    }
+
+    /// The variable `name` of the innermost block: a new one, or, when the
+    /// block has bound the name before, the one it is bound to again.
+    fn declare(&mut self, name: &str) -> Var {
+        let name = self.name_id(name);
+        let Some(block) = self.blocks.last_mut() else {
+            return Var::unknown(name);
+        };
+        if let Some(&at) = block.vars.get(&name) {
+            return Var { at, name };
+        }
+        let at = self.next;
+        block.vars.insert(name, at);
+        self.next += 1;
+        Var { at, name }
+    }
+
+    /// The variable `name` means here: that of the innermost block that has
+    /// bound it, or else a constant.
+    fn var(&self, name: &str) -> Var {
+        let id = self.name_id(name);
+        for block in self.blocks.iter().rev() {
+            if let Some(&at) = block.vars.get(&id) {
+                return Var { at, name: id };
+            }
+        }
+        match self.checks.consts.get(name) {
+            Some(at) => Var {
+                at: at | Var::GLOBAL,
+                name: id,
+            },
+            None => Var::unknown(id),
+        }
+    }
+
+    /// The parameters of the function being compiled, bound when it is
+    /// called.
+    fn params(&mut self, names: &[String]) -> Vec<Var> {
+        self.open_block();
+        names.iter().map(|name| self.declare(name)).collect()
+    }
+
     /// One clause of a contract (v0.74): its condition, read, between the
     /// two ops that say which clause is being checked. `known` holds the
     /// names whose values a broken clause shows. A `?` in a clause stops
@@ -401,11 +474,13 @@ impl Compiler<'_> {
     }
 
     fn enter(&mut self) {
+        self.open_block();
         self.code.push(Op::Enter);
         self.depth += 1;
     }
 
     fn exit(&mut self) {
+        self.close_block();
         self.code.push(Op::Exit);
         self.depth -= 1;
     }
@@ -463,8 +538,9 @@ impl Compiler<'_> {
                 ..
             } => {
                 self.expr(init, Use::Move);
+                let var = self.declare(name);
                 self.code.push(Op::Bind {
-                    name: name.clone(),
+                    var,
                     mutable: *mutable,
                 });
             }
@@ -483,7 +559,7 @@ impl Compiler<'_> {
             } => {
                 self.expr(value, Use::Move);
                 self.code.push(Op::Assign {
-                    name: name.clone(),
+                    var: self.var(name),
                     span: *span,
                 });
             }
@@ -506,7 +582,7 @@ impl Compiler<'_> {
                 }
                 self.expr(value, Use::Move);
                 self.code.push(Op::PlaceAssign {
-                    name: name.clone(),
+                    var: self.var(name),
                     path: ops,
                     span: *span,
                 });
@@ -580,15 +656,12 @@ impl Compiler<'_> {
             } => {
                 self.expr(start, Use::Read);
                 self.expr(end, Use::Read);
-                let setup = self.emit(Op::ForRange {
-                    name: name.clone(),
-                    inclusive: *inclusive,
-                    after: 0,
-                    span: *span,
-                });
+                // Completed below, once the body is compiled.
+                let setup = self.emit(Op::Jump(0));
                 let body_ip = self.code.len();
                 self.open_loop(true);
                 self.enter();
+                let var = self.declare(name);
                 self.code.push(Op::BindIter { span: *span });
                 for stmt in &body.stmts {
                     self.stmt(stmt);
@@ -599,7 +672,7 @@ impl Compiler<'_> {
                 let after = self.code.len();
                 self.close_loop(next, after);
                 self.code[setup] = Op::ForRange {
-                    name: name.clone(),
+                    var,
                     inclusive: *inclusive,
                     after,
                     span: *span,
@@ -624,21 +697,18 @@ impl Compiler<'_> {
                     Expr::Borrow { expr, .. } => self.expr(expr, Use::Read),
                     _ => self.expr(iter, Use::Move),
                 }
-                let index = index.as_ref().map(|(index, _)| index.clone());
-                let setup = self.emit(Op::For {
-                    name: name.clone(),
-                    index: index.clone(),
-                    after: 0,
-                    span: *span,
-                });
+                // Completed below, once the body is compiled.
+                let setup = self.emit(Op::Jump(0));
                 let body_ip = self.code.len();
                 self.open_loop(true);
                 self.enter();
+                let index = index.as_ref().map(|(index, _)| self.declare(index));
+                let var = self.declare(name);
                 self.code.push(Op::BindIter { span: *span });
                 // `for (a, b) in xs` (v0.37): take the element apart.
                 if let Some(pattern) = pattern {
                     self.code.push(Op::Load {
-                        name: name.clone(),
+                        var,
                         span: *span,
                         take: true,
                     });
@@ -653,7 +723,7 @@ impl Compiler<'_> {
                 let after = self.code.len();
                 self.close_loop(next, after);
                 self.code[setup] = Op::For {
-                    name: name.clone(),
+                    var,
                     index,
                     after,
                     span: *span,
@@ -706,8 +776,9 @@ impl Compiler<'_> {
     ) {
         self.match_subject(subject);
         self.enter();
+        let var = self.declare(MATCH_SLOT);
         self.code.push(Op::Bind {
-            name: MATCH_SLOT.to_string(),
+            var,
             mutable: false,
         });
         let mut ends = Vec::new();
@@ -773,10 +844,10 @@ impl Compiler<'_> {
         };
         for part in parts.into_iter().rev() {
             match part {
-                Pattern::Name { name, .. } => self.code.push(Op::Bind {
-                    name: name.clone(),
-                    mutable,
-                }),
+                Pattern::Name { name, .. } => {
+                    let var = self.declare(name);
+                    self.code.push(Op::Bind { var, mutable });
+                }
                 sub => self.untuple(sub, mutable, span),
             }
         }
@@ -826,8 +897,9 @@ impl Compiler<'_> {
         match pattern {
             Pattern::Name { name, .. } => {
                 self.load_match_path(path, span);
+                let var = self.declare(name);
                 self.code.push(Op::Bind {
-                    name: name.clone(),
+                    var,
                     mutable: false,
                 });
             }
@@ -907,8 +979,9 @@ impl Compiler<'_> {
             }
             Pattern::At { name, pattern, .. } => {
                 self.load_match_path(path, span);
+                let var = self.declare(name);
                 self.code.push(Op::Bind {
-                    name: name.clone(),
+                    var,
                     mutable: false,
                 });
                 self.pattern(pattern, path, span, fails);
@@ -950,7 +1023,7 @@ impl Compiler<'_> {
             }
         }
         self.code.push(Op::ReadPlace {
-            name: name.to_string(),
+            var: self.var(name),
             path: ops,
             span,
         });
@@ -958,7 +1031,7 @@ impl Compiler<'_> {
 
     fn load_match_slot(&mut self, span: Span) {
         self.code.push(Op::Load {
-            name: MATCH_SLOT.to_string(),
+            var: self.var(MATCH_SLOT),
             span,
             take: false,
         });
@@ -1058,7 +1131,7 @@ impl Compiler<'_> {
             }
             // A constant (v0.36): a copy of the value computed at start.
             Expr::ConstRef { slot, span } => self.code.push(Op::Load {
-                name: slot.clone(),
+                var: self.var(slot),
                 span: *span,
                 take: false,
             }),
@@ -1083,14 +1156,14 @@ impl Compiler<'_> {
                 for capture in captures {
                     if capture.changed {
                         self.code.push(Op::Borrow {
-                            name: capture.name.clone(),
+                            var: self.var(&capture.name),
                             path: Vec::new(),
                             span: *span,
                         });
                         continue;
                     }
                     self.code.push(Op::Load {
-                        name: capture.name.clone(),
+                        var: self.var(&capture.name),
                         span: *span,
                         take: !capture.ty.is_copy() && !capture.copied,
                     });
@@ -1116,7 +1189,7 @@ impl Compiler<'_> {
             Expr::Name { name, span } => {
                 let take = matches!(mode, Use::Move) && self.non_copy(*span);
                 self.code.push(Op::Load {
-                    name: name.clone(),
+                    var: self.var(name),
                     span: *span,
                     take,
                 });
@@ -1185,7 +1258,7 @@ impl Compiler<'_> {
                         }
                     }
                     self.code.push(Op::Borrow {
-                        name: name.to_string(),
+                        var: self.var(name),
                         path: ops,
                         span: *span,
                     });
@@ -1518,25 +1591,18 @@ impl Compiler<'_> {
         captures: &[Capture],
         span: Span,
     ) -> usize {
-        let mut inner = Compiler {
-            code: Vec::new(),
-            types: self.types,
-            checks: self.checks,
-            user_fns: self.user_fns,
-            in_main: false,
-            depth: 0,
-            loops: Vec::new(),
-            lambdas: self.lambdas,
-        };
+        let mut inner = Compiler::new(self.types, self.checks, self.user_fns, false, self.lambdas);
+        let names: Vec<String> = captures
+            .iter()
+            .map(|c| c.name.clone())
+            .chain(params.iter().map(|p| p.name.clone()))
+            .collect();
+        let params = inner.params(&names);
         inner.branch(body, Some(Use::Move));
         inner.code.push(Op::Return { span });
         let compiled = CompiledFn {
             name: "<fn>".to_string(),
-            params: captures
-                .iter()
-                .map(|c| c.name.clone())
-                .chain(params.iter().map(|p| p.name.clone()))
-                .collect(),
+            params,
             code: inner.code,
             ensures: None,
         };
