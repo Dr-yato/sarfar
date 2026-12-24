@@ -1032,6 +1032,19 @@ impl End {
 
 const CRASH_FIX: &str = "This is not a finding about the program's result: the worker died, from a bug in SARFAR (a stack overflow in the parser, the checker, or the interpreter is the usual one) or from a kill from outside. Do not use partial output. Run it again; if it ends the same way, reduce nesting and recursion depth in the program, and report it with the source.";
 
+/// The stop for a server's worker that ended as if all was well and left
+/// no whole answer.
+pub fn no_answer(what: &str) -> Stop {
+    Stop {
+        id: ErrorId::WorkerEnded,
+        reason: "crashed",
+        message: format!(
+            "the worker process of {what} ended without a whole reply; nothing of it is returned"
+        ),
+        fix: "This is a bug in SARFAR, not a finding about the program. Send the request again; if it ends the same way, report it with the source.".to_string(),
+    }
+}
+
 /// The stop for a worker that exited by itself with a code none of its
 /// commands gives.
 pub fn exit_stop(what: &str, code: i32) -> Stop {

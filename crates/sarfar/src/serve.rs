@@ -395,7 +395,7 @@ fn load(config: &Config, terms: &Terms) -> Result<Loaded, Vec<Diagnostic>> {
     let stop = match &ended.end {
         hard::End::Exited(0) => match serde_json::from_slice::<Loaded>(&ended.stdout) {
             Ok(loaded) => return Ok(loaded),
-            Err(_) => hard::exit_stop(what, 0),
+            Err(_) => hard::no_answer(what),
         },
         hard::End::Exited(code) => hard::exit_stop(what, *code),
         end => end
@@ -990,7 +990,7 @@ impl Server {
                     }
                     return outcome;
                 }
-                None => hard::exit_stop(&what, 0),
+                None => hard::no_answer(&what),
             },
             hard::End::Exited(code) => hard::exit_stop(&what, *code),
             end => end
@@ -1094,6 +1094,9 @@ impl Server {
             std::thread::sleep(look);
         }
         ENDING.store(true, Ordering::SeqCst);
+        // Under the lock: a request that is about to wait has seen that the
+        // server is ending, or waits already and is woken.
+        drop(locked(&self.slots.state));
         self.slots.changed.notify_all();
         let busy = || self.busy.load(Ordering::SeqCst);
         log(&format!(
