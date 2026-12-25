@@ -37,9 +37,12 @@ exit code 7
 $ head -c 32 /dev/urandom > approval.key; sarfar call examples/approval.sfr pay --args-file large-payment.json --approvals asked --approval-key-file approval.key 2>/dev/null; sarfar approve asked/*.request.json --key-file approval.key --by ann --yes | sed 's/until.*/until TIME, for one time/'
 A program asks for an approval.
 
-  a call of the entry "pay", arguments sha256 "f73436ab185d504fa49ce37821f1229158ab3cb6e0e7895f806c357c76c22a03"
-  of "approval.sfr", sha256 "7611e1dc140bfb0b6e0784612563a3dae7acdeea7827447456f101be75a226c0"
-  asked in "pay" at "approval.sfr", line 25; question 1 of the run
+  a call of the entry "pay", arguments sha256:
+    "f73436ab185d504fa49ce37821f1229158ab3cb6e0e7895f806c357c76c22a03"
+  of "approval.sfr", sha256:
+    "7611e1dc140bfb0b6e0784612563a3dae7acdeea7827447456f101be75a226c0"
+  asked in "pay" at "approval.sfr", line 25, column 9,
+  as question 1 of the run
 
   value "payment.amount":
     {"amount":"1250.00","currency":"EUR"}
@@ -53,7 +56,8 @@ A program asks for an approval.
   the question:
     "Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?"
 
-  digest 1b02e19a1c409899cd03d71e97aa2c687a541030dce2dc3bcfcd973e3c372541
+  digest:
+    6bbb5e656c72b32cc4bd6faab086a2f639ecedb729a9c2ac7d5d6231d16ceada
 approved by "ann" until TIME, for one time
 ```
 
@@ -83,12 +87,12 @@ The request holds, and the answer names by a SHA-256 of all of it:
 | the text and every value | another amount or another vendor is another question |
 | the SHA-256 of every file of the program, imports included | a program that was changed after the yes, in a comment even, asks again |
 | the entry and the SHA-256 of its arguments, or for `sarfar run` that of the program's arguments | a yes for one call is none for another |
-| the file, the line, and the function of the call | |
+| the file, the line, the column, and the function of the call | a yes to one step is none for another that asks in the same words |
 | which question of the run it is, 1, 2, ... | the same words twice in a loop are two questions |
 
 The run makes the request again from what it computes and compares the hash. It never reads the request that was written, so changing that file changes nothing but what a person is shown, and a yes to that is for a run that does not exist.
 
-**A yes is for one time.** Before the program goes on, SARFAR creates a file in the directory that is named after the answer. Creating it fails when it is there, so of any number of runs, also at the same time, one goes on. A run that fails after the step has used its yes up; the person is asked again, and `sarfar approve` says that the same question was approved and used before.
+**A yes is for one time.** Before the program goes on, SARFAR creates a file in the directory that is named after the answer. Creating it fails when it is there, so of any number of runs, also at the same time, one goes on. A run that fails after the step has used its yes up; the person is asked again, and `sarfar approve` says that the same question was approved and used before. The mark is on the disk before the program goes on, so a power cut loses a yes and gives none back.
 
 **It holds for an hour** unless `--valid-for` says otherwise (`30m`, `8h`, at most `30d`). A no holds as long, or until the person answers otherwise: the last answer counts.
 
@@ -143,9 +147,9 @@ Within the process, the key's file, every file that holds the same bytes, and th
 | `--deny`, `--reason TEXT` | Say no without being asked, and why. The program's report has the reason, so an agent can act on it. |
 | `--yes` | Say yes without being asked, for a program that asks the person in its own way. |
 
-Without `--yes` and `--deny` it asks on the terminal, and only `yes` and `no` are answers. Without a terminal it does nothing (exit code 2). Exit codes: 0 answered, 1 not answered, 3 a file cannot be read or is no request.
+Without `--yes` and `--deny` it asks on the terminal, and only `yes` and `no` are answers. Where standard input or standard output is no terminal it does nothing (exit code 2). Exit codes: 0 answered, 1 not answered, 3 a file cannot be read or is no request.
 
-**What it shows is all there is**, and in a form that nothing in it can disturb. Every text is shown as JSON writes it, in quotes, and each character that a terminal obeys or a reader does not see is written as `\u` and its number: control characters, line breaks, marks that turn the direction of writing, spaces of other widths, the fourth space in a row and each after it. Letters outside ASCII are shown and listed below with their numbers, because a Cyrillic `а` looks like a Latin `a`. A request that is not byte for byte as a run writes it, one with a field more for example, is refused.
+**What it shows is all there is**, and in a form that nothing in it can disturb. Every text is shown as JSON writes it, in quotes, and each character that a terminal obeys or a reader does not see is written as `\u` and its number: control characters, line breaks, marks that turn the direction of writing, spaces of other widths, the fourth space in a row and each after it. No line has more than 78 columns, and each line of a value starts with four spaces, so in a terminal of 80 columns or more no value can put words where the lines of `sarfar` stand. Letters outside ASCII are shown and listed below with their numbers, because a Cyrillic `а` looks like a Latin `a`; below letters that are written from right to left it says that a terminal can show the digits next to them in another order. A request that is not byte for byte as a run writes it, one with a field more or words in the place of a hash for example, is refused.
 
 The request may be answered on another machine: send the file, answer it there with the key, and put the answer (`DIGEST.answer.json`) into the directory. The report of a run has the request too, as `approval.request`, a text to be saved as it is.
 
@@ -160,11 +164,11 @@ The request may be answered on another machine: send the file, answer it there w
 
 The report has `approval` with the `digest` and the `request`. An expired, a used, or a forged answer is as good as none: the message says which it was.
 
-- **`sarfar serve`** takes the two flags when it starts. A client that gets a 409 makes the same call again once the person has answered; it sends no approval, since it could not have made one. With `--private-errors` it gets the digest without the question. Every client that may call can put questions of up to 64 KiB into the directory.
+- **`sarfar serve`** takes the two flags when it starts. A client that gets a 409 makes the same call again once the person has answered; it sends no approval, since it could not have made one. With `--private-errors` it gets the digest without the question; a client that has the program and can guess the values can check its guess against the digest. Every client that may call can put questions of up to 64 KiB into the directory.
 - **`sarfar mcp`** takes the two flags when it starts, and no argument of a tool stands for them.
 - **`sarfar test`** takes neither: see below.
 - **The audit log** has a record `approval` for every question, `approved`, `requested`, `denied`, `expired`, `used`, or `invalid`, with the digest, who answered, and until when, and no text or value ([audit.md](audit.md)). An approved step is in the log before it is done, and under `--strict` a log that is full stops the program there.
-- **The directory** keeps `DIGEST.request.json`, `DIGEST.answer.json`, and `MARK.used`. Nothing is removed by itself. A mark can go when the time of its answer is over, a request at any time.
+- **The directory** keeps `DIGEST.request.json`, `DIGEST.answer.json`, and `MARK.used`. Nothing is removed by itself; a file that ends in `.tmp` is of a process that was stopped while it wrote. A mark can go when the time of its answer is over, a request at any time.
 
 ## Tests
 
@@ -184,6 +188,8 @@ test "and not after a no" {
 ```
 
 The text is the one the person would read, so the test also says that the right question is asked. The answers are for the questions in their order. A test ends, and has passed, at a no it expected; a question it does not answer, another text, and an answer nothing asked for fail it. Outside a `test` block the two are `SFR-E0130`: a program cannot answer itself.
+
+**A test does the step.** After the yes it expects, a test goes on for real, with whatever `sarfar test` was granted: with `--allow-db-write` it deletes the orders, and no person was asked. So give tests a directory and a database of their own, and read the `test` blocks of a program that somebody else wrote before you run them with a grant, as you would read its `main`.
 
 ## For an AI model: the approval card
 
