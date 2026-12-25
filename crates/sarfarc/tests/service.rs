@@ -215,3 +215,57 @@ fn the_log_of_a_call_holds_the_hash_of_the_text_that_was_called() {
         sarfarc::audit::TextHash::of(text).sha256
     );
 }
+
+/// A call of `one`, in the file `main.sfr` of `dir`, with its log in `file`.
+fn logged_call(dir: &Path, arguments: &str, file: &Path) -> CallReport {
+    let text = "@entry\none(n: int) -> int\n    requires n > 0\n{\n    return 10 / (n - 1)\n}\n";
+    let main = write(dir, "main.sfr", text);
+    let snapshot = load(&main, &RunOptions::default());
+    let asked = Asked {
+        function: "one".to_string(),
+        arguments: arguments.to_string(),
+        audit: Some(AuditOptions {
+            to: AuditTo::File(file.to_path_buf()),
+            max_records: 10,
+            max_bytes: 10_000,
+        }),
+        name: Some(CallName {
+            id: "c-1".to_string(),
+            request: None,
+        }),
+    };
+    call_when_asked(
+        Arc::new(snapshot),
+        Some("one"),
+        &RunOptions::default(),
+        false,
+        || Some(Ok(asked)),
+    )
+    .unwrap()
+}
+
+/// The last record of a log and the report say the same of how the call
+/// ended: also when the arguments were refused.
+#[test]
+fn the_log_ends_with_the_diagnostic_of_the_report() {
+    let dir = temp_dir("end");
+    for (index, (arguments, id)) in [
+        (r#"{"n": 2}"#, None),
+        (r#"{"n": "x"}"#, Some("SFR-E0122")),
+        ("{", Some("SFR-E0122")),
+        (r#"{"n": 0}"#, Some("SFR-E0122")),
+        (r#"{"n": 1}"#, Some("SFR-E0019")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let log = dir.join(format!("{index}.jsonl"));
+        let report = logged_call(&dir, arguments, &log);
+        let reported = report.diagnostics.first().map(|d| d.id.as_str());
+        assert_eq!(reported, id, "{arguments}");
+        let text = fs::read_to_string(&log).unwrap();
+        let end: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(end["record"], "end");
+        assert_eq!(end["diagnostic"].as_str(), id, "{arguments}");
+    }
+}

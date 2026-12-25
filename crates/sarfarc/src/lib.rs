@@ -642,14 +642,17 @@ impl ReadyCall {
         let mut out = report(CallStatus::Returned, Vec::new());
         out.stdout = exec.stdout;
         out.capabilities = listed;
-        let mut stop = exec.diagnostics.into_iter().next();
+        // What the stop means for the caller comes first: the log ends with
+        // the id the report has (a refused argument is `SFR-E0122` in both).
+        let classify = |diag| entry::classify(path, source, &func, &driver, diag);
+        let mut stop = exec.diagnostics.into_iter().next().map(classify);
         let returned = if stop.is_none() {
             Some(exec.result.unwrap_or_else(|| "null".to_string()))
         } else {
             None
         };
         if let Some(recorder) = recorder {
-            let id = stop.as_ref().map(|d| d.id.clone());
+            let id = stop.as_ref().map(|(_, d)| d.id.clone());
             let log = recorder.finish(
                 path,
                 id.as_deref(),
@@ -663,10 +666,10 @@ impl ReadyCall {
             if let (Some(diagnostic), None) = (log.failed, &stop) {
                 // The log could not take the call's last records: under
                 // `--strict` the call does not count as returned.
-                stop = Some(*diagnostic);
+                stop = Some(classify(*diagnostic));
             }
         }
-        let Some(diag) = stop else {
+        let Some((status, diag)) = stop else {
             let result = returned.unwrap_or_else(|| "null".to_string());
             if returns_result && result.starts_with("{\"Err\":") {
                 out.status = CallStatus::ReturnedErr;
@@ -675,7 +678,6 @@ impl ReadyCall {
             out.result = Some(result);
             return out;
         };
-        let (status, diag) = entry::classify(path, source, &func, &driver, diag);
         out.status = status;
         out.diagnostics = vec![map.fix(diag)];
         out
