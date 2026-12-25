@@ -236,7 +236,7 @@ On Linux and macOS, Ctrl-C or `SIGTERM` ends the server after the calls that run
 
 ## How fast
 
-A request that makes a call takes a few milliseconds, and nearly all of it is the worker: a process that starts, checks the program, makes one call, and ends. With the default workers kept ready a client waited 2.0 ms (median) for a small call that came every 20 ms, and 6.0 ms with none; under full load four cores made about 400 to 500 such calls a second either way. The numbers, how they were measured, and what they do not say are in [benchmarks.md](benchmarks.md#entries-over-http-v085). A service that needs thousands of calls a second for each machine is not what this version is for.
+A request that makes a call takes a few milliseconds, and nearly all of it is the worker: a process that starts, checks the program, makes one call, and ends. With the default workers kept ready a client waited 2.0 ms (median) for a small call that came every 20 ms, and 6.4 ms with none; under full load four cores made about 530 to 600 such calls a second either way. The numbers, how they were measured, and what they do not say are in [benchmarks.md](benchmarks.md#entries-over-http-v085). A service that needs thousands of calls a second for each machine is not what this version is for.
 
 ## What it does not do
 
