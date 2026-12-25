@@ -585,11 +585,46 @@ def memory_stop(outcome, in_json):
     return out, end and end["steps"], stopped
 
 
+def tests_of(outcome):
+    """{test: (its result, what is told of it)} of a `sarfar test`, or None."""
+    lines = (outcome.parts["stdout"] or b"").split(b"\n")
+    tests, name = {}, None
+    for line in lines:
+        ran = re.match(rb"test (.*) \.\.\. (\w+)$", line)
+        told = re.match(rb"---- (.*) ----$", line)
+        if ran and name is None:
+            tests[ran[1]] = [ran[2], b""]
+        elif told and told[1] in tests:
+            name = told[1]
+        elif line.startswith(b"test result: "):
+            return tests
+        elif name is not None:
+            tests[name][1] += line + b"\n"
+    return None
+
+
+def earlier_test_stops(old, new):
+    """Whether two runs of tests differ only in tests that the memory limit
+    stopped at an operation they passed before, or at the same one."""
+    a, b = tests_of(old), tests_of(new)
+    if not a or not b or a.keys() != b.keys() or old.parts["stderr"] != new.parts["stderr"]:
+        return False
+    for name, (result, told) in b.items():
+        printed, stop, _ = told.partition(b"error[SFR-E0109]")
+        if a[name] != [result, told] and not (stop and a[name][1].startswith(printed.rstrip(b"\n"))):
+            # What a test that passes printed is not told.
+            if not (stop and a[name] == [b"ok", b""]):
+                return False
+    return True
+
+
 def earlier_stop(old, new, mode):
     """Whether the runs differ only in that the memory limit stopped the new
     one at an operation the old one passed."""
-    if mode.command == "test" or old.parts.keys() != new.parts.keys():
+    if old.parts.keys() != new.parts.keys():
         return False
+    if mode.command == "test":
+        return earlier_test_stops(old, new)
     in_json = "json" in mode.options
     a, b = memory_stop(old, in_json), memory_stop(new, in_json)
     if not a or not b or not b[2]:
