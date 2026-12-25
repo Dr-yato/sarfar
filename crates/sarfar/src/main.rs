@@ -8,6 +8,7 @@
 // counts its heap.
 #![deny(unsafe_code)]
 
+mod approve;
 mod hard;
 mod http;
 mod lsp;
@@ -26,6 +27,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use sarfarc::approvals::Approvals;
 use sarfarc::db::Databases;
 use sarfarc::package::{self, Graph, LockCheck, LockNote};
 use sarfarc::sources::resolve;
@@ -159,7 +161,10 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
     if bad == 0 {
         return usage("the command");
     }
-    if !matches!(command, "run" | "check" | "test" | "fmt" | "audit") {
+    if !matches!(
+        command,
+        "run" | "check" | "test" | "fmt" | "audit" | "approve"
+    ) {
         return usage("the argument");
     }
     // Everything after `--` belongs to the program, whose `args()` are
@@ -181,6 +186,12 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
         "--audit-max-records",
         "--audit-max-bytes",
         "--audit-key-file",
+        "--approvals",
+        "--approval-key-file",
+        "--key-file",
+        "--by",
+        "--reason",
+        "--valid-for",
         "--seal",
         "--hard-memory",
         "--hard-seconds",
@@ -237,6 +248,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "call" => cmd_call(&args[1..]),
         "lock" => cmd_lock(&args[1..]),
         "audit" => cmd_audit(&args[1..]),
+        "approve" => approve::approve(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
         other => Err(format!("unknown command `{other}`")),
     }
@@ -265,6 +277,13 @@ COMMANDS:
                                          (default 30)
         --db-plain-host HOST             There is no TLS: let a database's server be on HOST, another
                                          machine, in plain text (repeatable; none by default)
+        --approvals DIR                  Let a person approve the steps for which the program calls
+                                         require_approval: a question goes into DIR, the run ends with
+                                         exit code 7, and goes on past it when it is started again
+                                         after `sarfar approve` (docs/approvals.md)
+        --approval-key-file FILE         The key the answers in DIR are checked with (32 to 4096
+                                         bytes), which the program can never read. Whoever can read it
+                                         can approve
                                          A program's @allow(...) declarations narrow these grants
         --max-steps N                    Stop after N interpreter steps (SFR-E0064; no limit by
                                          default)
@@ -335,6 +354,8 @@ COMMANDS:
         --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
         --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
                                          As for run
+        --approvals DIR, --approval-key-file FILE
+                                         As for run
         --max-steps, --max-memory, --max-output, --max-source, --strict,
         --audit FILE, --audit-max-records, --audit-max-bytes, --audit-key-file
                                          As for run; the arguments' decode and
@@ -370,7 +391,8 @@ COMMANDS:
                                          the program prints there too
         --audit DIR                      One audit log for each call, in DIR
         --numbers, --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
-        --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host, --strict,
+        --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host,
+        --approvals, --approval-key-file, --strict,
         --max-steps, --max-memory, --max-output, --max-source, --audit-max-records,
         --audit-max-bytes, --audit-key-file, --hard-memory, --hard-seconds, --hard-wall-seconds
                                          As for call, for every call
@@ -389,6 +411,14 @@ COMMANDS:
                                          intact and complete, 4 intact but incomplete, 1 altered,
                                          not chained, or not checked. Takes --audit-key-file and
                                          --strict as summarize does
+    approve <request> --key-file KEY     Show what a program asks a person (a .request.json file of
+                                         --approvals DIR), ask on the terminal, and write the answer
+                                         next to it. Reads and runs no program
+        --by NAME                        Who answers, for the log (default: the user's name)
+        --valid-for TIME                 How long the answer holds: 30m, 8h, 2d (default 1h, at most
+                                         30d). A yes is good for one time, whatever is left of it
+        --deny [--reason TEXT]           Say no, without asking
+        --yes                            Say yes, without asking
     lock                                 Write the package's sarfar.lock again, after a dependency
                                          changed (check, run, and test write a missing one when
                                          they succeed)
@@ -404,7 +434,10 @@ COMMANDS:
         --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
         --max-request BYTES              The longest request line read (default 8M)
         --max-result BYTES               The largest tool result returned (default 16M)
-    build                                Not implemented in v0.86
+        --approvals DIR, --approval-key-file FILE
+                                         As for run, for the runs and calls of every client: no tool
+                                         call can give, name, or make an approval
+    build                                Not implemented in v0.87
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -413,13 +446,15 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.86
+    2    usage error, or a command that is not implemented in v0.87
     3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
          cannot listen on)
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
     5    call: refused for what the caller passed (not an entry, or arguments refused)
     6    the worker process of the command was stopped by a hard limit (SFR-E0112) or ended
          abnormally (SFR-E0113); what it had found is not reported
+    7    run, call: stopped at a step that a person has to approve (SFR-E0128)
+    8    run, call: a person said no to a step (SFR-E0129)
 
 Human output is the default. `--output json` prints the same diagnostics as
 JSON on stdout. See docs/diagnostics.md."#
@@ -427,9 +462,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.86");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.87");
     eprintln!(
-        "note: v0.86 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.87 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -449,6 +484,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
     let mut databases = Databases::default();
+    let mut approvals = approve::Flags::default();
     let mut limits = Limits::default();
     let mine = &args[..split];
     let mut index = 0;
@@ -460,7 +496,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
-        } else if database_flag(&mut databases, arg, mine, &mut index)? {
+        } else if database_flag(&mut databases, arg, mine, &mut index)?
+            || approvals.flag(arg, mine, &mut index)?
+        {
         } else if !limits.flag(arg, mine, &mut index, LimitFlags::Run)? {
             own.push(arg.clone());
         }
@@ -475,6 +513,10 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     if let Err(diagnostic) = ready_databases(&mut databases)? {
         return Ok(emit(&Report::failure("", vec![diagnostic]), output));
     }
+    let store = match approvals.store()? {
+        Ok(store) => store,
+        Err(diagnostic) => return Ok(emit(&Report::failure("", vec![*diagnostic]), output)),
+    };
     // With hard limits the work is a worker's, and this process only
     // watches it: nothing of the program is read here.
     if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
@@ -546,6 +588,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         write,
         env,
         databases,
+        approvals: Approvals::from(store),
         // `sarfar run` has no limit but those asked for (v0.79), or under
         // `--strict` its defaults.
         max_steps: limits.max_steps,
@@ -596,6 +639,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
     let mut databases = Databases::default();
+    let mut approvals = approve::Flags::default();
     // The limits, strict mode, and audit log of `sarfar run` (limits).
     let mut limits = Limits::default();
     let mut index = 0;
@@ -646,6 +690,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
         } else if database_flag(&mut databases, arg, args, &mut index)?
+            || approvals.flag(arg, args, &mut index)?
             || limits.flag(arg, args, &mut index, LimitFlags::Run)?
         {
         } else if arg.starts_with('-') {
@@ -712,6 +757,18 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             output,
         ));
     }
+    let store = match approvals.store()? {
+        Ok(store) => store,
+        Err(diagnostic) => {
+            return Ok(emit_call(
+                &sarfarc::entry::CallReport::cannot_be_read(
+                    function.as_deref().unwrap_or_default(),
+                    vec![*diagnostic],
+                ),
+                output,
+            ))
+        }
+    };
     // With hard limits the call is a worker's. The arguments given with
     // `--args` do not go on its command line, where every process of the
     // machine could read them and where their length is limited: the
@@ -765,6 +822,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         write,
         env,
         databases,
+        approvals: Approvals::from(store),
         // The program has no standard input of its own: `--args-stdin`
         // may read it.
         stdin: Input::Text(String::new()),
@@ -890,6 +948,8 @@ pub(crate) fn call_json(
         audit_text: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         audit_seal: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        approval: Option<&'a sarfarc::approvals::Pending>,
     }
     let out = Out {
         ok: report.ok,
@@ -911,6 +971,7 @@ pub(crate) fn call_json(
         },
         audit_text: log_text,
         audit_seal: report.audit_seal.as_deref(),
+        approval: report.approval.as_ref(),
     };
     let text = if pretty {
         serde_json::to_string_pretty(&out)
@@ -2438,7 +2499,7 @@ fn supervise(job: Supervised) -> i32 {
     let stop = match &ended.end {
         // An exit code of a command: the worker's output and its code
         // are the command's, byte for byte.
-        hard::End::Exited(code) if hard::COMMAND_EXITS.contains(code) => {
+        hard::End::Exited(code) if hard::is_command_exit(*code) => {
             let code = out(&ended.stdout, *code);
             err(&ended.stderr);
             return code;

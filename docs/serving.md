@@ -50,10 +50,12 @@ The body is always JSON. For a call it is the report of the call ([calling.md](c
 | 400 | `not_called` (`malformed_request`, `tls`) | The request is not HTTP as this server reads it. | The caller's |
 | 401 | `not_called` (`no_token`, `wrong_token`) | The server has a token and the request does not show it. | The caller's |
 | 403 | `not_called` (`cross_site`) | A web page sent it, from an origin that was not allowed. | |
+| 403 | `denied` (`SFR-E0129`) | The call stopped at a step that a person said no to (v0.87). What came before the step was done. | Nobody's |
 | 404 | `refused` (`SFR-E0121`) | There is no such entry. | The caller's |
 | 404 | `not_called` (`no_such_route`) | There is nothing at this path. | The caller's |
 | 405 | `not_called` (`wrong_method`) | The path takes another method; `Allow` names it. | The caller's |
 | 408 | `not_called` (`too_slow`) | The request did not come to its end in time. | The caller's |
+| 409 | `needs_approval` (`SFR-E0128`) | The call stopped at a step that a person has to approve, and nobody did yet (v0.87, [approvals.md](approvals.md)). What came before the step was done. Make the same call again once it is approved. | Nobody's |
 | 411 | `not_called` (`length_required`) | No `Content-Length`, or a `Transfer-Encoding`. | The caller's |
 | 413 | `not_called` (`body_too_large`) | The body is longer than `--max-body`. It was not read. | The caller's |
 | 414, 431 | `not_called` (`path_too_long`, `headers_too_large`) | The first line or the headers pass 16 KiB, or there are more than 100 headers. | The caller's |
@@ -144,6 +146,8 @@ A call is made by a worker process under hard limits, as under `sarfar mcp` ([se
 What a program may read and write is decided by the flags the server is started with (`--allow-read`, `--allow-write`, `--allow-env`, and since v0.86 `--allow-db-read` and `--allow-db-write`), narrowed by the program's `@allow` declarations. Nothing in a request grants anything.
 
 Every call that uses a database opens a connection of its own and closes it when it ends, and a call that is stopped keeps nothing of an open transaction ([databases.md](databases.md)). The password of a grant is read by each worker, so a password file that is replaced holds for the next call.
+
+**A step that a person has to approve (v0.87).** With `--approvals DIR --approval-key-file FILE` a call that reaches `require_approval` is answered with 409, and its question is a file in `DIR` and, as `approval`, in the answer. A person who holds the key answers it on the server's machine with `sarfar approve`, and the client makes the same call again: the yes is for the same entry with the same body, byte for byte, and for one call. No request can carry an approval. Without the two flags such a call always ends with 409. Under `--private-errors` the client gets the digest of the question and nothing else of it. See [approvals.md](approvals.md).
 
 ## Who may call
 

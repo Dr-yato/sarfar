@@ -32,6 +32,9 @@ pub struct RunOptions {
     /// The databases the program may use (v0.86), each by its name. Without
     /// a grant the program does not start, since it always declares them.
     pub databases: crate::db::Databases,
+    /// Where a person's approvals are found (v0.87). Without a store no run
+    /// goes past a call of `require_approval`.
+    pub approvals: crate::approvals::Approvals,
     /// Interpreter steps the program may take (v0.40). Past them, the next
     /// loop turn or call stops it with `SFR-E0064`. `None`: no limit, as
     /// for `sarfar run`. `sarfar test` gives each test

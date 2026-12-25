@@ -532,7 +532,7 @@ mod tests {
         // (docs/diagnostics.md); 101 is a Rust panic; 126 and above are a
         // shell's.
         for code in [MEMORY_EXIT, SETUP_EXIT] {
-            assert!(!crate::hard::COMMAND_EXITS.contains(&code));
+            assert!(!crate::hard::is_command_exit(code));
             assert!(code > crate::hard::STOPPED_EXIT && code != 101 && code < 126);
         }
     }
