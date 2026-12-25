@@ -911,12 +911,21 @@ fn a_program_cannot_read_the_password_of_a_database() {
         );
     }
     let source = "@allow(env)\n@allow(db_read: \"b\")\n\nmain {\n    n: Result[int, string] := db_query_one(\"b\", \"select 1\")\n    echo(n.is_ok())\n    echo(env(\"SARFAR_DB_TEST_PW\"))\n}\n";
-    let report = run_source_with("t.sfr", source, &options);
-    let shown = render_human(&report.diagnostics);
-    assert!(
-        shown.contains("holds the password of the database `b`") && !shown.contains("77aa10ce"),
-        "{shown}"
-    );
+    // Also when it declares another database than that one, or none, and is
+    // not given its grant.
+    let others = [
+        "@allow(env)\n\nmain {\n    echo(env(\"SARFAR_DB_TEST_PW\"))\n}\n",
+        "@allow(env)\n@allow(reveal)\n\nmain {\n    match env_secret(\"SARFAR_DB_TEST_PW\") {\n        Some(s) {\n            echo(reveal(s))\n        }\n        None {}\n    }\n}\n",
+        "main {\n    echo(env(\"SARFAR_DB_TEST_PW\"))\n}\n",
+    ];
+    for source in others.into_iter().chain([source]) {
+        let report = run_source_with("t.sfr", source, &options);
+        let shown = report.stdout + &render_human(&report.diagnostics);
+        assert!(
+            shown.contains("holds the password of the database `b`") && !shown.contains("77aa10ce"),
+            "{shown}"
+        );
+    }
     if cfg!(target_os = "linux") {
         let source = "@allow(read)\n\nmain {\n    echo(read_file(\"/proc/thread-self/environ\").is_ok())\n    match read_file(\"/proc/self/environ\") {\n        Ok(text) {\n            echo(contains(text, \"77aa10ce\"))\n        }\n        Err(error) {\n            echo(error)\n        }\n    }\n}\n";
         let out = run_source_with("t.sfr", source, &options).stdout;
