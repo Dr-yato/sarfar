@@ -1931,7 +1931,8 @@ fn a_question_mark_that_stops_main() {
 /// and the interpreter panicked.
 #[test]
 fn a_broken_invariant_in_json_leaves_the_caller_s_names() {
-    let src = r#"struct Range {
+    let src = r#"// compare_runs: v0.82 panics
+struct Range {
     low: int,
     high: int
     invariant low <= high
@@ -1959,8 +1960,8 @@ main {
         "Result.Err(error: \"$: this `Range` does not meet `invariant low <= high`\")\n7\nResult.Err(error: \"$: this `Range` does not meet `invariant low <= high`\")\n6\n",
         &Counts {
             totals: [61, 4401, 2],
-            limited: (67, 21, 10),
-            memory: (4401, 9, 33, 4401),
+            limited: (67, 22, 10),
+            memory: (4401, 10, 33, 4401),
         },
     );
 }

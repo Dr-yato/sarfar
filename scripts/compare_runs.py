@@ -26,6 +26,8 @@ The corpus:
   is put together in this way is kept only when OLD_BINARY checks it;
 - every ```sarfar block of README.md and docs/*.md that checks.
 
+A program with a comment line `// compare_runs: REASON` is left out, and named
+with the reason: a test of what an earlier version did wrong.
 Equal programs are run once. The summary says how many check and run.
 
 The modes. OLD_BINARY first runs each program once with an audit log, a step
@@ -214,6 +216,7 @@ def rust_string(text, i):
     return "".join(out), i + 1
 
 
+KNOWN = re.compile(r"^// compare_runs: (.*)", re.M)
 HAS_MAIN = re.compile(r"^\s*main\s*\{", re.M)
 HAS_TEST = re.compile(r'^\s*test "', re.M)
 PROGRAM = re.compile(r'\bmain\s*\{|\btest "|\bfn |^@entry\b', re.M)
@@ -434,8 +437,13 @@ def corpus(args, checker, pool):
     programs = repository(wanted)
     programs += embedded(checker, pool, args.quick, wanted)
     programs += documented(checker, pool, args.quick, wanted)
-    unique, seen = [], set()
+    unique, seen, left_out = [], set(), []
     for program in programs:
+        source = program.source or program.files.get(program.main, "")
+        known = KNOWN.search(source)
+        if known:
+            left_out.append(f"{program.label}: {known[1]}")
+            continue
         if not program.shared:
             key = json.dumps(sorted(program.files.items()))
             if key in seen:
@@ -444,6 +452,8 @@ def corpus(args, checker, pool):
             program.source = program.files[program.main]
             program.cwd = f"embedded/{len(seen):04d}"
         unique.append(program)
+    for line in left_out:
+        print(f"NOT compared, an earlier version is known to be wrong: {line}")
     return unique
 
 
