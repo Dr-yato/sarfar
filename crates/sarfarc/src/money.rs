@@ -802,7 +802,7 @@ mod tests {
                 assert_eq!(parts.iter().map(|p| p.units).sum::<i128>(), units);
                 for (part, ratio) in parts.iter().zip(ratios.iter()) {
                     if *ratio == 0 {
-                        assert_eq!(part.units, 0);
+                        assert_eq!({ part.units }, 0);
                     }
                     assert!(part.units == 0 || part.units.signum() == units.signum());
                 }
@@ -934,7 +934,7 @@ mod tests {
         // v0.71: the shares are formed in 256 bits, so weights that do not
         // reduce no longer overflow; the parts add up exactly.
         let parts = whole.allocate(&[i64::MAX, i64::MAX - 1]).unwrap();
-        assert_eq!(parts[0].units + parts[1].units, whole.units);
+        assert_eq!(parts[0].units + parts[1].units, { whole.units });
         assert!(parts[0].units > parts[1].units);
         assert_eq!(
             m("EUR 1").allocate_money(&[m("EUR 1"), m("USD 1")]),
@@ -1033,7 +1033,7 @@ mod tests {
         }
         assert_eq!(max.round_to(0, Rounding::Up), Err(MoneyError::Overflow));
         assert_eq!(
-            max.round_to(0, Rounding::Down).unwrap().units,
+            { max.round_to(0, Rounding::Down).unwrap().units },
             i128::MAX - 27
         );
     }
