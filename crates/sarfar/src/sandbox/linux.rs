@@ -172,6 +172,9 @@ const X86_64: Calls = Calls {
         19,  // readv
         20,  // writev
         89,  // readlink
+        21,  // access
+        269, // faccessat
+        439, // faccessat2, which glibc's realpath asks of `a/..`
         267, // readlinkat
         79,  // getcwd
         228, // clock_gettime
@@ -236,6 +239,8 @@ const AARCH64: Calls = Calls {
         65,  // readv
         66,  // writev
         78,  // readlinkat
+        48,  // faccessat
+        439, // faccessat2
         17,  // getcwd
         113, // clock_gettime
         169, // gettimeofday
