@@ -251,6 +251,7 @@ pub fn enter_worker(args: &[String]) -> Result<&[String], String> {
         std::process::exit(os::SETUP_EXIT);
     }
     let _ = WORKER.set(limits);
+    crate::sandbox::begin();
     Ok(&args[4..])
 }
 

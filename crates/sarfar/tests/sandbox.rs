@@ -170,6 +170,143 @@ fn every_thread_of_the_worker_is_inside() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A descriptor that whoever started `sarfar` left open is nobody's grant,
+/// and still what a name on the command line may be.
+#[test]
+#[cfg(target_os = "linux")]
+fn what_was_left_open_is_closed_and_can_be_named_before() {
+    if !whole_sandbox() {
+        return;
+    }
+    let dir = temp_dir("left");
+    let spin = "main {\n    echo(1)\n    while true {\n    }\n}\n";
+    fs::write(dir.join("spin.sfr"), spin).unwrap();
+    fs::write(dir.join("secret"), "secret").unwrap();
+    for (mode, stays) in [("on", false), ("off", true)] {
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("exec 7<secret 8<spin.sfr; exec \"$0\" \"$@\"")
+            .arg(env!("CARGO_BIN_EXE_sarfar"))
+            .args(["run", "--strict", "--max-steps=100000000000"])
+            .args(["--hard-seconds=20", "--audit=log"])
+            .arg(format!("--sandbox={mode}"))
+            .arg("/dev/fd/8")
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It runs, so the sandbox is up.
+        let mut first = [0; 1];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut first).unwrap();
+        let children = format!("/proc/{0}/task/{0}/children", child.id());
+        let worker = fs::read_to_string(&children).unwrap();
+        let open: Vec<PathBuf> = fs::read_dir(format!("/proc/{}/fd", worker.trim()))
+            .unwrap()
+            .filter_map(|file| fs::read_link(file.unwrap().path()).ok())
+            .collect();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        for name in ["secret", "spin.sfr"] {
+            assert_eq!(open.contains(&dir.join(name)), stays, "{mode}: {open:?}");
+        }
+        assert!(open.contains(&dir.join("log")), "{mode}: {open:?}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A step that a person has to approve, in a sandbox that is whole: asked,
+/// denied, approved, and used once, by each command (`sarfar serve` is in
+/// `approvals.rs`, with the sandbox that is on by itself).
+#[test]
+fn a_person_is_asked_from_inside() {
+    if !whole_sandbox() {
+        return;
+    }
+    let dir = temp_dir("approvals");
+    let program = "@entry\npay(n: int) -> int {\n    require_approval(\"Pay {n}?\")\n    return n\n}\n\nmain {\n    total := 5\n    require_approval(\"Run {total}?\")\n    echo(\"done\")\n}\n";
+    fs::write(dir.join("pay.sfr"), program).unwrap();
+    fs::write(dir.join("key"), "k".repeat(32)).unwrap();
+    let asked = ["--approvals=asked", "--approval-key-file=key"];
+    let inside = ["--sandbox=required", "--strict", asked[0], asked[1]];
+    let open = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}});
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sarfar_run", "arguments": {"source": program, "path": "tool.sfr"}}});
+    fs::write(dir.join("input"), format!("{open}\n{call}\n")).unwrap();
+    // The exit code of the run, whoever starts it.
+    let run_it = |command: &str| -> i32 {
+        let ran = match command {
+            "run" => run(&dir, &[&["run"], &inside[..], &["pay.sfr"]].concat()),
+            "call" => run(
+                &dir,
+                &[
+                    &["call"],
+                    &inside[..],
+                    &["pay.sfr", "pay", "--args={\"n\": 5}"],
+                ]
+                .concat(),
+            ),
+            _ => {
+                let ran = sarfar()
+                    .current_dir(&dir)
+                    .args(["mcp", "--sandbox=required", asked[0], asked[1]])
+                    .stdin(fs::File::open(dir.join("input")).unwrap())
+                    .output()
+                    .unwrap();
+                let out = text(&ran.stdout);
+                let reply: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+                let code = &reply["result"]["structuredContent"]["exit_code"];
+                return code.as_i64().unwrap_or_else(|| panic!("{reply}")) as i32;
+            }
+        };
+        ran.status.code().unwrap()
+    };
+    for command in ["run", "call", "mcp"] {
+        assert_eq!(run_it(command), 7, "{command}: asked");
+        let request = fs::read_dir(dir.join("asked"))
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .find(|file| file.to_string_lossy().ends_with(".request.json"))
+            .expect("the question is there");
+        let answer = |how: &str| {
+            // Two answers in one millisecond would be one.
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let request = request.to_str().unwrap();
+            let done = run(&dir, &["approve", request, "--key-file=key", how]);
+            assert!(done.status.success(), "{}", text(&done.stderr));
+        };
+        answer("--deny");
+        assert_eq!(run_it(command), 8, "{command}: denied");
+        answer("--yes");
+        assert_eq!(run_it(command), 0, "{command}: approved");
+        assert_eq!(run_it(command), 7, "{command}: used");
+        fs::remove_dir_all(dir.join("asked")).unwrap();
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Inside, no thread can be started to wait for the server of a Unix socket.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_unix_socket_is_connected_to_without_a_thread() {
+    use std::os::unix::net::UnixListener;
+    let dir = temp_dir("busy");
+    let _server = UnixListener::bind(dir.join(".s.PGSQL.5432")).unwrap();
+    let program = "@allow(db_read: \"shop\")\n\nmain {\n    found: Result[int, string] := db_query_one(\"shop\", \"select 1\")\n    echo(found)\n}\n";
+    fs::write(dir.join("db.sfr"), program).unwrap();
+    let grant = "--allow-db-read=shop=postgres://u@/d?host=.";
+    for mode in ["--sandbox=on", "--sandbox=off"] {
+        let ran = run(
+            &dir,
+            &["run", "--strict", mode, "--db-seconds=1", grant, "db.sfr"],
+        );
+        let out = text(&ran.stdout);
+        // Connected, and then nothing: the queue of the listener took it.
+        assert!(out.contains("took more than 1 second"), "{mode}: {out}");
+        assert!(!out.contains("not permitted"), "{mode}: {out}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What a program does with its grants gives the same with and without.
 #[test]
 fn what_is_granted_works_inside() {

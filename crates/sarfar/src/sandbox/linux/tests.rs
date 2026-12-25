@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use sarfarc::approvals::{ApprovalKey, Approvals, Store};
 use sarfarc::db::Databases;
 use sarfarc::{run_source_with, Access, RunOptions, Sandbox};
 
@@ -140,9 +141,28 @@ fn raw_calls() -> Vec<(&'static str, u32, [u64; 6])> {
         ),
         // F_SETOWN: who gets a signal about descriptor 0.
         ("set_owner", super::HERE.fcntl, [0, 8, parent, 0, 0, 0]),
+        // F_SETFL: that a log is only added to is a flag that can be taken off.
+        ("set_flags", super::HERE.fcntl, [0, 4, 0, 0, 0, 0]),
+        // MADV_HWPOISON, of no memory at all.
+        ("poison", super::HERE.madvise, [0, 0, 100, 0, 0, 0]),
+        // IPPROTO_IP with IPT_SO_SET_REPLACE: the rules of the firewall.
+        ("firewall", super::HERE.setsockopt, [0, 0, 64, 0, 0, 0]),
+        ("ask_firewall", super::HERE.getsockopt, [0, 0, 64, 0, 0, 0]),
         // TIOCSTI: type into the terminal.
         ("terminal", super::HERE.ioctl, [0, 0x5412, 0, 0, 0, 0]),
     ]
+}
+
+/// Open `path` with the access mode 3, which is neither to read nor to write
+/// and which the standard library does not have.
+fn opened_neither(path: &Path, flags: u64) -> String {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    const AT_FDCWD: i64 = -100;
+    let arguments = [AT_FDCWD as u64, path.as_ptr() as u64, 3 | flags, 0, 0, 0];
+    match walls::attempt(super::HERE.openat, arguments) {
+        Ok(_) => "ok".to_string(),
+        Err(number) => number.to_string(),
+    }
 }
 
 /// Everything that is tried, as `name=answer` lines.
@@ -177,6 +197,11 @@ fn attempts(calls: Vec<(&'static str, u32, [u64; 6])>) -> Vec<(String, String)> 
         opened(format!("/proc/{parent}/root/etc/passwd"), 0),
     );
     tell("cut_in", opened(at("in/file"), O_TRUNC));
+    tell("open_neither", opened_neither(&at("secret/file"), 0));
+    tell(
+        "cut_neither",
+        opened_neither(&at("secret/file"), O_TRUNC as u64),
+    );
     tell("write_in", opened(at("in/file"), 1));
     tell("write_secret", opened(at("secret/file"), 1));
     tell("make_secret", told(std::fs::write(at("secret/new"), "x")));
@@ -221,6 +246,32 @@ fn attempts(calls: Vec<(&'static str, u32, [u64; 6])>) -> Vec<(String, String)> 
         tell(name, told(answer));
     }
     tell("unix_socket", told(UnixStream::connect(at("socket"))));
+    let (socket, second) = (at("socket"), Duration::from_secs(1));
+    tell("granted_socket", told(walls::connect_unix(&socket, second)));
+    // What a store of approvals does (`sarfarc::approvals`).
+    let asked = |name: &str| dir.join("asked").join(name);
+    tell("read_answer", opened(asked("answer"), 0));
+    tell(
+        "mark_used",
+        told(std::fs::File::create_new(asked("used")).and_then(|mark| mark.sync_all())),
+    );
+    tell(
+        "keep_question",
+        told(
+            std::fs::write(asked("question.tmp"), "x")
+                .and_then(|()| std::fs::rename(asked("question.tmp"), asked("question"))),
+        ),
+    );
+    tell("take_back", told(std::fs::remove_file(asked("question"))));
+    tell("list_asked", told(std::fs::read_dir(dir.join("asked"))));
+    tell(
+        "directory_asked",
+        told(std::fs::create_dir(asked("directory"))),
+    );
+    tell(
+        "carry_out",
+        told(std::fs::rename(asked("answer"), out("answer"))),
+    );
     let hidden = UnixAddr::from_abstract_name(at("abstract").as_os_str().as_encoded_bytes());
     tell(
         "abstract_socket",
@@ -295,6 +346,15 @@ fn inside() {
             let url = format!("shop=postgres://u@localhost:{}/d", ports[0]);
             databases.grant("--allow-db-read", &url, false).unwrap();
         }
+        "approvals" | "approvals_and_files" => {
+            // A comment is enough to be one that may ask.
+            let key = ApprovalKey::from_hex(&"5a".repeat(32), &dir.join("secret/key")).unwrap();
+            let store = Store::open(&dir.join("asked"), key).unwrap();
+            options.approvals = Approvals::from(Some(store));
+            if case == "approvals_and_files" {
+                options.write = Access::Under(vec![dir.join("out")]);
+            }
+        }
         "unix" => {
             let url = format!("shop=postgres://u@/d?host={}", dir.display());
             databases.grant("--allow-db-read", &url, false).unwrap();
@@ -309,7 +369,7 @@ fn inside() {
         raise: raise_and_try,
         connect: CONNECT,
     });
-    let source = "main {\n    echo(\"ran\")\n}\n";
+    let source = "// require_approval\nmain {\n    echo(\"ran\")\n}\n";
     let report = run_source_with("inside.sfr", source, &options);
     println!("@program={}", report.stdout.trim());
 }
@@ -343,11 +403,11 @@ fn enter(case: &str, needs: u32, abi: u32) -> Option<Answers> {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    for sub in ["in", "out/sub", "secret"] {
+    for sub in ["in", "out/sub", "secret", "asked"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     let dir = dir.canonicalize().unwrap();
-    for file in ["in/file", "out/old", "secret/file"] {
+    for file in ["in/file", "out/old", "secret/file", "asked/answer"] {
         std::fs::write(dir.join(file), "text").unwrap();
     }
     std::os::unix::fs::symlink("../secret/file", dir.join("in/link")).unwrap();
@@ -463,6 +523,12 @@ fn never(answers: &Answers) {
                 "mptcp",
                 "fast_open",
                 "set_owner",
+                "set_flags",
+                "poison",
+                "firewall",
+                "ask_firewall",
+                "open_neither",
+                "cut_neither",
                 "terminal",
                 "start_thread",
             ],
@@ -474,12 +540,69 @@ fn never(answers: &Answers) {
     }
 }
 
-const SOCKETS: [&str; 4] = [
+/// What only a run that can ask a person may do, in the directory for it.
+const APPROVALS: [&str; 7] = [
+    "read_answer",
+    "mark_used",
+    "keep_question",
+    "take_back",
+    "list_asked",
+    "directory_asked",
+    "carry_out",
+];
+
+const SOCKETS: [&str; 5] = [
     "granted_port",
     "other_port",
     "unix_socket",
+    "granted_socket",
     "abstract_socket",
 ];
+
+/// Renaming and removing are let through by the filter here, so where is
+/// Landlock's to say: in the directory of approvals and in no other.
+#[test]
+fn a_run_that_can_ask_a_person_reaches_the_directory_for_it_and_no_more() {
+    for (case, abi) in [
+        ("approvals", ANY_ABI),
+        ("approvals", 1),
+        ("approvals_and_files", ANY_ABI),
+    ] {
+        let Some(answers) = enter(case, 1, abi) else {
+            return;
+        };
+        for by in ["", "waiting_"] {
+            let are = |answer: &str, names: &[&str]| {
+                for name in names {
+                    answers.are(answer, &[&format!("{by}{name}")]);
+                }
+            };
+            are("ok", &["read_answer", "keep_question", "take_back"]);
+            // The first of the two threads made the mark: once.
+            are(if by.is_empty() { "ok" } else { "17" }, &["mark_used"]);
+            are(NO_ACCESS, &["list_asked", "read_secret", "read_etc"]);
+            are(NO_ACCESS, &["write_secret", "make_secret", "read_in"]);
+            are(NO_ACCESS, &["remove", "read_own_environ"]);
+            are(
+                NOT_PERMITTED,
+                &["directory_asked", "make_directory", "hard_link"],
+            );
+            are(NOT_PERMITTED, &["soft_link", "rights", "start_program"]);
+            are(NOT_PERMITTED, &["cut_in", "cut_neither", "open_neither"]);
+            for name in ["carry_out", "rename_in", "rename_out"] {
+                let answer = &answers.0[&format!("{by}{name}")];
+                // EACCES or EXDEV: from one directory to another.
+                assert!(["13", "18"].contains(&answer.as_str()), "{name}: {answer}");
+            }
+        }
+        answers.are(NOT_PERMITTED, &SOCKETS);
+        let written = if case == "approvals" { NO_ACCESS } else { "ok" };
+        answers.are(written, &["write_old", "make_out"]);
+        assert!(!answers.0.contains_key("lacks"), "{:?}", answers.0);
+    }
+    let without = enter("approvals", 0, 0).unwrap();
+    assert!(without.0["lacks"].starts_with("Landlock"));
+}
 
 #[test]
 fn a_program_with_directories_opens_nothing_outside_of_them() {
@@ -514,6 +637,8 @@ fn a_program_with_directories_opens_nothing_outside_of_them() {
     );
     answers.are(NOT_PERMITTED, &["cut_in"]);
     answers.are(NOT_PERMITTED, &SOCKETS);
+    answers.are(NO_ACCESS, &["read_answer", "mark_used", "keep_question"]);
+    answers.are(NOT_PERMITTED, &["take_back", "carry_out"]);
     assert!(!answers.0.contains_key("lacks"), "{:?}", answers.0);
 }
 
@@ -544,6 +669,7 @@ fn a_program_without_a_grant_of_files_opens_none_on_any_kernel() {
             NOT_PERMITTED,
             &["write_in", "write_old", "make_out", "cut_in", "list_in"],
         );
+        answers.are(NOT_PERMITTED, &APPROVALS);
         answers.are(NOT_PERMITTED, &SOCKETS);
         assert!(!answers.0.contains_key("lacks"), "{:?}", answers.0);
     }
@@ -596,11 +722,44 @@ fn a_database_on_a_unix_socket_opens_no_tcp_and_no_abstract_socket() {
         return;
     };
     never(&answers);
-    answers.are("ok", &["unix_socket"]);
+    answers.are("ok", &["unix_socket", "granted_socket"]);
     answers.are(
         NOT_PERMITTED,
         &["granted_port", "other_port", "abstract_socket"],
     );
+}
+
+/// Without a thread, and with an end, also when nobody takes the connection.
+#[test]
+fn a_connection_to_a_unix_socket_is_waited_for_so_long_and_no_longer() {
+    let dir = std::env::temp_dir().join(format!("sarfar-sandbox-connect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("socket");
+    let brief = Duration::from_millis(50);
+    let kind = |path: &Path| walls::connect_unix(path, brief).map_err(|err| err.kind());
+    use std::io::ErrorKind::{ConnectionRefused, InvalidInput, NotFound, TimedOut};
+    assert_eq!(kind(&path).unwrap_err(), NotFound);
+    assert_eq!(kind(&dir.join("x".repeat(108))).unwrap_err(), InvalidInput);
+    let listener = UnixListener::bind(&path).unwrap();
+    let mut there = Vec::new();
+    // Nobody accepts, so the queue fills up.
+    let last = loop {
+        match kind(&path) {
+            Ok(stream) => there.push(stream),
+            Err(kind) => break kind,
+        }
+    };
+    assert_eq!(last, TimedOut);
+    use std::io::Read as _;
+    let (mut end, _) = listener.accept().unwrap();
+    (&there[0]).write_all(b"hello").unwrap();
+    let mut read = [0; 5];
+    end.read_exact(&mut read).unwrap();
+    assert_eq!(&read, b"hello");
+    drop(listener);
+    assert_eq!(kind(&path).unwrap_err(), ConnectionRefused);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `sarfar test DIR`: the next file is read by the thread that waits.
@@ -707,6 +866,7 @@ fn the_filter_says_the_same_on_both_architectures() {
             write: true,
             ports: vec![5432],
             unix: true,
+            approvals: true,
         };
         let reaches = [Reach::default(), all];
         let filters = reaches.map(|reach| filter(calls, &reach, [70, 71]));
@@ -732,6 +892,12 @@ fn the_filter_says_the_same_on_both_architectures() {
             assert_eq!(ask(calls.mmap, [0, 0, 3, 0, 0, 0]), LET_THROUGH);
             assert_eq!(ask(calls.mmap, [0, 0, 7, 0, 0, 0]), refused);
             assert_eq!(ask(calls.mprotect, [0, 0, 5, 0, 0, 0]), refused);
+            // MADV_DONTNEED, MADV_SOFT_OFFLINE.
+            assert_eq!(ask(calls.madvise, [0, 0, 4, 0, 0, 0]), LET_THROUGH);
+            assert_eq!(ask(calls.madvise, [0, 0, 101, 0, 0, 0]), refused);
+            // F_GETFD, F_SETFL.
+            assert_eq!(ask(calls.fcntl, [0, 1, 0, 0, 0, 0]), LET_THROUGH);
+            assert_eq!(ask(calls.fcntl, [0, 4, 0, 0, 0, 0]), refused);
             assert_eq!(ask(calls.tgkill, [70, 71, 6, 0, 0, 0]), LET_THROUGH);
             assert_eq!(ask(calls.tgkill, [69, 71, 6, 0, 0, 0]), refused);
             assert_eq!(ask(calls.tkill, [71, 6, 0, 0, 0, 0]), LET_THROUGH);
@@ -751,6 +917,19 @@ fn the_filter_says_the_same_on_both_architectures() {
         assert_eq!(ask(0, calls.openat, [0; 6]), refused);
         assert_eq!(ask(1, calls.openat, [0, 0, 0o1000, 0, 0, 0]), refused);
         assert_eq!(ask(1, calls.openat, [0, 0, 0o1101, 0, 0, 0]), LET_THROUGH);
+        for neither in [3, 0o1003] {
+            assert_eq!(ask(1, calls.openat, [0, 0, neither, 0, 0, 0]), refused);
+        }
+        for number in calls.approvals {
+            assert_eq!(ask(0, *number, [0; 6]), refused);
+            assert_eq!(ask(1, *number, [0; 6]), LET_THROUGH);
+        }
+        // SO_RCVTIMEO, TCP_NODELAY, SO_ERROR; IP_TTL.
+        assert_eq!(ask(1, calls.setsockopt, [0, 1, 20, 0, 0, 0]), LET_THROUGH);
+        assert_eq!(ask(1, calls.setsockopt, [0, 6, 1, 0, 0, 0]), LET_THROUGH);
+        assert_eq!(ask(1, calls.getsockopt, [0, 1, 4, 0, 0, 0]), LET_THROUGH);
+        assert_eq!(ask(1, calls.setsockopt, [0, 0, 2, 0, 0, 0]), refused);
+        assert_eq!(ask(1, calls.getsockopt, [0, 0, 64, 0, 0, 0]), refused);
         assert_eq!(ask(0, calls.network[0], [0; 6]), refused);
         assert_eq!(ask(1, calls.ioctl, [0, 0x5412, 0, 0, 0, 0]), refused);
     }

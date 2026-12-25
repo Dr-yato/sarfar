@@ -41,6 +41,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use sarfarc::approvals::Approvals;
 use sarfarc::audit::TextHash;
 use sarfarc::chain::AuditKey;
 use sarfarc::date::Date;
@@ -305,6 +306,7 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
                 read: config.read.clone(),
                 write: config.write.clone(),
                 databases: config.databases.clone(),
+                approvals: Approvals::from(store.clone()),
                 ..RunOptions::default()
             })
         });

@@ -4,7 +4,7 @@
 use std::io::Error;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use sarfarc::{on_waiting_thread, Access, RunOptions};
 
@@ -18,6 +18,7 @@ pub const CONNECT: Option<sarfarc::db::ConnectUnix> = Some(walls::connect_unix);
 const EXECUTE: u64 = 1 << 0;
 const WRITE_FILE: u64 = 1 << 1;
 const READ_FILE: u64 = 1 << 2;
+const REMOVE_FILE: u64 = 1 << 5;
 const MAKE_REG: u64 = 1 << 8;
 const TRUNCATE: u64 = 1 << 14;
 /// Of a TCP port: to listen on it, and to connect to it.
@@ -39,6 +40,21 @@ fn file_rights(abi: u32) -> u64 {
     (EXECUTE << known) - 1
 }
 
+/// What was open in this worker when it began, but for standard input,
+/// output, and error: files that whoever started `sarfar` left open, and
+/// that nobody granted. One that is named on the command line (`<(...)` of a
+/// shell is `/dev/fd/63`) is opened again by that name before the program
+/// runs, so all of them can be closed when the sandbox goes up: once, since
+/// their numbers are given out again.
+static INHERITED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+/// Called when a worker begins, before it opens anything.
+pub fn begin() {
+    if let Ok(mut inherited) = INHERITED.lock() {
+        *inherited = walls::open_files();
+    }
+}
+
 pub fn kernel() -> Kernel {
     let kernel = Kernel {
         landlock: walls::landlock_abi(),
@@ -53,6 +69,9 @@ pub fn kernel() -> Kernel {
 /// What is given back is what holds now: a part that could not be put up
 /// counts as one the kernel does not have.
 pub fn enclose(options: &RunOptions, reach: &Reach) -> Kernel {
+    if let Ok(mut inherited) = INHERITED.lock() {
+        walls::close_files(&std::mem::take(&mut *inherited));
+    }
     let mut kernel = kernel();
     let whole = options.sandbox.is_some_and(|sandbox| sandbox.whole);
     if kernel.landlock > 0 && rules(options, reach, kernel.landlock, whole).is_err() {
@@ -95,6 +114,13 @@ fn rules(options: &RunOptions, reach: &Reach, abi: u32, whole: bool) -> Result<(
             allow(&rules, place, rights & known)?;
         }
     }
+    if let Some(store) = &options.approvals.store {
+        // Read an answer, make the mark of a used one, and put a question in
+        // its place by a new file that is given its name, which the kernel
+        // sees as one file removed and one made.
+        let rights = READ_FILE | WRITE_FILE | TRUNCATE | MAKE_REG | REMOVE_FILE;
+        allow(&rules, store.dir(), rights & known)?;
+    }
     if abi >= 4 {
         for port in &reach.ports {
             rules.port(*port, CONNECT_TCP)?;
@@ -125,7 +151,7 @@ fn allow(rules: &Rules, place: &Path, rights: u64) -> Result<(), Error> {
     let rights = if at.metadata()?.is_dir() {
         rights
     } else {
-        rights & !MAKE_REG
+        rights & !(MAKE_REG | REMOVE_FILE)
     };
     rules.path(&at, rights)
 }
@@ -139,17 +165,23 @@ struct Calls {
     always: &'static [u32],
     /// The same, only when a database is granted.
     network: &'static [u32],
+    /// The same, only when a person can be asked: to have a file on the
+    /// disk, to rename one, and to take one back that could not be written.
+    approvals: &'static [u32],
     /// `open`, where there is one.
     open: Option<u32>,
     openat: u32,
     mmap: u32,
     mprotect: u32,
+    madvise: u32,
     fcntl: u32,
     ioctl: u32,
     tgkill: u32,
     tkill: u32,
     socket: u32,
     sendto: u32,
+    setsockopt: u32,
+    getsockopt: u32,
 }
 
 const X86_64: Calls = Calls {
@@ -161,7 +193,6 @@ const X86_64: Calls = Calls {
         12,  // brk
         11,  // munmap
         25,  // mremap
-        28,  // madvise
         3,   // close
         5,   // fstat
         4,   // stat
@@ -205,21 +236,27 @@ const X86_64: Calls = Calls {
         48,  // shutdown
         51,  // getsockname
         52,  // getpeername
-        54,  // setsockopt
-        55,  // getsockopt
         7,   // poll
         271, // ppoll
+    ],
+    approvals: &[
+        74, // fsync
+        82, // rename
+        87, // unlink
     ],
     open: Some(2),
     openat: 257,
     mmap: 9,
     mprotect: 10,
+    madvise: 28,
     fcntl: 72,
     ioctl: 16,
     tgkill: 234,
     tkill: 200,
     socket: 41,
     sendto: 44,
+    setsockopt: 54,
+    getsockopt: 55,
 };
 
 const AARCH64: Calls = Calls {
@@ -231,7 +268,6 @@ const AARCH64: Calls = Calls {
         214, // brk
         215, // munmap
         216, // mremap
-        233, // madvise
         57,  // close
         80,  // fstat
         79,  // newfstatat
@@ -270,20 +306,26 @@ const AARCH64: Calls = Calls {
         210, // shutdown
         204, // getsockname
         205, // getpeername
-        208, // setsockopt
-        209, // getsockopt
         73,  // ppoll
+    ],
+    approvals: &[
+        82, // fsync
+        38, // renameat
+        35, // unlinkat
     ],
     open: None,
     openat: 56,
     mmap: 222,
     mprotect: 226,
+    madvise: 233,
     fcntl: 25,
     ioctl: 29,
     tgkill: 131,
     tkill: 130,
     socket: 198,
     sendto: 206,
+    setsockopt: 208,
+    getsockopt: 209,
 };
 
 const HERE: Calls = if cfg!(target_arch = "x86_64") {
@@ -378,6 +420,11 @@ fn filter(calls: &Calls, reach: &Reach, threads: [u32; 2]) -> Vec<Instruction> {
     for number in calls.always {
         on(*number, &[]);
     }
+    if reach.approvals {
+        for number in calls.approvals {
+            on(*number, &[]);
+        }
+    }
     // Memory is never made executable: nothing is loaded any more.
     const PROT_EXEC: u32 = 4;
     let not_code = Fits {
@@ -387,17 +434,34 @@ fn filter(calls: &Calls, reach: &Reach, threads: [u32; 2]) -> Vec<Instruction> {
     };
     on(calls.mmap, std::slice::from_ref(&not_code));
     on(calls.mprotect, &[not_code]);
+    // Memory is given back, or asked for in large pages. Root could also
+    // have the kernel take pages of the machine out of use (MADV_HWPOISON,
+    // MADV_SOFT_OFFLINE).
+    let given_back = Fits {
+        argument: 2,
+        mask: !0,
+        // MADV_DONTNEED, MADV_FREE, MADV_HUGEPAGE
+        values: &[4, 8, 14],
+    };
+    on(calls.madvise, &[given_back]);
     // Files are opened only in a way some grant allows. Where, is
     // Landlock's; that a file opened to be read is not cut is its too only
     // since ABI 3.
-    const WRITES: u32 = 3; // O_WRONLY, O_RDWR
+    // The two bits of O_WRONLY and O_RDWR. Both together open a file neither
+    // to read nor to write it, so Landlock asks for no right: with O_TRUNC
+    // that cut any file to nothing before ABI 3, and it opens any device.
+    const WRITES: u32 = 3;
     const O_CREAT: u32 = 0o100;
     const O_TRUNC: u32 = 0o1000;
-    let written = [1, 2, 3, 1 | O_TRUNC, 2 | O_TRUNC, 3 | O_TRUNC, 0];
-    let (mask, values): (u32, &[u32]) = match (reach.read, reach.write) {
+    let written = [1, 2, 1 | O_TRUNC, 2 | O_TRUNC, 0];
+    let (read, write) = (
+        reach.read || reach.approvals,
+        reach.write || reach.approvals,
+    );
+    let (mask, values): (u32, &[u32]) = match (read, write) {
         (false, false) => (0, &[]),
         (true, false) => (WRITES | O_CREAT | O_TRUNC, &[0]),
-        (false, true) => (WRITES | O_TRUNC, &written[..6]),
+        (false, true) => (WRITES | O_TRUNC, &written[..4]),
         (true, true) => (WRITES | O_TRUNC, &written),
     };
     if !values.is_empty() {
@@ -415,12 +479,14 @@ fn filter(calls: &Calls, reach: &Reach, threads: [u32; 2]) -> Vec<Instruction> {
             }
         }
     }
-    // Read and set the flags of a descriptor, and copy one: not the calls
-    // that have the kernel send signals (F_SETOWN, F_SETSIG).
+    // Look at the flags of a descriptor, and copy one (F_GETFD, F_GETFL,
+    // F_DUPFD_CLOEXEC): not the calls that have the kernel send signals
+    // (F_SETOWN, F_SETSIG, and F_SETFL with O_ASYNC), and none that changes a
+    // file that others have open too, such as that a log is only added to.
     let flags = Fits {
         argument: 1,
         mask: !0,
-        values: &[1, 2, 3, 4, 1030],
+        values: &[1, 3, 1030],
     };
     on(calls.fcntl, &[flags]);
     let ours = Fits {
@@ -474,6 +540,37 @@ fn filter(calls: &Calls, reach: &Reach, threads: [u32; 2]) -> Vec<Instruction> {
             values: &[0],
         };
         on(calls.sendto, &[connected]);
+        // The time limits of a socket, and that small messages are sent at
+        // once: SOL_SOCKET with SO_RCVTIMEO and SO_SNDTIMEO, IPPROTO_TCP
+        // with TCP_NODELAY. Other levels are other parts of the kernel: root
+        // changes the rules of the firewall through that of IP.
+        let set = [
+            Fits {
+                argument: 1,
+                mask: !0,
+                values: &[1, 6],
+            },
+            Fits {
+                argument: 2,
+                mask: !0,
+                values: &[1, 20, 21],
+            },
+        ];
+        on(calls.setsockopt, &set);
+        // SO_ERROR: how a connection that was waited for ended.
+        let asked = [
+            Fits {
+                argument: 1,
+                mask: !0,
+                values: &[1],
+            },
+            Fits {
+                argument: 2,
+                mask: !0,
+                values: &[4],
+            },
+        ];
+        on(calls.getsockopt, &asked);
         // How `connect` is given a time limit.
         const FIONBIO: u32 = 0x5421;
         let blocking = Fits {

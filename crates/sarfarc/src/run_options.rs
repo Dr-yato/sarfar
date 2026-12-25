@@ -200,6 +200,10 @@ impl RunOptions {
         let Some(sandbox) = self.sandbox else {
             return Ok(());
         };
+        // A program that never asks a person needs nothing of the directory.
+        if self.approvals.asked.is_none() {
+            self.approvals.store = None;
+        }
         if sandbox.required {
             sandbox_held(path, (sandbox.missing)(self))?;
         }

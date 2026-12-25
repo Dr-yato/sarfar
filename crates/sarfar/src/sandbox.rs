@@ -85,6 +85,10 @@ struct Reach {
     ports: Vec<u16>,
     /// Whether one is reached over a Unix socket.
     unix: bool,
+    /// Whether SARFAR, for the program, asks a person in a directory of
+    /// approvals (`docs/approvals.md`): it reads answers there, writes
+    /// questions, and marks what was used.
+    approvals: bool,
 }
 
 impl Reach {
@@ -97,6 +101,7 @@ impl Reach {
         let mut reach = Reach {
             read: some(&options.read),
             write: some(&options.write),
+            approvals: options.approvals.store.is_some(),
             ..Reach::default()
         };
         for database in &options.databases.granted {
@@ -121,7 +126,7 @@ fn lacks(kernel: Kernel, reach: &Reach) -> Vec<String> {
         lacks.push("seccomp, the filter of system calls (or it is refused here, as in some containers), so the kernel keeps the program from no process, socket, or change to a file's name or rights".into());
     }
     let abi = kernel.landlock;
-    if abi == 0 && (reach.read || reach.write || !kernel.seccomp) {
+    if abi == 0 && (reach.read || reach.write || reach.approvals || !kernel.seccomp) {
         lacks.push("Landlock, the kernel's rules on files, so only the interpreter keeps the program to its granted directories".into());
     }
     if abi < 4 && !reach.ports.is_empty() {
@@ -165,24 +170,33 @@ pub fn note(lacks: &[String]) -> String {
     )
 }
 
+pub use system::begin;
+#[cfg(unix)]
+use system::CONNECT;
+use system::{enclose, kernel, SUPPORTED};
+
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod linux;
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+use linux as system;
+
 #[cfg(not(all(
     target_os = "linux",
     target_pointer_width = "64",
     target_endian = "little",
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
-use nothing::{enclose, kernel, SUPPORTED};
-
-#[cfg(all(
-    unix,
-    not(all(
-        target_os = "linux",
-        target_pointer_width = "64",
-        target_endian = "little",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ))
-))]
-use nothing::CONNECT;
+use nothing as system;
 
 #[cfg(not(all(
     target_os = "linux",
@@ -197,6 +211,8 @@ mod nothing {
     #[cfg(unix)]
     pub const CONNECT: Option<sarfarc::db::ConnectUnix> = None;
 
+    pub fn begin() {}
+
     pub fn kernel() -> Kernel {
         Kernel {
             landlock: 0,
@@ -208,19 +224,3 @@ mod nothing {
         kernel()
     }
 }
-
-#[cfg(all(
-    target_os = "linux",
-    target_pointer_width = "64",
-    target_endian = "little",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-use linux::{enclose, kernel, CONNECT, SUPPORTED};
-
-#[cfg(all(
-    target_os = "linux",
-    target_pointer_width = "64",
-    target_endian = "little",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-mod linux;

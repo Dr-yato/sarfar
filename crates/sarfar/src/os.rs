@@ -531,6 +531,7 @@ pub mod walls {
             size: u32,
         ) -> c_int;
         fn connect(socket: c_int, address: *const UnixAddress, size: u32) -> c_int;
+        fn fcntl(file: c_int, command: c_int, ...) -> c_int;
     }
 
     // The same numbers on every architecture.
@@ -729,6 +730,37 @@ pub mod walls {
             return Err(Error::other("a thread could not be held to the filter"));
         }
         Ok(())
+    }
+
+    /// The descriptors that are open, but for standard input, output, and
+    /// error. None where `/proc` is not there.
+    pub fn open_files() -> Vec<c_int> {
+        let Ok(list) = std::fs::read_dir("/proc/self/fd") else {
+            return Vec::new();
+        };
+        let numbers: Vec<c_int> = list
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect();
+        // The one of the list itself is closed again.
+        const F_GETFD: c_int = 1;
+        numbers
+            .into_iter()
+            .filter(|&file| file > 2)
+            // SAFETY: the command only asks, and may be asked of any number.
+            .filter(|&file| unsafe { fcntl(file, F_GETFD) } >= 0)
+            .collect()
+    }
+
+    /// Close `files`: what [`open_files`] gave before this process had opened
+    /// any of its own.
+    pub fn close_files(files: &[c_int]) {
+        for &file in files {
+            // SAFETY: nothing in this process holds it, since it was open
+            // before anything here ran, and a number that is in use is not
+            // given out again.
+            drop(unsafe { OwnedFd::from_raw_fd(file) });
+        }
     }
 
     /// `struct sockaddr_un`.
