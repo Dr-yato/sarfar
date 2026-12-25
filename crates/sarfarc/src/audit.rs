@@ -13,9 +13,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::chain::{next_line, AuditKey, Chain, ChainStatus, ChainedRecord, Checker, Line};
+use crate::chain::{
+    next_line, text_of, AuditKey, Chain, ChainStatus, ChainedRecord, Checker, Digits, Line,
+};
 use crate::diagnostics::{Diagnostic, ErrorId};
-use crate::exact::{Ratio, Scaled, Sum};
+use crate::exact::{push_u64, Ratio, Scaled, Sum};
 use crate::run_options::{Access, AuditOptions, AuditTo, EnvAccess, Imports, RunOptions};
 use crate::sources::{file_index, local_line};
 use crate::span::Span;
@@ -473,6 +475,99 @@ pub(crate) enum Event {
     Secret { builtin: &'static str },
 }
 
+/// Write the JSON object of a rounding or a conversion, the records a log
+/// has most of, straight from the event: the bytes `serde_json` makes of
+/// its [`AuditRecord`], as the tests check, without the texts that needs.
+/// `false`, and nothing written, for an event that goes that way: every
+/// other kind, and one in a function whose name is cut.
+fn rounding_json(
+    out: &mut Vec<u8>,
+    seq: u64,
+    file: &str,
+    line: u32,
+    function: &str,
+    event: &Event,
+) -> bool {
+    let (kind, builtin, rule) = match event {
+        Event::Rounding { builtin, rule, .. } => ("rounding", builtin, rule),
+        Event::Conversion { builtin, rule, .. } => ("conversion", builtin, rule),
+        _ => return false,
+    };
+    if function.len() > RECORD_TEXT {
+        return false;
+    }
+    out.extend_from_slice(b"{\"record\":\"");
+    out.extend_from_slice(kind.as_bytes());
+    out.extend_from_slice(b"\",\"seq\":");
+    push_u64(out, seq);
+    text_field(out, b",\"file\":", file);
+    out.extend_from_slice(b",\"line\":");
+    push_u64(out, u64::from(line));
+    text_field(out, b",\"function\":", function);
+    text_field(out, b",\"builtin\":", builtin);
+    text_field(out, b",\"rule\":", rule);
+    let (exact, result, shown) = match event {
+        Event::Rounding {
+            named,
+            currency,
+            exact,
+            result,
+            shown,
+            ..
+        } => {
+            out.extend_from_slice(if *named {
+                b",\"named\":true"
+            } else {
+                b",\"named\":false"
+            });
+            match currency {
+                Some(currency) => text_field(out, b",\"currency\":", currency),
+                None => out.extend_from_slice(b",\"currency\":null"),
+            }
+            (exact, result, shown)
+        }
+        Event::Conversion {
+            from,
+            to,
+            amount,
+            rate,
+            exact,
+            result,
+            shown,
+            ..
+        } => {
+            text_field(out, b",\"from\":", from);
+            text_field(out, b",\"to\":", to);
+            text_field(out, b",\"amount\":", amount);
+            text_field(out, b",\"rate\":", rate);
+            (exact, result, shown)
+        }
+        _ => unreachable!("only a rounding or a conversion comes here"),
+    };
+    out.extend_from_slice(b",\"exact\":\"");
+    exact.write_text(out);
+    out.push(b'"');
+    text_field(out, b",\"result\":", shown);
+    out.extend_from_slice(b",\"difference\":\"");
+    result.sub(exact).write_text(out);
+    out.extend_from_slice(b"\"}");
+    true
+}
+
+/// Write `name` (`,"file":`) and `text` as a JSON string.
+fn text_field(out: &mut Vec<u8>, name: &[u8], text: &str) {
+    out.extend_from_slice(name);
+    let plain = |byte: u8| byte >= b' ' && byte != b'"' && byte != b'\\';
+    if text.bytes().all(plain) {
+        out.push(b'"');
+        out.extend_from_slice(text.as_bytes());
+        out.push(b'"');
+    } else {
+        // Something to escape, which is `serde_json`'s to say how.
+        serde_json::to_writer(out, text).expect("a text in memory");
+    }
+}
+
 /// Why recording stopped the program.
 pub(crate) enum Refused {
     /// The log could not be written.
@@ -502,6 +597,8 @@ pub(crate) struct Finished {
 pub(crate) struct Recorder {
     sink: Sink,
     chain: Chain,
+    /// The line being made, kept so that each record's reuses its memory.
+    line: Vec<u8>,
     /// The program's files in load order, as diagnostics name them.
     files: Vec<String>,
     max_records: u64,
@@ -571,6 +668,7 @@ impl Recorder {
         let mut recorder = Recorder {
             sink,
             chain: Chain::after(None, options.audit_key.clone()),
+            line: Vec::new(),
             files: shown.clone(),
             max_records: audit.max_records,
             max_bytes: audit.max_bytes,
@@ -628,25 +726,35 @@ impl Recorder {
     }
 
     fn write(&mut self, record: AuditRecord) -> Result<(), String> {
-        let (line, hash) = self.chain.line(&record)?;
-        self.write_line(record, &line, hash)
+        let digits = self.make_line(&record)?;
+        self.write_line(Some(record), &digits)
     }
 
-    /// Write `line`, the chain's next, for `record`. The chain goes on from
-    /// it only when all of it was written.
-    fn write_line(&mut self, record: AuditRecord, line: &str, hash: String) -> Result<(), String> {
+    /// Make `self.line` the chain's next, for `record`.
+    fn make_line(&mut self, record: &AuditRecord) -> Result<Digits, String> {
+        self.line.clear();
+        serde_json::to_writer(&mut self.line, record).map_err(|err| err.to_string())?;
+        Ok(self.chain.close(&mut self.line))
+    }
+
+    /// Write `self.line`, whose hash is `digits`. The chain goes on from it
+    /// only when all of it was written. A log kept for the report needs the
+    /// `record` too; a file's is made without one where that is quicker
+    /// ([`rounding_json`]).
+    fn write_line(&mut self, record: Option<AuditRecord>, digits: &Digits) -> Result<(), String> {
+        let line = &self.line;
         match &mut self.sink {
-            Sink::Report(records) => records.push(ChainedRecord {
+            Sink::Report(records) => records.extend(record.map(|record| ChainedRecord {
                 record,
-                hash: hash.clone(),
-            }),
+                hash: text_of(digits).to_string(),
+            })),
             Sink::File(file, len) => {
                 // One write per record, so a run that is killed leaves
                 // whole records behind. A write that fails part way is
                 // cut back off (v0.79): the log never ends in half a line
                 // that the process could remove, and the next record is
                 // written where that one would have been.
-                if let Err(err) = file.write_all(line.as_bytes()) {
+                if let Err(err) = file.write_all(line) {
                     use std::io::Seek;
                     let _ = file.set_len(*len);
                     let _ = file.seek(std::io::SeekFrom::Start(*len));
@@ -655,17 +763,16 @@ impl Recorder {
                 *len += line.len() as u64;
             }
         }
-        self.chain.wrote(hash);
+        self.chain.closed(digits);
         Ok(())
     }
 
     /// The file and line of a span of the loaded program.
-    fn place(&self, span: Span) -> (String, u32) {
+    fn place(&self, span: Span) -> (&str, u32) {
         let line = span.start.line;
         let file = file_index(line)
             .and_then(|i| self.files.get(i))
-            .cloned()
-            .unwrap_or_else(|| "<prelude>".to_string());
+            .map_or("<prelude>", String::as_str);
         (file, local_line(line))
     }
 
@@ -679,10 +786,37 @@ impl Recorder {
         if self.dropped > 0 || self.events >= self.max_records {
             return self.full(false);
         }
+        let mut buffer = std::mem::take(&mut self.line);
+        buffer.clear();
         let (file, line) = self.place(span);
+        let made = matches!(self.sink, Sink::File(..))
+            && rounding_json(&mut buffer, self.seq + 1, file, line, function, &event);
+        self.line = buffer;
+        let (record, digits) = if made {
+            (None, self.chain.close(&mut self.line))
+        } else {
+            let record = self.record_of(span, function, event);
+            let digits = self.make_line(&record).map_err(Refused::Write)?;
+            (Some(record), digits)
+        };
+        let len = self.line.len() as u64;
+        if self.bytes.saturating_add(len) > self.max_bytes {
+            return self.full(true);
+        }
+        self.write_line(record, &digits).map_err(Refused::Write)?;
+        self.seq += 1;
+        self.events += 1;
+        self.bytes += len;
+        Ok(())
+    }
+
+    /// The record of `event`, the next of the log.
+    fn record_of(&self, span: Span, function: &str, event: Event) -> AuditRecord {
+        let (file, line) = self.place(span);
+        let file = file.to_string();
         let (function, function_cut) = cut_text(function.to_string());
         let seq = self.seq + 1;
-        let record = match event {
+        match event {
             Event::Rounding {
                 builtin,
                 rule,
@@ -847,21 +981,11 @@ impl Recorder {
                     owner,
                     clause,
                     clause_cut,
-                    clause_file,
+                    clause_file: clause_file.to_string(),
                     clause_line,
                 }
             }
-        };
-        let (line, hash) = self.chain.line(&record).map_err(Refused::Write)?;
-        if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
-            return self.full(true);
         }
-        self.write_line(record, &line, hash)
-            .map_err(Refused::Write)?;
-        self.seq = seq;
-        self.events += 1;
-        self.bytes += line.len() as u64;
-        Ok(())
     }
 
     /// A cap was reached: the event is dropped and counted, after one
@@ -933,7 +1057,7 @@ impl Recorder {
                 owner,
                 clause,
                 clause_cut,
-                file,
+                file: file.to_string(),
                 line,
                 passed: count,
             };
@@ -1034,15 +1158,16 @@ impl Recorder {
         if self.events >= self.max_records {
             return self.full(false);
         }
-        let (line, hash) = self.chain.line(&record).map_err(Refused::Write)?;
-        if self.bytes.saturating_add(line.len() as u64) > self.max_bytes {
+        let digits = self.make_line(&record).map_err(Refused::Write)?;
+        let len = self.line.len() as u64;
+        if self.bytes.saturating_add(len) > self.max_bytes {
             return self.full(true);
         }
-        self.write_line(record, &line, hash)
+        self.write_line(Some(record), &digits)
             .map_err(Refused::Write)?;
         self.seq += 1;
         self.events += 1;
-        self.bytes += line.len() as u64;
+        self.bytes += len;
         Ok(())
     }
 }
@@ -1631,5 +1756,128 @@ fn plural(n: u64, word: &str) -> String {
         format!("1 {word}")
     } else {
         format!("{n} {word}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recorder(file: &str) -> Recorder {
+        Recorder {
+            sink: Sink::Report(Vec::new()),
+            chain: Chain::after(None, None),
+            line: Vec::new(),
+            files: vec![file.to_string()],
+            max_records: u64::MAX,
+            max_bytes: u64::MAX,
+            strict: false,
+            seq: 0,
+            events: 0,
+            bytes: 0,
+            dropped: 0,
+            passed: Vec::new(),
+            passed_at: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Texts with every byte JSON escapes, and some it does not.
+    fn texts() -> Vec<String> {
+        let mut out: Vec<String> = (0u8..=0x7f).map(|b| format!("a{}b", b as char)).collect();
+        out.extend(
+            [
+                "",
+                "\"",
+                "\\",
+                "test \"a \\ b\"",
+                "/",
+                "<closure>",
+                "größe",
+                "金額 \u{1f600}",
+                "\u{80}\u{2028}\u{feff}",
+            ]
+            .map(str::to_string),
+        );
+        // At the length a function's name is cut, and past it.
+        out.extend([255, 256, 257, 1000].map(|n| "f".repeat(n)));
+        out
+    }
+
+    #[test]
+    fn a_rounding_written_directly_is_the_one_serde_json_writes() {
+        let ratios = [
+            (Ratio::from_scaled(37981, 4), Ratio::from_scaled(380, 2)),
+            (Ratio::from_scaled(-5, 3), Ratio::from_int(0)),
+            (
+                Ratio::from_int(10).div(&Ratio::from_int(-3)),
+                Ratio::from_scaled(-333, 2),
+            ),
+            (
+                Ratio::from_f64(5e-324).unwrap(),
+                Ratio::from_f64(1e300).unwrap(),
+            ),
+            (Ratio::from_int(i128::MIN), Ratio::from_int(i128::MAX)),
+        ];
+        let make = |kind: usize, text: &str, which: usize| -> Event {
+            let (exact, result) = ratios[which % ratios.len()].clone();
+            if kind == 2 {
+                return Event::Conversion {
+                    builtin: "convert",
+                    rule: "HalfEven",
+                    from: "EUR",
+                    to: "JPY",
+                    amount: text.to_string(),
+                    rate: "1.08".to_string(),
+                    exact,
+                    result,
+                    shown: text.to_string(),
+                };
+            }
+            Event::Rounding {
+                builtin: "round_to",
+                rule: "HalfUp",
+                named: kind == 0,
+                currency: (kind == 0).then_some("EUR"),
+                exact,
+                result,
+                shown: text.to_string(),
+            }
+        };
+        let span = Span::point(7, 1);
+        let mut direct = 0;
+        for (i, text) in texts().iter().enumerate() {
+            for kind in 0..3 {
+                let mut recorder = recorder(text);
+                recorder.seq = [0, 8, 9, 99, u64::MAX - 1][i % 5];
+                let (file, line) = recorder.place(span);
+                let mut written = b"kept".to_vec();
+                let made = rounding_json(
+                    &mut written,
+                    recorder.seq + 1,
+                    file,
+                    line,
+                    text,
+                    &make(kind, text, i),
+                );
+                let record = recorder.record_of(span, text, make(kind, text, i));
+                let serde = serde_json::to_string(&record).unwrap();
+                assert_eq!(made, text.len() <= RECORD_TEXT);
+                if made {
+                    direct += 1;
+                    assert_eq!(
+                        std::str::from_utf8(&written).unwrap(),
+                        format!("kept{serde}")
+                    );
+                } else {
+                    assert_eq!(written, b"kept");
+                    assert!(serde.contains("\"function_cut\":{"));
+                }
+            }
+        }
+        assert!(direct > 300, "{direct}");
+        // Every other kind goes by `serde_json`.
+        let mut out = Vec::new();
+        let secret = Event::Secret { builtin: "mask" };
+        assert!(!rounding_json(&mut out, 1, "a.sfr", 1, "main", &secret) && out.is_empty());
     }
 }
