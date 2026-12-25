@@ -5519,10 +5519,10 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+audit seal: d953e5a587805add83608892be9eb332cdc37d88819f493062e55fca23798a4a
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+chain: intact, seal d953e5a587805add83608892be9eb332cdc37d88819f493062e55fca23798a4a
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
@@ -5551,8 +5551,8 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: c5dc09c90c4da43dac0dda9bb352859f4d0e0757da44644cd42c6adac733563a
-{"record":"header","seq":1,"sarfar":"0.83.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"90cda978c8ee3d60a267ca3f614c8f0caf9b5d488162389713977b9f6f89de9f"}
+audit seal: c04b5d5a8909ede4900cb98774146e516ff1b02922e1095c1e2cb2f0560c7792
+{"record":"header","seq":1,"sarfar":"0.84.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"139a001092068d578183bce7c3ba7c9dfa9072a591643a83cd1c97ed197d6a6d"}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5617,12 +5617,12 @@ A worker that ends by itself gives the command its own output and exit code, byt
 ```console
 $ sarfar run --hard-memory 128M --audit fees.jsonl examples/errors/too-much-at-once.sfr 2>/dev/null; tail -n 2 fees.jsonl; sarfar audit summarize fees.jsonl
 the fee is EUR 3.80
-{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"0f990d8d2d467aafac55fdb064f52f0afc9fca61e7a94b1e31a7767461b4a1a5"}
-{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"52aee54c3ab46438585c0045aeb5bfd29f8ae9622a1e53e814b48c36fe633f1f"}
+{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"93828be6b1def8f04bdcfa19480b394f3cc83287ffaec4d6dd25af1146db237a"}
+{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"ffe98f0283fdf78ff0f22e9f59aa924ddfe0e93d4d7fd323eab9109eeb2f1919"}
 3 records: 1 rounding (0 of them conversions), 0 splits, 0 allocations, 0 capability uses, 0 contract failures
 status: incomplete (SFR-E0112)
 INCOMPLETE: the worker process passed its hard memory limit; the log ends where the run was stopped and has no totals
-chain: intact, seal 52aee54c3ab46438585c0045aeb5bfd29f8ae9622a1e53e814b48c36fe633f1f
+chain: intact, seal ffe98f0283fdf78ff0f22e9f59aa924ddfe0e93d4d7fd323eab9109eeb2f1919
 roundings by rule:
   HalfUp: 1
 rounding differences by currency (result minus exact):
@@ -5734,9 +5734,9 @@ An audit log is only worth something if a changed one can be told from the one t
 
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null && sarfar audit verify invoice.jsonl
-audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+audit seal: d953e5a587805add83608892be9eb332cdc37d88819f493062e55fca23798a4a
 intact and complete: the program finished
-8 records hold, sha256-v1, up to the seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+8 records hold, sha256-v1, up to the seal d953e5a587805add83608892be9eb332cdc37d88819f493062e55fca23798a4a
 note: no seal was compared: whoever can write the file can compute this chain again; `--seal HASH`, with the seal the run printed and you stored elsewhere, shows that it is that run's log
 ```
 
@@ -5745,7 +5745,7 @@ One cent changed in one record is found, with its line:
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null 2>&1; sed -i 's/251.66/251.67/' invoice.jsonl; sarfar audit verify invoice.jsonl
 ALTERED: line 2: its hash is not that of the hash before it and its bytes: this record was edited, or it is from another log, or the records before it were replaced
-1 record hold, sha256-v1, up to the seal af5d1142f19e0bf9e7de42681353f2cc364d40b58f32b6a01e792432fd36f57c
+1 record hold, sha256-v1, up to the seal f7cc947791e47358daddc2ad4057f82c5570e9461870bba38e09ecf72fac9aa6
 ```
 
 What a chain does not show by itself: whoever can write the whole file can compute all of it again. So store the seal somewhere the log's keeper cannot write, and give it back with `--seal HASH`; or chain with a key that only the host has (`--audit-key-file FILE`). [docs/audit.md](audit.md) has the format, exact enough to check a log without SARFAR.
@@ -5756,4 +5756,6 @@ What a chain does not show by itself: whoever can write the whole file can compu
 
 v0.83 changes no program and no answer, only how long one takes. A variable now has its place decided when the program is compiled, where the interpreter used to look its name up at every use, and common groups of operations, such as `x < 10` and the jump that follows, run in one go. On the eight programs of the benchmark suite it is 4 to 14 times as fast as v0.82; against Python it is faster on two and slower on six ([docs/benchmarks.md](benchmarks.md) has every number and the file it comes from).
 
-Limits did not move. A step is still one operation, whether it ran alone or in a group, and memory is counted in the same fixed model, so `--max-steps` and `--max-memory` stop a program where they did, and an audit log of the same run says the same.
+v0.84 went on: a loop over an array, a comparison, and a built-in that only reads no longer copy the variable first, a call costs less, and a memory limit or an audit log slows a program much less than it did. It is up to twice as fast as v0.83 on the same programs, and faster than Python on three of them.
+
+Limits did not move in v0.83. A step is still one operation, whether it ran alone or in a group, and memory is counted in the same fixed model, so `--max-steps` and `--max-memory` stop a program where they did, and an audit log of the same run says the same. v0.84 keeps steps too. A memory limit can stop a program a few operations earlier, because some allocations are now seen at once, and the peak in an audit log can be another number within the same margin of the true one.

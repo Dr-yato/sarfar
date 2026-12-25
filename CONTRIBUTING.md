@@ -108,6 +108,7 @@ cargo run --release -p sarfar-bench -- --baseline /path/to/earlier/sarfar --pyth
 With either, everything is checked first as before, and then for each program SARFAR, the baseline, Rust, and Python take turns, one run each, so that a busy moment on the machine falls on all of them. The results file records both versions, and a wrong or failed run of any of them stops the suite. Without them the run is what it was: SARFAR's runs, then Rust's.
 
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
+- `bench/limits.py OLD NEW` times the same programs under limits and with an audit log, and writes its own results file.
 - A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
 ## Changing the interpreter
