@@ -2,7 +2,7 @@
 
 The first results of SARFAR's benchmark suite (v0.49, roadmap phase 12): eight small programs run by SARFAR's **tree-walking interpreter**, against the same work in Rust compiled with optimizations. SARFAR has no native compiler yet, so this measures the interpreter prototype, not the language as it is planned. Read [what the numbers mean](#what-the-numbers-mean) before quoting any of them.
 
-Every number on this page comes from one committed results file, [`bench/results/2026-12-11-35413bc.json`](../bench/results/2026-12-11-35413bc.json), and from nowhere else.
+Every number on this page up to "Against Python" comes from one committed results file, [`bench/results/2026-12-11-35413bc.json`](../bench/results/2026-12-11-35413bc.json), and from nowhere else. "Entries over HTTP" has a file of its own.
 
 **Which version was measured:** v0.46.0, the interpreter at commit `35413bc` (the integrated v0.46), with the suite's own files added. The suite ran before v0.47, v0.48, and v0.49 were integrated, and it was not run again for v0.49.0, so nothing on this page measures v0.47.0 or later.
 
@@ -81,3 +81,38 @@ Measured on 2026-12-22 on the same shared 12-CPU Linux machine, SARFAR v0.80.0 (
 | fib | 29 | 1108 ms (1066 to 1343) | 57 ms (55 to 65) | 19x |
 
 So today's interpreter is slower than Python at integer loops and at calls. It looks variables up by name while it runs, which a compiler has no need to do. This is the baseline that the speed work of `roadmap.md` is measured against. Two programs do not describe a language; the other six have no Python version yet.
+
+## Entries over HTTP (v0.85)
+
+How many calls `sarfar serve` ([serving.md](serving.md)) answers in a second, and how long a client waits for one. Every number is from [`bench/results/2026-12-25-b9707d1-serve.json`](../bench/results/2026-12-25-b9707d1-serve.json), written by [`bench/serve/load.py`](../bench/serve/load.py):
+
+```sh
+cargo build --release -p sarfar
+python3 bench/serve/load.py target/release/sarfar
+```
+
+The call is `vat` of `examples/calling.sfr`: one multiplication and one rounding, so what is measured is everything around the work and not the interpreter. A client opens a connection, sends one request, reads the whole answer, and sends the next. The clients and the server share the machine. Every answer was checked.
+
+Measured 2026-12-25T00:24:37Z at commit b9707d111f9bf6b134ae68fd020553981d64a9ee.
+
+- Machine: Intel(R) Xeon(R) Processor, 4 logical CPUs, Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39
+- Load average (1, 5, 15 min): 1.82 2.22 3.01 at the start, 6.35 3.36 3.31 at the end
+- sarfar 0.82.0, release build, `examples/calling.sfr`, `POST /call/vat`; 10 seconds for each row; the clients ran on the same machine
+
+| What | Clients | Requests | Requests/s | Median | 95% | 99% | Longest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sarfar call --strict`, a process for each call | 1 | 1545 | 154 | 6.4 ms | 6.8 ms | 9.2 ms | 21.2 ms |
+| no worker ready (`--ready-workers 0`), 20 ms between requests | 1 | 380 | - | 6.0 ms | 7.7 ms | 11.3 ms | 14.0 ms |
+| no worker ready (`--ready-workers 0`) | 1 | 1629 | 163 | 5.6 ms | 9.6 ms | 15.7 ms | 28.8 ms |
+| no worker ready (`--ready-workers 0`) | 4 | 4372 | 437 | 8.8 ms | 13.7 ms | 16.4 ms | 74.3 ms |
+| no worker ready (`--ready-workers 0`) | 16 | 4562 | 456 | 34.8 ms | 42.1 ms | 47.1 ms | 60.8 ms |
+| workers ready (the default), 20 ms between requests | 1 | 442 | - | 2.0 ms | 5.0 ms | 5.7 ms | 16.6 ms |
+| workers ready (the default) | 1 | 3618 | 362 | 2.4 ms | 5.3 ms | 6.7 ms | 9.9 ms |
+| workers ready (the default) | 4 | 4964 | 496 | 7.5 ms | 15.3 ms | 19.4 ms | 34.0 ms |
+| workers ready (the default) | 16 | 4163 | 416 | 37.7 ms | 53.7 ms | 61.9 ms | 80.3 ms |
+| `GET /health`, a request that makes no call | 1 | 80123 | 8012 | 0.1 ms | 0.2 ms | 0.8 ms | 8.4 ms |
+
+- **A call costs a process.** With the machine full, four cores made about 400 to 500 of these calls a second, with and without workers kept ready: each call has a process of its own, which starts, checks the program (the standard prelude and the file), and ends. That is the price of the isolation.
+- **Workers kept ready take the start and the check out of the wait**, as long as calls do not come faster than workers can be made ready: the median of a request was 2.0 ms in place of 6.0 ms when one came every 20 ms. Under full load they are used up, and the wait is the same.
+- **It is one run on one shared machine** on which another job ran part of the time; the load averages are above. The 95% and 99% columns hold the pauses of that machine too. The program is small: a longer one takes longer to check, for each worker.
+- `sarfar call --strict` in the first row is started from Python, which is part of its time.

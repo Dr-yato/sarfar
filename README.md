@@ -18,7 +18,7 @@ More and more business code is written by AI agents and reviewed by people who c
 | **Made for agents** | An agent can find out what a program offers, call it with typed data, and repair its own mistakes | Built: errors with stable ids and a fix to paste, JSON output, an MCP server, a language server, and `@entry` functions a host calls with JSON |
 | **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter that is slower than Python at calls and loops ([measured](docs/benchmarks.md#against-python)). Making it fast is the next main work: a quicker virtual machine first, then native code |
 
-What a business needs is part of the language, not an afterthought: exact decimals, money with its currency, dates with named conventions, typed documents, and rules written next to the code. What a SaaS back end also needs, an HTTP server and databases, is planned and not built.
+What a business needs is part of the language, not an afterthought: exact decimals, money with its currency, dates with named conventions, typed documents, and rules written next to the code. Of what a SaaS back end also needs, an HTTP server for a program's entries is built (`sarfar serve`), and databases are planned.
 
 ## Why
 
@@ -178,6 +178,7 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 - **MCP server.** `sarfar mcp` serves check, run, test, format, explain, and read-only navigation tools over stdio, with step, memory, and output limits and no file access unless the call grants it. Every request is done by a worker process of its own under hard limits that the person who starts the server sets and no call can change, so a call that exhausts or crashes its worker is answered with a diagnostic and the server answers the next one. See [docs/mcp.md](docs/mcp.md).
 - **Code an agent wrote, run with limits.** `--strict` on `run`, `test`, `check`, and `call` (`"strict": true` on the tools) requires every capability declared and applies default limits; `sarfar check --strict` lists for a reviewer the contracts, the entries, the rounding conventions chosen, and every place money leaves exact arithmetic; `--audit FILE` writes a log of every rounding with its exact value. See [docs/audit.md](docs/audit.md).
 - **Calling a rule.** `sarfar call FILE FUNCTION --args JSON`, and the MCP tools `sarfar_call` and `sarfar_entries`, call an `@entry` function with JSON arguments and list what may be called, with JSON Schemas and contracts. See [docs/calling.md](docs/calling.md).
+- **Entries over HTTP.** `sarfar serve FILE` answers `POST /call/NAME` as `sarfar call` would, and describes what can be called at `/openapi.json`. See [docs/serving.md](docs/serving.md).
 - **Language server.** `sarfar lsp` gives errors as you type, hover, go to definition, completion, references and rename. See [docs/editors.md](docs/editors.md).
 
 Transcripts and details: [docs/agents.md](docs/agents.md).
@@ -190,7 +191,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 - **The hard limits are not the same everywhere, and not always on.** The kernel enforces the memory limit on Linux only; on macOS and Windows the worker's own allocator does, which does not count the allocator's overhead. They are on under `--strict`, with a `--hard-*` flag, for every MCP request, and in the language server; a plain `sarfar run` has no worker. A stop by a hard limit is not reproducible and loses the worker's results.
 - **The counted limits are a model, not a bound.** `--max-steps` and `--max-memory` count interpreter operations and the program's values in a fixed model, so a stop is the same on every machine; the process's real time and memory follow only as far as measured (a step up to about 40 times a normal one, memory up to about twice the limit, the checker up to about 2,600 bytes per byte of source; [docs/security.md](docs/security.md)). The hard limits are what holds when the count is wrong.
 - **The audit log is chained, not signed.** Since v0.82 `sarfar audit verify` finds a record that was changed, removed, or moved; whoever can rewrite the whole file can compute the chain again, so its last hash (the seal) must be stored elsewhere, or a key used. Only a run and a call write a log. No human-approval gate, and no network, database, or process access.
-- **A call is one process, one call.** No network server, no state between calls, and no transaction across calls.
+- **A call is one process, one call**, also over HTTP. No state between calls and no transaction across calls. `sarfar serve` speaks plain HTTP: no TLS, no users, no limit for each client, no keep-alive ([docs/serving.md](docs/serving.md)).
 - **Money has limits.** A fixed table of 33 currencies, no exchange-rate source (a conversion takes a rate the program supplies), no money literals. Dates have no clock, times of day, time zones, or business-day calendars.
 - **Contracts are run-time checks**, not proofs: no `old(expr)` and no loop invariants.
 - **JSON is typed only.** No dynamic JSON value, no renamed keys, no pretty-printed form. An `int` is written as a JSON number, which a consumer that parses floats damages above 2^53. A program reads a document from a file or, since v0.78, all of standard input with `read_input()`.
@@ -232,6 +233,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--output human\|json]` | Run the `test "name" { ... }` blocks of a program and report each |
 | `sarfar call <file> <function> --args JSON`, `sarfar call <file> --list` | Call an `@entry` function with JSON arguments and print its result as JSON; list the entries ([docs/calling.md](docs/calling.md)) |
+| `sarfar serve <file> [--listen ADDR:PORT] [--token-file FILE] [--audit DIR]` | Serve the `@entry` functions over HTTP, each call in a worker process of its own ([docs/serving.md](docs/serving.md)) |
 | `--strict`, `--max-steps N`, `--max-memory BYTES`, `--max-output BYTES`, `--audit FILE` on `run`, `test`, `call`; `sarfar audit summarize <log>`, `sarfar audit verify <log>` | Limits, strict mode, and the audit log, the totals of a log, and whether it was changed ([docs/audit.md](docs/audit.md)) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps comments and is idempotent |
 | `sarfar new <name>`, `sarfar lock` | Create a package, and write its `sarfar.lock` ([docs/packages.md](docs/packages.md)) |
@@ -255,6 +257,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/audit.md](docs/audit.md) | Limits, strict mode, the review of `check --strict`, and the audit log: its schema, its hash chain, a worked example, `sarfar audit summarize` and `verify` |
 | [docs/secrets.md](docs/secrets.md) | Secret values: the rules, the table of every built-in, what is and is not claimed, how a reviewer uses it |
 | [docs/calling.md](docs/calling.md) | Calling a function: `@entry`, `sarfar call`, the arguments and the result, status and exit codes, what is guaranteed, the card for an AI model |
+| [docs/serving.md](docs/serving.md) | Serving entries over HTTP: the routes, every status, who may call, the audit logs, what a proxy has to add |
 | [docs/json.md](docs/json.md) | Typed JSON: how each type is read and written, the strict rules, what a reviewer and a consumer must know, the card for an AI model |
 | [docs/grammar.md](docs/grammar.md) | Formal EBNF grammar |
 | [docs/types.md](docs/types.md) | Type rules and inference |
@@ -272,11 +275,11 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 SARFAR aims to be the best language for one thing: business software that agents write and people have to trust. In order:
 
 1. **Speed.** A virtual machine that no longer looks variables up by name, measured against Python and Rust on the same programs, then native code.
-2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call.
+2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call. A first version is built: `sarfar serve`.
 3. **Data.** Databases with typed rows and transactions, behind a capability.
 4. **Trust.** Approval by a person before an action that matters, and an operating-system sandbox.
 
-None of the four is built yet, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
+None of the others is finished, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
 
 ## Contributing
 

@@ -5751,3 +5751,73 @@ ALTERED: line 2: its hash is not that of the hash before it and its bytes: this 
 What a chain does not show by itself: whoever can write the whole file can compute all of it again. So store the seal somewhere the log's keeper cannot write, and give it back with `--seal HASH`; or chain with a key that only the host has (`--audit-key-file FILE`). [docs/audit.md](audit.md) has the format, exact enough to check a log without SARFAR.
 
 **The code that ran is the code that was reviewed.** Under `--strict`, a package whose dependencies are not the ones `sarfar.lock` records is refused before anything runs (`SFR-E0123`). A person reviews the change and runs `sarfar lock`; a strict command never writes the lock itself ([docs/packages.md](packages.md)).
+
+### Serving entries over HTTP
+
+Since v0.85 `sarfar serve` puts the entries of a file behind HTTP, so that a web back end, another service, or an agent can call a rule without starting a process. Nothing about the call changes: the same strict arguments, the same `requires` and `ensures`, the same limits and audit log, and the report of `sarfar call --output json` as the answer. [`examples/serving.sfr`](../examples/serving.sfr) is a small billing service; this is one of its two entries:
+
+```sfr
+// What a month costs. A plan that does not fit is an answer, not a fault:
+// the client gets it as the `Err` of the result.
+@entry
+quote(plan: Plan, seats: int, vat: decimal) -> Result[Quote, string]
+    requires seats > 0 && seats <= 10000
+    requires vat >= 0d && vat <= 1d
+{
+    if plan == Plan.Starter && seats > 5 {
+        return Result.Err(error: "the Starter plan ends at 5 seats")
+    }
+    net := seat_price(plan) * seats
+    tax := mul(net, vat, Rounding.HalfUp)
+    return Result.Ok(value: Quote(seats: seats, net: net, vat: tax, total: net + tax))
+}
+```
+
+```sh
+sarfar serve examples/serving.sfr
+curl http://127.0.0.1:7370/call/quote -H 'Content-Type: application/json' \
+     -d '{"plan": "Business", "seats": 3, "vat": "0.19"}'
+```
+
+The same in one command that can be checked: `request.py` starts the server, sends one request, prints the answer, and ends the server:
+
+```console
+$ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Business", "seats": 3, "vat": "0.19"}'
+200 OK
+{
+  "ok": true,
+  "status": "returned",
+  "function": "quote",
+  "result": {"Ok":{"value":{"seats":3,"net":{"amount":"44.70","currency":"EUR"},"vat":{"amount":"8.49","currency":"EUR"},"total":{"amount":"53.19","currency":"EUR"}}}},
+  "stdout": "",
+  "diagnostics": []
+}
+```
+
+What the caller got wrong is a 422 with the diagnostic, before any of the code ran; an `Err` of the function is a 200, since it is an answer; a program that stops is a 500; and a 503 always means that nothing ran. `GET /openapi.json` describes the entries for other tools:
+
+```console
+$ python3 request.py examples/serving.sfr GET /openapi.json | tail -n +2 | python3 -c 'import json, sys; api = json.load(sys.stdin); print(api["openapi"], *api["paths"]); print(api["paths"]["/call/instalments"]["post"]["description"])'
+3.1.0 /call/instalments /call/quote /entries /health /openapi.json
+`instalments(total: money[EUR], count: int) -> [money[EUR]]`
+
+`requires sign(total) > 0`
+
+`requires count > 0 && count <= 36`
+
+`ensures len(result) == count`
+
+`ensures sum(result) == total`
+```
+
+**What a client cannot do.** Call a function without the mark, or learn that there is one. Change a limit or a grant: both are the server's flags. Stop the server or see another call: each call runs in a worker process of its own under hard limits. Get code served that nobody checked: the program is loaded once, when the server starts, and a file that changes later is served by the next server.
+
+**Who can call.** This machine, unless told otherwise. An address that others can reach needs a token, or your word that it needs none:
+
+```console
+$ sarfar serve examples/serving.sfr --listen 0.0.0.0:7370
+error: `--listen 0.0.0.0:7370` can be reached from other machines, so every client could call the entries of `examples/serving.sfr`: give the token a client has to show, `--token-file FILE` (32 characters or more, such as `openssl rand -hex 32` writes), or say that none is needed with `--no-token`
+note: run `sarfar --help` for usage.
+```
+
+There is no TLS: a reverse proxy adds it. Requests from web pages are refused. The routes, every status, the audit logs, and what belongs into the proxy are in [docs/serving.md](serving.md).
