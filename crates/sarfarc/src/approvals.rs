@@ -21,6 +21,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -84,6 +85,8 @@ pub struct Request {
     /// Where in the source the call is.
     pub file: String,
     pub line: u32,
+    /// The column too, since two calls can stand on one line.
+    pub column: u32,
     pub function: String,
     /// Which call of `require_approval` of the run it is, from 1: the same
     /// words twice in a run are two questions.
@@ -126,7 +129,7 @@ impl Request {
     pub(crate) fn new(
         program: Vec<ProgramFile>,
         started: Started,
-        (file, line, function): (String, u32, String),
+        (file, line, column, function): (String, u32, u32, String),
         number: u64,
         text: String,
         values: Vec<Named>,
@@ -137,6 +140,7 @@ impl Request {
             started,
             file,
             line,
+            column,
             function,
             number,
             text,
@@ -146,7 +150,9 @@ impl Request {
 
     /// The text that is hashed, written, and reported.
     pub fn to_text(&self) -> String {
-        // Texts, numbers, and JSON that was written as such: cannot fail.
+        // Texts, numbers, and JSON that was written as such: cannot fail. (An
+        // empty text would be one digest for every question, so a run that
+        // got one stops: `Vm::approval`.)
         serde_json::to_string(self).unwrap_or_default()
     }
 
@@ -167,6 +173,18 @@ impl Request {
                 visible(&request.request)
             ));
         }
+        // What a run fills in itself has one form, so that nothing else can
+        // stand in its place on the screen.
+        let sums = request.program.iter().map(|file| &file.sha256);
+        let made_by_a_run = sums.chain([&request.started.arguments_sha256]).all(|sum| {
+            sum.len() == 64 && sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) && request.program.iter().any(|file| file.file == request.file)
+            && request.line > 0
+            && request.column > 0
+            && request.number > 0;
+        if !made_by_a_run {
+            return Err("it is not as a run wrote it: a hash that is none, or a place that is not in the program".to_string());
+        }
         if request.to_text() != text {
             return Err("it is not as a run wrote it: other spaces, or another order. Take the exact text of the file, or of `approval.request` in the report".to_string());
         }
@@ -180,86 +198,94 @@ impl Request {
 
     /// Everything the request says, for a person to decide on: each text as
     /// JSON writes it, with every character that a terminal would not show,
-    /// or would obey, written as `\u` and its number ([`visible`]). A line of
-    /// this form cannot be one of a value, because no value has a line break
-    /// here and each of its lines starts with four spaces.
+    /// or would obey, written as `\u` and its number ([`visible`]).
+    ///
+    /// No line is wider than [`WIDTH`], so a terminal of 80 columns breaks
+    /// none of them itself. Each line that holds a part of a value starts
+    /// with four spaces, and so none can pass for one of the others.
     pub fn shown(&self) -> String {
         let mut out = String::from("A program asks for an approval.\n\n");
-        let more = |out: &mut String, head: &str, body: &str| {
-            out.push_str(&format!("  {head}\n"));
-            for line in wrapped(body, 96) {
-                out.push_str(&format!("    {line}\n"));
-            }
-        };
-        match &self.started.entry {
-            Some(entry) => out.push_str(&format!(
-                "  a call of the entry {}, arguments sha256 {}\n",
-                visible(entry),
-                visible(&self.started.arguments_sha256)
-            )),
-            None => out.push_str(&format!(
-                "  a run of the program, arguments sha256 {}\n",
-                visible(&self.started.arguments_sha256)
-            )),
-        }
+        out.push_str(&match &self.started.entry {
+            Some(entry) => headed(
+                &format!("a call of the entry {}, arguments sha256:", visible(entry)),
+                &visible(&self.started.arguments_sha256),
+            ),
+            None => headed(
+                "a run of the program, arguments sha256:",
+                &visible(&self.started.arguments_sha256),
+            ),
+        });
         for file in &self.program {
-            out.push_str(&format!(
-                "  of {}, sha256 {}\n",
-                visible(&file.file),
-                visible(&file.sha256)
+            out.push_str(&headed(
+                &format!("of {}, sha256:", visible(&file.file)),
+                &visible(&file.sha256),
             ));
         }
-        out.push_str(&format!(
-            "  asked in {} at {}, line {}; question {} of the run\n\n",
-            visible(&self.function),
-            visible(&self.file),
-            self.line,
-            self.number
+        out.push_str(&headed(
+            &format!(
+                "asked in {} at {}, line {}, column {},",
+                visible(&self.function),
+                visible(&self.file),
+                self.line,
+                self.column
+            ),
+            "",
         ));
+        out.push_str(&format!("  as question {} of the run\n", self.number));
+        out.push('\n');
         for value in &self.values {
-            more(
-                &mut out,
+            out.push_str(&headed(
                 &format!("value {}:", visible(&value.name)),
                 &escaped(&value.value.0),
-            );
+            ));
         }
         if self.values.is_empty() {
             out.push_str("  no values\n");
         }
         out.push('\n');
-        more(&mut out, "the question:", &visible(&self.text));
-        let foreign = self.foreign();
+        out.push_str(&headed("the question:", &visible(&self.text)));
+        let (foreign, backwards) = self.foreign();
         if !foreign.is_empty() {
-            out.push_str("\n  not plain ASCII, so look twice, one letter can look like another:\n");
-            for line in wrapped(&foreign, 96) {
-                out.push_str(&format!("    {line}\n"));
-            }
+            out.push('\n');
+            out.push_str(&headed(
+                "not plain ASCII, so look twice, one letter can look like another:",
+                &foreign,
+            ));
         }
-        out.push_str(&format!("\n  digest {}\n", self.digest()));
+        if backwards {
+            out.push_str("  Some are written from right to left, and a terminal can then show the\n  digits and signs next to them in another order.\n");
+        }
+        out.push_str(&format!("\n  digest:\n    {}\n", self.digest()));
         out
     }
 
-    /// Every character over ASCII that [`Request::shown`] shows as it is.
-    fn foreign(&self) -> String {
+    /// Every character over ASCII that [`Request::shown`] shows as it is, and
+    /// whether one of them is of a script written from right to left.
+    fn foreign(&self) -> (String, bool) {
         let mut seen: Vec<char> = Vec::new();
         let texts = [&self.text, &self.function, &self.file]
             .into_iter()
             .chain(self.program.iter().map(|file| &file.file))
             .chain(self.started.entry.iter())
             .chain(self.values.iter().flat_map(|v| [&v.name, &v.value.0]));
+        let mut backwards = false;
         for c in texts.flat_map(|text| text.chars()) {
-            if !c.is_ascii() && !hidden(c) && !seen.contains(&c) {
+            if c.is_ascii() || hidden(c) {
+                continue;
+            }
+            backwards |= right_to_left(c);
+            if seen.len() <= 200 && !seen.contains(&c) {
                 seen.push(c);
             }
-            if seen.len() > 200 {
-                return "more than 200 different characters".to_string();
-            }
+        }
+        if seen.len() > 200 {
+            return ("more than 200 different characters".to_string(), backwards);
         }
         let shown: Vec<String> = seen
             .iter()
             .map(|c| format!("{c} U+{:04X}", *c as u32))
             .collect();
-        shown.join("  ")
+        (shown.join("  "), backwards)
     }
 }
 
@@ -268,12 +294,52 @@ pub fn digest_of(request: &str) -> String {
     sha256_hex(request.as_bytes())
 }
 
-/// `body` in lines of at most `width` characters.
-fn wrapped(body: &str, width: usize) -> Vec<String> {
-    let all: Vec<char> = body.chars().collect();
-    all.chunks(width)
-        .map(|line| line.iter().collect())
+/// The most columns of a line of [`Request::shown`].
+pub const WIDTH: usize = 78;
+
+/// A line `head` and under it, further in, `body`, both broken into lines of
+/// at most [`WIDTH`] columns.
+fn headed(head: &str, body: &str) -> String {
+    let mut out = String::new();
+    for (index, line) in wrapped(head, WIDTH - 6).iter().enumerate() {
+        let room = if index == 0 { "  " } else { "      " };
+        out.push_str(&format!("{room}{line}\n"));
+    }
+    out + &set_in(body)
+}
+
+/// `text`, in which nothing is hidden, as the lines [`Request::shown`] has of
+/// a value.
+pub fn set_in(text: &str) -> String {
+    wrapped(text, WIDTH - 4)
+        .iter()
+        .map(|line| format!("    {line}\n"))
         .collect()
+}
+
+/// `body` in lines of at most `width` columns, of which a character of the
+/// East, an emoji, and every other one from U+1100 on takes two.
+fn wrapped(body: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let (mut line, mut columns) = (String::new(), 0);
+    for c in body.chars() {
+        let wide = if (c as u32) < 0x1100 { 1 } else { 2 };
+        if columns + wide > width {
+            lines.push(std::mem::take(&mut line));
+            columns = 0;
+        }
+        line.push(c);
+        columns += wide;
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Whether a character is of a block of scripts written from right to left.
+fn right_to_left(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
 }
 
 /// Whether a character is one a reader does not see, or that changes how
@@ -283,7 +349,7 @@ fn wrapped(body: &str, width: usize) -> Vec<String> {
 fn hidden(c: char) -> bool {
     crate::json::unprintable(c)
         || (c != ' ' && c.is_whitespace())
-        || matches!(c as u32, 0x115F | 0x1160 | 0x2800 | 0x3164 | 0xFFA0 | 0xFE00..=0xFE0F | 0xE0000..=0xE0FFF)
+        || matches!(c as u32, 0x115F | 0x1160 | 0x2800 | 0x3164 | 0xFFA0 | 0x13441 | 0x13442 | 0x1D159 | 0xFE00..=0xFE0F | 0xE0000..=0xE0FFF)
         || (!c.is_ascii() && c.escape_debug().next() == Some('\\'))
 }
 
@@ -308,6 +374,17 @@ pub(crate) fn escaped(json: &str) -> String {
 /// `text` as a JSON string in which nothing is hidden.
 pub fn visible(text: &str) -> String {
     escaped(&serde_json::to_string(text).unwrap_or_default())
+}
+
+/// The name of a file for a message: as it is, or by [`visible`] when a
+/// character of it is hidden. Whoever may write into a directory names the
+/// files that a person's `*` finds there.
+pub fn file_name(name: &str) -> String {
+    if name.chars().any(hidden) {
+        visible(name)
+    } else {
+        name.to_string()
+    }
 }
 
 /// Yes or no.
@@ -486,7 +563,7 @@ impl Store {
     pub(crate) fn keep(&self, digest: &str, text: &str) -> Result<PathBuf, String> {
         let file = self.dir.join(request_name(digest));
         let text = format!("{text}\n");
-        if std::fs::read_to_string(&file).is_ok_and(|there| there == text) {
+        if read_small(&file).is_ok_and(|there| there == text) {
             return Ok(file);
         }
         replace(&file, &text).map(|()| file)
@@ -519,7 +596,7 @@ impl Store {
             return Found::No(answer);
         }
         // Looked at again, and settled, by `take`.
-        if self.dir.join(answer.used_name()).exists() {
+        if is_there(&self.dir.join(answer.used_name())) {
             return Found::Used(answer);
         }
         Found::Yes(answer)
@@ -535,11 +612,31 @@ impl Store {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
             Err(err) => return Err(err.to_string()),
         };
-        // On the disk before the program goes on.
+        // On the disk before the program goes on, its name in the directory
+        // too: after a power cut the yes must not be there without the mark.
         made.write_all(format!("{} {}\n", answer.request, time_text(now)).as_bytes())
             .and_then(|()| made.sync_all())
+            .and_then(|()| sync_directory(&self.dir))
             .map_err(|err| err.to_string())?;
         Ok(true)
+    }
+}
+
+/// Whether there is anything of that name: a link to nothing too.
+fn is_there(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_ok()
+}
+
+/// Have the names in `dir` on the disk. A file system that cannot be asked
+/// for that is not asked; Windows has no such request for a directory.
+fn sync_directory(dir: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    if !cfg!(unix) {
+        return Ok(());
+    }
+    match std::fs::File::open(dir).and_then(|open| open.sync_all()) {
+        Err(err) if !matches!(err.kind(), InvalidInput | Unsupported) => Err(err),
+        _ => Ok(()),
     }
 }
 
@@ -558,13 +655,16 @@ pub fn answer_name(digest: &str) -> String {
 pub fn answered_before(dir: &Path, digest: &str, key: &ApprovalKey) -> Option<String> {
     let text = read_small(&dir.join(answer_name(digest))).ok()?;
     let answer = Answer::read(&text, digest, key).ok()?;
-    let used = read_small(&dir.join(answer.used_name())).ok();
-    let what = match (answer.answer, used) {
-        (Verdict::Denied, _) => "denied".to_string(),
-        (Verdict::Approved, None) => "approved, and not used yet,".to_string(),
-        (Verdict::Approved, Some(used)) => {
-            let when = used.split_whitespace().nth(1).unwrap_or("").to_string();
-            format!("approved, and USED at {}, so the step was probably done once already; it was approved", visible(&when))
+    let mark = dir.join(answer.used_name());
+    let what = match answer.answer {
+        Verdict::Denied => "denied".to_string(),
+        Verdict::Approved if !is_there(&mark) => "approved, and not used yet,".to_string(),
+        Verdict::Approved => {
+            let text = read_small(&mark).unwrap_or_default();
+            let when = text.split_whitespace().nth(1);
+            let when = when.filter(|when| time_of(when).is_some());
+            let when = when.unwrap_or("a time that the mark does not say");
+            format!("approved, and USED at {when}, so the step was probably done once already; it was approved")
         }
     };
     Some(format!(
@@ -575,10 +675,27 @@ pub fn answered_before(dir: &Path, digest: &str, key: &ApprovalKey) -> Option<St
 }
 
 /// Write `text` to `file` so that a reader finds the old file or the whole
-/// new one.
+/// new one. The new one is made under a name that nobody else has: two
+/// machines that share the directory can have processes of one number, and
+/// what is there under a name that can be guessed may be a link.
 pub fn replace(file: &Path, text: &str) -> Result<(), String> {
-    let new = file.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&new, text)
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let (new, mut made) = loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let count = MADE.fetch_add(1, Ordering::Relaxed);
+        let new = file.with_extension(format!("{}-{nanos}-{count}.tmp", std::process::id()));
+        match std::fs::File::create_new(&new) {
+            Ok(made) => break (new, made),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err.to_string()),
+        }
+    };
+    let written = made.write_all(text.as_bytes());
+    // Closed first: Windows renames no open file.
+    drop(made);
+    written
         .and_then(|()| std::fs::rename(&new, file))
         .map_err(|err| {
             let _ = std::fs::remove_file(&new);

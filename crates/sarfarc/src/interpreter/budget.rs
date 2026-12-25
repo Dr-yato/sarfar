@@ -454,6 +454,7 @@ impl Vm<'_> {
         for value in &self.stack {
             add(size(value));
         }
+        add(self.asking.held());
         // The room the interpreter's own lists keep after a deep call or
         // a long expression unwinds counts, as an array's does (limits).
         let room =
