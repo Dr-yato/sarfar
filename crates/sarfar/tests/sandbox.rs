@@ -271,7 +271,10 @@ fn a_person_is_asked_from_inside() {
             // Two answers in one millisecond would be one.
             std::thread::sleep(std::time::Duration::from_millis(2));
             let request = request.to_str().unwrap();
-            let done = run(&dir, &["approve", request, "--key-file=key", how]);
+            let done = run(
+                &dir,
+                &["approve", request, "--key-file=key", "--by=ann", how],
+            );
             assert!(done.status.success(), "{}", text(&done.stderr));
         };
         answer("--deny");
