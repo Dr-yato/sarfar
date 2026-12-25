@@ -754,9 +754,14 @@ impl<'a> Vm<'a> {
             let (now, _) = self.measure();
             self.budget.measured(now);
         }
+        let counts = self.metered();
         loop {
             // As far as the fast paths go, then one op (v0.83).
-            self.run_hot();
+            if counts {
+                self.run_hot::<true>();
+            } else {
+                self.run_hot::<false>();
+            }
             if self.run_op()? {
                 return Ok(());
             }

@@ -126,6 +126,15 @@ impl Steps {
         self.0.get_or_insert_with(Box::default).push(step);
     }
 
+    /// The path with one more step, in one block of its size (v0.84: for a
+    /// run that does not count memory, where the room shows nowhere).
+    pub(super) fn with(&self, step: RefStep) -> Steps {
+        let mut steps = Vec::with_capacity(self.len() + 1);
+        steps.extend_from_slice(self);
+        steps.push(step);
+        Steps(Some(Box::new(steps)))
+    }
+
     /// The steps it has room for, which the memory count includes.
     pub(super) fn capacity(&self) -> usize {
         self.0.as_ref().map_or(0, |steps| steps.capacity())

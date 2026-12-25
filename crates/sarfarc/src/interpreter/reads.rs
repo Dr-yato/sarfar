@@ -801,7 +801,7 @@ impl<'a> Vm<'a> {
                 Value::Struct { fields, .. } => fields.get(position)?,
                 _ => return None,
             };
-            path.push(RefStep::At(position));
+            path = path.with(RefStep::At(position));
         }
         Some((owner, name, path))
     }
@@ -905,6 +905,18 @@ impl<'a> Vm<'a> {
             (_, result) => self.stack.push(result),
         }
         Some(next)
+    }
+
+    /// The same for two variables of any kind, read where they are.
+    #[inline(never)]
+    pub(super) fn compute_vars(&self, op: BinOp, a: u32, b: u32) -> Option<Value> {
+        self.compare_or_compute(op, self.value_of_var(a)?, self.value_of_var(b)?)
+    }
+
+    /// The same for the value on top of the stack and a variable.
+    #[inline(never)]
+    pub(super) fn compute_var(&self, op: BinOp, b: u32) -> Option<Value> {
+        self.compare_or_compute(op, self.stack.last()?, self.value_of_var(b)?)
     }
 
     /// `a op b`, or `None` for an error, which the op reports.
@@ -1310,12 +1322,10 @@ impl<'a> Vm<'a> {
         if reads && small(item) {
             return Some(item.clone());
         }
-        let mut path = path.clone();
-        path.push(RefStep::At(index));
         Some(Value::Ref {
             slot,
             name: Rc::clone(owner),
-            path,
+            path: path.with(RefStep::At(index)),
         })
     }
 

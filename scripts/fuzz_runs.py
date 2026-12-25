@@ -22,8 +22,9 @@ A program runs on both binaries as in compare_runs.py, whose normalisation
 and comparison this script uses: plain, in JSON, with an audit log, under
 --strict, with --max-steps and --max-memory at --limits limits each (default
 6) spread over the program's own steps and peak, with both, and with a
-recursion limit of 50. Every byte of what they print, their exit codes, and
-their audit logs must be equal.
+recursion limit of 50. --limits 0 compares only runs that count nothing, which
+take other paths than the rest (v0.84), and so many more programs. Every byte
+of what they print, their exit codes, and their audit logs must be equal.
 
 The same seed makes the same programs. Program I of a seed is made again,
 alone, with --only I. --keep DIR leaves every program there. --unchecked N
@@ -384,6 +385,10 @@ class Gen:
     def build(self, ty, depth):
         """An operator, or a built-in that gives a `ty`."""
         sub = lambda part: self.expr(part, depth + 1)
+        if self.chance(0.25):
+            made = self.reader(ty, sub)
+            if made:
+                return made
         if ty == INT:
             pick = self.rng.randrange(14)
             if pick < 4:
@@ -445,6 +450,67 @@ class Gen:
             return f"({sub(FLOAT)} {self.pick(['+', '-', '*'])} {self.pick(['1.5', '0.5', sub(FLOAT)])})"
         if ty[0] in ("array", "option"):
             return self.higher(ty, depth)
+        return None
+
+    def reader(self, ty, sub):
+        """A built-in that only reads its arguments, most of them parts of a
+        variable (v0.84: they are read where they are)."""
+        text = lambda: self.read(STR) or sub(STR)
+        some = lambda: self.pick(['"a"', '"b"', '","', '"é"', '"ey"', '"w"', sub(STR)])
+        elem = self.scalar()
+        key = lambda: self.pick([INT, STR])
+
+        def method(value, make):
+            kind = key()
+            return self.over(("map", kind, value), lambda m: make(m, sub(kind)))
+
+        if ty == INT:
+            return self.pick([
+                lambda: f"parse_int({text()}).unwrap_or({sub(INT)})",
+                lambda: f"find({text()}, {some()}).unwrap_or(-1)",
+                lambda: f"len(split({text()}, {self.pick(['","', '" "', '"a"', '"ey"'])}))",
+                lambda: f"abs({sub(INT)} / 2)",
+                lambda: method(INT, lambda m, k: f"{m}.get({k}).unwrap_or({sub(INT)})"),
+                lambda: method(INT, lambda m, k: f"{m}.len()"),
+                lambda: self.over(("set", INT), lambda s: f"{s}.len()"),
+                lambda: self.over(("array", STR), lambda xs: f"len(join({xs}, {some()}))"),
+            ])()
+        if ty == BOOL:
+            return self.pick([
+                lambda: f"{self.pick(['contains', 'starts_with', 'ends_with'])}({text()}, {some()})",
+                lambda: self.over(("array", elem), lambda xs: f"contains({xs}, {sub(elem)})"),
+                lambda: method(elem, lambda m, k: f"{m}.has({k})"),
+                lambda: self.over(("set", INT), lambda s: f"{s}.has({sub(INT)})"),
+                lambda: f"({text()} {self.pick(['==', '!=', '<', '>='])} {some()})",
+            ])()
+        if ty == STR:
+            return self.pick([
+                lambda: f"{self.pick(['lower', 'upper', 'trim', 'trim_start', 'trim_end'])}({text()})",
+                lambda: f'replace({text()}, {self.pick([chr(34) + "a" + chr(34), chr(34) + "ey" + chr(34)])}, {some()})',
+                lambda: self.over(("array", STR), lambda xs: f"join({xs}, {some()})"),
+                lambda: method(STR, lambda m, k: f"{m}.get({k}).unwrap_or({sub(STR)})"),
+                lambda: f"slice({text()} + \"abc\", 0, {self.pick(['0', '1', '3'])})",
+            ])()
+        if ty == DEC:
+            return self.pick([
+                lambda: f"round_to({sub(DEC)}, {self.pick(['0', '1', '2'])})",
+                lambda: f"amount({sub(MONEY)})",
+                lambda: f"to_decimal({sub(INT)} % 1000)",
+                lambda: f"parse_decimal({text()}).unwrap_or({sub(DEC)})",
+            ])()
+        if ty == MONEY:
+            zero = f'money(0d, "{CURRENCY}")'
+            return self.pick([
+                lambda: f'money(round_to({sub(DEC)}, 2), "{CURRENCY}")',
+                lambda: f"mul({sub(MONEY)}, {self.pick(['0.5d', '1.21d', '3'])}, Rounding.{self.pick(['HalfUp', 'HalfEven', 'Down'])})",
+                lambda: self.over(("array", MONEY), lambda xs: f"sum({xs}, {zero})"),
+            ])()
+        if ty == ("array", STR) and self.chance(0.6):
+            return f"split({text()}, {self.pick([chr(34) + ',' + chr(34), chr(34) + 'ey' + chr(34)])})"
+        if ty[0] == "array" and ty[1] in (INT, STR):
+            return self.over(("map", ty[1], elem), lambda m: f"{m}.keys()")
+        if ty[0] == "array":
+            return self.over(("map", key(), ty[1]), lambda m: f"{m}.values()")
         return None
 
     def interpolated(self, depth):
@@ -1432,6 +1498,11 @@ def limits_of(rng, end, count):
 def run_modes(rng, end, count):
     """The modes a program is compared in."""
     stopped = end["diagnostic"] in ("SFR-E0064", "SFR-E0109")
+    if count == 0:
+        if stopped:
+            return []
+        env = {"SARFAR_RECURSION_LIMIT": "12"}
+        return [Mode("run", "run"), Mode("run, recursion limit 12, no other", "run", env=env)]
     modes = []
     if not stopped:
         modes += [
@@ -1686,15 +1757,15 @@ def main():
     size.add_argument("--time", type=float, metavar="S", help="make programs for S seconds")
     size.add_argument("--only", type=int, metavar="I", help="only program I of the seed")
     parser.add_argument("--jobs", type=int, default=3, metavar="N", help="threads; default 3")
-    parser.add_argument("--limits", type=int, default=6, metavar="N", help="limits of each kind; default 6")
+    parser.add_argument("--limits", type=int, default=6, metavar="N", help="limits of each kind; default 6; 0 for runs without any alone")
     parser.add_argument("--timeout", type=float, default=20, metavar="S", help="seconds for one run")
     parser.add_argument("--shrink", type=float, default=90, metavar="S", help="seconds to make one smaller")
     parser.add_argument("--show", type=int, default=3, metavar="N", help="differences to print; default 3")
     parser.add_argument("--unchecked", type=int, default=0, metavar="N", help="print N that do not check")
     parser.add_argument("--keep", metavar="DIR", help="leave the programs in DIR (made; must not exist)")
     args = parser.parse_args()
-    if args.jobs < 1 or args.timeout <= 0 or args.limits < 1:
-        parser.error("--jobs, --timeout, and --limits must be more than 0")
+    if args.jobs < 1 or args.timeout <= 0 or args.limits < 0:
+        parser.error("--jobs, and --timeout must be more than 0, and --limits not less")
     if args.count is None and args.time is None and args.only is None:
         args.count = 500
     if compare_runs.resource:
