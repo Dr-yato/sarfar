@@ -47,12 +47,13 @@ use sarfarc::date::Date;
 use sarfarc::diagnostics::ErrorId;
 use sarfarc::entry::{shown_name, CallReport, CallStatus};
 use sarfarc::{
-    io_diagnostic, render_human, report_exit_code, Diagnostic, EnvAccess, Report, Span, VERSION,
+    io_diagnostic, render_human, report_exit_code, Diagnostic, EnvAccess, Report, RunOptions, Span,
+    VERSION,
 };
 
 use crate::hard::{self, Hard};
 use crate::http::{self, Came, Connection, Head, Refusal, Response};
-use crate::os;
+use crate::{os, sandbox};
 use config::{audit_directory, read_token, Config};
 use openapi::program_hash;
 use worker::{line, made_private, report_body, status_word, worker_answer};
@@ -281,8 +282,27 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             .as_deref()
             .zip(token.clone())
             .map(|(file, token)| secret(file, token)),
+        sandbox: config.limits.sandbox(),
         snapshot: None,
     };
+    // What the sandbox of a call lacks here is said once, by the server.
+    let lacks = config
+        .limits
+        .sandbox()
+        .sandbox(true)
+        .map_or(Vec::new(), |sandbox| {
+            (sandbox.missing)(&RunOptions {
+                read: config.read.clone(),
+                write: config.write.clone(),
+                databases: config.databases.clone(),
+                ..RunOptions::default()
+            })
+        });
+    if config.limits.sandbox() == sandbox::Mode::Required {
+        if let Err(diagnostic) = sarfarc::sandbox_held(&config.file, lacks.clone()) {
+            return stopped(vec![*diagnostic]);
+        }
+    }
     let loaded = match load(&config, &terms) {
         Ok(loaded) => loaded,
         Err(diagnostics) => return stopped(diagnostics),
@@ -328,6 +348,9 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
         } else {
             "sarfar serve: no token: everyone who can reach this address can call it"
         });
+    }
+    if cfg!(target_os = "linux") && !lacks.is_empty() {
+        log(&sandbox::note(&lacks));
     }
     os::count_stop_signals();
     let server: &'static Server = Box::leak(Box::new(Server {

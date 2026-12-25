@@ -10,7 +10,7 @@
 //! an end: [`Connection::allow`] gives the next exchange its time.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use super::{scram, shown, Database, Databases, Place};
@@ -669,8 +669,8 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
                 ))
             })
     };
-    let (host, port) = match &database.place {
-        Place::Tcp { host, port } => (host, *port),
+    let host = match &database.place {
+        Place::Tcp { host, .. } => host,
         #[cfg(unix)]
         Place::Unix { dir, port } => {
             let path = dir.join(format!(".s.PGSQL.{port}"));
@@ -682,7 +682,7 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
         #[cfg(not(unix))]
         Place::Unix { .. } => return lost("this platform has no Unix sockets"),
     };
-    let found = match (host.as_str(), port).to_socket_addrs() {
+    let found = match database.addresses() {
         Ok(found) => found,
         Err(err) => return lost(format!("the granted host was not found: {err}")),
     };

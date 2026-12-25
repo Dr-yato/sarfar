@@ -21,7 +21,7 @@ use sarfarc::{
 };
 
 use super::openapi::openapi;
-use crate::{hard, os, scan};
+use crate::{hard, os, sandbox, scan};
 
 /// What a file or directory grant is, on the way to a worker.
 #[derive(Clone, Serialize, Deserialize)]
@@ -87,6 +87,7 @@ pub struct Terms {
     pub audit_bytes: u64,
     pub audit_key: Option<SecretFile>,
     pub token: Option<SecretFile>,
+    pub sandbox: sandbox::Mode,
     /// The program; absent for the worker that loads it.
     pub snapshot: Option<Snapshot>,
 }
@@ -123,6 +124,8 @@ impl Terms {
         // A password that is gone since the server started is an `Err` of the
         // call that needs it.
         let mut databases = self.databases.clone();
+        // The server says what is missing, when it starts.
+        sandbox::quiet();
         let _ = databases.prepare();
         Ok(RunOptions {
             databases,
@@ -140,6 +143,7 @@ impl Terms {
             strict: self.strict,
             audit_key,
             audit_hard: self.hard.clone(),
+            sandbox: self.sandbox.sandbox(true),
             ..RunOptions::default()
         })
     }

@@ -13,6 +13,7 @@ mod http;
 mod lsp;
 mod mcp;
 mod os;
+mod sandbox;
 mod scan;
 mod serve;
 mod strict;
@@ -477,7 +478,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     }
     // With hard limits the work is a worker's, and this process only
     // watches it: nothing of the program is read here.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+    if let Role::Supervise(hard) =
+        hard::role(&limits.hard(LimitFlags::Run, None), limits.sandboxed())?
+    {
         return Ok(supervise(Supervised {
             command: "run",
             args: args.to_vec(),
@@ -519,10 +522,15 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         }
     };
     // After the run (v0.63): the lock is written only when it succeeded.
+    let when = if limits.sandboxed() {
+        "the program runs without an error and without a sandbox"
+    } else {
+        RUN_PASSES
+    };
     let lock = |ok: bool| {
         let lock = package
             .as_ref()
-            .and_then(|(here, graph)| here.lock(graph, ok, RUN_PASSES, limits.strict));
+            .and_then(|(here, graph)| here.lock(graph, ok, when, limits.strict));
         // Under `--strict` a lock that is not current is the error itself.
         if output == Output::Human && !limits.strict {
             print_lock_note(lock.as_ref());
@@ -563,9 +571,13 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         files_dir: None,
         entry_arguments: None,
         call_name: None,
+        sandbox: limits.sandbox().sandbox(true),
     };
+    // From inside the sandbox no lock is read or written: it is compared
+    // before, and a missing one stays missing.
+    let before = limits.sandboxed().then(|| lock(false));
     let report = run_source_with(&file, &source, &options);
-    let lock = lock(report.ok);
+    let lock = before.unwrap_or_else(|| lock(report.ok));
     let seal = report.audit_seal.clone();
     let mut code = emit(&with_lock(report, lock), output);
     if sarfarc::interpreter::output_lost() {
@@ -725,7 +737,9 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     // worker is told `--args-stdin` and gets them through a pipe. A file
     // of arguments the worker reads itself, and standard input it
     // inherits; either way at most the 64 MiB a call reads.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+    if let Role::Supervise(hard) =
+        hard::role(&limits.hard(LimitFlags::Run, None), limits.sandboxed())?
+    {
         let (worker_args, input) = match &arguments {
             Some((flag, value)) if flag == "--args" => (
                 args_through_stdin(args, args_at),
@@ -783,6 +797,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         audit,
         audit_key,
         audit_hard: limits.hard(LimitFlags::Run, None).audit(),
+        sandbox: limits.sandbox().sandbox(true),
         ..RunOptions::default()
     };
     let Some(function) = function.clone() else {
@@ -1028,7 +1043,10 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     if let Err(diagnostic) = ready_databases(&mut databases)? {
         return Ok(emit(&Report::failure("", vec![diagnostic]), output));
     }
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Test, options.max_steps))? {
+    if let Role::Supervise(hard) = hard::role(
+        &limits.hard(LimitFlags::Test, options.max_steps),
+        limits.sandboxed(),
+    )? {
         return Ok(supervise(Supervised {
             command: "test",
             args: args.to_vec(),
@@ -1050,6 +1068,12 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         max_output: limits.max_output,
         strict: limits.strict,
         max_source: limits.max_source,
+        // Only around the thread of each file's tests when there are more
+        // files: those that follow have still to be read.
+        sandbox: limits.sandbox().sandbox(
+            path.as_deref()
+                .is_some_and(|path| !Path::new(path).is_dir()),
+        ),
         ..RunOptions::default()
     };
     // Without a file or directory, inside a package: all of it (v0.59).
@@ -1511,7 +1535,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
     if limits.strict && file.is_none() {
         return Err("`sarfar check --strict` checks one file: name it".to_string());
     }
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Check, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Check, None), false)? {
         return Ok(supervise(Supervised {
             command: "check",
             args: args.to_vec(),
@@ -1596,6 +1620,8 @@ struct Limits {
     audit_key_file: Option<PathBuf>,
     /// The `--hard-*` flags as given.
     hard: Hard,
+    /// `--sandbox` as given.
+    sandbox: Option<sandbox::Mode>,
 }
 
 impl Limits {
@@ -1615,6 +1641,21 @@ impl Limits {
             source: self.max_source.unwrap_or(sarfarc::DEFAULT_STRICT_SOURCE),
         });
         Hard::resolve(self.hard, counted)
+    }
+
+    /// The sandbox of the run (v0.88): what `--sandbox` says, and under
+    /// `--strict` what this system has.
+    fn sandbox(&self) -> sandbox::Mode {
+        self.sandbox.unwrap_or(if self.strict {
+            sandbox::Mode::On
+        } else {
+            sandbox::Mode::Off
+        })
+    }
+
+    /// Whether the command puts one up, in its worker.
+    fn sandboxed(&self) -> bool {
+        self.sandbox() != sandbox::Mode::Off
     }
 
     fn any(&self) -> bool {
@@ -1664,6 +1705,14 @@ impl Limits {
         }
         if command == LimitFlags::Plain {
             return Ok(false);
+        }
+        // `check` runs nothing.
+        if command != LimitFlags::Check {
+            if let Some(value) = flag_value("--sandbox", arg, args, index)? {
+                once("--sandbox", self.sandbox.is_some())?;
+                self.sandbox = Some(sandbox::Mode::parse(&value)?);
+                return Ok(true);
+            }
         }
         // `sarfar test` reads `--max-steps` as `--timeout-steps`.
         if command != LimitFlags::Test {
@@ -1822,7 +1871,7 @@ fn cmd_audit(args: &[String]) -> Result<i32, String> {
     };
     // A log is text a program's run wrote: with hard limits it is read in
     // a worker.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None), false)? {
         return Ok(supervise(Supervised {
             command: "audit",
             args: args.to_vec(),
@@ -2267,7 +2316,7 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
         return Err("`--write` and `--check` cannot be used together".to_string());
     }
     let file = file.ok_or_else(|| "missing source file".to_string())?;
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None), false)? {
         return Ok(supervise(Supervised {
             command: "fmt",
             args: args.to_vec(),

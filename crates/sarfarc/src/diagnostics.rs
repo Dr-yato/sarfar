@@ -249,6 +249,8 @@ pub enum ErrorId {
     DatabaseNotGranted,
     /// A transaction begun inside another (v0.86).
     NestedTransaction,
+    /// A sandbox that is required and that the system does not have (v0.88).
+    Sandbox,
     /// The worker process of a command or of a `sarfar mcp` call ended
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
@@ -371,6 +373,7 @@ impl ErrorId {
         ErrorId::DatabaseType,
         ErrorId::DatabaseNotGranted,
         ErrorId::NestedTransaction,
+        ErrorId::Sandbox,
     ];
 
     pub fn code(self) -> &'static str {
@@ -489,6 +492,7 @@ impl ErrorId {
             ErrorId::DatabaseType => "SFR-E0125",
             ErrorId::DatabaseNotGranted => "SFR-E0126",
             ErrorId::NestedTransaction => "SFR-E0127",
+            ErrorId::Sandbox => "SFR-E0132",
         }
     }
 
@@ -608,6 +612,7 @@ impl ErrorId {
             ErrorId::DatabaseType => "sfr-e0125",
             ErrorId::DatabaseNotGranted => "sfr-e0126",
             ErrorId::NestedTransaction => "sfr-e0127",
+            ErrorId::Sandbox => "sfr-e0132",
         }
     }
 
@@ -717,7 +722,7 @@ impl ErrorId {
             ErrorId::DatabaseCall | ErrorId::DatabaseType | ErrorId::NestedTransaction => {
                 Category::Database
             }
-            ErrorId::DatabaseNotGranted => Category::Capability,
+            ErrorId::DatabaseNotGranted | ErrorId::Sandbox => Category::Capability,
         }
     }
 

@@ -11,7 +11,7 @@
 //! here knows the interpreter: `interpreter/db.rs` joins the two.
 
 use std::io::Read as _;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -69,6 +69,10 @@ pub struct Database {
     /// The password, once it was read ([`Databases::prepare`]).
     #[serde(skip)]
     secret: Option<Password>,
+    /// The addresses of the server, or why there are none, when they were
+    /// asked for before the first connection ([`Databases::locate`]).
+    #[serde(skip)]
+    pub(crate) located: Option<Result<Vec<SocketAddr>, String>>,
 }
 
 /// Where a database's server is.
@@ -220,6 +224,14 @@ impl Databases {
         Ok(())
     }
 
+    /// Look up the name of every server now, and keep the answers: inside
+    /// the sandbox (v0.88) neither `/etc/hosts` nor a name server is there.
+    pub(crate) fn locate(&mut self) {
+        for database in &mut self.granted {
+            database.located = Some(database.addresses());
+        }
+    }
+
     /// The database whose password is in the environment variable `name`,
     /// which no program may read, whatever the run grants.
     pub fn password_variable(&self, name: &str) -> Option<&Database> {
@@ -246,6 +258,19 @@ fn read_password_file(file: &std::path::Path) -> Result<Vec<u8>, String> {
 impl Database {
     pub(crate) fn secret(&self) -> Option<&Password> {
         self.secret.as_ref()
+    }
+
+    /// The addresses of the server: those [`Databases::locate`] found, else
+    /// looked up now. None for a Unix socket.
+    pub(crate) fn addresses(&self) -> Result<Vec<SocketAddr>, String> {
+        match (&self.located, &self.place) {
+            (Some(located), _) => located.clone(),
+            (None, Place::Unix { .. }) => Ok(Vec::new()),
+            (None, Place::Tcp { host, port }) => (host.as_str(), *port)
+                .to_socket_addrs()
+                .map(Iterator::collect)
+                .map_err(|err| err.to_string()),
+        }
     }
 
     /// `NAME=postgres://USER@HOST[:PORT]/DATABASE[?password_file=FILE]`,
@@ -361,6 +386,7 @@ impl Database {
             database,
             password,
             secret: None,
+            located: None,
         })
     }
 }

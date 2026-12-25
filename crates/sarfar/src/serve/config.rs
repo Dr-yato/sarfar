@@ -177,6 +177,7 @@ impl Config {
             ..RunOptions::default()
         }
         .with_strict_defaults();
+        limits.sandbox = limits.sandbox.or(Some(crate::sandbox::Mode::On));
         limits.max_steps = defaults.max_steps;
         limits.max_memory = defaults.max_memory;
         limits.max_output = defaults.max_output;

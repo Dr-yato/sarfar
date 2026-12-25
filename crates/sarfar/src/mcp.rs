@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::hard::{self, Hard};
+use crate::sandbox::Mode;
 use crate::scan;
 use sarfarc::audit::AuditHardLimits;
 use sarfarc::chain::{AuditKey, ChainedRecord};
@@ -51,8 +52,8 @@ use sarfarc::{
     check_source_with, definition_at_with, file_symbols_with, format_source, references_at_with,
     report_exit_code, run_source_with, test_source_with, type_at_with, Access, AuditOptions,
     AuditTo, Diagnostic, EnvAccess, FileSymbol, Imports, Input, Interface, Location, Report,
-    RunOptions, Span, TestReport, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY, DEFAULT_MCP_OUTPUT,
-    DEFAULT_MCP_STEPS, DEFAULT_STRICT_SOURCE, VERSION,
+    RunOptions, Sandbox, Span, TestReport, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY,
+    DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_SOURCE, VERSION,
 };
 use serde_json::{json, Map, Value};
 
@@ -133,6 +134,7 @@ struct Config {
     max_result: u64,
     /// The file with the key of the audit logs the server returns.
     audit_key_file: Option<PathBuf>,
+    sandbox: Mode,
 }
 
 impl Config {
@@ -143,6 +145,7 @@ impl Config {
             max_request: DEFAULT_MAX_REQUEST,
             max_result: DEFAULT_MAX_RESULT,
             audit_key_file: None,
+            sandbox: Mode::On,
         };
         let mut given: Vec<&str> = Vec::new();
         let mut index = 0;
@@ -155,6 +158,7 @@ impl Config {
                 "--max-request",
                 "--max-result",
                 "--audit-key-file",
+                "--sandbox",
             ] {
                 let Some(value) = crate::flag_value(flag, arg, args, &mut index)? else {
                     continue;
@@ -164,6 +168,10 @@ impl Config {
                 found = true;
                 if flag == "--audit-key-file" {
                     config.audit_key_file = Some(PathBuf::from(value));
+                    break;
+                }
+                if flag == "--sandbox" {
+                    config.sandbox = Mode::parse(&value)?;
                     break;
                 }
                 if flag == "--hard-seconds" {
@@ -182,7 +190,7 @@ impl Config {
             }
             if !found {
                 return Err(format!(
-                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, and `--audit-key-file FILE`; see docs/mcp.md)"
+                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, `--audit-key-file FILE`, and `--sandbox MODE`; see docs/mcp.md)"
                 ));
             }
             index += 1;
@@ -216,6 +224,22 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             )
         })?;
         let _ = AUDIT_KEY.set(key);
+    }
+    // What the sandbox of a call lacks here is said once. No tool call
+    // grants a database; this is for one that grants files.
+    if let Some(sandbox) = config.sandbox.sandbox(true) {
+        let lacks = (sandbox.missing)(&RunOptions {
+            read: Access::Everywhere,
+            ..RunOptions::default()
+        });
+        if sandbox.required {
+            if let Err(diagnostic) = sarfarc::sandbox_held("<sarfar mcp>", lacks) {
+                eprint!("{}", sarfarc::render_human(&[*diagnostic]));
+                return Ok(1);
+            }
+        } else if cfg!(target_os = "linux") && !lacks.is_empty() {
+            eprintln!("{}", crate::sandbox::note(&lacks));
+        }
     }
     eprintln!("sarfar mcp {VERSION}: serving the Model Context Protocol on stdin and stdout");
     let stdin = io::stdin();
@@ -315,8 +339,7 @@ fn answer(config: &Config, initialized: &mut bool, line: Arc<Vec<u8>>) -> Option
     let key = AUDIT_KEY
         .get()
         .map(|key| json!({"key": key.expose_hex(), "file": key.file().to_string_lossy()}));
-    let head =
-        json!({"initialized": *initialized, "review_hard": shown.review(), "audit_key": key});
+    let head = json!({"initialized": *initialized, "review_hard": shown.review(), "audit_key": key, "sandbox": config.sandbox});
     let ended = hard::run(hard::Job {
         args: vec![hard::REQUEST_JOB.to_string()],
         hard: limits,
@@ -433,6 +456,14 @@ pub fn work() -> i32 {
         _ if head["audit_key"].is_null() => {}
         _ => return internal(),
     }
+    // Around the whole worker, but for a batch, whose next call has a
+    // program and grants of its own.
+    let Ok(mode) = serde_json::from_value::<Mode>(head["sandbox"].clone()) else {
+        return internal();
+    };
+    let batch = input[end + 1..].trim_ascii().first() == Some(&b'[');
+    let _ = SANDBOX.set(mode.sandbox(!batch));
+    crate::sandbox::quiet();
     let mut server = Server { initialized };
     let reply = server
         .handle_line(&input[end + 1..])
@@ -456,6 +487,9 @@ static REVIEW_HARD: OnceLock<HardReviewLimits> = OnceLock::new();
 /// The key of the audit logs of this server (`--audit-key-file`), in the
 /// server and in its workers. No request can name, change, or read it.
 static AUDIT_KEY: OnceLock<AuditKey> = OnceLock::new();
+
+/// The sandbox of the calls of this server (`--sandbox`), in its workers.
+static SANDBOX: OnceLock<Option<Sandbox>> = OnceLock::new();
 
 /// The answer to a request whose worker was stopped or died, written by
 /// the server: for each request of the line that has an `id`, a tool
@@ -1123,6 +1157,8 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
             sarfarc::MAX_ARGUMENT_BYTES
         ));
     }
+    // The lock is read before: from inside the sandbox it cannot be.
+    let lock = lock_note(&args.options.imports);
     let mut report = run_source_with(&args.path, &args.source, &args.options);
     let exit_code = report_exit_code(&report);
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
@@ -1141,7 +1177,7 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     if let Some(seal) = &report.audit_seal {
         structured["audit_seal"] = json!(seal);
     }
-    if let Some(lock) = lock_note(&args.options.imports) {
+    if let Some(lock) = lock {
         structured["lock"] = json!(lock);
     }
     Ok(Outcome {
@@ -1183,6 +1219,7 @@ fn tool_call(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err("`numbers` must be true or false".to_string()),
     };
+    let lock = lock_note(&args.options.imports);
     let mut report = sarfarc::call_source_with(
         &args.path,
         &args.source,
@@ -1192,7 +1229,6 @@ fn tool_call(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         numbers,
     );
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
-    let lock = lock_note(&args.options.imports);
     let log = (args.audit == AuditShape::Text).then(|| log_text(&report.audit));
     let code = Some(report.exit_code());
     let text = crate::call_json(&report, code, lock.as_ref(), log.as_deref(), false);
@@ -1271,13 +1307,14 @@ fn lock_note(imports: &Imports) -> Option<LockNote> {
 
 fn tool_test(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     let args = Args::read(arguments, TEST_KEYS)?;
+    let lock = lock_note(&args.options.imports);
     let mut report = test_source_with(
         &args.path,
         &args.source,
         &args.options,
         args.filter.as_deref(),
     );
-    report.lock = lock_note(&args.options.imports).map(Box::new);
+    report.lock = lock.map(Box::new);
     for test in &mut report.tests {
         test.stdout = cap_output(std::mem::take(&mut test.stdout));
     }
@@ -1824,6 +1861,7 @@ impl Args {
                 files_dir,
                 entry_arguments: None,
                 call_name: None,
+                sandbox: SANDBOX.get().copied().flatten(),
             },
         })
     }

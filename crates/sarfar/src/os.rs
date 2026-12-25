@@ -30,6 +30,9 @@
 //! ([`count_stop_signals`]) and does not end the process, so that the
 //! server can end its calls first.
 //!
+//! And what [`crate::sandbox`] is made of ([`walls`]): Landlock and seccomp,
+//! on 64-bit Linux.
+//!
 //! On Windows the worker has the allocator's limit and nothing from the
 //! kernel; the process that started it enforces the times with its clock.
 
@@ -497,6 +500,245 @@ pub fn count_stop_signals() {
 /// How often this process was asked to end.
 pub fn stops_asked() -> usize {
     STOPS.load(Ordering::Relaxed)
+}
+
+/// The calls of the kernel a sandbox is made of. What is allowed and why is
+/// [`crate::sandbox`]'s; here are the numbers and layouts of the kernel's
+/// interface (`linux/landlock.h`, `linux/seccomp.h`, `linux/filter.h`).
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod walls {
+    use std::ffi::{c_int, c_long, c_ulong};
+    use std::fs::File;
+    use std::io::Error;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+
+    // The same numbers on every architecture.
+    const LANDLOCK_CREATE_RULESET: c_long = 444;
+    const LANDLOCK_ADD_RULE: c_long = 445;
+    const LANDLOCK_RESTRICT_SELF: c_long = 446;
+    const SECCOMP: c_long = if cfg!(target_arch = "x86_64") {
+        317
+    } else {
+        277
+    };
+
+    /// `struct landlock_ruleset_attr` as of ABI 6. An older kernel is told
+    /// the size it knows.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Handled {
+        /// The rights to files that are refused unless a rule gives them.
+        pub files: u64,
+        /// The same for TCP (ABI 4).
+        pub net: u64,
+        /// What is confined to the processes of the same sandbox (ABI 6).
+        pub scoped: u64,
+    }
+
+    /// `struct landlock_path_beneath_attr`, which the kernel has packed.
+    #[repr(C, packed)]
+    struct PathRule {
+        allowed: u64,
+        parent: c_int,
+    }
+
+    /// `struct landlock_net_port_attr`.
+    #[repr(C)]
+    struct PortRule {
+        allowed: u64,
+        port: u64,
+    }
+
+    /// Landlock's ABI on this kernel; 0 without Landlock.
+    pub fn landlock_abi() -> u32 {
+        // SAFETY: with no attributes, size 0, and flag 1
+        // (LANDLOCK_CREATE_RULESET_VERSION) the call only returns a number.
+        let abi = unsafe {
+            syscall(
+                LANDLOCK_CREATE_RULESET,
+                std::ptr::null::<Handled>(),
+                0usize,
+                1 as c_ulong,
+            )
+        };
+        u32::try_from(abi).unwrap_or(0)
+    }
+
+    /// Rules that are being written.
+    pub struct Rules(OwnedFd);
+
+    fn done(answer: c_long) -> Result<c_long, Error> {
+        if answer < 0 {
+            Err(Error::last_os_error())
+        } else {
+            Ok(answer)
+        }
+    }
+
+    impl Rules {
+        pub fn new(handled: Handled, abi: u32) -> Result<Rules, Error> {
+            let size = match abi {
+                0..=3 => 8usize,
+                4..=5 => 16,
+                _ => 24,
+            };
+            // SAFETY: `handled` is valid for reads of `size` bytes, at most
+            // its own size. The descriptor returned is new and nobody else's.
+            unsafe {
+                let made = done(syscall(
+                    LANDLOCK_CREATE_RULESET,
+                    &handled as *const Handled,
+                    size,
+                    0 as c_ulong,
+                ))?;
+                Ok(Rules(OwnedFd::from_raw_fd(made as c_int)))
+            }
+        }
+
+        /// Give `allowed` for the file `at`, or everything under it.
+        pub fn path(&self, at: &File, allowed: u64) -> Result<(), Error> {
+            let rule = PathRule {
+                allowed,
+                parent: at.as_raw_fd(),
+            };
+            // SAFETY: `rule` is what rule type 1 (LANDLOCK_RULE_PATH_BENEATH)
+            // reads, and both descriptors are open.
+            done(unsafe {
+                syscall(
+                    LANDLOCK_ADD_RULE,
+                    self.0.as_raw_fd() as c_long,
+                    1 as c_long,
+                    &rule as *const PathRule,
+                    0 as c_ulong,
+                )
+            })
+            .map(|_| ())
+        }
+
+        /// Give `allowed` for the TCP port `port`.
+        pub fn port(&self, port: u16, allowed: u64) -> Result<(), Error> {
+            let rule = PortRule {
+                allowed,
+                port: port.into(),
+            };
+            // SAFETY: `rule` is what rule type 2 (LANDLOCK_RULE_NET_PORT)
+            // reads, and the descriptor is open.
+            done(unsafe {
+                syscall(
+                    LANDLOCK_ADD_RULE,
+                    self.0.as_raw_fd() as c_long,
+                    2 as c_long,
+                    &rule as *const PortRule,
+                    0 as c_ulong,
+                )
+            })
+            .map(|_| ())
+        }
+
+        /// Hold the calling thread, and every thread and process it starts,
+        /// to these rules, for good.
+        pub fn hold_this_thread(&self) -> Result<(), Error> {
+            no_new_privileges()?;
+            // SAFETY: the descriptor is a ruleset's, and flags are 0.
+            done(unsafe {
+                syscall(
+                    LANDLOCK_RESTRICT_SELF,
+                    self.0.as_raw_fd() as c_long,
+                    0 as c_ulong,
+                )
+            })
+            .map(|_| ())
+        }
+    }
+
+    /// `PR_SET_NO_NEW_PRIVS`: no program the thread starts has more rights
+    /// than it. Landlock and seccomp ask for it.
+    fn no_new_privileges() -> Result<(), Error> {
+        let (one, zero) = (1 as c_ulong, 0 as c_ulong);
+        // SAFETY: option 38 reads these four numbers.
+        done(unsafe { super::prctl(38, one, zero, zero, zero) }.into()).map(|_| ())
+    }
+
+    /// `struct sock_filter`: one instruction of a filter.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Instruction {
+        pub code: u16,
+        pub yes: u8,
+        pub no: u8,
+        pub k: u32,
+    }
+
+    /// `struct sock_fprog`.
+    #[repr(C)]
+    struct Program {
+        len: u16,
+        filter: *const Instruction,
+    }
+
+    /// Whether this process may filter its system calls: a container can
+    /// refuse it, and an old kernel does not have it.
+    pub fn seccomp_available() -> bool {
+        const RET_KILL_PROCESS: u32 = 0x8000_0000;
+        // SAFETY: operation 2 (SECCOMP_GET_ACTION_AVAIL) reads one `u32`.
+        unsafe { syscall(SECCOMP, 2 as c_ulong, 0 as c_ulong, &RET_KILL_PROCESS) == 0 }
+    }
+
+    /// Hold the calling thread to `filter`, or with `every_thread` all of
+    /// the process, for good.
+    pub fn filter_calls(filter: &[Instruction], every_thread: bool) -> Result<(), Error> {
+        no_new_privileges()?;
+        let program = Program {
+            len: u16::try_from(filter.len()).map_err(|_| Error::other("the filter is too long"))?,
+            filter: filter.as_ptr(),
+        };
+        // SAFETY: operation 1 (SECCOMP_SET_MODE_FILTER) reads `program` and
+        // the instructions it points to, which outlive the call. Flag 1 is
+        // SECCOMP_FILTER_FLAG_TSYNC.
+        let answer = done(unsafe {
+            syscall(
+                SECCOMP,
+                1 as c_ulong,
+                c_ulong::from(every_thread),
+                &program as *const Program,
+            )
+        })?;
+        // The number of a thread that has a filter of its own.
+        if answer != 0 {
+            return Err(Error::other("a thread could not be held to the filter"));
+        }
+        Ok(())
+    }
+
+    /// The number of the calling thread.
+    pub fn thread_id() -> u32 {
+        const GETTID: c_long = if cfg!(target_arch = "x86_64") {
+            186
+        } else {
+            178
+        };
+        // SAFETY: the call takes nothing and cannot fail.
+        unsafe { syscall(GETTID) as u32 }
+    }
+
+    /// Any call of the kernel, for the tests of the walls.
+    #[cfg(test)]
+    pub fn attempt(number: u32, arguments: [u64; 6]) -> Result<i64, i32> {
+        let [a, b, c, d, e, f] = arguments;
+        // SAFETY: the tests pass only numbers, and pointers that are null or
+        // to memory they hold.
+        let answer = unsafe { syscall(number as c_long, a, b, c, d, e, f) };
+        done(answer).map_err(|err| err.raw_os_error().unwrap_or(0))
+    }
 }
 
 #[cfg(test)]

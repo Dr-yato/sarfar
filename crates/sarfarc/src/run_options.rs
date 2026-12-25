@@ -8,6 +8,9 @@
 
 use std::path::PathBuf;
 
+use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::span::Span;
+
 /// Options for [`crate::run_source_with`]. The default grants nothing: no
 /// arguments, empty standard input, output collected in the report, no
 /// file access, and no environment variables. It sets no step limit, and imports come from the directory
@@ -97,6 +100,29 @@ pub struct RunOptions {
     /// call's audit log. `None`: the header does not say, and the same call
     /// gives the same log, as for `sarfar call`.
     pub call_name: Option<CallName>,
+    /// What the operating system is asked to refuse the program once it is
+    /// checked (v0.88, `docs/security.md`, "The sandbox"). `None`: nothing.
+    pub sandbox: Option<Sandbox>,
+}
+
+/// The sandbox of a run (v0.88). This crate knows when it goes up, after
+/// the program was read and checked and before any of it runs; what it is
+/// made of is the caller's, since the calls of the operating system are.
+#[derive(Debug, Clone, Copy)]
+pub struct Sandbox {
+    /// A run that cannot have all of it does not start (`SFR-E0132`), and
+    /// the header of its audit log says that it was required.
+    pub required: bool,
+    /// Around the whole process, which can then only finish; else around
+    /// the thread the program runs on, for a process that has another
+    /// program to load afterwards.
+    pub whole: bool,
+    /// What this system lacks for a sandbox around a run with these
+    /// options, each in words that finish "this system lacks ...". Changes
+    /// nothing.
+    pub missing: fn(&RunOptions) -> Vec<String>,
+    /// Put the sandbox up, for good, and say what could not be.
+    pub raise: fn(&RunOptions) -> Vec<String>,
 }
 
 /// The name of one call among those of a server (`sarfar serve`). The
@@ -160,6 +186,32 @@ pub const DEFAULT_AUDIT_RECORDS: u64 = 100_000;
 pub const DEFAULT_AUDIT_BYTES: u64 = 64 << 20;
 
 impl RunOptions {
+    /// Before the log of a run is opened: refuse one whose required sandbox
+    /// this system does not have, and find the servers of the databases,
+    /// which cannot be done from inside of it.
+    pub(crate) fn before_sandbox(&mut self, path: &str) -> Result<(), Box<Diagnostic>> {
+        let Some(sandbox) = self.sandbox else {
+            return Ok(());
+        };
+        if sandbox.required {
+            sandbox_held(path, (sandbox.missing)(self))?;
+        }
+        self.databases.locate();
+        Ok(())
+    }
+
+    /// Put the sandbox up: the last thing before the program runs.
+    pub(crate) fn enter_sandbox(&self, path: &str) -> Result<(), Box<Diagnostic>> {
+        let Some(sandbox) = self.sandbox else {
+            return Ok(());
+        };
+        let missing = (sandbox.raise)(self);
+        if sandbox.required {
+            sandbox_held(path, missing)?;
+        }
+        Ok(())
+    }
+
     /// These options, with the default step, memory, and output limits
     /// filled in when `strict` is set and the limit is not (v0.79). A
     /// strict run is never unlimited. Without `strict`, unchanged.
@@ -173,6 +225,24 @@ impl RunOptions {
         }
         options
     }
+}
+
+/// `SFR-E0132` when a sandbox that is required lacks something.
+pub fn sandbox_held(path: &str, missing: Vec<String>) -> Result<(), Box<Diagnostic>> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(Box::new(Diagnostic::new(
+        path,
+        "",
+        ErrorId::Sandbox,
+        Span::point(1, 1),
+        format!(
+            "`--sandbox=required` asks for a sandbox, and this system lacks {}, so the program did not start",
+            missing.join("; and ")
+        ),
+        Some("Run it on 64-bit Linux 6.7 or later (x86-64 or ARM64) with Landlock switched on, where the container, if there is one, allows Landlock and seccomp. `--sandbox=on` runs it with what this system has.".to_string()),
+    )))
 }
 
 /// A size in bytes as `--max-memory` and `--max-output` take it (v0.79):

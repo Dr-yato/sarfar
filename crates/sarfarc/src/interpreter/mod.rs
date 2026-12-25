@@ -101,6 +101,21 @@ pub struct ExecOutput {
     pub memory_peak: u64,
 }
 
+impl ExecOutput {
+    /// Of a program that did not start.
+    pub(crate) fn stopped(diagnostic: Diagnostic) -> ExecOutput {
+        ExecOutput {
+            stdout: String::new(),
+            diagnostics: vec![diagnostic],
+            result: None,
+            steps: 0,
+            steps_over: 0,
+            stdout_cut: None,
+            memory_peak: 0,
+        }
+    }
+}
+
 /// Run `main` of a checked and lowered program (the library entry point,
 /// without an audit log).
 pub fn execute(
@@ -129,20 +144,12 @@ pub(crate) fn execute_audited(
 ) -> ExecOutput {
     let prepared = Prepared::new(program, types, checks, json);
     let Some(main_index) = prepared.main else {
-        return ExecOutput {
-            stdout: String::new(),
-            diagnostics: vec![internal(
-                file,
-                source,
-                Span::point(1, 1),
-                "interpreter started without a main block",
-            )],
-            result: None,
-            steps: 0,
-            steps_over: 0,
-            stdout_cut: None,
-            memory_peak: 0,
-        };
+        return ExecOutput::stopped(internal(
+            file,
+            source,
+            Span::point(1, 1),
+            "interpreter started without a main block",
+        ));
     };
     prepared.run(file, source, main_index, options, audit, false)
 }
@@ -163,20 +170,12 @@ pub(crate) fn execute_entry(
 ) -> ExecOutput {
     let prepared = Prepared::new(program, types, checks, json);
     let Some((_, index)) = prepared.tests.last() else {
-        return ExecOutput {
-            stdout: String::new(),
-            diagnostics: vec![internal(
-                file,
-                source,
-                Span::point(1, 1),
-                "a call of an entry has no code to run",
-            )],
-            result: None,
-            steps: 0,
-            steps_over: 0,
-            stdout_cut: None,
-            memory_peak: 0,
-        };
+        return ExecOutput::stopped(internal(
+            file,
+            source,
+            Span::point(1, 1),
+            "a call of an entry has no code to run",
+        ));
     };
     prepared.run(file, source, *index, options, audit, false)
 }

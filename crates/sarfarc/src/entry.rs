@@ -829,6 +829,10 @@ pub(crate) fn classify(
             requires_broken(file, source, func, &diag.message),
         );
     }
+    // Nothing of the program ran.
+    if diag.id == ErrorId::Sandbox.code() {
+        return (CallStatus::DoesNotStart, diag);
+    }
     if in_driver(diag.span.start.line) {
         let mut diag = diag;
         diag.file = file.to_string();
