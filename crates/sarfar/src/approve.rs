@@ -57,7 +57,7 @@ impl Flags {
 fn key(file: &Path) -> Result<ApprovalKey, Box<Diagnostic>> {
     ApprovalKey::read(file).map_err(|why| {
         let mut diagnostic = io_diagnostic(
-            &file.display().to_string(),
+            &approvals::file_name(&file.display().to_string()),
             &format!("{why}, so it is no key for approvals, and nothing was done"),
         );
         diagnostic.suggested_fix = Some(format!(
@@ -131,10 +131,11 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
             crate::once(arg, deny)?;
             deny = true;
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option `{arg}`"));
+            return Err(format!("unknown option `{}`", approvals::file_name(arg)));
         } else if file.is_some() {
             return Err(format!(
-                "unexpected argument `{arg}`: one question is answered at a time"
+                "unexpected argument `{}`: one question is answered at a time",
+                approvals::file_name(arg)
             ));
         } else {
             file = Some(arg.clone());
@@ -162,7 +163,8 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
         .map(|text| words("--reason", text, approvals::MAX_REASON))
         .transpose()?;
     let asks = !yes && !deny;
-    if asks && !std::io::stdin().is_terminal() {
+    // Both ways: who types an answer has to see the question.
+    if asks && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err("there is no terminal to ask on: look at the request here with a terminal, or answer with `--yes` or `--deny`".to_string());
     }
     let stopped = |diagnostic: Diagnostic| {
@@ -180,7 +182,8 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
     let request = match request {
         Ok(request) => request,
         Err(why) => {
-            let mut diagnostic = io_diagnostic(&file, &format!("{why}, so nothing was answered"));
+            let name = approvals::file_name(&file);
+            let mut diagnostic = io_diagnostic(&name, &format!("{why}, so nothing was answered"));
             diagnostic.suggested_fix = Some("Name the `.request.json` file that a run wrote into the directory of `--approvals DIR`, or a file with the exact text of `approval.request` in the report of a run.".to_string());
             return stopped(diagnostic);
         }
@@ -202,7 +205,7 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
     } else {
         print!(
             "\n{}\nApprove this? Type `yes` or `no`: ",
-            approvals::visible(&request.text)
+            approvals::set_in(&approvals::visible(&request.text))
         );
         let _ = std::io::stdout().flush();
         let mut line = String::new();
@@ -228,7 +231,7 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
     let to = dir.join(approvals::answer_name(&digest));
     if let Err(why) = approvals::replace(&to, &answer.to_text()) {
         return stopped(io_diagnostic(
-            &to.display().to_string(),
+            &approvals::file_name(&to.display().to_string()),
             &format!("the answer could not be written: {why}"),
         ));
     }
@@ -244,7 +247,7 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
             Verdict::Approved => ", for one time",
             Verdict::Denied => "",
         },
-        to.display()
+        approvals::file_name(&to.display().to_string())
     );
     Ok(0)
 }

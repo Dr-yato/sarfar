@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::value::Value;
 use super::{Rt, Vm};
-use crate::approvals::{self, Answer, Exact, Found, Named, Pending, Request};
+use crate::approvals::{self, Answer, Exact, Found, Named, Pending, Request, Verdict};
 use crate::audit::Event;
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::span::Span;
@@ -18,6 +18,12 @@ use crate::Interface;
 /// The steps a question costs besides its text and values: the files it
 /// reads and writes.
 const QUESTION_STEPS: u64 = 1_000;
+
+/// What one answer that a test gives takes until it is asked for: its text,
+/// and its place in a list that may have twice the room it needs.
+fn expected_size(text: &str) -> u64 {
+    super::record::text_size(text.len() as u64).saturating_add(128)
+}
 
 /// What a run asked, and what a test answers.
 #[derive(Default)]
@@ -36,6 +42,16 @@ pub(super) struct Asking {
     expected: VecDeque<(String, bool, Span)>,
     /// In a test: it stopped at a no that it expected.
     denied: bool,
+}
+
+impl Asking {
+    /// What the answers take that a test gave and nothing asked for yet.
+    pub(super) fn held(&self) -> u64 {
+        self.expected
+            .iter()
+            .map(|(text, ..)| expected_size(text))
+            .sum()
+    }
 }
 
 impl Vm<'_> {
@@ -83,6 +99,7 @@ impl Vm<'_> {
             (
                 file,
                 crate::sources::local_line(at.start.line),
+                at.start.column,
                 function.into_owned(),
             ),
             self.asking.number,
@@ -90,6 +107,9 @@ impl Vm<'_> {
             values,
         );
         let whole = request.to_text();
+        if whole.is_empty() {
+            return Err(self.internal(span, "a request for an approval cannot be written"));
+        }
         if whole.len() > approvals::MAX_REQUEST {
             return Err(self.too_long(characters, whole.len(), span));
         }
@@ -98,6 +118,7 @@ impl Vm<'_> {
         let store = self.io.options().approvals.store.as_ref();
         let mut found = store.map_or(Found::Nothing, |store| store.look(&digest, now));
         // The yes is used up before anything follows from it.
+        let mut unmarked = None;
         if let (Found::Yes(answer), Some(store)) = (&found, store) {
             match store.take(answer, now) {
                 Ok(true) => {
@@ -108,7 +129,8 @@ impl Vm<'_> {
                     return Ok(());
                 }
                 Ok(false) => found = Found::Used(answer.clone()),
-                Err(_) => {
+                Err(why) => {
+                    unmarked = Some(why);
                     found = Found::Invalid(
                         "that it is used now could not be written into the directory of approvals",
                     )
@@ -124,7 +146,11 @@ impl Vm<'_> {
         };
         let kept = match (&found, store) {
             (Found::No(_), _) | (_, None) => None,
-            (_, Some(store)) => Some(store.keep(&digest, &whole)),
+            // Another yes would end in the same way.
+            (_, Some(store)) => Some(match unmarked {
+                Some(why) => Err(why),
+                None => store.keep(&digest, &whole),
+            }),
         };
         self.note_approval(span, action, &digest, answer.as_ref())?;
         let stop = self.not_approved(&request, &digest, &found, kept, at);
@@ -192,7 +218,11 @@ impl Vm<'_> {
         }
         let why = match found {
             Found::Expired(answer) => {
-                format!("the yes of {} held until {}", by(answer), answer.until)
+                let what = match answer.answer {
+                    Verdict::Approved => "yes",
+                    Verdict::Denied => "no",
+                };
+                format!("the {what} of {} held until {}", by(answer), answer.until)
             }
             Found::Used(answer) => format!(
                 "the yes of {} was good for one time, and a run has used it",
@@ -238,7 +268,7 @@ impl Vm<'_> {
                 format!("A person who holds the key decides, with `sarfar approve {} --key-file KEY` in the directory of approvals of this server. Then make the same call again, with the same arguments: whoever calls cannot approve.", approvals::request_name(digest))
             }
             (Some(Ok(file)), _) => format!("A person who holds the key reads the question and answers it with `sarfar approve {} --key-file KEY`. Then start the program again in the same way: the yes is for this text, these values, this program, and these arguments, and for one time.", file.display()),
-            (Some(Err(why)), _) => format!("The question could not be written into the directory of approvals: {why}. Make room there, or let this process write there, and start again."),
+            (Some(Err(why)), _) => format!("The directory of approvals takes no file: {why}. Make room there, or let this process write there, and start again."),
             (None, Interface::Mcp) => "This server was started without approvals, so no call goes past this step. A person who wants them starts it with `sarfar mcp --approvals DIR --approval-key-file KEY` (docs/approvals.md). `approval.request` in the result is the question.".to_string(),
             (None, _) => "Start it with `--approvals DIR --approval-key-file KEY`: the question goes into DIR, and a person who holds the key answers it with `sarfar approve` (docs/approvals.md).".to_string(),
         };
@@ -255,7 +285,7 @@ impl Vm<'_> {
         if !self.in_test {
             return Err(self.internal(span, "a test's answer outside a test"));
         }
-        self.budget.add(super::record::text_size(text.len() as u64));
+        self.budget.add(expected_size(&text));
         self.asking.expected.push_back((text, yes, span));
         self.stack.push(Value::Bool(true));
         Ok(())

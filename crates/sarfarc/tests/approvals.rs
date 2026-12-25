@@ -325,7 +325,12 @@ fn the_time_of_an_answer_is_kept() {
     assert_eq!(desk.call(PAY, ARGS).status, CallStatus::Returned);
     // A no ends too, and then it is asked again.
     desk.answer(&asked, Verdict::Denied, now() - 2 * HOUR * 1000, HOUR, &key);
-    assert_eq!(desk.call(PAY, ARGS).status, CallStatus::NeedsApproval);
+    let report = desk.call(PAY, ARGS);
+    assert_eq!(report.status, CallStatus::NeedsApproval);
+    assert!(
+        report.diagnostics[0].message.contains("the no of \"ann\""),
+        "{report:?}"
+    );
 }
 
 #[test]
@@ -479,17 +484,19 @@ fn no_program_reaches_the_key_or_the_directory() {
         let report = run_source_with("pay.sfr", &source, &options);
         assert!(report.stdout.contains(says), "{code}: {report:?}");
     }
-    // Nor does an audit log go over one of them.
-    for file in [&key, &answer] {
+    // Nor does an audit log go over one of them, or among them.
+    std::fs::create_dir(desk.dir.join("other")).unwrap();
+    let new = desk.dir.join("other/../asked/log");
+    for file in [&key, &answer, &new] {
         options.audit = Some(AuditOptions {
             to: AuditTo::File(file.clone()),
             max_records: 10,
             max_bytes: 1000,
         });
-        let before = std::fs::read(file).unwrap();
+        let before = std::fs::read(file).ok();
         let report = run_source_with("pay.sfr", "main {\n    echo(1)\n}\n", &options);
         assert_eq!(report.diagnostics[0].id, "SFR-E0024", "{report:?}");
-        assert_eq!(std::fs::read(file).unwrap(), before);
+        assert_eq!(std::fs::read(file).ok(), before);
     }
 }
 
@@ -516,7 +523,7 @@ fn a_directory_that_takes_nothing_lets_nobody_through() {
             .suggested_fix
             .as_ref()
             .unwrap()
-            .contains("could not be written"),
+            .contains("takes no file"),
         "{report:?}"
     );
 }
@@ -640,6 +647,101 @@ fn nothing_a_program_writes_can_hide_in_what_is_shown() {
 }
 
 #[test]
+fn no_line_of_what_is_shown_is_broken_by_the_terminal() {
+    // A terminal breaks a line that is too wide where it likes, and what is
+    // behind the break would stand where only the lines of `sarfar` do.
+    let desk = Desk::new();
+    let long = |text: &str| text.repeat(300 / text.chars().count());
+    for vendor in [
+        long("x  the question:  "),
+        long("\u{4ed8}"),
+        long("\u{1f4b6}a"),
+    ] {
+        let args = serde_json::json!({"vendor": vendor, "cents": 500}).to_string();
+        // A client of `sarfar mcp` names the file as it likes.
+        let name = format!("{}.sfr", long("a  digest:  "));
+        let report = call_source_with(&name, PAY, "pay", &args, &desk.options(), false);
+        let request = Request::read(&report.approval.unwrap().request.unwrap()).unwrap();
+        let shown = request.shown();
+        for line in shown.lines() {
+            let columns: usize = line.chars().map(|c| 1 + usize::from(c >= '\u{1100}')).sum();
+            assert!(columns <= 78, "{columns}: {line}");
+        }
+        let heads = |line: &&str| line.starts_with("  ") && !line.starts_with("    ");
+        assert_eq!(
+            shown.lines().filter(heads).count(),
+            if vendor.is_ascii() { 8 } else { 9 }
+        );
+    }
+    // Digits next to letters written from right to left can change places.
+    let shown = |vendor: &str| {
+        let args = serde_json::json!({"vendor": vendor, "cents": 500}).to_string();
+        let request = desk.call(PAY, &args).approval.unwrap().request.unwrap();
+        Request::read(&request).unwrap().shown()
+    };
+    assert!(shown("\u{5d0}\u{5d1} 7").contains("from right to left"));
+    assert!(!shown("M\u{fc}ller").contains("from right to left"));
+}
+
+#[test]
+fn two_calls_on_one_line_are_two_questions() {
+    let desk = Desk::new();
+    let day = desk.dir.join("day");
+    let source = format!(
+        r#"@entry
+pay(vendor: string, cents: int) -> string {{
+    refund := match read_file({:?}) {{
+        Ok(text) {{ text == "refund" }}
+        Err(error) {{ false }}
+    }}
+    if refund {{ require_approval("Go on?") }} else {{ require_approval("Go on?") }}
+    return "done"
+}}
+"#,
+        day.to_str().unwrap()
+    );
+    let mut options = desk.options();
+    options.read = Access::Everywhere;
+    let call = || call_source_with("pay.sfr", &source, "pay", ARGS, &options, false);
+    std::fs::write(&day, "pay").unwrap();
+    let asked = digest(&call());
+    desk.approve(&asked);
+    std::fs::write(&day, "refund").unwrap();
+    assert_ne!(digest(&call()), asked);
+    std::fs::write(&day, "pay").unwrap();
+    assert_eq!(call().status, CallStatus::Returned);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_else_stands_in_the_directory_neither_holds_a_run_up_nor_leads_it_away() {
+    let desk = Desk::new();
+    let asked = digest(&desk.call(PAY, ARGS));
+    let request = desk.asked().join(request_name(&asked));
+    std::fs::remove_file(&request).unwrap();
+    // A pipe, which nobody writes to, in the place of the question.
+    let made = std::process::Command::new("mkfifo").arg(&request).status();
+    assert!(made.unwrap().success());
+    let (done, waits) = std::sync::mpsc::channel();
+    let options = desk.options();
+    std::thread::spawn(move || {
+        let report = call_source_with("pay.sfr", PAY, "pay", ARGS, &options, false);
+        let _ = done.send(report.status);
+    });
+    let status = waits.recv_timeout(std::time::Duration::from_secs(60));
+    assert_eq!(status, Ok(CallStatus::NeedsApproval));
+    assert!(std::fs::metadata(&request).unwrap().is_file());
+    // A link under the name of the new file, as far as it can be guessed.
+    std::fs::remove_file(&request).unwrap();
+    let away = desk.dir.join("away");
+    let guessed = request.with_extension(format!("{}.tmp", std::process::id()));
+    std::os::unix::fs::symlink(&away, guessed).unwrap();
+    assert_eq!(digest(&desk.call(PAY, ARGS)), asked);
+    assert!(std::fs::metadata(&request).unwrap().is_file());
+    assert!(!away.exists());
+}
+
+#[test]
 fn a_request_that_is_not_as_a_run_wrote_it_is_not_shown() {
     let desk = Desk::new();
     let report = desk.call(PAY, ARGS);
@@ -653,6 +755,13 @@ fn a_request_that_is_not_as_a_run_wrote_it_is_not_shown() {
         ("-v1\"", "-v2\""),
         (",\"text\"", ", \"text\""),
         ("\"number\":1", "\"number\":1,\"number\":2"),
+        // What a run fills in itself, with words in its place.
+        ("\"number\":1", "\"number\":0"),
+        ("\"line\":3", "\"line\":0"),
+        ("\"column\":5", "\"column\":0"),
+        ("arguments_sha256\":\"", "arguments_sha256\":\"approved "),
+        ("\"sha256\":\"", "\"sha256\":\"approved "),
+        ("},\"file\":\"pay.sfr\"", "},\"file\":\"other.sfr\""),
     ] {
         let changed = good.replacen(from, to, 1);
         assert_ne!(changed, good);
@@ -689,6 +798,11 @@ fn steps_and_memory_count() {
     options.max_memory = Some(40_000);
     let report = run_source_with("pay.sfr", source, &options);
     assert_eq!(report.diagnostics[0].id, "SFR-E0109", "{report:?}");
+    // What a test expects counts too, until it is asked for.
+    let source = "test \"t\" {\n    mut x := \"a\"\n    while len(x) < 10000 {\n        x = x + x\n    }\n    for i in 0..300 {\n        expect_approved(\"{x}{i}\")\n    }\n    assert(false)\n}\n";
+    options.max_memory = Some(1_000_000);
+    let report = sarfarc::test_source_with("t.sfr", source, &options, None);
+    assert_eq!(report.tests[0].diagnostics[0].id, "SFR-E0109", "{report:?}");
 }
 
 #[test]

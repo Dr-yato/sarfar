@@ -157,12 +157,12 @@ What it does not give: TLS; a limit on what the granted user may do, which is th
 A program marks a step with `require_approval("Pay {total} to {vendor}?")`, and no run goes past it without a yes that a person gave for exactly this ([approvals.md](approvals.md)). In short:
 
 - **There is one way past the call.** It returns only after a yes, and every other end is the end of the run (`SFR-E0128`, `SFR-E0129`), so a program cannot overlook a no. An open transaction is rolled back.
-- **The yes is for a hash of everything that was asked**: the text, every value, the place, every source file, the entry and its arguments, and which question of the run it is. The run computes the hash itself and never trusts the file that a person was shown.
+- **The yes is for a hash of everything that was asked**: the text, every value, the place to the column, every source file, the entry and its arguments, and which question of the run it is. The run computes the hash itself and never trusts the file that a person was shown.
 - **An answer is an HMAC-SHA-256 with a key**, compared in a time that says nothing, with a time at which it ends. The key and the directory are withheld from the program like the key of the audit logs, whatever the grants, and are on no command line of a worker and in no message.
-- **It counts one time.** A file created for each use, which only one run can create, is on the disk before the program goes on.
-- **The person sees what they approve.** `sarfar approve` shows every value apart from the text, and every character that a terminal obeys or a reader does not see as its number.
+- **It counts one time.** A file created for each use, which only one run can create, is on the disk, with its name in the directory, before the program goes on.
+- **The person sees what they approve.** `sarfar approve` shows every value apart from the text, and every character that a terminal obeys or a reader does not see as its number, in lines that a terminal of 80 columns does not break.
 
-What it does not give: protection from whoever starts the process, who can choose the key and the program, so the key belongs to a user the agent is not, and so do the database's password and whatever else the step needs; protection from a holder of the key, since the one who checks can also approve; a question where the program asks none, which is what the review shows; and a promise that nothing outside of the request changed since. Whoever can write into the directory can repeat a yes until its time is over.
+What it does not give: protection from whoever starts the process, who can choose the key and the program, so the key belongs to a user the agent is not, and so do the database's password and whatever else the step needs; protection from a holder of the key, since the one who checks can also approve; a question where the program asks none, which is what the review shows; a promise that nothing outside of the request changed since; and a person's yes in a test, whose `expect_approved` lets the step go ahead with whatever `sarfar test` was granted. Whoever can write into the directory can repeat a yes until its time is over.
 
 ## Contracts (v0.74)
 
