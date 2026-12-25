@@ -340,9 +340,12 @@ impl<'a> Vm<'a> {
         let Some(frame) = self.frames.last_mut() else {
             return;
         };
-        let room = frame.loops.capacity();
-        frame.loops.push(state);
-        let grown = (frame.loops.capacity() - room) as u64;
+        self.loops.push(state);
+        let room = frame.loops.room;
+        if self.loops.len() - frame.loops.base as usize > room as usize {
+            frame.loops.room = (room * 2).max(4);
+        }
+        let grown = u64::from(frame.loops.room - room);
         self.budget.add(bytes + grown * LOOP_BYTES);
     }
 
@@ -350,7 +353,7 @@ impl<'a> Vm<'a> {
     /// goes with it.
     #[inline(always)]
     pub(super) fn pop_loop(&mut self) {
-        let Some(state) = self.frames.last_mut().and_then(|frame| frame.loops.pop()) else {
+        let Some(state) = self.loops.pop() else {
             return;
         };
         if self.budget.on {

@@ -1308,7 +1308,7 @@ impl<'a> Vm<'a> {
         if empty {
             return Some(walk.after);
         }
-        self.frames.last_mut()?.loops.push(state);
+        self.push_loop(state);
         Some(body)
     }
 

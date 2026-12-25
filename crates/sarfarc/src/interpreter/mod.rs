@@ -293,9 +293,8 @@ struct Ensures {
 }
 
 /// What a frame is running (v0.74).
+/// What a frame that checks a contract checks. Every other frame has none.
 enum FrameKind {
-    /// A function, a closure, `main`, a test, or the constants.
-    Code,
     /// The `ensures` clauses of a function that has just returned. With a
     /// shape, the value checked came out of `Result.Ok` and goes back in.
     Ensures(Option<Rc<Shape>>),
@@ -563,12 +562,13 @@ impl Prepared {
                 scope_base: 0,
                 base: 0,
                 stack_base: 0,
-                loops: Vec::new(),
+                loops: Loops::default(),
                 call_span: None,
-                kind: FrameKind::Code,
+                kind: None,
             }],
             scopes: Vec::new(),
             slots: Vec::new(),
+            loops: Vec::new(),
             base: 0,
             var_names: &self.var_names,
             holder_name: self.holder_name,
@@ -614,9 +614,9 @@ impl Prepared {
                 scope_base: vm.scopes.len(),
                 base: vm.base,
                 stack_base: 0,
-                loops: Vec::new(),
+                loops: Loops::default(),
                 call_span: None,
-                kind: FrameKind::Code,
+                kind: None,
             }];
             // A step limit is for `main` or the test (v0.40). Constants
             // cannot loop or call, so computing them always ends, and it
@@ -668,6 +668,26 @@ struct CompiledFn {
     simple_params: bool,
 }
 
+/// The loops of a frame, which are among those of every frame in
+/// `Vm::loops`.
+#[derive(Clone, Copy, Default)]
+struct Loops {
+    base: u32,
+    /// The room the memory model counts for them: that of the list each
+    /// frame had until v0.83, which doubled as it filled.
+    room: u32,
+}
+
+impl Loops {
+    #[inline(always)]
+    fn at(base: usize) -> Loops {
+        Loops {
+            base: base as u32,
+            room: 0,
+        }
+    }
+}
+
 struct Frame {
     func: usize,
     ip: usize,
@@ -678,13 +698,13 @@ struct Frame {
     /// to it, because `?` (v0.17) can return from the middle of an expression
     /// with partial operands still on the stack.
     stack_base: usize,
-    loops: Vec<Loop>,
+    loops: Loops,
     /// The call that made this frame; `None` for `main` or a test. Used to
     /// report a stop inside the prelude where the program called it (v0.35).
     /// For a frame that checks a contract (v0.74), what is being checked:
     /// the `return`, the struct literal, or the assignment.
     call_span: Option<Span>,
-    kind: FrameKind,
+    kind: Option<Box<FrameKind>>,
 }
 
 type Rt<T> = Result<T, Box<Diagnostic>>;
@@ -710,6 +730,8 @@ struct Vm<'a> {
     /// op that names it holds, at any depth of blocks and of recursion.
     scopes: Vec<Scope>,
     slots: Vec<Slot>,
+    /// The loops that are running, in every frame (v0.84).
+    loops: Vec<Loop>,
     /// Where the running frame's variables begin in `slots`.
     base: usize,
     var_names: &'a [Name],
@@ -1364,7 +1386,7 @@ impl<'a> Vm<'a> {
             }
             Op::RepeatNext { body, span } => {
                 let frame = self.frames.last_mut().expect("frame");
-                let done = match frame.loops.last_mut() {
+                let done = match self.loops.last_mut() {
                     Some(Loop::Repeat { left }) => {
                         *left -= 1;
                         *left == 0
@@ -1525,7 +1547,7 @@ impl<'a> Vm<'a> {
             },
             Op::ForNext { body } => {
                 let frame = self.frames.last_mut().expect("frame");
-                let done = match frame.loops.last_mut() {
+                let done = match self.loops.last_mut() {
                     Some(Loop::For { items, index, .. }) => {
                         *index += 1;
                         *index >= items.len()
@@ -1560,63 +1582,60 @@ impl<'a> Vm<'a> {
                 }
             }
             Op::BindIter { span } => {
-                let (var, item, position) =
-                    match self.frames.last().and_then(|frame| frame.loops.last()) {
-                        Some(Loop::For {
-                            items,
-                            index,
-                            var,
-                            index_var,
-                            keys,
-                        }) => (
-                            *var,
-                            items[*index].clone(),
-                            index_var.map(|var| {
-                                let position = match keys {
-                                    Some(keys) => keys[*index].clone(),
-                                    None => Value::Int(*index as i64),
-                                };
-                                (var, position)
-                            }),
-                        ),
-                        Some(Loop::ForLoan {
-                            slot,
-                            owner,
-                            path,
-                            index,
-                            var,
-                            index_var,
-                            keys,
-                            ..
-                        }) => {
-                            let mut path = path.clone();
-                            // A map's value is lent by its key, which the
-                            // first name gets as a copy (v0.51).
+                let (var, item, position) = match self.loops.last() {
+                    Some(Loop::For {
+                        items,
+                        index,
+                        var,
+                        index_var,
+                        keys,
+                    }) => (
+                        *var,
+                        items[*index].clone(),
+                        index_var.map(|var| {
                             let position = match keys {
-                                Some(keys) => {
-                                    path.push(RefStep::Key(Rc::clone(&keys[*index])));
-                                    keys[*index].to_value()
-                                }
-                                None => {
-                                    path.push(RefStep::At(*index));
-                                    Value::Int(*index as i64)
-                                }
+                                Some(keys) => keys[*index].clone(),
+                                None => Value::Int(*index as i64),
                             };
-                            (
-                                *var,
-                                Value::Ref {
-                                    slot: *slot,
-                                    name: Rc::clone(owner),
-                                    path,
-                                },
-                                index_var.map(|var| (var, position)),
-                            )
-                        }
-                        Some(Loop::Range { current, var, .. }) => {
-                            (*var, Value::Int(*current), None)
-                        }
-                        _ => return Err(self.internal(span, "missing for binding")),
-                    };
+                            (var, position)
+                        }),
+                    ),
+                    Some(Loop::ForLoan {
+                        slot,
+                        owner,
+                        path,
+                        index,
+                        var,
+                        index_var,
+                        keys,
+                        ..
+                    }) => {
+                        let mut path = path.clone();
+                        // A map's value is lent by its key, which the
+                        // first name gets as a copy (v0.51).
+                        let position = match keys {
+                            Some(keys) => {
+                                path.push(RefStep::Key(Rc::clone(&keys[*index])));
+                                keys[*index].to_value()
+                            }
+                            None => {
+                                path.push(RefStep::At(*index));
+                                Value::Int(*index as i64)
+                            }
+                        };
+                        (
+                            *var,
+                            Value::Ref {
+                                slot: *slot,
+                                name: Rc::clone(owner),
+                                path,
+                            },
+                            index_var.map(|var| (var, position)),
+                        )
+                    }
+                    Some(Loop::Range { current, var, .. }) => (*var, Value::Int(*current), None),
+                    _ => return Err(self.internal(span, "missing for binding")),
+                };
                 self.charge(&item);
                 // `for i, x in xs` (v0.28): the position first.
                 if let Some((index_var, position)) = position {
@@ -1674,7 +1693,7 @@ impl<'a> Vm<'a> {
                     // the `Err` of the decode: the data was wrong, not
                     // the program.
                     if matches!(
-                        self.frames.last().map(|frame| &frame.kind),
+                        self.frames.last().and_then(|frame| frame.kind.as_deref()),
                         Some(FrameKind::Decoded(_))
                     ) {
                         return self.decoded_broken(clause);
@@ -1774,9 +1793,9 @@ impl<'a> Vm<'a> {
             scope_base: self.scopes.len(),
             base: self.slots.len(),
             stack_base: self.stack.len(),
-            loops: Vec::new(),
+            loops: Loops::at(self.loops.len()),
             call_span: Some(span),
-            kind: FrameKind::Code,
+            kind: None,
         });
         self.push_scope();
         for (param, value) in func.params.iter().zip(args) {
@@ -1856,9 +1875,9 @@ impl<'a> Vm<'a> {
                 scope_base: self.scopes.len(),
                 base: self.slots.len(),
                 stack_base: self.stack.len(),
-                loops: Vec::new(),
+                loops: Loops::at(self.loops.len()),
                 call_span: Some(span),
-                kind: FrameKind::Ensures(wrap),
+                kind: Some(Box::new(FrameKind::Ensures(wrap))),
             });
             self.push_scope();
             for (param, value) in funcs[checker].params.iter().zip(bound) {
@@ -1943,9 +1962,9 @@ impl<'a> Vm<'a> {
             scope_base: self.scopes.len(),
             base: self.slots.len(),
             stack_base: self.stack.len(),
-            loops: Vec::new(),
+            loops: Loops::at(self.loops.len()),
             call_span: Some(span),
-            kind,
+            kind: Some(Box::new(kind)),
         });
         self.push_scope();
         Ok(())
@@ -1998,19 +2017,19 @@ impl<'a> Vm<'a> {
         let Some(value) = value else {
             return Err(self.internal(at, "a contract lost the value it checked"));
         };
-        match frame.kind {
-            FrameKind::Ensures(Some(shape)) => {
+        match frame.kind.map(|kind| *kind) {
+            Some(FrameKind::Ensures(Some(shape))) => {
                 self.budget.add(record::places(1));
                 self.stack.push(Value::Struct {
                     shape,
                     fields: Fields(vec![value]),
                 });
             }
-            FrameKind::Ensures(None) | FrameKind::Built => self.stack.push(value),
-            FrameKind::Assigned(_) => {}
+            Some(FrameKind::Ensures(None) | FrameKind::Built) => self.stack.push(value),
+            Some(FrameKind::Assigned(_)) => {}
             // The next struct of the decoded value, or the value itself.
-            FrameKind::Decoded(decoding) => return self.check_next(*decoding),
-            FrameKind::Code => return Err(self.internal(at, "a contract ended outside its frame")),
+            Some(FrameKind::Decoded(decoding)) => return self.check_next(*decoding),
+            None => return Err(self.internal(at, "a contract ended outside its frame")),
         }
         Ok(())
     }
@@ -2026,8 +2045,8 @@ impl<'a> Vm<'a> {
         let at = self.user_span(frame.call_span.unwrap_or(clause.span));
         let owner = &clause.owner;
         let cond = &clause.cond;
-        let (what, fix) = match (&frame.kind, clause.kind) {
-            (FrameKind::Assigned(whole), _) => (
+        let (what, fix) = match (frame.kind.as_deref(), clause.kind) {
+            (Some(FrameKind::Assigned(whole)), _) => (
                 format!("after this assignment the `{owner}` does not meet"),
                 match whole {
                     Some(whole) => {

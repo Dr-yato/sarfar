@@ -44,7 +44,11 @@ impl Vm<'_> {
     #[inline(always)]
     pub(super) fn leave_frame(&mut self, depth: usize) {
         self.uncount_loops(depth);
+        let loops = self.frames[depth].loops.base as usize;
         self.frames.truncate(depth);
+        if self.loops.len() > loops {
+            self.loops.truncate(loops);
+        }
         self.base = self.frames[depth - 1].base;
     }
 
@@ -53,10 +57,7 @@ impl Vm<'_> {
     #[inline(always)]
     fn uncount_loops(&mut self, depth: usize) {
         if self.budget.on {
-            let room = self
-                .frames
-                .get(depth)
-                .map_or(0, |frame| frame.loops.capacity());
+            let room = self.frames.get(depth).map_or(0, |frame| frame.loops.room);
             self.budget.free(room as u64 * LOOP_BYTES);
         }
     }
@@ -73,6 +74,9 @@ impl Vm<'_> {
     pub(super) fn pop_frame(&mut self) -> Option<Frame> {
         self.uncount_loops(self.frames.len().saturating_sub(1));
         let frame = self.frames.pop();
+        if let Some(frame) = &frame {
+            self.loops.truncate(frame.loops.base as usize);
+        }
         self.base = self.frames.last().map_or(0, |frame| frame.base);
         frame
     }
@@ -93,7 +97,17 @@ impl Vm<'_> {
             let start = scope.start;
             self.uncount(start, self.scopes.len() - 1);
             self.scopes.pop();
-            self.slots.truncate(start);
+            self.drop_slots(start);
+        }
+    }
+
+    /// Drop the variables from `start` on.
+    #[inline(always)]
+    fn drop_slots(&mut self, start: usize) {
+        while self.slots.len() > start {
+            if let Some(value) = self.slots.pop().and_then(|slot| slot.value) {
+                super::hot::let_go(value);
+            }
         }
     }
 
@@ -103,7 +117,7 @@ impl Vm<'_> {
         if let Some(scope) = self.scopes.get(len) {
             let start = scope.start;
             self.uncount(start, len);
-            self.slots.truncate(start);
+            self.drop_slots(start);
             self.scopes.truncate(len);
             // The room a deep recursion leaves behind is given back: the
             // memory model counts none for it.

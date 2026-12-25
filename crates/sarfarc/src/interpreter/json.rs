@@ -303,7 +303,7 @@ impl Vm<'_> {
         let Some(frame) = self.pop_frame() else {
             return Err(self.internal(clause.span, "a contract ended outside its frame"));
         };
-        let FrameKind::Decoded(decoding) = frame.kind else {
+        let Some(FrameKind::Decoded(decoding)) = frame.kind.map(|kind| *kind) else {
             return Err(self.internal(clause.span, "a decode ended outside its frame"));
         };
         let path = self.json_path(decoding.slot, &decoding.at);

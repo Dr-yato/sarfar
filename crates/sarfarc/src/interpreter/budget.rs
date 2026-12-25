@@ -464,24 +464,24 @@ impl Vm<'_> {
         for frame in &self.frames {
             add(FRAME_BYTES);
             // Each running loop's state, its names, and a loan's path.
-            add(frame.loops.capacity() as u64 * LOOP_BYTES);
-            for state in &frame.loops {
-                add(loop_names(state, self.var_names));
-                match state {
-                    Loop::For { items, keys, .. } => {
-                        for item in items.iter().chain(keys.iter().flatten()) {
-                            add(size(item));
-                        }
+            add(u64::from(frame.loops.room) * LOOP_BYTES);
+        }
+        for state in &self.loops {
+            add(loop_names(state, self.var_names));
+            match state {
+                Loop::For { items, keys, .. } => {
+                    for item in items.iter().chain(keys.iter().flatten()) {
+                        add(size(item));
                     }
-                    Loop::ForLoan {
-                        keys: Some(keys), ..
-                    } => {
-                        for key in keys {
-                            add(key_size(key));
-                        }
-                    }
-                    _ => {}
                 }
+                Loop::ForLoan {
+                    keys: Some(keys), ..
+                } => {
+                    for key in keys {
+                        add(key_size(key));
+                    }
+                }
+                _ => {}
             }
         }
         total

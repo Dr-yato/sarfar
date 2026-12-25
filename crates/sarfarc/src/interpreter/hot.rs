@@ -40,7 +40,7 @@ use super::reads::{self, FieldAt, Reads};
 use super::record::{places, text_size};
 use super::slots::{table_room, Scope, Slot, Var};
 use super::value::{display_value, weight, Fields, Name, RefStep, Shape, Steps, Value};
-use super::{CompiledFn, Frame, FrameKind, Vm};
+use super::{CompiledFn, Frame, Loops, Vm};
 use crate::ast::{BinOp, Builtin};
 use crate::span::Span;
 
@@ -832,7 +832,7 @@ impl<'a> Vm<'a> {
                     Hot::Turn => {
                         let mut position = None;
                         let (next, base) = (self.slots.len(), self.base);
-                        let (var, value) = match self.frames[depth].loops.last_mut() {
+                        let (var, value) = match self.loops.last_mut() {
                             Some(Loop::Range { current, var, .. }) => (*var, Value::Int(*current)),
                             Some(Loop::For {
                                 items,
@@ -874,7 +874,7 @@ impl<'a> Vm<'a> {
                                     index_var,
                                     reads,
                                     ..
-                                }) = self.frames[depth].loops.last()
+                                }) = self.loops.last()
                                 else {
                                     leave!()
                                 };
@@ -918,7 +918,7 @@ impl<'a> Vm<'a> {
                     Hot::NextTurn(body) | Hot::Next(body) => {
                         let ops = if matches!(*op, Hot::Next(_)) { 1 } else { 2 };
                         check!(self.spare::<COUNTS>(ops, 0));
-                        let again = match self.frames[depth].loops.last_mut() {
+                        let again = match self.loops.last_mut() {
                             Some(Loop::Range {
                                 current,
                                 last,
@@ -955,8 +955,7 @@ impl<'a> Vm<'a> {
                     }
                     Hot::RepeatNext(body) => {
                         check!(self.spare::<COUNTS>(1, 0));
-                        let Some(Loop::Repeat { left }) = self.frames[depth].loops.last_mut()
-                        else {
+                        let Some(Loop::Repeat { left }) = self.loops.last_mut() else {
                             leave!()
                         };
                         *left -= 1;
@@ -1328,18 +1327,17 @@ impl<'a> Vm<'a> {
                             leave!()
                         };
                         check!(func.ensures.is_none() && depth > 0 && self.spare::<COUNTS>(1, 0));
-                        let value = need!(self.stack.pop());
+                        let frame = &self.frames[depth];
+                        let (scopes, stack) = (frame.scope_base, frame.stack_base);
+                        check!(self.stack.len() > stack);
                         self.note_return(span);
-                        let (scopes, stack) = {
-                            let frame = &self.frames[depth];
-                            (frame.scope_base, frame.stack_base)
-                        };
                         self.leave_frame(depth);
                         self.truncate_scopes(scopes);
-                        if self.stack.len() > stack {
-                            self.stack.truncate(stack);
+                        // The value goes below what the frame left there.
+                        if self.stack.len() - 1 > stack {
+                            let_go(self.stack.swap_remove(stack));
+                            self.stack.truncate(stack + 1);
                         }
-                        self.stack.push(value);
                         self.spend::<COUNTS>(1, 0);
                         continue 'frame;
                     }
@@ -1359,23 +1357,25 @@ impl<'a> Vm<'a> {
             start: base,
             bound: params.len(),
         });
-        let from = self.stack.len() - argc;
-        let slot = |value: Value, var: &Var| Slot {
-            value: Some(value),
+        let vars = &params[params.len() - argc..];
+        let slot = |value: Option<Value>, var: &Var| Slot {
+            value,
             name: var.name,
             mutable: false,
             bound: true,
         };
-        let vars = &params[params.len() - argc..];
         if let [var] = vars {
-            // One argument, as most calls have, needs no list of them.
+            // One argument, as most calls have.
             if let Some(value) = self.stack.pop() {
-                self.slots.push(slot(value, var));
+                self.slots.push(slot(Some(value), var));
             }
         } else {
-            let values = self.stack.drain(from..).zip(vars);
-            self.slots
-                .extend(values.map(|(value, var)| slot(value, var)));
+            // From the last on, as they come off the stack.
+            let first = self.slots.len();
+            self.slots.extend(vars.iter().map(|var| slot(None, var)));
+            for at in (first..first + argc).rev() {
+                self.slots[at].value = self.stack.pop();
+            }
         }
         let frame = Frame {
             func,
@@ -1383,9 +1383,9 @@ impl<'a> Vm<'a> {
             scope_base: self.scopes.len() - 1,
             base,
             stack_base: self.stack.len(),
-            loops: Vec::new(),
+            loops: Loops::at(self.loops.len()),
             call_span: Some(span),
-            kind: FrameKind::Code,
+            kind: None,
         };
         self.push_frame(frame);
     }
@@ -1543,6 +1543,17 @@ const SHORT_TEXT: usize = 64;
 fn most_grown(text: &String, more: usize) -> u64 {
     let most = (text.capacity() * 2).max(text.len() + more + 8);
     budget::BLOCK_BYTES + (most - text.capacity()) as u64
+}
+
+/// Drop `value`, which is most often a plain one with nothing to drop: then
+/// this is a look at its kind.
+#[inline(always)]
+pub(super) fn let_go(value: Value) {
+    if plain(&value) {
+        std::mem::forget(value);
+    } else {
+        drop(value);
+    }
 }
 
 /// Whether a loan's path costs no steps to follow.
