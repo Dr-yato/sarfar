@@ -121,6 +121,8 @@ python3 scripts/fuzz_runs.py OLD NEW       # random programs, for as long as `--
 
 Both print each difference and exit with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
 
+Memory is counted by an estimate that must never be below the count of the program's values (v0.84, `interpreter/budget.rs`): whatever makes a value, or room for one, adds it to the estimate at once, and only what is certainly gone is taken off. A debug build compares the two as it runs and panics when that is broken, so run the tests in one. A change to when the memory is counted, and not to what counts, passes both scripts with `--peaks-may-differ`; one that sees something earlier than before, with `--earlier-memory-stops` too.
+
 ## Rules that keep the tree honest
 
 - A behavior described as implemented needs a test.
