@@ -122,7 +122,7 @@ $ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "se
 }
 ```
 
-Two headers go with the answer of a call: `Sarfar-Call` is the call's id, which the server's log and the name of its audit log have too, and `X-Request-Id` is the client's own name for its request, given back when it has at most 128 characters out of letters, digits, and `-._:`. Any other is passed over and is written nowhere.
+Two headers go with the answer of a call: `Sarfar-Call` is the call's id, which the server's log and the name of its audit log have too, and `X-Request-Id` is the client's own name for its request, given back when it has at most 128 characters out of letters, digits, and `-._:`. Any other is passed over and is written nowhere. A request that names no entry, or whose body is not UTF-8, became no call: it has no id and no log.
 
 ## What is served
 
@@ -130,9 +130,11 @@ The program is loaded and checked **once, when the server starts**, and served a
 
 After that no source file is read again: not the file, not what it imports, not a manifest or a lock. **A file that changes on disk changes nothing until the server is started again**, and a server never serves a mixture of old and new. The first line of the server's log gives a SHA-256 of the program, `info.version` of the OpenAPI document holds the same, and the header of every audit log has the SHA-256 of every file as it was run.
 
+The `sarfar` binary is started again for every worker, so replace it only together with the server: on Linux every call of a server whose binary was replaced or removed is answered with 503, while `/health` still says `ok`.
+
 ## Each call has a process of its own
 
-A call is made by a worker process under hard limits, as under `sarfar mcp` ([security.md](security.md), "Two layers of limits"), and never by a process that made another call. So no request can stop the server, keep it from answering others, or see anything of another one. The server itself parses no program, runs none, and does not read the arguments.
+A call is made by a worker process under hard limits, as under `sarfar mcp` ([security.md](security.md), "Two layers of limits"), and never by a process that made another call. So no request can stop the server, keep it from answering others, or see anything of another one. The server itself parses no program, runs none, and does not read the arguments beyond making sure that the body is UTF-8.
 
 - **The limits are those of `sarfar call --strict`**, with and without `--strict`: 100,000,000 steps, 256 MiB of counted memory, 16 MiB of output, 1 MiB of source, and the hard limits that follow from them (about 4.3 GiB of memory, 160 seconds of CPU time, 320 seconds of elapsed time). The answer may be 4 MiB (`--hard-output`). Every flag of `sarfar call` changes them. They are wide: for a service that strangers can reach, set them to what your entries need, such as `--max-steps 2000000 --hard-memory 512M --hard-seconds 5`.
 - **As many calls run at once as the machine has cores** (`--max-calls`). Others wait, in the order they came, up to `--queue-seconds` (10), and then get a 503.
@@ -218,15 +220,15 @@ intact and complete: the program finished
 - **The seal is in the answer** (`audit_seal`) **and in the server's log**, on standard error. Store one of the two away from the logs, and `sarfar audit verify LOG --seal HASH` shows that a log is the one of that call. `--audit-key-file FILE` chains every log with a key, as for `sarfar call`.
 - **The header names the call**: its `id`, so that no two calls have the same log or the same seal, the function, the length and SHA-256 of the body, the hashes of the program's files, the limits, the grants, and as `request` the client's `X-Request-Id`, which is the client's word and was not checked.
 - **A call that was stopped has a log too**, ended by the server with an `aborted` record.
-- **A missing log leaves a gap** in the numbers of the others, and its call's line in the server's log. Nothing chains the logs of several calls.
-- **No log, no call**: when the log cannot be written, the call is not made (503). Under `--strict` a log that is full stops its call (500, `SFR-E0111`), as everywhere.
+- **A missing log leaves a gap** in the numbers of the others, and its call's line in the server's log. The other gaps are calls that were not made and were answered 503; no client can make one by what it sends. Nothing chains the logs of several calls.
+- **No log, no call**: when the log cannot be written, or a file of its name is there already, the call is not made (503), and nothing is written over. Under `--strict` a log that is full stops its call (500, `SFR-E0111`), as everywhere.
 - No program can read or write anything in `DIR`, whatever the grants. The directory grows with every call; removing old logs is yours.
 
 ## The server's log
 
-One line on standard error for each request, but for health checks that went well: the time in UTC, the method and the route, the HTTP status, the call's `status` or the `reason`, how long it took, and for a call its id, the client's `X-Request-Id`, and the seal. A path that is no route is written as `-`, so nothing a client sends can write a line of its own there.
+One line on standard error for each request, but for health checks that went well: the time in UTC, the method and the route, the HTTP status, the call's `status` or the `reason`, how long it took, and for a call its id, the client's `X-Request-Id`, and the seal. A path that is no route is written as `-`, so nothing a client sends can write a line of its own there. Something has to read the log: where standard error is a pipe that nobody empties, requests wait once it is full.
 
-An answer says what `sarfar call` says, which for a call that failed can include a line of the source and values that are not secret. **`--private-errors`** keeps that inside: a client then learns the id of the diagnostic and the call's id, the rest goes into the server's log under that id, and so does what the program prints. What the caller did wrong it is still told. A `secret[...]` is in neither, with and without the flag ([secrets.md](secrets.md)).
+An answer says what `sarfar call` says, which for a call that failed can include a line of the source and values that are not secret. **`--private-errors`** keeps that inside: a client then learns the id of the diagnostic and the call's id, the rest goes into the server's log under that id, and so does what the program prints, up to 32 KiB for each call. What the caller did wrong it is still told. A `secret[...]` is in neither, with and without the flag ([secrets.md](secrets.md)).
 
 ## Ending the server
 
