@@ -829,7 +829,7 @@ class Gen:
         if size > 1:
             makers += [self.branch] * 3 + [self.for_loop] * 4 + [self.while_loop, self.repeat]
             makers += [self.nested] * 2 + [self.match] * 3 + [self.let_closure, self.borrow, self.order]
-            makers += [self.worked_out] * 2 + [self.through_json]
+            makers += [self.worked_out] * 2 + [self.through_json, self.grid]
         if self.loops or (self.ret and not self.main):
             makers += [self.jump] * 2
         for _ in range(6):
@@ -1227,6 +1227,45 @@ class Gen:
         head = f"echo(map({text.replace('&mut ', '&')}, fn({name}: {shown(elem)}) -> int {{"
         return [Stmt(head, [*body, Stmt(tail(last))], "}))")]
 
+    def grid(self, size):
+        """A block with a list of lists of pairs, whose parts are read, lent,
+        and written by places of several indexes, some of them worked out."""
+        elem = self.pick([INT, STR, ("tuple", INT, STR)])
+        name = self.new_name()
+        self.scopes.append({})
+        self.declare(Var(name, ("fn", (), INT))).hidden = 1  # not for others
+
+        def index(room):
+            if self.chance(0.5):
+                return f"wrap({self.expr(INT, 3)}, {room})"
+            return self.pick([self.index(room), str(self.rng.randrange(room)), "0 + 1", "2 - 1"])
+
+        new = lambda: self.literal(elem, 3)
+        cell = lambda: f"({self.number()}, [{new()}, {new()}])"
+        rows = ", ".join("[" + ", ".join(cell() for _ in range(3)) + "]" for _ in range(2))
+        body = [Stmt(f"mut {name} := [{rows}]")]
+        for _ in range(self.rng.randint(2, 5)):
+            pair = f"{name}[{index(2)}][{index(3)}]"
+            part = f"{pair}.1[{index(2)}]"
+            body.append(
+                self.pick(
+                    [
+                        Stmt(f"echo(clone({part}))"),
+                        Stmt(f"echo(len({pair}.1) + {pair}.0)"),
+                        Stmt(f"echo(contains({pair}.1, clone({part})))"),
+                        Stmt(f"{part} = {new()}"),
+                        Stmt(f"{pair}.0 = {pair}.0 + 1"),
+                        Stmt(f"push(&mut {pair}.1, {new()})"),
+                        Stmt(f"for part in &{pair}.1 {{", [Stmt("echo(clone(part))")], "}"),
+                        Stmt(f"for part in &mut {pair}.1 {{", [Stmt(f"part = {new()}")], "}"),
+                        Stmt(f"for part in clone({pair}.1) {{", [Stmt(f"{part} = part")], "}"),
+                    ]
+                )
+            )
+        body.append(Stmt(f"echo({name})"))
+        self.scopes.pop()
+        return [Stmt("{", body, "}")]
+
     def borrow(self, size):
         """A block with a loan in a variable."""
         change = self.chance(0.6)
@@ -1559,8 +1598,9 @@ def run_modes(rng, end, count):
     if count == 0:
         if stopped:
             return []
-        env = {"SARFAR_RECURSION_LIMIT": "12"}
-        return [Mode("run", "run"), Mode("run, recursion limit 12, no other", "run", env=env)]
+        # A call made without a frame counts as one: a low limit meets it.
+        env = {"SARFAR_RECURSION_LIMIT": str(rng.randint(1, 12))}
+        return [Mode("run", "run"), Mode("run, a low recursion limit, no other", "run", env=env)]
     modes = []
     if not stopped:
         modes += [
