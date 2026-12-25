@@ -571,7 +571,15 @@ impl Recorder {
                         "it is the file with the key of the log",
                     )));
                 }
-                match std::fs::File::create(file) {
+                // The log of a server's call has a name of its own, so a
+                // file that is there already is not this call's: it is
+                // never written over, and nothing (a pipe) is waited for.
+                let opened = if options.call_name.is_some() {
+                    std::fs::File::create_new(file)
+                } else {
+                    std::fs::File::create(file)
+                };
+                match opened {
                     Ok(handle) => Sink::File(handle, 0),
                     Err(err) => return Err(Box::new(cannot_write(path, file, &err.to_string()))),
                 }
@@ -632,6 +640,11 @@ impl Recorder {
             let AuditTo::File(file) = &audit.to else {
                 unreachable!("a report cannot fail to take a record")
             };
+            // The empty file this call made (see above) is no log.
+            drop(recorder);
+            if options.call_name.is_some() {
+                let _ = std::fs::remove_file(file);
+            }
             return Err(Box::new(cannot_write(path, file, &err)));
         }
         Ok(recorder)

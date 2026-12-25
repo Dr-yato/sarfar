@@ -244,6 +244,21 @@ fn logged_call(dir: &Path, arguments: &str, file: &Path) -> CallReport {
     .unwrap()
 }
 
+/// Two servers that share a directory, or a clock set back, could give two
+/// calls one name: the log that is there stays, and the call is not made.
+#[test]
+fn a_log_that_is_there_is_not_written_over() {
+    let dir = temp_dir("there");
+    let log = dir.join("c-1.jsonl");
+    fs::write(&log, "the log of another call").unwrap();
+    let report = logged_call(&dir, r#"{"n": 2}"#, &log);
+    assert_eq!(report.status, CallStatus::CannotBeRead);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0024");
+    assert_eq!(fs::read_to_string(&log).unwrap(), "the log of another call");
+    let report = logged_call(&dir, r#"{"n": 2}"#, &dir.join("c-2.jsonl"));
+    assert_eq!(report.status, CallStatus::Returned);
+}
+
 /// The last record of a log and the report say the same of how the call
 /// ended: also when the arguments were refused.
 #[test]
