@@ -292,27 +292,12 @@ pub fn work_call() -> i32 {
             let ask: Ask = read_line(&mut input)?;
             // Its time runs from now on.
             os::wall_alarm(ask.wall_seconds);
-            let mut body = Vec::new();
-            let broken = |message: String| {
-                let mut diagnostic = io_diagnostic("<request body>", &message);
-                diagnostic.suggested_fix =
-                    Some("Send the arguments as UTF-8 JSON text.".to_string());
-                CallReport::cannot_be_read(&ask.entry, vec![diagnostic])
-            };
-            if let Err(err) = input.read_to_end(&mut body) {
-                return Some(Err(broken(err.to_string())));
-            }
-            body_is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&body).is_ok();
-            let arguments = match String::from_utf8(body) {
-                Ok(text) => text,
-                Err(err) => {
-                    return Some(Err(broken(format!(
-                        "the body is not UTF-8 (the byte at offset {})",
-                        err.utf8_error().valid_up_to()
-                    ))))
-                }
-            };
-            Some(Ok(Asked {
+            // The server has made sure that it is text. A worker that cannot
+            // read it ends without an answer, and the server says so.
+            let mut arguments = String::new();
+            input.read_to_string(&mut arguments).ok()?;
+            body_is_json = serde_json::from_str::<serde::de::IgnoredAny>(&arguments).is_ok();
+            Some(Asked {
                 arguments,
                 audit: ask.audit.map(|file| AuditOptions {
                     to: AuditTo::File(PathBuf::from(file)),
@@ -324,17 +309,13 @@ pub fn work_call() -> i32 {
                     request: ask.request,
                 }),
                 function: ask.entry,
-            }))
+            })
         },
     );
     let Some(mut report) = report else {
         return 0;
     };
-    let http = match report.diagnostics.first() {
-        // The one file a call reads is its body.
-        Some(diagnostic) if diagnostic.file == "<request body>" => 400,
-        _ => http_status(&report, body_is_json),
-    };
+    let http = http_status(&report, body_is_json);
     if terms.private_errors {
         eprint!("{}", made_private(&mut report));
     }

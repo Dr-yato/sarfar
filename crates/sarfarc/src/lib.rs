@@ -810,13 +810,13 @@ pub struct Asked {
 /// for another entry is answered in the same way, only later, since the
 /// program is then made ready again. The report is the one
 /// [`call_source_with`] gives for the same files. `None` when `ask` has no
-/// request, or its own report when that says why there is no call.
+/// request.
 pub fn call_when_asked(
     snapshot: std::sync::Arc<sources::Snapshot>,
     likely: Option<&str>,
     options: &RunOptions,
     numbers: bool,
-    ask: impl FnOnce() -> Option<Result<Asked, entry::CallReport>> + Send,
+    ask: impl FnOnce() -> Option<Asked> + Send,
 ) -> Option<entry::CallReport> {
     on_compiler_stack(|| {
         let mut options = options.clone();
@@ -828,10 +828,7 @@ pub fn call_when_asked(
             })
         };
         let ready = likely.map(|function| (function, prepare(function, 0, &options)));
-        let asked = match ask()? {
-            Ok(asked) => asked,
-            Err(report) => return Some(report),
-        };
+        let asked = ask()?;
         options.audit = asked.audit;
         options.call_name = asked.name;
         let size = asked.arguments.len() as u64;

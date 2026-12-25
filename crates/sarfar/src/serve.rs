@@ -759,22 +759,21 @@ impl Server {
                     if self.config.private_errors {
                         made_private(&mut report);
                     }
-                    let mut outcome = Outcome {
-                        response: Response::json(404, report_body(&report)),
-                        route: shown.to_string(),
-                        word: status_word(report.status),
-                        call: None,
-                        request,
-                        seal: None,
-                        quiet: false,
-                    };
-                    outcome.response.head_only = method == "HEAD";
-                    return Ok(outcome);
+                    return Ok(not_made(404, &report, shown, request));
                 }
                 if method != "POST" {
                     return Err(wrong_method("POST"));
                 }
                 let body = self.body(connection, head, deadline)?;
+                // Said here and not by a worker: it is no call, so it takes
+                // no place and no number, and has no log.
+                let body = match String::from_utf8(body) {
+                    Ok(body) => body,
+                    Err(err) => {
+                        let report = not_text(name, err.utf8_error().valid_up_to());
+                        return Ok(not_made(400, &report, shown, request));
+                    }
+                };
                 if ENDING.load(Ordering::Relaxed) {
                     return Err(ending());
                 }
@@ -791,7 +790,7 @@ impl Server {
                     )
                     .with("Retry-After", "1"));
                 };
-                let mut outcome = self.call(name, body, request);
+                let mut outcome = self.call(name, body.into_bytes(), request);
                 drop(slot);
                 outcome.route = shown.to_string();
                 Ok(outcome)
@@ -1156,6 +1155,31 @@ fn refused(route: &str, refusal: &Refusal) -> Outcome {
         seal: None,
         quiet: false,
     }
+}
+
+/// The answer to a request that names a call which is not made, with its
+/// `report`.
+fn not_made(http: u16, report: &CallReport, route: &str, request: Option<String>) -> Outcome {
+    Outcome {
+        response: Response::json(http, report_body(report)),
+        route: route.to_string(),
+        word: status_word(report.status),
+        call: None,
+        request,
+        seal: None,
+        quiet: false,
+    }
+}
+
+/// The report of a call of `entry` whose body is not UTF-8 from the byte
+/// `at` on.
+fn not_text(entry: &str, at: usize) -> CallReport {
+    let mut diagnostic = io_diagnostic(
+        "<request body>",
+        &format!("the body is not UTF-8 (the byte at offset {at})"),
+    );
+    diagnostic.suggested_fix = Some("Send the arguments as UTF-8 JSON text.".to_string());
+    CallReport::cannot_be_read(entry, vec![diagnostic])
 }
 
 fn wrong_method(allow: &'static str) -> Refusal {

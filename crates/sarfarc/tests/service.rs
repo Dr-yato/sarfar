@@ -50,7 +50,7 @@ fn call(snapshot: &Snapshot, likely: Option<&str>, function: &str, arguments: &s
         likely,
         &RunOptions::default(),
         false,
-        || Some(Ok(asked)),
+        || Some(asked),
     )
     .unwrap()
 }
@@ -133,14 +133,8 @@ fn nothing_runs_when_nothing_is_asked() {
     );
     let snapshot = Arc::new(load(&main, &RunOptions::default()));
     let options = RunOptions::default();
-    let report = call_when_asked(snapshot.clone(), Some("one"), &options, false, || None);
+    let report = call_when_asked(snapshot, Some("one"), &options, false, || None);
     assert_eq!(report, None);
-    // What the one who asks says in place of a call is the answer.
-    let refused = CallReport::cannot_be_read("one", Vec::new());
-    let report = call_when_asked(snapshot, None, &options, false, || {
-        Some(Err(refused.clone()))
-    });
-    assert_eq!(report, Some(refused));
 }
 
 #[test]
@@ -202,7 +196,7 @@ fn the_log_of_a_call_holds_the_hash_of_the_text_that_was_called() {
         Some("one"),
         &RunOptions::default(),
         false,
-        || Some(Ok(asked)),
+        || Some(asked),
     )
     .unwrap();
     assert_eq!(report.status, CallStatus::Returned);
@@ -239,7 +233,7 @@ fn logged_call(dir: &Path, arguments: &str, file: &Path) -> CallReport {
         Some("one"),
         &RunOptions::default(),
         false,
-        || Some(Ok(asked)),
+        || Some(asked),
     )
     .unwrap()
 }
@@ -308,12 +302,12 @@ fn what_was_missing_before_the_call_may_be_there_for_it() {
             if back {
                 fs::create_dir(&data).unwrap();
             }
-            Some(Ok(Asked {
+            Some(Asked {
                 function: "one".to_string(),
                 arguments: "{}".to_string(),
                 audit: None,
                 name: None,
-            }))
+            })
         });
         report.unwrap().status
     };

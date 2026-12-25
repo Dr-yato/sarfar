@@ -736,7 +736,7 @@ fn a_request_that_is_not_a_call_says_why() {
     assert_eq!(&go, b"HTTP/1.1 100 Continue\r\n\r\n");
     asks.write_all(VAT.as_bytes()).unwrap();
     assert_eq!(Answer::read(asks).status, 200);
-    // A body that is not UTF-8 is refused by the call, as `--args-stdin` is.
+    // A body that is not UTF-8 is refused as `--args-stdin` is.
     let mut bytes = server.request("POST", "/call/vat", &[("Content-Length", "3")], "");
     bytes.extend_from_slice(b"{\xff}");
     let answer = server.raw(&bytes);
@@ -1379,6 +1379,93 @@ fn each_call_has_a_log_that_verifies_with_the_seal_of_its_answer() {
         assert!(line.contains(&format!("audit_seal={seal}")), "{line}");
         assert_eq!(line.contains(" request="), taken, "{line}");
     }
+}
+
+/// The numbers in the names of the logs in `dir`, in order.
+fn numbers_of_logs(dir: &Path) -> Vec<u64> {
+    let mut found: Vec<u64> = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| {
+            let name = entry.file_name().into_string().unwrap();
+            let name = name.strip_suffix(".jsonl").unwrap();
+            name.rsplit('-').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// Whatever a client sends as the body, the numbers of the logs have no
+/// gap that a removed log could hide behind: a body that is not text is no
+/// call, and every other one has its log, refused or not.
+#[test]
+fn a_client_cannot_make_a_gap_in_the_logs() {
+    let dir = temp_dir("gap");
+    let logs = dir.join("logs");
+    let server = Server::start(&[
+        "examples/calling.sfr",
+        "--private-errors",
+        "--audit",
+        logs.to_str().unwrap(),
+    ]);
+    assert_eq!(server.call("vat", VAT).status, 200);
+    let mut bytes = server.request(
+        "POST",
+        "/call/vat",
+        &[("Content-Length", "3"), ("X-Request-Id", "bad")],
+        "",
+    );
+    bytes.extend_from_slice(b"{\xff}");
+    let answer = server.raw(&bytes);
+    assert_eq!(
+        (answer.status, answer.diagnostic().as_str()),
+        (400, "SFR-E0024")
+    );
+    assert_eq!(answer.header("sarfar-call"), None);
+    assert_eq!(answer.header("x-request-id"), Some("bad"));
+    // It is the client's mistake, so it is told, also with
+    // `--private-errors`.
+    assert!(answer.body.contains("not UTF-8"), "{}", answer.body);
+    server.logged("POST /call/vat 400 cannot_be_read ");
+    for (body, status) in [("{", 400), ("{}", 422), ("\0", 400), (VAT, 200)] {
+        let answer = server.call("vat", body);
+        assert_eq!(answer.status, status, "{body:?}");
+        let log = logs.join(format!("{}.jsonl", answer.header("sarfar-call").unwrap()));
+        let log = fs::read_to_string(log).unwrap();
+        let end: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        if status == 200 {
+            assert_eq!(end["diagnostic"], Value::Null);
+        } else {
+            assert_eq!(end["diagnostic"], answer.diagnostic(), "{body:?}");
+        }
+    }
+    assert_eq!(numbers_of_logs(&logs), [1, 2, 3, 4, 5]);
+}
+
+/// A disk that takes no byte: the call is not made, and no empty file is
+/// left that would look like a log somebody emptied. (Every write to a file
+/// fails under `ulimit -f 0`, once its signal is ignored.)
+#[cfg(unix)]
+#[test]
+fn a_full_disk_leaves_no_empty_log() {
+    let dir = temp_dir("disk");
+    let logs = dir.join("logs");
+    let mut command = Command::new("sh");
+    command
+        .current_dir(workspace())
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_sarfar"))
+        .args(["serve", "examples/calling.sfr", "--listen", "127.0.0.1:0"])
+        .arg("--audit")
+        .arg(&logs);
+    let server = Server::spawn(command);
+    let answer = server.call("vat", VAT);
+    assert_eq!(
+        (answer.status, answer.diagnostic().as_str()),
+        (503, "SFR-E0024")
+    );
+    assert_eq!(numbers_of_logs(&logs), [0u64; 0]);
 }
 
 #[test]
