@@ -765,11 +765,11 @@ impl<'a> Vm<'a> {
                             }
                             _ => leave!(),
                         };
-                        let mut next = self.slots.len();
                         let mut bytes = SCOPE_BYTES + table_room(1) as u64 * SLOT_BYTES;
-                        for var in position.iter().map(|(var, _)| *var).chain([var]) {
+                        let bound = position.iter().map(|(var, _)| *var).chain([var]);
+                        // Each takes the next place.
+                        for (next, var) in (self.slots.len()..).zip(bound) {
                             check!(self.at(var.at) == next);
-                            next += 1;
                             let name = self.name_of(var).len() as u64;
                             bytes += VALUE_BYTES + BINDING_BYTES + name;
                         }
@@ -921,7 +921,7 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Str(id) => {
                         let text = &links.texts[id as usize];
-                        let steps = 1 + text.len() as u64 / 1024;
+                        let steps = 1 + self.text_steps(text);
                         let bytes = VALUE_BYTES + budget::text_bytes(text);
                         check!(self.has_room(1) && self.spare(steps, bytes));
                         self.stack.push(Value::Str(text.clone()));
@@ -930,7 +930,7 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Text(id) => {
                         let text = &links.texts[id as usize];
-                        let steps = 2 + text.len() as u64 / 1024;
+                        let steps = 2 + self.text_steps(text);
                         check!(self.has_room(1));
                         let spare = self.max_steps - self.steps;
                         let due = self.budget.on;
@@ -1196,6 +1196,17 @@ impl<'a> Vm<'a> {
     #[inline(always)]
     pub(super) fn metered(&self) -> bool {
         self.max_steps != u64::MAX || self.budget.on
+    }
+
+    /// The steps a literal costs besides its op: those of a copy of its
+    /// text, which are counted only under a step limit.
+    #[inline(always)]
+    fn text_steps(&self, text: &str) -> u64 {
+        if self.limited() {
+            text.len() as u64 / 1024
+        } else {
+            0
+        }
     }
 
     /// [`Vm::copy_cost`] of a copy of `value` that need not be made: when
