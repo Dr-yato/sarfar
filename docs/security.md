@@ -574,9 +574,10 @@ Until v0.88 one thing stood between a program and every file, socket, and proces
 
 | | What still works | What the kernel refuses |
 |---|---|---|
-| Files, with no grant | what is open already: standard input and output, the audit log | to open any file, on any kernel with seccomp |
+| Files, with no grant | what SARFAR has open: standard input, output, and error, the audit log | to open any file, on any kernel with seccomp |
 | Files, with directories granted | to read a file in a directory granted to be read; to write, cut, or make one in a directory granted to be written | to open any other file, whatever path, `..`, or link leads there; to list a directory |
 | Files, with any grant, also `--allow-read` without a directory | | to make a directory or a link, rename, move, or remove a file, change its rights or its owner; the memory of another process |
+| Files, when the program can ask a person and `--approvals DIR` was given | to read, make, write, rename, and remove a file in `DIR`, and to list it: SARFAR does it for the question, the answer, and the mark of a used one | the same anywhere else, also in a directory granted to be written; a directory in `DIR` |
 | Processes | | to start a program, a process, or a thread; to look into another process, or send it a signal |
 | Network, with no database | | to make a socket of any kind |
 | Network, with a database over TCP | to connect to the port of a granted database | any other port; to listen; any other kind of socket (UDP, raw, Unix) |
@@ -595,7 +596,7 @@ A refused call is an error the program can go on from, never a hang: a refused `
 | `check`, `fmt`, `audit`, `lsp`, and what else runs no program | there is none, and no flag |
 
 - `--sandbox=on` puts up what this system has. When something is missing that this run would need, a line on standard error says what, and the program runs: `note: the sandbox is not whole: this system lacks ...`. A server says it once, when it starts. On macOS and Windows, where there is never one, nothing is said but here.
-- `--sandbox=required` is for whoever relies on it: when anything is missing nothing runs, `SFR-E0132`, exit code 1, and a server does not start. The header of the audit log then has `"sandbox":"required"`, so a log with it is of a run that had all of it. With `on` the log does not say what held, because that depends on the machine and the log of a run is the same on every one (`audit.md`).
+- `--sandbox=required` is for whoever relies on it: when anything is missing nothing runs, `SFR-E0132`, exit code 1, and a server does not start. The header of the audit log then has `"sandbox":"required"`, so a log with it is of a run that had all of it, or of one that ended with `SFR-E0132` before the program began. With `on` the log does not say what held, because that depends on the machine and the log of a run is the same on every one (`audit.md`).
 - `--sandbox=off` is for a system where it is in the way.
 
 Why `on` and not `required` under `--strict`: what `--strict` promised before (declarations, limits, the log) holds without a sandbox, and a strict run that worked in a container with an old kernel should not stop working with an update. Without `--strict` it is off because a plain `sarfar run` has no worker, and because its package's missing `sarfar.lock` is written after the run, which a sandbox refuses; with `--sandbox` such a run gets a worker, and the lock is not written.
@@ -605,7 +606,7 @@ Why `on` and not `required` under `--strict`: what `--strict` promised before (d
 | Kernel | Files | TCP ports | Abstract Unix sockets |
 |---|---|---|---|
 | no seccomp | not whole for any run | | |
-| seccomp, no Landlock (before 5.13, or switched off) | whole without a grant of files; else the interpreter's | the interpreter's | the interpreter's |
+| seccomp, no Landlock (before 5.13, or switched off) | whole without a grant of files or approvals; else the interpreter's | the interpreter's | the interpreter's |
 | Landlock ABI 1 to 3 (5.13 to 6.6) | whole | the interpreter's | the interpreter's |
 | ABI 4 and 5 (6.7 to 6.11) | whole | whole | the interpreter's |
 | ABI 6 and later (6.12) | whole | whole | whole |
@@ -616,18 +617,19 @@ All else in the table before is the filter's, and the same on each. A container'
 
 **What it does not do.**
 
-- **It does not know what a file means.** In a granted directory only the interpreter withholds the audit log, its key, the token of a server, and the password of a database. Keep them out of the directories you grant.
+- **It does not know what a file means.** In a granted directory only the interpreter withholds the audit log, its key, the token of a server, the key and the directory of approvals, and the password of a database. Keep them out of the directories you grant. A file that has a second name in a granted directory (a hard link) or is mounted there is in it; no program can make either.
+- **It does not keep the program from what SARFAR holds.** The worker writes the audit log, checks the answers of a person, and has the key of both, so a mistake that let a program take the process over would let it write a wrong log and go past a question. Hand the log's seal to somebody else, as for every log (`audit.md`).
 - **Names and sizes can be asked for.** Landlock does not hide that a file exists, how large it is, or when it was changed. No built-in tells a program, but the `Err` of a file that is not there differs from that of one that is refused.
 - **A port, not an address.** The kernel lets the worker connect to the port of a granted database on any machine; which machine is the interpreter's. With a database on a Unix socket it may connect to any Unix socket that has a path and that the user may use, a container engine's too: prefer TCP on this machine where that matters, or keep such sockets out of the container.
 - **`--allow-read` without a directory is every file**, `/proc` too. Of other processes the kernel keeps their memory and what they opened, but where the kernel lets a process with `CAP_PERFMON` read `/proc/PID/environ` (seen on 6.18), root may read what others were started with. Do not run `sarfar` as root, and grant directories.
-- **What was open stays open**: descriptors that whoever started `sarfar` left open for it.
+- **What stays open is standard input, output, and error.** They are whatever the one who started `sarfar` made them. Any other descriptor that was left open is closed when the sandbox goes up; `/dev/fd/63`, as a shell writes for `<(...)`, can still be the program, the arguments, or a key, which are read before.
 - **The environment is in the worker's memory.** `env` is the interpreter's alone.
 - **Not around the check.** The worker reads and checks the program without a sandbox, under its hard limits; so do the supervisor and the servers do their work. A mistake of the parser or the checker that let a program's text take over the process would not be held by it.
 - **Around the thread, for some.** With one program in the process every thread of it is inside. `sarfar test` of a directory or a package, and a batch of calls in one message of `sarfar mcp`, have more programs to load afterwards: there it is around the thread that runs the program, which is all that runs code of it, and the thread that waits for it is free.
-- **A granted directory has to be there.** One that is made after the start is not in the rules, so files in it are refused, where they were read before. The names of database servers are looked up once, before the program starts.
+- **A granted directory has to be there.** One that is made after the start is not in the rules, so files in it are refused, where they were read before. The names of database servers are looked up once, before the program starts, all of them within `--db-seconds`, also when this run needs none. A name server that does not answer in that time leaves behind the thread that asked it: the filter holds that thread, and Landlock does not. No code of the program runs on it.
 - **No defence against a fault of the kernel**, and none against what a program may do with its grants.
 
-**How it was tried.** `crates/sarfar/src/sandbox/linux/tests.rs` puts the sandbox up in a process of its own the way a worker does, and then makes the calls no program can: it opens files outside through `..`, links, and `/proc`, renames across directories, connects to other ports, starts programs, and makes 36 calls by their numbers, from both threads of the worker, with six kinds of grants and as if the kernel were older. The filter for ARM64 was tried in a small model of what the kernel does with it and not on such a machine; nor was a build with musl. `crates/sarfar/tests/sandbox.rs` checks that the real binary is inside, with one case that shows the kernel refusing what the interpreter lets through. What was run is in `v0.88-verification.md`.
+**How it was tried.** `crates/sarfar/src/sandbox/linux/tests.rs` puts the sandbox up in a process of its own the way a worker does, and then makes the calls no program can: it opens files outside through `..`, links, and `/proc`, renames across directories, connects to other ports, starts programs, and makes 40 calls by their numbers, from both threads of the worker, with eight kinds of grants and as if the kernel were older. The filter for ARM64 was tried in a small model of what the kernel does with it and not on such a machine; nor was a build with musl. `crates/sarfar/tests/sandbox.rs` checks that the real binary is inside, with one case that shows the kernel refusing what the interpreter lets through. What was run is in `v0.88-verification.md`.
 
 **What it costs.** About 0.3 ms for each run or call, once: a strict run of a one-line program took 6.6 ms in place of 6.3, one with a granted directory that reads a file 6.5 in place of 6.3, and a call of `sarfar serve` with a worker ready 2.3 in place of 2.0 (medians of 500, v0.88.0 at `a368983`, Linux 6.18 x86-64, [`bench/results/2026-12-25-a368983-sandbox.md`](../bench/results/2026-12-25-a368983-sandbox.md), by `bench/sandbox.py`). What a program computes takes as long as before; a system call it makes passes the filter.
 

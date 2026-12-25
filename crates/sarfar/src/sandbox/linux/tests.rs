@@ -748,6 +748,14 @@ fn a_connection_to_a_unix_socket_is_waited_for_so_long_and_no_longer() {
     assert_eq!(kind(&path).unwrap_err(), NotFound);
     assert_eq!(kind(&dir.join("x".repeat(108))).unwrap_err(), InvalidInput);
     let listener = UnixListener::bind(&path).unwrap();
+    // A queue of one, in place of the thousands the system may allow.
+    let listen = if cfg!(target_arch = "x86_64") {
+        50
+    } else {
+        201
+    };
+    let number = std::os::fd::AsRawFd::as_raw_fd(&listener) as u64;
+    walls::attempt(listen, [number, 0, 0, 0, 0, 0]).unwrap();
     let mut there = Vec::new();
     // Nobody accepts, so the queue fills up.
     let last = loop {
