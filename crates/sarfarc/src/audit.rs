@@ -259,6 +259,10 @@ pub struct CallHeader {
     /// numbers (`--numbers`).
     #[serde(default)]
     pub numbers: bool,
+    /// The id `sarfar serve` gave the call, which the name of its log has
+    /// too: a log cannot stand for that of another call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// What the client of `sarfar serve` called its request, when it named
     /// it with a short plain `X-Request-Id`. The client's word, nothing
     /// that was checked.
@@ -617,7 +621,11 @@ impl Recorder {
                 function: function.to_string(),
                 arguments: TextHash::of(options.entry_arguments.as_deref().unwrap_or("")),
                 numbers,
-                request: options.request.clone(),
+                id: options.call_name.as_ref().map(|name| name.id.clone()),
+                request: options
+                    .call_name
+                    .as_ref()
+                    .and_then(|name| name.request.clone()),
             }),
         };
         if let Err(err) = recorder.write(header) {

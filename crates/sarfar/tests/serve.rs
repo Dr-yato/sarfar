@@ -1335,6 +1335,7 @@ fn each_call_has_a_log_that_verifies_with_the_seal_of_its_answer() {
         let text = fs::read_to_string(&log).unwrap();
         let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
         assert_eq!(header["call"]["function"], "vat");
+        assert_eq!(header["call"]["id"], call);
         assert_eq!(header["call"]["arguments"]["bytes"], VAT.len());
         assert_eq!(header["strict"], true);
         assert_eq!(header["limits"]["max_records"], 50);

@@ -90,9 +90,19 @@ pub struct RunOptions {
     /// The hard limits of the worker process the run is done in, for the
     /// log's header: whoever starts the worker sets them.
     pub audit_hard: Option<crate::audit::AuditHardLimits>,
-    /// What the host calls the request a call answers, for the header of
-    /// the call's audit log (`sarfar serve`: the client's `X-Request-Id`).
-    /// The caller has made sure that it is short and printable.
+    /// What a server calls this call of an entry, for the header of the
+    /// call's audit log. `None`: the header does not say, and the same call
+    /// gives the same log, as for `sarfar call`.
+    pub call_name: Option<CallName>,
+}
+
+/// The name of one call among those of a server (`sarfar serve`). The
+/// server has made sure that both parts are short and printable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallName {
+    /// The server's own id of the call, which no other call has.
+    pub id: String,
+    /// The client's name for its request (`X-Request-Id`), if it gave one.
     pub request: Option<String>,
 }
 

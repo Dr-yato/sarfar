@@ -10,7 +10,7 @@ use sarfarc::entry::{CallReport, CallStatus};
 use sarfarc::sources::Snapshot;
 use sarfarc::{
     call_source_with, call_when_asked, load_service, Access, Asked, AuditOptions, AuditTo,
-    RunOptions,
+    CallName, RunOptions,
 };
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -43,7 +43,7 @@ fn call(snapshot: &Snapshot, likely: Option<&str>, function: &str, arguments: &s
         function: function.to_string(),
         arguments: arguments.to_string(),
         audit: None,
-        request: None,
+        name: None,
     };
     call_when_asked(
         Arc::new(snapshot.clone()),
@@ -192,7 +192,10 @@ fn the_log_of_a_call_holds_the_hash_of_the_text_that_was_called() {
             max_records: 10,
             max_bytes: 10_000,
         }),
-        request: Some("inv-7".to_string()),
+        name: Some(CallName {
+            id: "c-1".to_string(),
+            request: Some("inv-7".to_string()),
+        }),
     };
     let report = call_when_asked(
         Arc::new(snapshot),
@@ -204,6 +207,7 @@ fn the_log_of_a_call_holds_the_hash_of_the_text_that_was_called() {
     .unwrap();
     assert_eq!(report.status, CallStatus::Returned);
     let header = serde_json::to_value(&report.audit[0].record).unwrap();
+    assert_eq!(header["call"]["id"], "c-1");
     assert_eq!(header["call"]["request"], "inv-7");
     assert_eq!(header["files"][0]["bytes"], text.len());
     assert_eq!(

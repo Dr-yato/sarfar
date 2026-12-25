@@ -15,8 +15,8 @@ use sarfarc::entry::{CallReport, CallStatus, EntriesReport};
 use sarfarc::paths::{withhold, withhold_bytes, Withheld};
 use sarfarc::sources::Snapshot;
 use sarfarc::{
-    io_diagnostic, render_human, Access, Asked, AuditOptions, AuditTo, Diagnostic, EnvAccess,
-    RunOptions, Span,
+    io_diagnostic, render_human, Access, Asked, AuditOptions, AuditTo, CallName, Diagnostic,
+    EnvAccess, RunOptions, Span,
 };
 
 use super::openapi::openapi;
@@ -92,6 +92,8 @@ pub struct Terms {
 #[derive(Serialize, Deserialize)]
 pub struct Ask {
     pub entry: String,
+    /// The server's id of the call.
+    pub id: String,
     /// The file of the call's audit log.
     pub audit: Option<String>,
     /// The client's `X-Request-Id`.
@@ -317,7 +319,10 @@ pub fn work_call() -> i32 {
                     max_records: terms.audit_records,
                     max_bytes: terms.audit_bytes,
                 }),
-                request: ask.request,
+                name: Some(CallName {
+                    id: ask.id,
+                    request: ask.request,
+                }),
                 function: ask.entry,
             }))
         },

@@ -541,7 +541,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // Paths start from where the command runs.
         files_dir: None,
         entry_arguments: None,
-        request: None,
+        call_name: None,
     };
     let report = run_source_with(&file, &source, &options);
     let lock = lock(report.ok);

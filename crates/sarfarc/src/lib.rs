@@ -68,7 +68,7 @@ pub use navigation::{
 };
 pub use package::{LockNote, LockStatus};
 pub use run_options::{
-    parse_bytes, same_env_name, Access, AuditOptions, AuditTo, EnvAccess, Imports, Input,
+    parse_bytes, same_env_name, Access, AuditOptions, AuditTo, CallName, EnvAccess, Imports, Input,
     Interface, RunOptions, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY,
     DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_MEMORY, DEFAULT_STRICT_OUTPUT,
     DEFAULT_STRICT_SOURCE, DEFAULT_STRICT_STEPS,
@@ -606,7 +606,7 @@ impl ReadyCall {
             stream: false,
             entry_arguments: Some(arguments.to_string()),
             audit: asked.audit.clone(),
-            request: asked.request.clone(),
+            call_name: asked.call_name.clone(),
             ..granted
         };
         // The audit log of a call (limits): its header names the function and
@@ -798,8 +798,8 @@ pub struct Asked {
     pub arguments: String,
     /// Where this call's audit log goes.
     pub audit: Option<AuditOptions>,
-    /// What the client calls its request ([`RunOptions::request`]).
-    pub request: Option<String>,
+    /// The name of this call ([`RunOptions::call_name`]).
+    pub name: Option<CallName>,
 }
 
 /// Make one call of the program in `snapshot` ([`load_service`]), whose
@@ -831,7 +831,7 @@ pub fn call_when_asked(
             Err(report) => return Some(report),
         };
         options.audit = asked.audit;
-        options.request = asked.request;
+        options.call_name = asked.name;
         let size = asked.arguments.len() as u64;
         let ready = match ready {
             Some((function, ready))

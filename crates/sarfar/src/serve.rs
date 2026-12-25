@@ -948,6 +948,7 @@ impl Server {
             worker.begin();
             worker.give(Arc::new(line(&Ask {
                 entry: entry.to_string(),
+                id: call.clone(),
                 audit: audit
                     .as_ref()
                     .map(|file| file.to_string_lossy().into_owned()),
