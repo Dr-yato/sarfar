@@ -632,7 +632,7 @@ fn strings<'a>(parts: impl Iterator<Item = &'a str>) -> Value {
 
 /// What an `int` literal spells: an optional `-`, then ASCII digits, within
 /// range. Rust's own parser would also accept a leading `+`.
-fn parse_int_literal(text: &str) -> Result<i64, String> {
+pub(super) fn parse_int_literal(text: &str) -> Result<i64, String> {
     let digits = text.strip_prefix('-').unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!("`{text}` is not an integer"));

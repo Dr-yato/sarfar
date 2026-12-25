@@ -28,6 +28,7 @@ use super::budget::{
     self, BINDING_BYTES, BLOCK_BYTES, FRAME_BYTES, SCOPE_BYTES, SLOT_BYTES, VALUE_BYTES,
 };
 use super::ops::{Loop, Op, PathOp};
+use super::reads::{self, FieldAt, Reads};
 use super::slots::{table_room, Scope, Slot, Var};
 use super::value::{display_value, weight, Fields, Name, RefStep, Shape, Steps, Value};
 use super::{CompiledFn, Frame, FrameKind, Vm};
@@ -109,11 +110,22 @@ pub(super) enum Hot {
     /// Call the function value below its arguments.
     CallValue(u32),
     Return,
+    /// The paths of a run that counts nothing (v0.84), at a position in one
+    /// of the lists of [`Reads`]: see `super::reads`. A literal with its
+    /// number of ops.
+    Read(u32),
+    Walk(u32),
+    Literal(u32, u32),
+    Lend(u32),
+    Write(u32),
+    Unwrap(u32),
+    Checked,
 }
 
 /// What the fast paths of a function refer to.
 #[derive(Default)]
 pub(super) struct Links {
+    reads: Reads,
     paths: Vec<Path>,
     made: Vec<Made>,
     texts: Vec<String>,
@@ -121,9 +133,9 @@ pub(super) struct Links {
 
 /// The fields that lead to a part of a value, and how many ops read it.
 struct Path {
-    fields: Vec<String>,
-    /// The variant asked for, and where to go when it is another.
-    variant: Option<(String, At)>,
+    fields: Vec<FieldAt>,
+    /// The variant asked for, its shape, and where to go when it is another.
+    variant: Option<(String, Option<Rc<Shape>>, At)>,
     ops: u32,
 }
 
@@ -140,6 +152,9 @@ struct Made {
 #[derive(Default)]
 pub(super) struct Fast {
     pub(super) hot: Vec<Hot>,
+    /// Those of a run without a step limit, a memory limit, or an audit log
+    /// (v0.84), which need not make the copies that those count.
+    pub(super) free: Vec<Hot>,
     links: Links,
 }
 
@@ -149,15 +164,29 @@ pub(super) struct Program<'a> {
     pub(super) shapes: &'a HashMap<String, Rc<Shape>>,
     /// Whether a struct has invariants (v0.74).
     pub(super) checked: &'a dyn Fn(&str) -> bool,
+    /// The prelude's `unwrap_or`s, by name (v0.84).
+    pub(super) unwraps: &'a HashMap<String, Rc<reads::Unwrap>>,
 }
 
 /// Find the fast paths of `code`.
 pub(super) fn link(code: &[Op], program: &Program) -> Fast {
     let mut links = Links::default();
-    let hot = (0..code.len())
+    let hot: Vec<Hot> = (0..code.len())
         .map(|ip| at(&code[ip..], program, &mut links))
         .collect();
-    Fast { hot, links }
+    let mut free = hot.clone();
+    for found in reads::find(code, program, &mut links.reads) {
+        free[found.at] = match found.path {
+            reads::Path::Read(id) => Hot::Read(id),
+            reads::Path::Walk(id) => Hot::Walk(id),
+            reads::Path::Literal(id, ops) => Hot::Literal(id, ops),
+            reads::Path::Lend(id) => Hot::Lend(id),
+            reads::Path::Write(id) => Hot::Write(id),
+            reads::Path::Unwrap(id) => Hot::Unwrap(id),
+            reads::Path::Checked => Hot::Checked,
+        };
+    }
+    Fast { hot, free, links }
 }
 
 /// The fast path at the first of `ops`: the one that covers the most.
@@ -215,10 +244,10 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             {
                 return Hot::Len(a);
             }
-            let fields: Vec<String> = ops[1..]
+            let fields: Vec<FieldAt> = ops[1..]
                 .iter()
                 .map_while(|op| match op {
-                    Op::Field { name, .. } => Some(name.clone()),
+                    Op::Field { name, .. } => Some(FieldAt::new(name)),
                     _ => None,
                 })
                 .collect();
@@ -228,7 +257,7 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
                 links.paths.push(Path {
                     ops: fields.len() as u32 + 3,
                     fields,
-                    variant: Some((key.clone(), to)),
+                    variant: Some((key.clone(), program.shapes.get(key).cloned(), to)),
                 });
                 return Hot::IsVariant(a, id);
             }
@@ -246,10 +275,10 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             if matches!(path[..], [PathOp::Index]) {
                 return Hot::Element(var.at);
             }
-            let fields: Option<Vec<String>> = path
+            let fields: Option<Vec<FieldAt>> = path
                 .iter()
                 .map(|step| match step {
-                    PathOp::Field(name) => Some(name.clone()),
+                    PathOp::Field(name) => Some(FieldAt::new(name)),
                     PathOp::Index => None,
                 })
                 .collect();
@@ -413,7 +442,7 @@ impl<'a> Vm<'a> {
     /// The value a variable stands for: its own, or what it lends. A loan
     /// with a long path costs steps to follow, so the ops do.
     #[inline(always)]
-    fn value_of_var(&self, at: At) -> Option<&Value> {
+    pub(super) fn value_of_var(&self, at: At) -> Option<&Value> {
         match self.slots.get(self.at(at))?.value.as_ref()? {
             Value::Ref { slot, path, .. } => {
                 if !short(path) {
@@ -437,7 +466,7 @@ impl<'a> Vm<'a> {
 
     /// `a op b` of numbers that are not `int`s, or a comparison of texts.
     #[inline(never)]
-    fn compute_other(&self, op: BinOp, a: &Value, b: &Value) -> Option<Value> {
+    pub(super) fn compute_other(&self, op: BinOp, a: &Value, b: &Value) -> Option<Value> {
         if let (Value::Str(a), Value::Str(b)) = (a, b) {
             return Some(Value::Bool(match op {
                 BinOp::Eq => a == b,
@@ -458,7 +487,7 @@ impl<'a> Vm<'a> {
     }
 
     #[inline(always)]
-    fn compute(&self, op: BinOp, a: i64, b: i64) -> Option<Value> {
+    pub(super) fn compute(&self, op: BinOp, a: i64, b: i64) -> Option<Value> {
         Some(match op {
             BinOp::Add => Value::Int(a.checked_add(b)?),
             BinOp::Sub => Value::Int(a.checked_sub(b)?),
@@ -483,7 +512,12 @@ impl<'a> Vm<'a> {
         'frame: loop {
             let depth = self.frames.len() - 1;
             let func = &funcs[self.frames[depth].func];
-            let hot: &'a [Hot] = &func.fast.hot;
+            let counts = self.metered();
+            let hot: &'a [Hot] = if counts {
+                &func.fast.hot
+            } else {
+                &func.fast.free
+            };
             let links: &'a Links = &func.fast.links;
             let mut ip = self.frames[depth].ip;
             // Leave at the op at `ip`, for the ops to run.
@@ -742,7 +776,7 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Turn => {
                         let mut position = None;
-                        let (var, value) = match self.frames[depth].loops.last() {
+                        let (var, value) = match self.frames[depth].loops.last_mut() {
                             Some(Loop::Range { current, var, .. }) => (*var, Value::Int(*current)),
                             Some(Loop::For {
                                 items,
@@ -751,17 +785,46 @@ impl<'a> Vm<'a> {
                                 index_var,
                                 keys,
                             }) => {
-                                let item = need!(items.get(*index));
-                                check!(plain(item) || !self.metered());
+                                let item = need!(items.get_mut(*index));
+                                check!(plain(item) || !counts);
+                                // No turn after this one looks at it.
+                                let give = |item: &mut Value| match item {
+                                    item if plain(item) => item.clone(),
+                                    item => std::mem::replace(item, Value::Bool(false)),
+                                };
                                 if let Some(var) = index_var {
                                     let at = match keys {
-                                        Some(keys) => need!(keys.get(*index)).clone(),
+                                        Some(keys) => {
+                                            let key = need!(keys.get_mut(*index));
+                                            check!(plain(key) || !counts);
+                                            give(key)
+                                        }
                                         None => Value::Int(*index as i64),
                                     };
-                                    check!(plain(&at) || !self.metered());
                                     position = Some((*var, at));
                                 }
-                                (*var, item.clone())
+                                (*var, give(item))
+                            }
+                            Some(Loop::ForLoan { keys: None, .. }) if !counts => {
+                                let Some(Loop::ForLoan {
+                                    slot,
+                                    owner,
+                                    path,
+                                    index,
+                                    var,
+                                    index_var,
+                                    reads,
+                                    ..
+                                }) = self.frames[depth].loops.last()
+                                else {
+                                    leave!()
+                                };
+                                let item =
+                                    need!(self.element_of(*slot, owner, path, *index, *reads));
+                                if let Some(var) = index_var {
+                                    position = Some((*var, Value::Int(*index as i64)));
+                                }
+                                (*var, item)
                             }
                             _ => leave!(),
                         };
@@ -872,12 +935,13 @@ impl<'a> Vm<'a> {
                     }
                     Hot::IsVariant(at, path) => {
                         let path = &links.paths[path as usize];
-                        let (key, to) = need!(path.variant.as_ref());
+                        let (key, known, to) = need!(path.variant.as_ref());
                         let whole = need!(self.value_of_var(at));
                         let Some(Value::Struct { shape, .. }) = part_of(whole, &path.fields) else {
                             leave!()
                         };
-                        let is = shape.name == *key;
+                        let is = known.as_ref().is_some_and(|known| Rc::ptr_eq(known, shape))
+                            || shape.name == *key;
                         check!(self.has_room(1));
                         let (steps, bytes) = need!(self.whole_cost(whole, u64::from(path.ops)));
                         // And the `bool`.
@@ -1072,6 +1136,36 @@ impl<'a> Vm<'a> {
                             fields: Fields(fields),
                         });
                         self.spend(1, bytes);
+                        ip += 1;
+                    }
+                    Hot::Read(id) => {
+                        ip = need!(self.read_in_place(&links.reads.reads[id as usize], ip));
+                    }
+                    Hot::Walk(id) => {
+                        ip = need!(self.walk_in_place(&links.reads.walks[id as usize], ip));
+                    }
+                    Hot::Literal(id, ops) => {
+                        self.stack.push(links.reads.values[id as usize].clone());
+                        ip += ops as usize;
+                    }
+                    Hot::Lend(id) => {
+                        let place = &links.reads.places[id as usize];
+                        check!(self.lend_place(place));
+                        ip += place.ops;
+                    }
+                    Hot::Write(id) => {
+                        check!(self.write_place(&links.reads.places[id as usize]));
+                        ip += 1;
+                    }
+                    Hot::Unwrap(id) => {
+                        check!(self.unwrap_or(&links.reads.unwraps[id as usize]));
+                        ip += 1;
+                    }
+                    Hot::Checked => {
+                        let Op::AssertCurrency { code, each, .. } = func.code[ip] else {
+                            leave!()
+                        };
+                        check!(self.in_currency(code, each));
                         ip += 1;
                     }
                     Hot::Call(callee) => {
@@ -1339,13 +1433,13 @@ fn push_int(text: &mut String, n: i64) {
 
 /// The part of `value` that `fields` lead to.
 #[inline(always)]
-fn part_of<'v>(value: &'v Value, fields: &[String]) -> Option<&'v Value> {
+fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
     let mut value = value;
     for field in fields {
         let Value::Struct { shape, fields } = value else {
             return None;
         };
-        value = fields.get(shape.position(field)?)?;
+        value = fields.get(field.position(shape)?)?;
     }
     Some(value)
 }

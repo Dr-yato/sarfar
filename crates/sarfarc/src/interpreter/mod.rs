@@ -40,6 +40,7 @@ mod memory;
 mod money;
 mod ops;
 mod ranges;
+mod reads;
 mod record;
 mod secrets;
 mod sets;
@@ -477,8 +478,16 @@ impl Prepared {
         let holder_name = checks.names.borrow_mut().id(json::HOLDER);
         let var_names = checks.names.take().into_list();
         // The fast paths (v0.83), once every function has its position.
+        let unwraps = reads::UNWRAPS
+            .iter()
+            .filter_map(|name| {
+                let func = funcs.get(*names.get(*name)?)?;
+                Some((name.to_string(), Rc::new(reads::unwrap_of(&func.code)?)))
+            })
+            .collect();
         let linked = hot::Program {
             funcs: &names,
+            unwraps: &unwraps,
             shapes: &shapes,
             checked: &|name| invariants.contains_key(name),
         };
@@ -1444,6 +1453,7 @@ impl<'a> Vm<'a> {
                                 var,
                                 index_var,
                                 keys,
+                                reads: false,
                             });
                     }
                 }

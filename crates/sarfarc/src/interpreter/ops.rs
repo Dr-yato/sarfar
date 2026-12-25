@@ -419,6 +419,9 @@ pub(super) enum Loop {
         /// when the loop starts, since the map cannot change while it runs.
         /// Each value is lent by its key, and the first name gets the key.
         keys: Option<Vec<std::rc::Rc<MapKey>>>,
+        /// The loop only reads what it walks (v0.84): `for v in &xs` in a
+        /// run that counts no copies (`super::reads`).
+        reads: bool,
     },
     For {
         items: Vec<Value>,
