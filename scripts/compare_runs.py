@@ -588,7 +588,7 @@ def memory_stop(outcome, in_json):
 def earlier_stop(old, new, mode):
     """Whether the runs differ only in that the memory limit stopped the new
     one at an operation the old one passed."""
-    if mode.command != "run" or old.parts.keys() != new.parts.keys():
+    if mode.command == "test" or old.parts.keys() != new.parts.keys():
         return False
     in_json = "json" in mode.options
     a, b = memory_stop(old, in_json), memory_stop(new, in_json)

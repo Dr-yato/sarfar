@@ -1399,7 +1399,8 @@ fn short(path: &[RefStep]) -> bool {
     path.is_empty() || path.len() < 16 && path.iter().all(|step| matches!(step, RefStep::At(_)))
 }
 
-/// Add the text of `n` to `text`.
+/// Add the text of `n` to `text`, in one piece, as the ops do: the room a
+/// text grows to depends on the pieces, and room counts.
 fn push_int(text: &mut String, n: i64) {
     let mut digits = [0u8; 20];
     let mut at = digits.len();
@@ -1413,7 +1414,8 @@ fn push_int(text: &mut String, n: i64) {
         }
     }
     if n < 0 {
-        text.push('-');
+        at -= 1;
+        digits[at] = b'-';
     }
     text.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
 }
@@ -1443,4 +1445,22 @@ fn holds(op: BinOp, a: i64, b: i64) -> Option<bool> {
         BinOp::GtEq => a >= b,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_int;
+
+    #[test]
+    fn a_number_is_added_to_a_text_as_its_own_text_is() {
+        for n in [0, 7, -7, 1234, -1234, i64::MAX, i64::MIN] {
+            for start in ["", "abc", "abcdefgh", "abcdefghijklmnopq"] {
+                let (mut added, mut whole) = (start.to_string(), start.to_string());
+                push_int(&mut added, n);
+                whole.push_str(&n.to_string());
+                assert_eq!(added, whole);
+                assert_eq!(added.capacity(), whole.capacity(), "{start:?} and {n}");
+            }
+        }
+    }
 }
