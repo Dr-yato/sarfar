@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.82.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.83.0.
 
 ## Language tour
 
