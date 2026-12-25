@@ -402,7 +402,10 @@ fn serve_opens_a_session_for_each_call() {
         2,
         "{log:?}"
     );
-    fs::remove_dir_all(&dir).unwrap();
+    // On Windows a directory that a process runs in cannot be removed, and
+    // a waiting worker may outlive the server by a moment.
+    drop(child);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
