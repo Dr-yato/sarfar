@@ -232,9 +232,13 @@ impl Databases {
         {
             self.connect = connect.map(Connector);
         }
+        // For all of them together: nothing of the program ran yet, and it
+        // may need none of them.
         let time = self.time();
+        let since = std::time::Instant::now();
         for database in &mut self.granted {
-            let found = match database.addresses(time) {
+            let left = time.saturating_sub(since.elapsed());
+            let found = match database.addresses(left) {
                 Some(found) => found.map_err(|err| err.to_string()),
                 None => Err(format!("no answer within {} seconds", time.as_secs())),
             };
