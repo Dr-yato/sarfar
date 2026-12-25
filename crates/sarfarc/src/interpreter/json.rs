@@ -354,7 +354,7 @@ impl Vm<'_> {
                         MapKey::Str(text) => json::path_key(&mut path, text),
                         other => path.push_str(&format!("[\"{}\"]", other.shown())),
                     }
-                    map.get(key)
+                    map.get(&**key)
                 }
                 _ => None,
             };

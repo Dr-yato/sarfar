@@ -22,6 +22,12 @@
 //!
 //! The ops a fast path covers all stay in the code, so a jump into the
 //! middle of them finds the rest, and a stop finds its place.
+//!
+//! A run that counts nothing, without a step limit, a memory limit, or an
+//! audit log, has a list of its own since v0.84 ([`Fast::free`]), with paths
+//! that leave out the copies the others count (`super::reads`), and a copy of
+//! [`Vm::run_hot`] made without the counting. Its step total shows nowhere
+//! and is not kept.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -30,6 +36,7 @@ use super::budget::{
     self, extra, least_extra, plain, text_held, BINDING_BYTES, SLOT_BYTES, VALUE_BYTES,
 };
 use super::ops::{Loop, Op, PathOp};
+use super::reads::{self, FieldAt, Reads};
 use super::record::{places, text_size};
 use super::slots::{table_room, Scope, Slot, Var};
 use super::value::{display_value, weight, Fields, Name, RefStep, Shape, Steps, Value};
@@ -112,11 +119,22 @@ pub(super) enum Hot {
     /// Call the function value below its arguments.
     CallValue(u32),
     Return,
+    /// The paths of a run that counts nothing (v0.84), at a position in one
+    /// of the lists of [`Reads`]: see `super::reads`. A literal with its
+    /// number of ops.
+    Read(u32),
+    Walk(u32),
+    Literal(u32, u32),
+    Lend(u32),
+    Write(u32),
+    Unwrap(u32),
+    Checked,
 }
 
 /// What the fast paths of a function refer to.
 #[derive(Default)]
 pub(super) struct Links {
+    reads: Reads,
     paths: Vec<Path>,
     made: Vec<Made>,
     texts: Vec<String>,
@@ -124,9 +142,9 @@ pub(super) struct Links {
 
 /// The fields that lead to a part of a value, and how many ops read it.
 struct Path {
-    fields: Vec<String>,
-    /// The variant asked for, and where to go when it is another.
-    variant: Option<(String, At)>,
+    fields: Vec<FieldAt>,
+    /// The variant asked for, its shape, and where to go when it is another.
+    variant: Option<(String, Option<Rc<Shape>>, At)>,
     ops: u32,
 }
 
@@ -143,6 +161,9 @@ struct Made {
 #[derive(Default)]
 pub(super) struct Fast {
     pub(super) hot: Vec<Hot>,
+    /// Those of a run without a step limit, a memory limit, or an audit log
+    /// (v0.84), which need not make the copies that those count.
+    pub(super) free: Vec<Hot>,
     links: Links,
 }
 
@@ -152,15 +173,29 @@ pub(super) struct Program<'a> {
     pub(super) shapes: &'a HashMap<String, Rc<Shape>>,
     /// Whether a struct has invariants (v0.74).
     pub(super) checked: &'a dyn Fn(&str) -> bool,
+    /// The prelude's `unwrap_or`s, by name (v0.84).
+    pub(super) unwraps: &'a HashMap<String, Rc<reads::Unwrap>>,
 }
 
 /// Find the fast paths of `code`.
 pub(super) fn link(code: &[Op], program: &Program) -> Fast {
     let mut links = Links::default();
-    let hot = (0..code.len())
+    let hot: Vec<Hot> = (0..code.len())
         .map(|ip| at(&code[ip..], program, &mut links))
         .collect();
-    Fast { hot, links }
+    let mut free = hot.clone();
+    for found in reads::find(code, program, &mut links.reads) {
+        free[found.at] = match found.path {
+            reads::Path::Read(id) => Hot::Read(id),
+            reads::Path::Walk(id) => Hot::Walk(id),
+            reads::Path::Literal(id, ops) => Hot::Literal(id, ops),
+            reads::Path::Lend(id) => Hot::Lend(id),
+            reads::Path::Write(id) => Hot::Write(id),
+            reads::Path::Unwrap(id) => Hot::Unwrap(id),
+            reads::Path::Checked => Hot::Checked,
+        };
+    }
+    Fast { hot, free, links }
 }
 
 /// The fast path at the first of `ops`: the one that covers the most.
@@ -218,10 +253,10 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             {
                 return Hot::Len(a);
             }
-            let fields: Vec<String> = ops[1..]
+            let fields: Vec<FieldAt> = ops[1..]
                 .iter()
                 .map_while(|op| match op {
-                    Op::Field { name, .. } => Some(name.clone()),
+                    Op::Field { name, .. } => Some(FieldAt::new(name)),
                     _ => None,
                 })
                 .collect();
@@ -231,7 +266,7 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
                 links.paths.push(Path {
                     ops: fields.len() as u32 + 3,
                     fields,
-                    variant: Some((key.clone(), to)),
+                    variant: Some((key.clone(), program.shapes.get(key).cloned(), to)),
                 });
                 return Hot::IsVariant(a, id);
             }
@@ -249,10 +284,10 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             if matches!(path[..], [PathOp::Index]) {
                 return Hot::Element(var.at);
             }
-            let fields: Option<Vec<String>> = path
+            let fields: Option<Vec<FieldAt>> = path
                 .iter()
                 .map(|step| match step {
-                    PathOp::Field(name) => Some(name.clone()),
+                    PathOp::Field(name) => Some(FieldAt::new(name)),
                     PathOp::Index => None,
                 })
                 .collect();
@@ -370,19 +405,21 @@ impl<'a> Vm<'a> {
     /// for no count of the memory: then both sums may grow at once.
     #[inline(always)]
     fn spare<const COUNTS: bool>(&self, steps: u64, bytes: u64) -> bool {
-        self.steps + steps < self.max_steps && !self.budget.due(bytes)
+        !COUNTS || self.steps + steps < self.max_steps && !self.budget.due(bytes)
     }
 
     #[inline(always)]
     fn spend<const COUNTS: bool>(&mut self, steps: u64, bytes: u64) {
-        self.steps += steps;
-        self.budget.add(bytes);
+        if COUNTS {
+            self.steps += steps;
+            self.budget.add(bytes);
+        }
     }
 
     /// Take what `value` held out of the memory estimate, and drop it.
     #[inline(always)]
-    fn discard(&mut self, value: Value) {
-        if self.budget.on {
+    fn discard<const COUNTS: bool>(&mut self, value: Value) {
+        if COUNTS && self.budget.on {
             self.budget.free(least_extra(&value));
         }
     }
@@ -390,19 +427,21 @@ impl<'a> Vm<'a> {
     /// Whether another scope, and another frame, finds room, or may make
     /// some because no memory is counted.
     #[inline(always)]
-    fn scope_room(&self) -> bool {
-        !self.budget.on || self.scopes.len() < self.scopes.capacity()
+    fn scope_room<const COUNTS: bool>(&self) -> bool {
+        !COUNTS || !self.budget.on || self.scopes.len() < self.scopes.capacity()
     }
 
     #[inline(always)]
-    fn frame_room(&self) -> bool {
-        !self.budget.on || self.scope_room() && self.frames.len() < self.frames.capacity()
+    fn frame_room<const COUNTS: bool>(&self) -> bool {
+        !COUNTS
+            || !self.budget.on
+            || self.scope_room::<COUNTS>() && self.frames.len() < self.frames.capacity()
     }
 
     /// Room for `n` more values on the operand stack.
     #[inline(always)]
     fn has_room<const COUNTS: bool>(&self, n: usize) -> bool {
-        self.stack.capacity() - self.stack.len() >= n
+        !COUNTS || self.stack.capacity() - self.stack.len() >= n
     }
 
     #[inline(always)]
@@ -422,7 +461,7 @@ impl<'a> Vm<'a> {
     /// The value a variable stands for: its own, or what it lends. A loan
     /// with a long path costs steps to follow, so the ops do.
     #[inline(always)]
-    fn value_of_var(&self, at: At) -> Option<&Value> {
+    pub(super) fn value_of_var(&self, at: At) -> Option<&Value> {
         match self.slots.get(self.at(at))?.value.as_ref()? {
             Value::Ref { slot, path, .. } => {
                 if !short(path) {
@@ -446,7 +485,7 @@ impl<'a> Vm<'a> {
 
     /// `a op b` of numbers that are not `int`s, or a comparison of texts.
     #[inline(never)]
-    fn compute_other(&self, op: BinOp, a: &Value, b: &Value) -> Option<Value> {
+    pub(super) fn compute_other(&self, op: BinOp, a: &Value, b: &Value) -> Option<Value> {
         if let (Value::Str(a), Value::Str(b)) = (a, b) {
             return Some(Value::Bool(match op {
                 BinOp::Eq => a == b,
@@ -467,7 +506,7 @@ impl<'a> Vm<'a> {
     }
 
     #[inline(always)]
-    fn compute(&self, op: BinOp, a: i64, b: i64) -> Option<Value> {
+    pub(super) fn compute(&self, op: BinOp, a: i64, b: i64) -> Option<Value> {
         Some(match op {
             BinOp::Add => Value::Int(a.checked_add(b)?),
             BinOp::Sub => Value::Int(a.checked_sub(b)?),
@@ -492,7 +531,11 @@ impl<'a> Vm<'a> {
         'frame: loop {
             let depth = self.frames.len() - 1;
             let func = &funcs[self.frames[depth].func];
-            let hot: &'a [Hot] = &func.fast.hot;
+            let hot: &'a [Hot] = if COUNTS {
+                &func.fast.hot
+            } else {
+                &func.fast.free
+            };
             let links: &'a Links = &func.fast.links;
             let mut ip = self.frames[depth].ip;
             // Leave at the op at `ip`, for the ops to run.
@@ -549,7 +592,9 @@ impl<'a> Vm<'a> {
                         self.stack.push(value);
                         self.spend::<COUNTS>(1, 0);
                         // Its place in the variable no longer counts.
-                        self.budget.free(VALUE_BYTES);
+                        if COUNTS {
+                            self.budget.free(VALUE_BYTES);
+                        }
                         ip += 1;
                     }
                     Hot::Bind(var, mutable) => {
@@ -565,9 +610,9 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Assign(to) => {
                         check!(self.spare::<COUNTS>(1, 0) && !self.stack.is_empty());
-                        check!(self.can_set(to));
+                        check!(self.can_set::<COUNTS>(to));
                         let value = need!(self.stack.pop());
-                        self.set(to, value);
+                        self.set::<COUNTS>(to, value);
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
                     }
@@ -575,7 +620,7 @@ impl<'a> Vm<'a> {
                         let value = need!(self.compute_top(op));
                         check!(self.spare::<COUNTS>(1, 0));
                         let right = need!(self.stack.pop());
-                        self.discard(right);
+                        self.discard::<COUNTS>(right);
                         self.replace_top(value);
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
@@ -593,6 +638,12 @@ impl<'a> Vm<'a> {
                     Hot::BinaryVar(op, b) => {
                         let (Some(&Value::Int(a)), Some(n)) = (self.stack.last(), self.int_at(b))
                         else {
+                            if !COUNTS {
+                                let value = need!(self.compute_var(op, b));
+                                self.replace_top(value);
+                                ip += 2;
+                                continue;
+                            }
                             check!(self.load_other::<COUNTS>(b));
                             ip += 1;
                             continue;
@@ -618,6 +669,12 @@ impl<'a> Vm<'a> {
                     }
                     Hot::VarVar(op, a, b) => {
                         let Some((a, b)) = self.int_at(a).zip(self.int_at(b)) else {
+                            if !COUNTS {
+                                let value = need!(self.compute_vars(op, a, b));
+                                self.stack.push(value);
+                                ip += 3;
+                                continue;
+                            }
                             check!(self.load_other::<COUNTS>(a));
                             ip += 1;
                             continue;
@@ -632,21 +689,28 @@ impl<'a> Vm<'a> {
                         let a = need!(self.int_at(a));
                         let value = need!(self.compute(op, a, b));
                         check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 0));
-                        check!(self.can_set(to));
-                        self.set(to, value);
+                        check!(self.can_set::<COUNTS>(to));
+                        self.set::<COUNTS>(to, value);
                         self.spend::<COUNTS>(4, 0);
                         ip += 4;
                     }
                     Hot::SetVarVar(op, to, a, b) => {
                         let Some((a, b)) = self.int_at(a).zip(self.int_at(b)) else {
+                            if !COUNTS {
+                                check!(self.can_set::<COUNTS>(to));
+                                let value = need!(self.compute_vars(op, a, b));
+                                self.set::<COUNTS>(to, value);
+                                ip += 4;
+                                continue;
+                            }
                             check!(self.load_other::<COUNTS>(a));
                             ip += 1;
                             continue;
                         };
                         let value = need!(self.compute(op, a, b));
                         check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 0));
-                        check!(self.can_set(to));
-                        self.set(to, value);
+                        check!(self.can_set::<COUNTS>(to));
+                        self.set::<COUNTS>(to, value);
                         self.spend::<COUNTS>(4, 0);
                         ip += 4;
                     }
@@ -657,7 +721,7 @@ impl<'a> Vm<'a> {
                         check!(self.spare::<COUNTS>(2, 0));
                         for _ in 0..2 {
                             let side = need!(self.stack.pop());
-                            self.discard(side);
+                            self.discard::<COUNTS>(side);
                         }
                         self.spend::<COUNTS>(2, 0);
                         ip = if holds { ip + 2 } else { to as usize };
@@ -685,6 +749,13 @@ impl<'a> Vm<'a> {
                     }
                     Hot::TestVarVar(op, a, b, to) => {
                         let Some((a, b)) = self.int_at(a).zip(self.int_at(b)) else {
+                            if !COUNTS {
+                                let Some(Value::Bool(holds)) = self.compute_vars(op, a, b) else {
+                                    leave!()
+                                };
+                                ip = if holds { ip + 4 } else { to as usize };
+                                continue;
+                            }
                             check!(self.load_other::<COUNTS>(a));
                             ip += 1;
                             continue;
@@ -727,7 +798,7 @@ impl<'a> Vm<'a> {
                     Hot::Pop => {
                         check!(self.spare::<COUNTS>(1, 0) && !self.stack.is_empty());
                         let value = need!(self.stack.pop());
-                        self.discard(value);
+                        self.discard::<COUNTS>(value);
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
                     }
@@ -747,7 +818,7 @@ impl<'a> Vm<'a> {
                         ip += 1;
                     }
                     Hot::Enter => {
-                        check!(self.scope_room() && self.spare::<COUNTS>(1, 0));
+                        check!(self.scope_room::<COUNTS>() && self.spare::<COUNTS>(1, 0));
                         self.push_scope();
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
@@ -760,7 +831,8 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Turn => {
                         let mut position = None;
-                        let (var, value) = match self.frames[depth].loops.last() {
+                        let (next, base) = (self.slots.len(), self.base);
+                        let (var, value) = match self.frames[depth].loops.last_mut() {
                             Some(Loop::Range { current, var, .. }) => (*var, Value::Int(*current)),
                             Some(Loop::For {
                                 items,
@@ -769,19 +841,53 @@ impl<'a> Vm<'a> {
                                 index_var,
                                 keys,
                             }) => {
-                                let item = need!(items.get(*index));
+                                // Each takes the next place.
+                                let first = next + usize::from(index_var.is_some());
+                                check!(var.slot(base) == first);
+                                check!(index_var.is_none_or(|var| var.slot(base) == next));
+                                let item = need!(items.get_mut(*index));
+                                // No turn after this one looks at it. Counted,
+                                // it stays: the list holds it until it ends.
+                                let give = |item: &mut Value| match item {
+                                    item if COUNTS || plain(item) => item.clone(),
+                                    item => std::mem::replace(item, Value::Bool(false)),
+                                };
                                 if let Some(var) = index_var {
                                     let at = match keys {
-                                        Some(keys) => need!(keys.get(*index)).clone(),
+                                        Some(keys) => {
+                                            let key = need!(keys.get_mut(*index));
+                                            give(key)
+                                        }
                                         None => Value::Int(*index as i64),
                                     };
                                     position = Some((*var, at));
                                 }
-                                (*var, item.clone())
+                                (*var, give(item))
+                            }
+                            Some(Loop::ForLoan { keys: None, .. }) if !COUNTS => {
+                                let Some(Loop::ForLoan {
+                                    slot,
+                                    owner,
+                                    path,
+                                    index,
+                                    var,
+                                    index_var,
+                                    reads,
+                                    ..
+                                }) = self.frames[depth].loops.last()
+                                else {
+                                    leave!()
+                                };
+                                let item =
+                                    need!(self.element_of(*slot, owner, path, *index, *reads));
+                                if let Some(var) = index_var {
+                                    position = Some((*var, Value::Int(*index as i64)));
+                                }
+                                (*var, item)
                             }
                             _ => leave!(),
                         };
-                        check!(self.scope_room());
+                        check!(self.scope_room::<COUNTS>());
                         // The table has room for both from the first on.
                         let mut steps = 2;
                         let mut bytes = table_room(1) as u64 * SLOT_BYTES;
@@ -792,11 +898,11 @@ impl<'a> Vm<'a> {
                         // Each takes the next place.
                         for (next, (var, value)) in (self.slots.len()..).zip(bound) {
                             check!(self.at(var.at) == next);
-                            if self.budget.on {
+                            if COUNTS && self.budget.on {
                                 let name = self.name_of(var).len() as u64;
                                 bytes += VALUE_BYTES + BINDING_BYTES + name + extra(value);
                             }
-                            if self.limited() {
+                            if COUNTS && self.limited() {
                                 steps += weight(value);
                             }
                         }
@@ -882,14 +988,21 @@ impl<'a> Vm<'a> {
                         let part = need!(part_of(whole, &path.fields));
                         check!(self.has_room::<COUNTS>(1));
                         let part = part.clone();
-                        let (steps, bytes) = if path.ops == 1 || !self.metered() {
+                        let (steps, bytes) = if path.ops == 1 || !COUNTS {
                             need!(self.copy_cost::<COUNTS>(&part, u64::from(path.ops)))
                         } else {
                             // The first op copies the whole value, and the
                             // others keep the part of it.
                             let (steps, _) =
                                 need!(self.whole_cost::<COUNTS>(whole, u64::from(path.ops)));
-                            (steps, if self.budget.on { extra(&part) } else { 0 })
+                            (
+                                steps,
+                                if COUNTS && self.budget.on {
+                                    extra(&part)
+                                } else {
+                                    0
+                                },
+                            )
                         };
                         self.stack.push(part);
                         self.spend::<COUNTS>(steps, bytes);
@@ -897,12 +1010,13 @@ impl<'a> Vm<'a> {
                     }
                     Hot::IsVariant(at, path) => {
                         let path = &links.paths[path as usize];
-                        let (key, to) = need!(path.variant.as_ref());
+                        let (key, known, to) = need!(path.variant.as_ref());
                         let whole = need!(self.value_of_var(at));
                         let Some(Value::Struct { shape, .. }) = part_of(whole, &path.fields) else {
                             leave!()
                         };
-                        let is = shape.name == *key;
+                        let is = known.as_ref().is_some_and(|known| Rc::ptr_eq(known, shape))
+                            || shape.name == *key;
                         check!(self.has_room::<COUNTS>(1));
                         let (steps, bytes) =
                             need!(self.whole_cost::<COUNTS>(whole, u64::from(path.ops)));
@@ -939,7 +1053,7 @@ impl<'a> Vm<'a> {
                         self.stack.pop();
                         if let Some(Value::Array(items)) = &mut self.slots[owner].value {
                             let old = std::mem::replace(&mut items[index], value);
-                            self.discard(old);
+                            self.discard::<COUNTS>(old);
                         }
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
@@ -958,7 +1072,7 @@ impl<'a> Vm<'a> {
                         let steps = 2 + self.text_steps(text);
                         check!(self.has_room::<COUNTS>(1));
                         let spare = self.max_steps - self.steps;
-                        let due = self.budget.on;
+                        let due = COUNTS && self.budget.on;
                         let Some(Value::Str(whole)) = self.stack.last() else {
                             leave!()
                         };
@@ -977,9 +1091,8 @@ impl<'a> Vm<'a> {
                         ip += 2;
                     }
                     Hot::Show => {
-                        let metered = self.metered();
                         let (most, held) = match &self.stack[..] {
-                            [.., Value::Str(whole), value] if metered => {
+                            [.., Value::Str(whole), value] if COUNTS => {
                                 // The other kinds are shorter than this.
                                 let len = match value {
                                     Value::Str(text) => text.len(),
@@ -1007,14 +1120,14 @@ impl<'a> Vm<'a> {
                             }
                             _ => leave!(),
                         }
-                        let bytes = if metered {
+                        let bytes = if COUNTS {
                             text_held(whole).saturating_sub(held)
                         } else {
                             0
                         };
                         let shown = need!(self.stack.pop());
                         self.spend::<COUNTS>(2, bytes);
-                        self.discard(shown);
+                        self.discard::<COUNTS>(shown);
                         ip += 2;
                     }
                     Hot::Borrow(var) => {
@@ -1038,7 +1151,11 @@ impl<'a> Vm<'a> {
                                 path: Steps::default(),
                             },
                         };
-                        let bytes = if self.budget.on { extra(&lent) } else { 0 };
+                        let bytes = if COUNTS && self.budget.on {
+                            extra(&lent)
+                        } else {
+                            0
+                        };
                         check!(self.spare::<COUNTS>(1, bytes));
                         self.stack.push(lent);
                         self.spend::<COUNTS>(1, bytes);
@@ -1056,7 +1173,7 @@ impl<'a> Vm<'a> {
                         if let Value::Str(text) = value {
                             // Counting its characters is work too, under a
                             // step limit (`Vm::text_read_weight`).
-                            if self.limited() {
+                            if COUNTS && self.limited() {
                                 steps += text.len() as u64 / 256;
                             }
                         }
@@ -1117,6 +1234,36 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, bytes);
                         ip += 1;
                     }
+                    Hot::Read(id) => {
+                        ip = need!(self.read_in_place(&links.reads.reads[id as usize], ip));
+                    }
+                    Hot::Walk(id) => {
+                        ip = need!(self.walk_in_place(&links.reads.walks[id as usize], ip));
+                    }
+                    Hot::Literal(id, ops) => {
+                        self.stack.push(links.reads.values[id as usize].clone());
+                        ip += ops as usize;
+                    }
+                    Hot::Lend(id) => {
+                        let place = &links.reads.places[id as usize];
+                        check!(self.lend_place(place));
+                        ip += place.ops;
+                    }
+                    Hot::Write(id) => {
+                        check!(self.write_place(&links.reads.places[id as usize]));
+                        ip += 1;
+                    }
+                    Hot::Unwrap(id) => {
+                        check!(self.unwrap_or(&links.reads.unwraps[id as usize]));
+                        ip += 1;
+                    }
+                    Hot::Checked => {
+                        let Op::AssertCurrency { code, each, .. } = func.code[ip] else {
+                            leave!()
+                        };
+                        check!(self.in_currency(code, each));
+                        ip += 1;
+                    }
                     Hot::Call(callee) => {
                         let Op::Call { argc, span, .. } = func.code[ip] else {
                             leave!()
@@ -1124,7 +1271,10 @@ impl<'a> Vm<'a> {
                         let target = &funcs[callee as usize];
                         check!(target.simple_params && target.params.len() == argc);
                         check!(depth < self.limit as usize);
-                        check!(self.frame_room() && self.spare::<COUNTS>(1, target.entry_bytes));
+                        check!(
+                            self.frame_room::<COUNTS>()
+                                && self.spare::<COUNTS>(1, target.entry_bytes)
+                        );
                         check!(self.stack.len() >= argc);
                         self.frames[depth].ip = ip + 1;
                         let base = self.slots.len();
@@ -1147,14 +1297,14 @@ impl<'a> Vm<'a> {
                         check!(depth < self.limit as usize);
                         // Each call copies what the closure captured.
                         let (mut steps, mut bytes) = (1, target.entry_bytes);
-                        if self.metered() {
+                        if COUNTS {
                             for value in closure.captured.iter().filter(|value| !plain(value)) {
                                 let (more, held) = self.copied(value);
                                 steps += more;
                                 bytes += held;
                             }
                         }
-                        check!(self.frame_room() && self.spare::<COUNTS>(steps, bytes));
+                        check!(self.frame_room::<COUNTS>() && self.spare::<COUNTS>(steps, bytes));
                         self.frames[depth].ip = ip + 1;
                         let base = self.slots.len();
                         let closure = Rc::clone(closure);
@@ -1274,7 +1424,7 @@ impl<'a> Vm<'a> {
     /// bytes are what the copy holds while it is there.
     #[inline(always)]
     fn whole_cost<const COUNTS: bool>(&self, value: &Value, ops: u64) -> Option<(u64, u64)> {
-        let (steps, bytes) = if plain(value) || !self.metered() {
+        let (steps, bytes) = if plain(value) || !COUNTS {
             (ops, 0)
         } else {
             let (steps, bytes) = self.copied(value);
@@ -1288,7 +1438,7 @@ impl<'a> Vm<'a> {
     /// meet a limit.
     #[inline(always)]
     fn copy_cost<const COUNTS: bool>(&self, value: &Value, ops: u64) -> Option<(u64, u64)> {
-        let (steps, bytes) = if plain(value) || !self.metered() {
+        let (steps, bytes) = if plain(value) || !COUNTS {
             (ops, 0)
         } else {
             (
@@ -1303,7 +1453,7 @@ impl<'a> Vm<'a> {
     /// place of its value included.
     #[inline(always)]
     fn binding_bytes<const COUNTS: bool>(&self, var: Var) -> u64 {
-        if !self.budget.on {
+        if !COUNTS || !self.budget.on {
             return 0;
         }
         let bound = self.scopes.last().map_or(0, |scope| scope.bound);
@@ -1329,7 +1479,7 @@ impl<'a> Vm<'a> {
 
     /// Whether a variable holds its own value and may be assigned.
     #[inline(always)]
-    fn can_set(&self, at: At) -> bool {
+    fn can_set<const COUNTS: bool>(&self, at: At) -> bool {
         self.slots.get(self.at(at)).is_some_and(|slot| {
             slot.bound
                 && slot.mutable
@@ -1337,16 +1487,16 @@ impl<'a> Vm<'a> {
                     Some(Value::Ref { .. }) => false,
                     Some(_) => true,
                     // Moved out before: its place counts again, in the op.
-                    None => !self.budget.on,
+                    None => !COUNTS || !self.budget.on,
                 }
         })
     }
 
     #[inline(always)]
-    fn set(&mut self, at: At, value: Value) {
+    fn set<const COUNTS: bool>(&mut self, at: At, value: Value) {
         let at = self.at(at);
         if let Some(old) = self.slots[at].value.replace(value) {
-            self.discard(old);
+            self.discard::<COUNTS>(old);
         }
     }
 
@@ -1424,13 +1574,13 @@ fn push_int(text: &mut String, n: i64) {
 
 /// The part of `value` that `fields` lead to.
 #[inline(always)]
-fn part_of<'v>(value: &'v Value, fields: &[String]) -> Option<&'v Value> {
+fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
     let mut value = value;
     for field in fields {
         let Value::Struct { shape, fields } = value else {
             return None;
         };
-        value = fields.get(shape.position(field)?)?;
+        value = fields.get(field.position(shape)?)?;
     }
     Some(value)
 }

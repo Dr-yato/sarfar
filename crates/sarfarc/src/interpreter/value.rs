@@ -126,6 +126,15 @@ impl Steps {
         self.0.get_or_insert_with(Box::default).push(step);
     }
 
+    /// The path with one more step, in one block of its size (v0.84: for a
+    /// run that does not count memory, where the room shows nowhere).
+    pub(super) fn with(&self, step: RefStep) -> Steps {
+        let mut steps = Vec::with_capacity(self.len() + 1);
+        steps.extend_from_slice(self);
+        steps.push(step);
+        Steps(Some(Box::new(steps)))
+    }
+
     /// The steps it has room for, which the memory count includes.
     pub(super) fn capacity(&self) -> usize {
         self.0.as_ref().map_or(0, |steps| steps.capacity())
@@ -241,7 +250,10 @@ impl DerefMut for Fields {
 
 impl Drop for Fields {
     fn drop(&mut self) {
-        drop_all(std::mem::take(&mut self.0));
+        // Fields that hold no other value need no list (v0.84).
+        if !self.0.iter().all(Value::holds_none) {
+            drop_all(std::mem::take(&mut self.0));
+        }
     }
 }
 
@@ -251,6 +263,18 @@ impl Drop for Fields {
 impl Drop for Closure {
     fn drop(&mut self) {
         drop_all(std::mem::take(&mut self.captured));
+    }
+}
+
+impl Value {
+    /// Whether dropping the value drops no other value of the program.
+    fn holds_none(&self) -> bool {
+        match self {
+            Value::Array(items) => items.is_empty(),
+            Value::Struct { fields, .. } => fields.is_empty(),
+            Value::Map(_) | Value::Func(_) | Value::Secret(_) => false,
+            _ => true,
+        }
     }
 }
 
@@ -294,51 +318,72 @@ enum CloneTask<'a> {
     Secret,
 }
 
+/// How deep a copy goes by plain calls before it keeps its own list of what
+/// is left (v0.84): nearly every value is less deep, and one that is deeper
+/// must not take the host thread's stack.
+const COPIED_BY_CALLS: u32 = 16;
+
 impl Clone for Value {
-    /// Deep copy. Children are copied in order onto `done`, then each parent
-    /// collects its last `n` results.
+    /// Deep copy. Every list of the copy has room for what it holds and no
+    /// more.
+    #[inline(always)]
     fn clone(&self) -> Value {
-        // A value with nothing inside it needs no stack of its own (v0.83):
-        // most copies are of numbers.
         match self {
-            Value::Int(n) => return Value::Int(*n),
-            Value::Bool(b) => return Value::Bool(*b),
-            Value::Float(x) => return Value::Float(*x),
-            Value::Decimal(d) => return Value::Decimal(*d),
-            Value::Money(m) => return Value::Money(*m),
-            Value::Date(d) => return Value::Date(*d),
-            Value::Range(r) => return Value::Range(r.clone()),
-            Value::Str(text) => return Value::Str(text.clone()),
-            Value::Func(closure) => return Value::Func(Rc::clone(closure)),
-            Value::Ref { slot, name, path } => {
-                return Value::Ref {
-                    slot: *slot,
-                    name: Rc::clone(name),
-                    path: path.clone(),
-                }
-            }
-            _ => {}
+            // Most copies are of numbers.
+            Value::Int(n) => Value::Int(*n),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::Float(x) => Value::Float(*x),
+            Value::Decimal(d) => Value::Decimal(*d),
+            Value::Money(m) => Value::Money(*m),
+            Value::Date(d) => Value::Date(*d),
+            _ => self.copy(COPIED_BY_CALLS),
         }
+    }
+}
+
+impl Value {
+    fn copy(&self, depth: u32) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::Float(x) => Value::Float(*x),
+            Value::Decimal(d) => Value::Decimal(*d),
+            Value::Money(m) => Value::Money(*m),
+            Value::Date(d) => Value::Date(*d),
+            Value::Range(r) => Value::Range(r.clone()),
+            Value::Str(text) => Value::Str(text.clone()),
+            Value::Func(closure) => Value::Func(Rc::clone(closure)),
+            Value::Ref { slot, name, path } => Value::Ref {
+                slot: *slot,
+                name: Rc::clone(name),
+                path: path.clone(),
+            },
+            Value::Set(set) => Value::Set(set.clone()),
+            _ if depth == 0 => self.copy_deep(),
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| item.copy(depth - 1)).collect())
+            }
+            Value::Struct { shape, fields } => Value::Struct {
+                shape: Rc::clone(shape),
+                fields: Fields(fields.iter().map(|field| field.copy(depth - 1)).collect()),
+            },
+            Value::Map(map) => Value::Map(
+                map.iter()
+                    .map(|(key, value)| (key.clone(), value.copy(depth - 1)))
+                    .collect(),
+            ),
+            Value::Secret(inner) => Value::Secret(Box::new(inner.copy(depth - 1))),
+        }
+    }
+
+    /// A copy of a value of any depth. Children are copied in order onto
+    /// `done`, then each parent collects its last `n` results.
+    fn copy_deep(&self) -> Value {
         let mut tasks = vec![CloneTask::Visit(self)];
         let mut done: Vec<Value> = Vec::new();
         while let Some(task) = tasks.pop() {
             match task {
                 CloneTask::Visit(value) => match value {
-                    Value::Int(n) => done.push(Value::Int(*n)),
-                    Value::Float(x) => done.push(Value::Float(*x)),
-                    Value::Decimal(d) => done.push(Value::Decimal(*d)),
-                    Value::Money(m) => done.push(Value::Money(*m)),
-                    Value::Date(d) => done.push(Value::Date(*d)),
-                    Value::Range(r) => done.push(Value::Range(r.clone())),
-                    Value::Bool(b) => done.push(Value::Bool(*b)),
-                    Value::Str(text) => done.push(Value::Str(text.clone())),
-                    Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
-                    Value::Set(set) => done.push(Value::Set(set.clone())),
-                    Value::Ref { slot, name, path } => done.push(Value::Ref {
-                        slot: *slot,
-                        name: Rc::clone(name),
-                        path: path.clone(),
-                    }),
                     Value::Array(items) => {
                         tasks.push(CloneTask::Array(items.len()));
                         tasks.extend(items.iter().rev().map(CloneTask::Visit));
@@ -355,6 +400,8 @@ impl Clone for Value {
                         tasks.push(CloneTask::Secret);
                         tasks.push(CloneTask::Visit(inner));
                     }
+                    // Holds no other value of the program.
+                    leaf => done.push(leaf.copy(0)),
                 },
                 CloneTask::Secret => {
                     let inner = done.pop().unwrap_or(Value::Bool(false));
@@ -461,6 +508,14 @@ pub(super) enum Unequal {
 /// and the first difference decides, so two currencies are only an error
 /// when no earlier part differs.
 pub(super) fn values_equal(left: &Value, right: &Value) -> Result<bool, Unequal> {
+    // The usual ones need no list of pairs (v0.84).
+    match (left, right) {
+        (Value::Int(a), Value::Int(b)) => return Ok(a == b),
+        (Value::Bool(a), Value::Bool(b)) => return Ok(a == b),
+        (Value::Str(a), Value::Str(b)) => return Ok(a == b),
+        (Value::Date(a), Value::Date(b)) => return Ok(a == b),
+        _ => {}
+    }
     let mut pairs = vec![(left, right)];
     while let Some(pair) = pairs.pop() {
         match pair {

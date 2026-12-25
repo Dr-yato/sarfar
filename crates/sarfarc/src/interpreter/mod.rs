@@ -40,6 +40,7 @@ mod memory;
 mod money;
 mod ops;
 mod ranges;
+mod reads;
 mod record;
 mod secrets;
 mod sets;
@@ -84,7 +85,8 @@ pub struct ExecOutput {
     /// The JSON text of the result of a call of an entry (v0.78),
     /// when the call returned. `None` for every other run.
     pub result: Option<String>,
-    /// Interpreter steps taken (v0.79, for the audit log's totals).
+    /// Interpreter steps taken (v0.79, for the audit log's totals). Since
+    /// v0.84 not kept by a run without a limit or a log.
     pub steps: u64,
     /// What the operation that met the step limit would have charged past
     /// it (v0.79): `steps` never counts it, so it is never above the
@@ -477,8 +479,16 @@ impl Prepared {
         let holder_name = checks.names.borrow_mut().id(json::HOLDER);
         let var_names = checks.names.take().into_list();
         // The fast paths (v0.83), once every function has its position.
+        let unwraps = reads::UNWRAPS
+            .iter()
+            .filter_map(|name| {
+                let func = funcs.get(*names.get(*name)?)?;
+                Some((name.to_string(), Rc::new(reads::unwrap_of(&func.code)?)))
+            })
+            .collect();
         let linked = hot::Program {
             funcs: &names,
+            unwraps: &unwraps,
             shapes: &shapes,
             checked: &|name| invariants.contains_key(name),
         };
@@ -1439,6 +1449,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys,
+                            reads: false,
                         });
                     }
                 }
