@@ -3880,7 +3880,12 @@ Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file und
 
 ```console
 $ sarfar test examples
-running 4 tests in 2 files
+running 7 tests in 3 files
+
+examples/approval.sfr
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
@@ -3890,17 +3895,25 @@ test rpn rejects words that are not numbers ... ok
 examples/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 7 passed; 0 failed; 0 filtered out
 ```
 
 `--skip TEXT` leaves out the tests whose name contains `TEXT`. It may be given more than once and applies after `--filter`. `--list` prints the tests that would run, without checking or running anything:
 
 ```console
 $ sarfar test examples --list --skip rpn
+examples/approval.sfr: a small payment asks nobody
+examples/approval.sfr: a large one is made after a yes to exactly this payment
+examples/approval.sfr: and not after a no
 examples/testing.sfr: a stack pops what was pushed last
 examples/warehouse.sfr: ten of a product cost five percent less
 $ sarfar test examples --skip rpn
-running 2 tests in 2 files
+running 5 tests in 3 files
+
+examples/approval.sfr
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
@@ -3908,7 +3921,7 @@ test a stack pops what was pushed last ... ok
 examples/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
-test result: ok. 2 passed; 0 failed; 0 filtered out; 2 skipped
+test result: ok. 5 passed; 0 failed; 0 filtered out; 2 skipped
 ```
 
 A test that never ends fails instead of hanging. Each test may take 50,000,000 interpreter steps, or `N` with `--timeout-steps N`. In `spin.sfr` the second loop counts the wrong way:
@@ -5917,6 +5930,55 @@ test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
 
 The server is on this machine or behind a tunnel, as there is no TLS. The types, the errors, what a transaction promises, the limits, and what is left out are in [docs/databases.md](databases.md).
+
+### Approval by a person
+
+Since v0.87 a program can stop at a step until a person said yes to it. [`examples/approval.sfr`](../examples/approval.sfr) pays small invoices by itself and asks above a limit:
+
+```sfr
+if payment.amount > money(LIMIT, "EUR") {
+    require_approval("Pay {payment.amount} to {payment.vendor}, IBAN {payment.iban}?", payment.invoice)
+}
+```
+
+`require_approval` returns only after a yes. Without one the run ends there, and nothing after the call is done:
+
+```console
+$ sarfar call examples/approval.sfr pay --args-file large-payment.json; echo "exit code $?"
+error[SFR-E0128]: stopped for the approval of a person: "Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?": nobody has approved it yet
+  --> examples/approval.sfr:25:9
+   |
+25 |         require_approval("Pay {payment.amount} to {payment.vendor}, IBAN {payment.iban}?", payment.invoice)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Start it with `--approvals DIR --approval-key-file KEY`: the question goes into DIR, and a person who holds the key answers it with `sarfar approve` (docs/approvals.md).
+   = docs: docs/diagnostics.md#sfr-e0128
+exit code 7
+```
+
+**The person decides on facts, not on a program's word.** The question holds the text, every value in it once more by its name, the place, the hash of every source file, and the arguments of the call. With `--approvals DIR --approval-key-file KEY` it is a file in `DIR`; the person reads it with `sarfar approve`, which shows control characters and hidden marks as numbers, and answers `yes` or `no`. The program is then started again in the same way:
+
+```console
+$ head -c 32 /dev/urandom > key; PAY="sarfar call examples/approval.sfr pay --args-file large-payment.json --approvals asked --approval-key-file key"; $PAY 2>/dev/null; sarfar approve asked/*.request.json --key-file key --by ann --yes >/dev/null; $PAY; $PAY 2>/dev/null; echo "exit code $?"
+{"iban":"DE02120300000000202051","amount":{"amount":"1250.00","currency":"EUR"},"reference":"R-1042"}
+exit code 7
+```
+
+**The yes is for these facts, and for one time**: the last call above asks again. Another amount, another argument, or one changed letter of the program is another question. The answer is made with a key that the program cannot read, and that the one who asks for the run must not be able to read either: a server started by somebody else (`sarfar serve --approvals DIR --approval-key-file KEY`, which answers 409 until the person did) is the way to give an agent a step it cannot approve itself.
+
+**A test says what the person answers**, and with it, word for word, what they are asked:
+
+```console
+$ sarfar test examples/approval.sfr
+running 3 tests
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
+
+test result: ok. 3 passed; 0 failed; 0 filtered out
+```
+
+What happens to the steps before the question, why a question belongs inside `db_transaction`, who should hold the key, and what is left out are in [docs/approvals.md](approvals.md).
 
 ### The sandbox
 

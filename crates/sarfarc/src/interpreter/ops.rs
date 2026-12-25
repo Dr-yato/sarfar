@@ -273,6 +273,12 @@ pub(super) enum Op {
         call: Rc<super::db::Call>,
         span: Span,
     },
+    /// A step a person has to approve (v0.87): its text is on the stack, and
+    /// after it each value as JSON text.
+    Approval {
+        names: Rc<Vec<String>>,
+        span: Span,
+    },
     /// `from_json`, first part: read the text on top of the stack as a
     /// document of the codec's type and keep it, with which default
     /// values of struct fields it needs.
@@ -339,6 +345,7 @@ impl Op {
             | Op::Builtin { span, .. }
             | Op::Json { span, .. }
             | Op::Database { span, .. }
+            | Op::Approval { span, .. }
             | Op::JsonParse { span, .. }
             | Op::Deref { span }
             | Op::Borrow { span, .. }

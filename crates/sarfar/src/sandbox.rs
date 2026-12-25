@@ -53,6 +53,8 @@ impl Mode {
             whole,
             missing,
             raise,
+            #[cfg(unix)]
+            connect: CONNECT,
         })
     }
 }
@@ -171,6 +173,17 @@ pub fn note(lacks: &[String]) -> String {
 )))]
 use nothing::{enclose, kernel, SUPPORTED};
 
+#[cfg(all(
+    unix,
+    not(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_endian = "little",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))
+))]
+use nothing::CONNECT;
+
 #[cfg(not(all(
     target_os = "linux",
     target_pointer_width = "64",
@@ -181,6 +194,8 @@ mod nothing {
     use super::{Kernel, Reach, RunOptions};
 
     pub const SUPPORTED: bool = false;
+    #[cfg(unix)]
+    pub const CONNECT: Option<sarfarc::db::ConnectUnix> = None;
 
     pub fn kernel() -> Kernel {
         Kernel {
@@ -200,7 +215,7 @@ mod nothing {
     target_endian = "little",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-use linux::{enclose, kernel, SUPPORTED};
+use linux::{enclose, kernel, CONNECT, SUPPORTED};
 
 #[cfg(all(
     target_os = "linux",

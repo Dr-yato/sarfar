@@ -12,6 +12,7 @@ use super::{Kernel, Reach};
 use crate::os::walls::{self, Handled, Instruction, Rules};
 
 pub const SUPPORTED: bool = true;
+pub const CONNECT: Option<sarfarc::db::ConnectUnix> = Some(walls::connect_unix);
 
 // The rights to files of `linux/landlock.h`.
 const EXECUTE: u64 = 1 << 0;

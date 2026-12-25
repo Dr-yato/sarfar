@@ -307,6 +307,7 @@ fn inside() {
         whole: case != "thread",
         missing,
         raise: raise_and_try,
+        connect: CONNECT,
     });
     let source = "main {\n    echo(\"ran\")\n}\n";
     let report = run_source_with("inside.sfr", source, &options);

@@ -37,10 +37,12 @@ use sarfarc::{Diagnostic, Span};
 
 use crate::os::{self, WorkerLimits};
 
-/// The exit codes a command gives by itself, which a supervisor passes
-/// on as they are: 0 to 3 today, and 4 and 5, which are kept free for a
-/// command's own answers.
-pub const COMMAND_EXITS: std::ops::RangeInclusive<i32> = 0..=5;
+/// Whether a command gives this exit code by itself, so that a supervisor
+/// passes it on as it is: 0 to 5, and 7 and 8 of a run that stopped for a
+/// person's approval (v0.87).
+pub fn is_command_exit(code: i32) -> bool {
+    matches!(code, 0..=5 | 7 | 8)
+}
 
 /// The exit code of a command whose worker was stopped by a hard limit
 /// or ended abnormally (`SFR-E0112`, `SFR-E0113`). The same number as

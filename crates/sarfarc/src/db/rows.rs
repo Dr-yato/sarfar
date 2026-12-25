@@ -438,6 +438,10 @@ impl Source {
         Money::new(self.decimal(amount)?, known.code)
             .map(Tree::Money)
             .map_err(|why| match why {
+                // Of a secret the type says the currency, or nobody does.
+                MoneyError::TooManyPlaces { .. } if self.secret && code.is_none() => {
+                    "the amount <secret> is finer than the minor unit of its currency: nothing is rounded".to_string()
+                }
                 MoneyError::TooManyPlaces { places, .. } => format!(
                     "the amount {} is finer than the minor unit of {}, which has {places} decimal places: nothing is rounded",
                     self.found(amount),
@@ -595,6 +599,19 @@ mod tests {
         );
         let why = one(secret(), 20, Some("DE89")).unwrap_err();
         assert!(why.contains("<secret>") && !why.contains("DE89"), "{why}");
+        // Nor is the currency of an amount, where the type does not say it.
+        let codec = of(&[("net", vec![Shape::Secret(0), Shape::Money(None)])]);
+        let columns = columns(&[("net_amount", 1700), ("net_currency", 25)]);
+        let plan = Plan::new(&columns, &codec, codec.root).unwrap();
+        for amount in ["0.12345", "99999999999999999999999999999999999999"] {
+            let why = plan
+                .row(&row(&[Some(amount), Some("KWD")]), "$")
+                .unwrap_err();
+            assert!(
+                why.contains("<secret>") && !why.contains("KWD") && !why.contains('3'),
+                "{why}"
+            );
+        }
     }
 
     #[test]

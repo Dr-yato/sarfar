@@ -133,6 +133,7 @@ The first line is the server's log on stderr. Programs run with these limits:
 - output collected and cut at 64 KiB;
 - no file access unless the call passes `allow_read` or `allow_write`, and no environment variable unless it passes `allow_env` (v0.67); since v0.47 a refused call names that argument, not the CLI's `--allow-read`; a program that declares `@allow(...)` (v0.52) gets only what it declares, and does not start when the call does not grant it;
 - imports, aliased (v0.53) or not, only under a `root` directory the call names, and none without one; with `root`, relative directories in `allow_read` and `allow_write` and relative paths in the program's `read_file` and `write_file` start from it (v0.54);
+- no way past a step that a person has to approve (`require_approval`, v0.87): the result has exit code 7 and the question in `approval`, and only the person who holds the key can answer it ([docs/approvals.md](approvals.md));
 - 10,000,000 interpreter steps unless the call sets `max_steps`, stopping with `SFR-E0064` as `sarfar test` does, for a run, each test, and a call of an entry alike;
 - on 64-bit Linux, in a sandbox (v0.88): the kernel refuses the program files that the call did not grant, sockets, and other processes.
 

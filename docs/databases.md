@@ -98,7 +98,7 @@ A file that calls a database says so in its first lines, whatever else it declar
 
 The name is always there and always written out, so the first lines of the file you run say every database the program can reach. A call without the declaration, a change under `db_read`, and a declaration nothing needs are `SFR-E0075`. An imported file declares its own, and the file you run covers it, as for files ([security.md](security.md), "Declared capabilities"). A grant to write is narrowed to reading where the program declares only `db_read`.
 
-**Reading only is enforced by the database.** Every transaction of a program that declares `db_read` begins with `READ ONLY`, and PostgreSQL refuses any change in it, also one made by a function that a `select` calls. The checker looks at the first word of the SQL for a clearer message, and nothing depends on that.
+**Reading only is enforced by the database.** Every transaction of a program that declares `db_read` begins with `READ ONLY`, and PostgreSQL refuses any change of a table or a sequence in it, also one made by a function that a `select` calls. The checker looks at the first word of the SQL for a clearer message, and nothing depends on that.
 
 ## The calls
 
@@ -123,7 +123,7 @@ return db_query("shop", "select ...")          // in a function that returns Res
 
 **The values follow it**, one for each of `$1`, `$2`, and so on, and are sent beside the statement. The checker compares their number. `where id = any($1)` and other lists have no parameter of their own yet: send `to_json(ids)` and write `where id in (select value::bigint from json_array_elements_text($1::json))`.
 
-**What a statement may be**: one `select`, `values`, `table`, `insert`, `update`, `delete`, or `merge`, or a `with` that ends in one. Transactions are `db_transaction`. Tables are made and changed by the people who run the database, with the tools they have for it.
+**What a statement may be**: one `select`, `values`, `table`, `insert`, `update`, `delete`, or `merge`, or a `with` that ends in one. A `select ... into`, which makes a table, is refused like `create table`. Transactions are `db_transaction`. Tables are made and changed by the people who run the database, with the tools they have for it.
 
 ## Types
 
@@ -143,7 +143,7 @@ A row is read into one of these, when it has one column, or into a struct, as st
 
 - **Every column has its field, and every field its column**, by exactly the same name. `select price as unit_price` renames one. A field's default does not stand in for a missing column.
 - **`NULL` goes only into an `Option`.**
-- **Nothing is rounded or cut.** A `numeric` with more than 18 places or too many digits, `NaN`, and a date before year 1 or after 9999 are an `Err`. So a quotient or an average, which PostgreSQL gives up to 20 places, is rounded in the query: `round(avg(price), 2)`. `numeric` never passes through a `float`.
+- **Nothing is rounded or cut.** A `numeric` with more than 18 places or too many digits, `NaN`, and a date before year 1 or after 9999 are an `Err`. So a quotient or an average, which PostgreSQL gives up to 20 places, is rounded in the query: `round(avg(price), 2)`. `numeric` never passes through a `float`, and a `double precision` comes with every digit it has, whatever `extra_float_digits` the server, the database, or the user is set to.
 - **A field `price` of the type `money` reads two columns**, `price_amount` and `price_currency`. An amount finer than its currency, an unknown code, or, for `money[EUR]`, another currency is an `Err`.
 - **An `invariant` of the struct is checked for every row.** A row that breaks it is an `Err`, and the program never holds the value.
 - **Any other type is turned into one of these by the query**: `id::text` for a `uuid`, `made_at::date` or `made_at::text` for a `timestamp`, `lines::text` and then `from_json` for `jsonb`. The message says which cast to write.
@@ -162,7 +162,7 @@ $[0].note: NULL, where only an `Option` may be missing: declare the type as an `
 A call returns an `Err` for whatever happens at the server or on the way to it; only a limit of the run, or a mistake of the program (`SFR-E0127`), stops the program. The text says what it was:
 
 - `SQLSTATE 23505: duplicate key value violates unique constraint "u" (database `shop`)`: the server refused the statement. The code comes first and has five characters, so a program can ask for one: `starts_with(error, "SQLSTATE 23505")`. The codes are in PostgreSQL's manual, appendix A.
-- `the database `shop` cannot be used: ...`: no connection, a wrong password, a server that is too slow or does not speak the protocol.
+- `the database `shop` cannot be used: ...`: no connection, a wrong password, a server that is too slow or does not speak the protocol. So ends also a session that a statement set to another `client_encoding` than UTF8, or to `standard_conforming_strings = off`: texts would be stored and read wrong from then on.
 - anything else: the rows do not fit the type, there were none or too many, a commit that was not made.
 
 Of a server's error the program gets the code and the one-line message. The detail (`Key (email)=(ann@example.com) already exists`), the hint, and the context are left out, because they quote data. A few messages quote a value too, such as `invalid input syntax for type date: "..."`, and a message of the database's own functions says what they say. So treat an `Err` as you treat data: do not show it to strangers as it is.
@@ -178,7 +178,7 @@ Of a server's error the program gets the code and the one-line message. The deta
 A transaction cannot be left open or forgotten, since only the prelude can begin one, and it ends where the function does.
 
 - **A statement alone is a transaction of its own.** It is committed when its rows were read into the program's type, invariants included. So an `update ... returning` whose rows do not fit keeps nothing.
-- **Every transaction is `SERIALIZABLE`.** Transactions that run at the same time have the result they would have had one after the other, so the check `if product.stock < quantity` holds when the update runs. The price is that the database refuses one of two that got in each other's way, with `SQLSTATE 40001`, at any statement or at the commit. This protects against other serializable transactions: a program that writes with a weaker level next to it is not held to it. On a standby, which has no serializable transactions, it is `REPEATABLE READ`.
+- **Every transaction is `SERIALIZABLE`.** Transactions that run at the same time have the result they would have had one after the other, so the check `if product.stock < quantity` holds when the update runs. The price is that the database refuses one of two that got in each other's way, with `SQLSTATE 40001`, at any statement or at the commit. This protects against other serializable transactions: a program that writes with a weaker level next to it is not held to it. On a standby, which has no serializable transactions, it is `REPEATABLE READ`; a standby older than PostgreSQL 14 does not say that it is one, and refuses every transaction.
 - **Nothing is tried again by itself**, also not after `40001`. Only the caller knows whether what the function did besides (a file, an output) may happen twice. A caller that knows it may calls the function again.
 - **After a statement failed, the transaction can only be rolled back**, as in PostgreSQL. A function that goes on and returns `Ok` gets an `Err` from `db_transaction` that says so. Pass a failure on with `?`.
 - **No transaction inside another** (`SFR-E0127`), also of another database. Functions that change something take part in the transaction of whoever calls them. A statement on another database than the open transaction's is a transaction of its own, and is not taken back with it.
@@ -187,8 +187,8 @@ A transaction cannot be left open or forgotten, since only the prelude can begin
 
 ## Limits
 
-- **Time.** Connecting has `--db-seconds`, and so has each statement, by the server's own `statement_timeout`; the client gives up one second later. A transaction as a whole has no limit of its own but the run's (`--hard-wall-seconds`).
-- **Memory.** Rows count against `--max-memory` while they arrive, in the interpreter's model, so a query that returns too much stops at the limit and not when the memory is gone. Without that limit a result is at most 256 MiB as values. One row, and any message, is at most 16 MiB, the values of one statement 64 MiB.
+- **Time.** Connecting, the look-up of the host's name included, has `--db-seconds`, and so has each statement, by the server's own `statement_timeout`; the client gives up one second later. A transaction as a whole has no limit of its own but the run's (`--hard-wall-seconds`).
+- **Memory.** Rows count against `--max-memory` while they arrive, in the interpreter's model, so a query that returns too much stops at the limit and not when the memory is gone. Without that limit a result is at most 256 MiB as values. One row, and any message, is at most 16 MiB, the values of one statement 64 MiB, and they count too.
 - **Steps.** A statement costs 1,000 steps and one for each 64 bytes of its text and values; a row costs one and one for each 64 bytes, and its values what they cost elsewhere.
 - **The server is not trusted.** Every length it sends is checked before anything is taken by it, and room is taken as bytes arrive, not as they are announced. What does not fit the protocol ends the connection and is an `Err`.
 
@@ -196,7 +196,7 @@ One connection for each database is opened at the first call and kept until the 
 
 ## The audit log and the review
 
-With `--audit` every statement has a record, and so has every begin, commit, and rollback ([audit.md](audit.md)): the database's name, the SQL as the program has it, how many values went with it and how many rows came back or were changed, and the SQLSTATE of a refusal. No value, no address, and no user is in it. A commit is in the log before it is sent, so under `--strict`, where a full log stops the program, nothing is committed that the log does not have.
+With `--audit` every statement has a record, and so has every begin, also one that failed, commit, and rollback ([audit.md](audit.md)): the database's name, the SQL as the program has it, how many values went with it and how many rows came back or were changed, and the SQLSTATE of a refusal. No value, no address, and no user is in it. A commit is in the log before it is sent, so under `--strict`, where a full log stops the program, nothing is committed that the log does not have.
 
 `sarfar check --strict` lists every statement with its place, and each query as a doorway where values enter from outside ([audit.md](audit.md), "The review").
 
@@ -218,7 +218,7 @@ test result: ok. 1 passed; 0 failed; 0 filtered out
 ## What it does not protect against
 
 - **The rights of the user in the grant are the outer wall.** `READ ONLY` stops changes; it does not stop a query from reading every table the user may read, and a superuser's `select` reads files of the server. Make a role for the program with the rights it needs.
-- **A `select` can call functions**, and a function can do what its owner lets it, such as `pg_notify` or a call to another server through an extension.
+- **A `select` can call functions**, and a function can do what its owner lets it, such as `pg_notify` or a call to another server through an extension. `READ ONLY` stops what PostgreSQL counts as a change of the database, which those two are not; before PostgreSQL 16, neither is a change of a large object (`lo_create`, `lo_put`).
 - **A program can write what it reads** into its output or a file it was granted. Name a column `secret[T]` in the struct where that must not happen ([secrets.md](secrets.md)).
 - **SQL is not checked against the database.** A table that does not exist is an `Err` when the statement runs. The checker has no connection, and the same program checks the same everywhere.
 

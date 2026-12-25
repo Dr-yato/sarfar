@@ -1058,36 +1058,40 @@ put(path: string) -> Result[int, string] {
 fn a_call_that_takes_everything_is_stopped_and_the_server_goes_on() {
     let dir = temp_dir("limits");
     let file = write(&dir, "ways.sfr", WAYS);
-    let logs = dir.join("logs");
-    let logs_text = logs.to_str().unwrap();
-    // The counted limits are out of reach: the hard ones are what is met.
-    let server = Server::start(&[
-        &file,
-        "--max-steps",
-        "100000000000",
-        "--max-memory",
-        "4G",
-        "--hard-memory",
-        "640M",
-        "--hard-seconds",
-        "1",
-        "--hard-wall-seconds",
-        "30",
-        "--hard-output",
-        "64K",
-        "--audit",
-        logs_text,
-    ]);
-    for (entry, body, says, flag) in [
-        ("spin", "{}", "", "--hard-seconds 2"),
-        ("grow", "{}", "memory limit of", "--hard-memory"),
+    for (entry, seconds, body, says, flag) in [
+        ("spin", "1", "{}", "", "--hard-seconds 2"),
+        // Where a clock keeps the limit on CPU time, a slow machine must
+        // have the time to fill the memory first.
+        ("grow", "60", "{}", "memory limit of", "--hard-memory"),
         (
             "long",
+            "60",
             r#"{"n": 100000}"#,
             "wrote more than 65536 bytes",
             "--hard-output 131072",
         ),
     ] {
+        let logs = dir.join(entry);
+        let logs_text = logs.to_str().unwrap();
+        // The counted limits are out of reach: the hard ones are what is
+        // met.
+        let server = Server::start(&[
+            &file,
+            "--max-steps",
+            "100000000000",
+            "--max-memory",
+            "4G",
+            "--hard-memory",
+            "640M",
+            "--hard-seconds",
+            seconds,
+            "--hard-wall-seconds",
+            "60",
+            "--hard-output",
+            "64K",
+            "--audit",
+            logs_text,
+        ]);
         let answer = server.call(entry, body);
         assert_eq!(
             (answer.status, answer.diagnostic().as_str()),

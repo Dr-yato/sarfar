@@ -51,6 +51,10 @@ pub struct Review {
     /// is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<ReviewStatement>,
+    /// Every step that a person has to approve (v0.87), with the text they
+    /// are asked, as the source has it. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ReviewApproval>,
     pub limits: ReviewLimits,
 }
 
@@ -61,6 +65,20 @@ pub struct ReviewStatement {
     pub database: String,
     pub builtin: String,
     pub sql: String,
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    /// The declaration it is written in (see [`Unwrap::function`]).
+    pub function: String,
+}
+
+/// A call of `require_approval` (v0.87).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewApproval {
+    /// The literal, with its `{...}`.
+    pub text: String,
+    /// The names of all values a request lists.
+    pub values: Vec<String>,
     pub file: String,
     pub line: u32,
     pub column: u32,
@@ -325,6 +343,7 @@ pub(crate) fn review(
     let mut unwraps = Vec::new();
     let mut doorways = Vec::new();
     let mut statements = Vec::new();
+    let mut approvals = Vec::new();
     for f in found {
         let (file, line) = place(f.span);
         let column = f.span.start.column;
@@ -356,6 +375,14 @@ pub(crate) fn review(
                 column,
                 function: f.within,
             }),
+            Found::Approval(text, values) => approvals.push(ReviewApproval {
+                text,
+                values,
+                file,
+                line,
+                column,
+                function: f.within,
+            }),
             Found::Unwrap => unwraps.push(Unwrap {
                 builtin: "amount".to_string(),
                 file,
@@ -375,6 +402,7 @@ pub(crate) fn review(
         unwraps,
         doorways,
         statements,
+        approvals,
         limits: ReviewLimits {
             max_steps: limits.max_steps.unwrap_or_default(),
             max_memory: limits.max_memory.unwrap_or_default(),
@@ -413,6 +441,8 @@ enum Found {
     Door(&'static str, &'static str, &'static str),
     /// A statement for a database: its name, the built-in, and the SQL.
     Statement(String, &'static str, String),
+    /// A step a person has to approve: the text, and its values' names.
+    Approval(String, Vec<String>),
 }
 
 /// What a value of a type may carry through a doorway (v0.79, second
@@ -676,6 +706,17 @@ impl Walker<'_> {
                     Found::Door("enters", builtin.name(), "database, exact"),
                 );
             }
+        }
+        if builtin == Builtin::RequireApproval {
+            let values = approval_values(args).unwrap_or_default();
+            let text = args.first().map(crate::pretty::expr_text);
+            self.hit(
+                span,
+                Found::Approval(
+                    text.unwrap_or_default(),
+                    values.into_iter().map(|(name, _)| name).collect(),
+                ),
+            );
         }
         let unnamed = match builtin {
             Builtin::RoundTo if args.len() == 2 => Some("HalfUp"),
@@ -1103,6 +1144,20 @@ impl Review {
                 s.builtin,
                 s.function,
                 crate::db::shown(&sql.join(" "), usize::MAX - 1)
+            ));
+        }
+        for a in &self.approvals {
+            out.push_str(&format!(
+                "{}:{}:{}: stops for a person's approval in {}: {}, with {}\n",
+                a.file,
+                a.line,
+                a.column,
+                a.function,
+                crate::approvals::escaped(&a.text),
+                match a.values.as_slice() {
+                    [] => "no values".to_string(),
+                    names => names.join(", "),
+                },
             ));
         }
         for d in &self.doorways {

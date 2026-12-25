@@ -98,6 +98,7 @@ A value *holds* a secret when its type is `secret[T]` or contains one: an elemen
 | `to_json(v)`, `to_json_numbers(v)` (v0.77), also as `v.to_json()` | shown: `SFR-E0117`. JSON text is plain, so a secret is never written into it. For a struct with secret fields the fix writes out the struct without them; for a secret itself it is `to_json(reveal(s))` |
 | `from_json(s)` with a secret as the text | read: `SFR-E0117` |
 | a value after the SQL of `db_query`, `db_query_one`, `db_query_optional`, `db_execute` (v0.86) | read: `SFR-E0117`: what goes into a database is stored there and read by others. A column read into a field declared `secret[T]` is a secret on arrival, as with `from_json` |
+| a value of `require_approval`, in its text or after it, and the text of `expect_approved` and `expect_denied` (v0.87) | shown: `SFR-E0117`: a person reads the request, and it is kept in a file |
 | `from_json(text)` and `T.from_json(text)` into a type that holds a `secret[T]` | accepted: the value in the document is read as a `T` and is a secret on arrival (see "JSON" below) |
 | `mask`, `redact` | accepted |
 | `reveal` | accepted in a file that declares `@allow(reveal)`, else `SFR-E0118` |

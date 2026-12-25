@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use sarfarc::approvals::{ApprovalKey, Approvals, Store};
 use sarfarc::audit::AuditHardLimits;
 use sarfarc::chain::AuditKey;
 use sarfarc::db::Databases;
@@ -87,6 +88,8 @@ pub struct Terms {
     pub audit_bytes: u64,
     pub audit_key: Option<SecretFile>,
     pub token: Option<SecretFile>,
+    /// The directory of approvals and the key they are checked with.
+    pub approvals: Option<(String, SecretFile)>,
     pub sandbox: sandbox::Mode,
     /// The program; absent for the worker that loads it.
     pub snapshot: Option<Snapshot>,
@@ -121,6 +124,13 @@ impl Terms {
         if let Some(dir) = &self.audit_dir {
             withhold(Path::new(dir), Withheld::Logs);
         }
+        let store = match &self.approvals {
+            Some((dir, key)) => {
+                let key = ApprovalKey::from_hex(&key.holds, Path::new(&key.file))?;
+                Some(Store::open(Path::new(dir), key)?)
+            }
+            None => None,
+        };
         // A password that is gone since the server started is an `Err` of the
         // call that needs it.
         let mut databases = self.databases.clone();
@@ -129,6 +139,7 @@ impl Terms {
         let _ = databases.prepare();
         Ok(RunOptions {
             databases,
+            approvals: Approvals::from(store),
             read: self.read.access(),
             write: self.write.access(),
             env: match &self.env {
@@ -226,7 +237,9 @@ pub fn work_load() -> i32 {
 }
 
 /// The HTTP status of a call's report. 503 says that nothing ran, so the
-/// call can be sent again; 500 that the program ran, or may have.
+/// call can be sent again; 500 that the program ran, or may have. 409 and
+/// 403 are a call that ran up to a step a person has to approve: nobody did
+/// yet, or they said no.
 fn http_status(report: &CallReport, body_is_json: bool) -> u16 {
     match report.status {
         CallStatus::Returned | CallStatus::ReturnedErr => 200,
@@ -234,6 +247,8 @@ fn http_status(report: &CallReport, body_is_json: bool) -> u16 {
         CallStatus::Refused if body_is_json => 422,
         CallStatus::Refused => 400,
         CallStatus::Failed | CallStatus::Stopped => 500,
+        CallStatus::NeedsApproval => 409,
+        CallStatus::Denied => 403,
         // The program was checked, and its grants compared, when the server
         // started: what is missing now (the directory of the logs, a
         // granted directory) went away since.
@@ -242,7 +257,7 @@ fn http_status(report: &CallReport, body_is_json: bool) -> u16 {
 }
 
 /// Every status [`http_status`] gives.
-const CALL_STATUSES: [u16; 6] = [200, 400, 404, 422, 500, 503];
+const CALL_STATUSES: [u16; 8] = [200, 400, 403, 404, 409, 422, 500, 503];
 
 /// The most bytes of what a program printed that go into the server's log:
 /// half of what the server takes of a worker's standard error.
@@ -271,7 +286,22 @@ pub fn made_private(report: &mut CallReport) -> String {
         ));
     }
     report.capabilities.clear();
-    if !report.ok && report.status != CallStatus::Refused {
+    // A call that waits for a person is no failure: the client learns that,
+    // and the digest to ask about, and the question stays inside.
+    if let Some(approval) = &mut report.approval {
+        approval.request = None;
+        let message = match report.status {
+            CallStatus::Denied => "a person said no to a step of this call",
+            _ => "the call stopped at a step that a person has to approve; make the same call again once it is approved",
+        };
+        log.push_str(&render_human(&report.diagnostics));
+        for diagnostic in &mut report.diagnostics {
+            diagnostic.message = message.to_string();
+            diagnostic.suggested_fix = Some("Give the operator of the server the digest in `approval` of this answer: it names the question.".to_string());
+            diagnostic.snippet = String::new();
+            diagnostic.span = Span::point(1, 1);
+        }
+    } else if !report.ok && report.status != CallStatus::Refused {
         log.push_str(&render_human(&report.diagnostics));
         for diagnostic in &mut report.diagnostics {
             diagnostic.message =

@@ -43,6 +43,7 @@ use std::sync::{Arc, OnceLock};
 use crate::hard::{self, Hard};
 use crate::sandbox::Mode;
 use crate::scan;
+use sarfarc::approvals::{ApprovalKey, Approvals, Store};
 use sarfarc::audit::AuditHardLimits;
 use sarfarc::chain::{AuditKey, ChainedRecord};
 use sarfarc::review::HardReviewLimits;
@@ -134,6 +135,9 @@ struct Config {
     max_result: u64,
     /// The file with the key of the audit logs the server returns.
     audit_key_file: Option<PathBuf>,
+    /// Where a person's approvals are found: the server's to say, and no
+    /// client's.
+    approvals: crate::approve::Flags,
     sandbox: Mode,
 }
 
@@ -145,13 +149,14 @@ impl Config {
             max_request: DEFAULT_MAX_REQUEST,
             max_result: DEFAULT_MAX_RESULT,
             audit_key_file: None,
+            approvals: crate::approve::Flags::default(),
             sandbox: Mode::On,
         };
         let mut given: Vec<&str> = Vec::new();
         let mut index = 0;
         while index < args.len() {
             let arg = &args[index];
-            let mut found = false;
+            let mut found = config.approvals.flag(arg, args, &mut index)?;
             for flag in [
                 "--hard-memory",
                 "--hard-seconds",
@@ -190,7 +195,7 @@ impl Config {
             }
             if !found {
                 return Err(format!(
-                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, `--audit-key-file FILE`, and `--sandbox MODE`; see docs/mcp.md)"
+                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, `--audit-key-file FILE`, `--approvals DIR`, `--approval-key-file FILE`, and `--sandbox MODE`; see docs/mcp.md)"
                 ));
             }
             index += 1;
@@ -224,6 +229,9 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             )
         })?;
         let _ = AUDIT_KEY.set(key);
+    }
+    if let Some(store) = config.approvals.store()?.map_err(|d| d.message)? {
+        let _ = STORE.set(store);
     }
     // What the sandbox of a call lacks here is said once. No tool call
     // grants a database; this is for one that grants files.
@@ -339,7 +347,17 @@ fn answer(config: &Config, initialized: &mut bool, line: Arc<Vec<u8>>) -> Option
     let key = AUDIT_KEY
         .get()
         .map(|key| json!({"key": key.expose_hex(), "file": key.file().to_string_lossy()}));
-    let head = json!({"initialized": *initialized, "review_hard": shown.review(), "audit_key": key, "sandbox": config.sandbox});
+    let approvals = STORE.get().map(|store| {
+        let key = store.key();
+        json!({"dir": store.dir().to_string_lossy(), "key": key.expose_hex(), "file": key.file().to_string_lossy()})
+    });
+    let head = json!({
+        "initialized": *initialized,
+        "review_hard": shown.review(),
+        "audit_key": key,
+        "approvals": approvals,
+        "sandbox": config.sandbox,
+    });
     let ended = hard::run(hard::Job {
         args: vec![hard::REQUEST_JOB.to_string()],
         hard: limits,
@@ -456,6 +474,19 @@ pub fn work() -> i32 {
         _ if head["audit_key"].is_null() => {}
         _ => return internal(),
     }
+    // The same for the approvals, before a program or a grant names a file.
+    let approvals = &head["approvals"];
+    if !approvals.is_null() {
+        let text = |name: &str| approvals[name].as_str().unwrap_or_default();
+        let store = ApprovalKey::from_hex(text("key"), Path::new(text("file")))
+            .and_then(|key| Store::open(Path::new(text("dir")), key));
+        match store {
+            Ok(store) => {
+                let _ = STORE.set(store);
+            }
+            Err(_) => return internal(),
+        }
+    }
     // Around the whole worker, but for a batch, whose next call has a
     // program and grants of its own.
     let Ok(mode) = serde_json::from_value::<Mode>(head["sandbox"].clone()) else {
@@ -483,6 +514,10 @@ pub fn work() -> i32 {
 /// The hard limits a strict review lists, in a worker: those of a run on
 /// this server, which the server passes with the request.
 static REVIEW_HARD: OnceLock<HardReviewLimits> = OnceLock::new();
+
+/// The approvals of this server (`--approvals`), in the server and in its
+/// workers. No request can name, change, or read them.
+static STORE: OnceLock<Store> = OnceLock::new();
 
 /// The key of the audit logs of this server (`--audit-key-file`), in the
 /// server and in its workers. No request can name, change, or read it.
@@ -1177,6 +1212,9 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     if let Some(seal) = &report.audit_seal {
         structured["audit_seal"] = json!(seal);
     }
+    if let Some(approval) = &report.approval {
+        structured["approval"] = json!(approval);
+    }
     if let Some(lock) = lock {
         structured["lock"] = json!(lock);
     }
@@ -1834,6 +1872,7 @@ impl Args {
                 // Which server a name stands for is for a person to say, not
                 // for the caller of a tool (docs/databases.md).
                 databases: Default::default(),
+                approvals: Approvals::from(STORE.get().cloned()),
                 args: Vec::new(),
                 stdin: Input::Text(String::new()),
                 stream: false,
@@ -2241,7 +2280,17 @@ fn tools() -> Value {
         "description": "Present only with `\"audit\": true`: the records of the audit log, each an object with `record` (its kind), `seq`, and `hash`.",
         "items": audit_item
     });
+    let approval = json!({
+        "type": "object",
+        "description": "Present only when the program stopped at a step that a person has to approve (`require_approval`, SFR-E0128) or that a person denied (SFR-E0129). Show `request` to the person as it is. No tool call can approve: the person answers with `sarfar approve`, and then the same call goes on past the step, one time.",
+        "properties": {
+            "digest": {"type": "string", "description": "The SHA-256 of `request`, which names the question."},
+            "request": {"type": "string", "description": "The question, as exact JSON text: the text, every value, the place, the program's hashes, and how it was started."}
+        },
+        "required": ["digest"]
+    });
     let with_seal = |mut schema: Value| {
+        schema["properties"]["approval"] = approval.clone();
         schema["properties"]["audit_text"] = audit_text.clone();
         schema["properties"]["audit_seal"] = audit_seal.clone();
         // All three are there only when a log was asked for.
@@ -2277,7 +2326,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_run",
             "title": "Run a SARFAR program",
-            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics, 6 when the request's worker process was stopped by a hard limit or ended abnormally: SFR-E0112, SFR-E0113), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps or past `max_memory` bytes of values or `max_output` bytes of output, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
+            "description": "Check and run a SARFAR program's `main` in the interpreter and return its output, exit code (0 success, 1 diagnostics, 7 when it stopped at a step that a person has to approve, SFR-E0128, with the question in `approval`, and 8 when a person said no, SFR-E0129; no tool call can approve; 6 when the request's worker process was stopped by a hard limit or ended abnormally: SFR-E0112, SFR-E0113), and diagnostics. The program's standard input is `input` (none by default) and its `args()` are `args`, both data, never source; it stops after `max_steps` interpreter steps or past `max_memory` bytes of values or `max_output` bytes of output, and cannot read or write files unless `allow_read` or `allow_write` grants it. A program that declares `@allow(...)` gets only what it declares, and does not start (SFR-E0076) when the grant does not cover a declaration. Output past 64 KiB is cut. isError is true when the program did not check or stopped with an error.",
             "inputSchema": object({
                 let mut props = run_input.clone();
                 props["input"] = json!({
@@ -2442,8 +2491,8 @@ fn tools() -> Value {
             }, &["source", "function"]),
             "outputSchema": with_seal(with_lock(output(json!({
                 "ok": {"type": "boolean"},
-                "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "does_not_check", "does_not_start", "stopped"]},
-                "exit_code": {"type": "integer", "description": "What `sarfar call` exits with: 0 returned, 4 returned_err, 5 refused, 1 otherwise."},
+                "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "needs_approval", "denied", "does_not_check", "does_not_start", "stopped"]},
+                "exit_code": {"type": "integer", "description": "What `sarfar call` exits with: 0 returned, 4 returned_err, 5 refused, 7 needs_approval, 8 denied, 1 otherwise."},
                 "function": {"type": "string"},
                 "result": {"description": "The result as JSON, as `to_json` writes it, every digit of a number kept; null for a function that returns nothing, and null when the call did not return. A `Result` is {\"Ok\": {\"value\": ...}} or {\"Err\": {\"error\": ...}}."},
                 "stdout": {"type": "string", "description": "What the program wrote with `echo` and `print` during the call."},

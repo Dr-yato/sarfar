@@ -1452,6 +1452,8 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `db_query_optional(db, sql, values...)` | `Result[Option[T], string]` | The one row of a query, or `None`; more is an `Err` (v0.86). |
 | `db_execute(db, sql, values...)` | `Result[int, string]` | The number of rows a statement changed that returns none (v0.86). Needs `@allow(db_write: "db")`. |
 | `db_transaction(db, f)` | `Result[T, string]` | Runs `f`, a `fn() -> Result[T, string]`, in one transaction of the database `db`: kept when `f` returns `Ok`, taken back when it returns `Err` or the program stops (v0.86). A function of the prelude; `db` is a plain string literal all the same. |
+| `require_approval(text, values...)` | nothing | Goes on only when a person approved exactly this text and these values, and ends the run otherwise (`SFR-E0128`, `SFR-E0129`; v0.87). `text` is a string literal, and each value in its `{...}` or after it is a name or a field of one (`SFR-E0130`), of a type JSON carries. Not in a contract. No method form. See `docs/approvals.md`. |
+| `expect_approved(text)`, `expect_denied(text)` | nothing | In a `test` block only (`SFR-E0130`): the answer to the next question of the code under test, which must be `text` (v0.87). The test ends, and passes, at a no it expected. |
 | `secret(v)` | `secret[T]` | `v` wrapped as a secret (v0.76). Takes `v` as a call does. |
 | `reveal(s)` | `T` | The value inside a `secret[T]` (v0.76). The calling file declares `@allow(reveal)` (`SFR-E0118`). |
 | `mask(s, keep)` | `string` | `****` and the last `keep` characters of a `secret[string]` or `secret[int]` (v0.76); `keep` from 0 to half the value's characters (`SFR-E0119`). |
@@ -1829,6 +1831,10 @@ There is no new syntax. `from_json`, `to_json`, and `to_json_numbers` are built-
 ## Databases (v0.86)
 
 There is no new syntax. `db_query`, `db_query_one`, `db_query_optional`, and `db_execute` are built-in functions that take any number of values after the SQL, `db_transaction` is a function of the prelude, and `docs/databases.md` has every rule.
+
+## Approvals (v0.87)
+
+There is no new syntax. `require_approval`, `expect_approved`, and `expect_denied` are built-in functions that return nothing, and `docs/approvals.md` has every rule.
 
 ## What v0.88 leaves out
 

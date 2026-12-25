@@ -160,3 +160,27 @@ fn a_password_is_read_from_where_the_grant_says_and_never_printed() {
     assert!(crate::paths::read_text(&copy).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_password_that_cannot_be_read_leaves_no_other_in_sight() {
+    let dir = std::env::temp_dir().join(format!("sarfar-db-pws-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut databases = Databases::default();
+    for name in ["gone", "there"] {
+        let url = format!(
+            "{name}=postgres://a@localhost/d?password_file={}",
+            dir.join(name).display()
+        );
+        databases
+            .grant("--allow-db-read", &url.replace(' ', "%20"), false)
+            .unwrap();
+    }
+    let there = dir.join("there");
+    std::fs::write(&there, "short").unwrap();
+    let why = databases.prepare().unwrap_err();
+    assert!(why.contains("the database `gone`"), "{why}");
+    assert!(databases.granted[0].secret().is_none());
+    assert_eq!(databases.granted[1].secret().unwrap().0, "short");
+    assert_eq!(crate::paths::withheld(&there), Some(Withheld::Password));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

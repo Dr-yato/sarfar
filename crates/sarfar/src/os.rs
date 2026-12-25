@@ -516,9 +516,21 @@ pub mod walls {
     use std::fs::File;
     use std::io::Error;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::net::UnixStream;
+    use std::path::Path;
+    use std::time::Duration;
 
     extern "C" {
         fn syscall(number: c_long, ...) -> c_long;
+        fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
+        fn setsockopt(
+            socket: c_int,
+            level: c_int,
+            option: c_int,
+            value: *const TimeValue,
+            size: u32,
+        ) -> c_int;
+        fn connect(socket: c_int, address: *const UnixAddress, size: u32) -> c_int;
     }
 
     // The same numbers on every architecture.
@@ -719,6 +731,67 @@ pub mod walls {
         Ok(())
     }
 
+    /// `struct sockaddr_un`.
+    #[repr(C)]
+    struct UnixAddress {
+        family: u16,
+        path: [u8; 108],
+    }
+
+    /// `struct timeval` of a 64-bit system.
+    #[repr(C)]
+    struct TimeValue {
+        seconds: i64,
+        microseconds: i64,
+    }
+
+    /// Connect to the Unix socket `path`, and wait at most `time` for a
+    /// server that takes nobody: the standard library waits for ever, and
+    /// inside the sandbox no thread can be started to do that.
+    pub fn connect_unix(path: &Path, time: Duration) -> Result<UnixStream, Error> {
+        const AF_UNIX: u16 = 1;
+        const STREAM_CLOEXEC: c_int = 0o2_000_001;
+        const SOL_SOCKET: c_int = 1;
+        const SO_SNDTIMEO: c_int = 21;
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let mut to = UnixAddress {
+            family: AF_UNIX,
+            path: [0; 108],
+        };
+        // The kernel wants a zero byte after it.
+        if bytes.len() >= to.path.len() || bytes.contains(&0) {
+            return Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the path of the socket is longer than 107 bytes",
+            ));
+        }
+        to.path[..bytes.len()].copy_from_slice(bytes);
+        let wait = TimeValue {
+            seconds: i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
+            // Zero would be no end at all.
+            microseconds: i64::from(time.subsec_micros()).max(1),
+        };
+        // SAFETY: `socket` takes numbers, and what it returns is new and
+        // nobody else's. The other two read a `TimeValue` and a
+        // `UnixAddress`, each with its own size, that outlive the call.
+        unsafe {
+            let made = socket(AF_UNIX.into(), STREAM_CLOEXEC, 0);
+            done(made.into())?;
+            let made = OwnedFd::from_raw_fd(made);
+            let size = std::mem::size_of::<TimeValue>() as u32;
+            done(setsockopt(made.as_raw_fd(), SOL_SOCKET, SO_SNDTIMEO, &wait, size).into())?;
+            let size = std::mem::size_of::<UnixAddress>() as u32;
+            match done(connect(made.as_raw_fd(), &to, size).into()) {
+                Ok(_) => Ok(UnixStream::from(made)),
+                // EAGAIN: the time is over.
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(std::io::ErrorKind::TimedOut.into())
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+
     /// The number of the calling thread.
     pub fn thread_id() -> u32 {
         const GETTID: c_long = if cfg!(target_arch = "x86_64") {
@@ -774,7 +847,7 @@ mod tests {
         // (docs/diagnostics.md); 101 is a Rust panic; 126 and above are a
         // shell's.
         for code in [MEMORY_EXIT, SETUP_EXIT] {
-            assert!(!crate::hard::COMMAND_EXITS.contains(&code));
+            assert!(!crate::hard::is_command_exit(code));
             assert!(code > crate::hard::STOPPED_EXIT && code != 101 && code < 126);
         }
     }
