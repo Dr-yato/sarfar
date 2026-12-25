@@ -1317,34 +1317,104 @@ fn lists_that_grow_and_shrink() {
     );
 }
 
-/// The scope of a turn, its two variables, and the element are counted as
-/// they were: one byte off would move the peak.
+/// The memory is measured when the count has grown by an eighth, and the list
+/// is gone at the end: the peak is that of the last measure, and one byte off
+/// in a scope, a variable, or an element would move it.
 #[test]
 fn a_list_that_grows_while_a_loop_binds_two_names() {
     let src = r#"main {
     words := ["a", "bc", "def"]
-    mut out := [0]
-    for round in 0..40 {
-        for i, n in [round, 2] {
-            push(&mut out, i + n)
-        }
-        for i, w in &words {
-            push(&mut out, i * len(w))
-        }
-        for k, v in {1: 2, 3: round} {
-            push(&mut out, k + v)
+    mut out := [""]
+    for round in 0..200 {
+        for i, n in [round, 2, 5] {
+            last := "{i}"
+            if n == 5 {
+                push(&mut out, last)
+            }
         }
     }
     echo(len(out))
+    for round in 0..200 {
+        for i, w in &words {
+            push(&mut out, "{i}{w}")
+        }
+        for k, v in {1: 2, 3: round} {
+            push(&mut out, "{k}{v}")
+        }
+    }
+    echo(out[1201])
+    out = []
 }
 "#;
     ends(
         src,
-        "281\n",
+        "202\n3199\n",
         &Counts {
-            totals: [3582, 52944, 2],
-            limited: (3983, 15, 10),
-            memory: (52944, 15, 14, 52944),
+            totals: [27437, 162002, 2],
+            limited: (28239, 22, 5),
+            memory: (162109, 18, 33, 162109),
+        },
+    );
+}
+
+/// The operand stack has room for four: `x + 1` needs a fifth, and the room
+/// it grows to counts.
+#[test]
+fn an_assignment_with_half_an_expression_done() {
+    let src = r#"main {
+    ballast := to_array(0..1000)
+    go := true
+    mut x := 5
+    y := 1 + (2 + (3 + (if go {
+        x = x + 1
+        x
+    } else {
+        0
+    })))
+    more := to_array(0..1000)
+    echo(y + len(more) + len(ballast))
+}
+"#;
+    ends(
+        src,
+        "2012\n",
+        &Counts {
+            totals: [41, 194335, 2],
+            limited: (4041, 12, 10),
+            memory: (194335, 12, 18, 194335),
+        },
+    );
+}
+
+/// A list copied with the value around it holds no more room than it needs;
+/// one copied by itself may.
+#[test]
+fn a_list_taken_out_of_a_value_by_a_pattern() {
+    let src = r#"enum E {
+    A,
+    B(n: int, xs: [int])
+}
+
+main {
+    ballast := to_array(0..1000)
+    e := E.B(n: 1, xs: [1, 2, 3, 4, 5])
+    match e {
+        B(n, xs) {
+            more := to_array(0..1000)
+            echo(n + len(more) + len(ballast))
+            echo(xs)
+        }
+        A { echo("a") }
+    }
+}
+"#;
+    ends(
+        src,
+        "2001\n[1, 2, 3, 4, 5]\n",
+        &Counts {
+            totals: [47, 195973, 2],
+            limited: (4080, 9, 5),
+            memory: (195973, 12, 26, 195973),
         },
     );
 }
