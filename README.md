@@ -6,7 +6,7 @@
 
 > **Status: v0.88 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2756 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2777 tests passing
 
 ## What SARFAR is built to be
 

@@ -2,7 +2,7 @@
 
 SARFAR's benchmark suite (v0.49, roadmap phase 12): eight small programs run by SARFAR's **interpreter**, against the same work in Rust compiled with optimizations and, since v0.83, in Python, and against an earlier SARFAR. SARFAR has no native compiler yet, so this measures the interpreter prototype, not the language as it is planned. Read [what the numbers mean](#what-the-numbers-mean) before quoting any of them.
 
-Every number under "Results" comes from one committed results file, [`bench/results/2026-12-25-649d4c9.json`](../bench/results/2026-12-25-649d4c9.json), and from nowhere else; "Under limits and with an audit log", "Entries over HTTP", and "Earlier results" give their own files.
+Every number under "Results" comes from one committed results file, [`bench/results/2026-12-25-649d4c9.json`](../bench/results/2026-12-25-649d4c9.json), and from nowhere else; "Under limits and with an audit log", "Entries over HTTP", "The sandbox", and "Earlier results" give their own files.
 
 **Which version was measured:** v0.84.0 at commit `649d4c9`, with v0.83.0 (commit `8c7f6fc`) as the baseline, in turn with it on the same machine.
 
@@ -197,3 +197,13 @@ Measured 2026-12-25T04:14:28Z at commit 790a06570204088343217ecd16a778190eca6986
 - **Workers kept ready take the start and the check out of the wait**, as long as calls do not come faster than workers can be made ready: the median of a request was 2.0 ms in place of 6.4 ms when one came every 20 ms. Under full load they are used up, and the wait is the same.
 - **It is one run on one virtual machine**; the load averages are above. The 95% and 99% columns hold the pauses of that machine too. The program is small: a longer one takes longer to check, for each worker.
 - `sarfar call --strict` in the first row is started from Python, which is part of its time.
+
+## The sandbox (v0.88)
+
+What the sandbox (`security.md`, "The sandbox") adds to a run and to a call, each command 500 times with `--sandbox=on` and `--sandbox=off` in turn, medians of the wall time in ms, on the machine of "How it was run" with other work now and then. From [`bench/results/2026-12-25-a368983-sandbox.json`](../bench/results/2026-12-25-a368983-sandbox.json), which `python3 bench/sandbox.py target/release/sarfar --write` wrote: v0.88.0 at commit `a368983`.
+
+| | with the sandbox | without | difference |
+| --- | ---: | ---: | ---: |
+| `sarfar run --strict`, no grant | 6.64 | 6.33 | 0.30 |
+| `sarfar run --strict`, a directory granted and a file read | 6.53 | 6.25 | 0.28 |
+| `sarfar serve`, one call at a time | 2.27 | 2.00 | 0.27 |
