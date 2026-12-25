@@ -1738,6 +1738,28 @@ fn with_private_errors_a_client_learns_nothing_of_the_inside() {
     server.logged("twice of 7");
 }
 
+/// The log takes a limited part of what a program prints, and why the call
+/// failed is in it all the same.
+#[test]
+fn a_program_that_prints_a_lot_does_not_hide_why_it_failed() {
+    let dir = temp_dir("loud");
+    let file = write(
+        &dir,
+        "loud.sfr",
+        "@entry\nloud(n: int) -> int\n    ensures result > n\n{\n    for i in 0..n {\n        echo(\"\u{e9}{i} 0123456789 0123456789 0123456789 0123456789\")\n    }\n    return n\n}\n",
+    );
+    let server = Server::start(&[&file, "--private-errors"]);
+    let answer = server.call("loud", r#"{"n": 5000}"#);
+    assert_eq!(
+        (answer.status, answer.diagnostic().as_str()),
+        (500, "SFR-E0105")
+    );
+    let call = answer.header("sarfar-call").unwrap();
+    server.logged(&format!("{call}: \u{e9}0 0123456789"));
+    server.logged("more bytes of what the program printed are left out)");
+    assert!(server.logged("ensures result > n").starts_with(call));
+}
+
 #[test]
 fn a_secret_is_in_no_answer_and_no_log() {
     let dir = temp_dir("secret");

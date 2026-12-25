@@ -232,14 +232,31 @@ fn http_status(report: &CallReport, body_is_json: bool) -> u16 {
 /// Every status [`http_status`] gives.
 const CALL_STATUSES: [u16; 6] = [200, 400, 404, 422, 500, 503];
 
+/// The most bytes of what a program printed that go into the server's log:
+/// half of what the server takes of a worker's standard error.
+const MAX_PRINTED: usize = super::WORKER_STDERR as usize / 2;
+
 /// `report` for a client that is not to see how the program works
 /// (`--private-errors`), and what the server's log says in its place: what
 /// the program printed, and the diagnostics of a call that failed. What a
-/// caller did wrong it is still told, but not in which file.
+/// caller did wrong it is still told, but not in which file. Of a program
+/// that prints a lot the log has the start and how much is left out, so
+/// that there is room for why the call failed.
 pub fn made_private(report: &mut CallReport) -> String {
     let mut log = std::mem::take(&mut report.stdout);
+    let cut = (0..=MAX_PRINTED.min(log.len()))
+        .rev()
+        .find(|at| log.is_char_boundary(*at))
+        .unwrap_or(0);
+    let left_out = log.len() - cut;
+    log.truncate(cut);
     if !log.is_empty() && !log.ends_with('\n') {
         log.push('\n');
+    }
+    if left_out > 0 {
+        log.push_str(&format!(
+            "({left_out} more bytes of what the program printed are left out)\n"
+        ));
     }
     report.capabilities.clear();
     if !report.ok && report.status != CallStatus::Refused {
