@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.84.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.86.0.
 
 ## Language tour
 
@@ -3880,14 +3880,17 @@ Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file und
 
 ```console
 $ sarfar test examples
-running 3 tests in 1 file
+running 4 tests in 2 files
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
 test rpn adds and multiplies ... ok
 test rpn rejects words that are not numbers ... ok
 
-test result: ok. 3 passed; 0 failed; 0 filtered out
+examples/warehouse.sfr
+test ten of a product cost five percent less ... ok
+
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 `--skip TEXT` leaves out the tests whose name contains `TEXT`. It may be given more than once and applies after `--filter`. `--list` prints the tests that would run, without checking or running anything:
@@ -3895,13 +3898,17 @@ test result: ok. 3 passed; 0 failed; 0 filtered out
 ```console
 $ sarfar test examples --list --skip rpn
 examples/testing.sfr: a stack pops what was pushed last
+examples/warehouse.sfr: ten of a product cost five percent less
 $ sarfar test examples --skip rpn
-running 1 test in 1 file
+running 2 tests in 2 files
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
 
-test result: ok. 1 passed; 0 failed; 0 filtered out; 2 skipped
+examples/warehouse.sfr
+test ten of a product cost five percent less ... ok
+
+test result: ok. 2 passed; 0 failed; 0 filtered out; 2 skipped
 ```
 
 A test that never ends fails instead of hanging. Each test may take 50,000,000 interpreter steps, or `N` with `--timeout-steps N`. In `spin.sfr` the second loop counts the wrong way:
@@ -5519,10 +5526,10 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+audit seal: d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+chain: intact, seal d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
@@ -5551,8 +5558,8 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: c5dc09c90c4da43dac0dda9bb352859f4d0e0757da44644cd42c6adac733563a
-{"record":"header","seq":1,"sarfar":"0.83.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"90cda978c8ee3d60a267ca3f614c8f0caf9b5d488162389713977b9f6f89de9f"}
+audit seal: 1d17317839eed15bb4c0e018eb998d30dd375b69be79adb60e2d35c4116d9259
+{"record":"header","seq":1,"sarfar":"0.86.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"21fc251bbcdf441e25b22cad0c4c05394a934dce126d68ff4ecfc15853238d2e"}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5617,12 +5624,12 @@ A worker that ends by itself gives the command its own output and exit code, byt
 ```console
 $ sarfar run --hard-memory 128M --audit fees.jsonl examples/errors/too-much-at-once.sfr 2>/dev/null; tail -n 2 fees.jsonl; sarfar audit summarize fees.jsonl
 the fee is EUR 3.80
-{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"0f990d8d2d467aafac55fdb064f52f0afc9fca61e7a94b1e31a7767461b4a1a5"}
-{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"52aee54c3ab46438585c0045aeb5bfd29f8ae9622a1e53e814b48c36fe633f1f"}
+{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"8f001964498820dbe9e8fd9f14c55757cff50cbe2a5e969937fb783766fe2d02"}
+{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"6ee48253e5ab03fb290879856d5c07884a383f5f1e6266a5c93a244c02b1a807"}
 3 records: 1 rounding (0 of them conversions), 0 splits, 0 allocations, 0 capability uses, 0 contract failures
 status: incomplete (SFR-E0112)
 INCOMPLETE: the worker process passed its hard memory limit; the log ends where the run was stopped and has no totals
-chain: intact, seal 52aee54c3ab46438585c0045aeb5bfd29f8ae9622a1e53e814b48c36fe633f1f
+chain: intact, seal 6ee48253e5ab03fb290879856d5c07884a383f5f1e6266a5c93a244c02b1a807
 roundings by rule:
   HalfUp: 1
 rounding differences by currency (result minus exact):
@@ -5734,9 +5741,9 @@ An audit log is only worth something if a changed one can be told from the one t
 
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null && sarfar audit verify invoice.jsonl
-audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+audit seal: d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
 intact and complete: the program finished
-8 records hold, sha256-v1, up to the seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
+8 records hold, sha256-v1, up to the seal d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
 note: no seal was compared: whoever can write the file can compute this chain again; `--seal HASH`, with the seal the run printed and you stored elsewhere, shows that it is that run's log
 ```
 
@@ -5745,7 +5752,7 @@ One cent changed in one record is found, with its line:
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null 2>&1; sed -i 's/251.66/251.67/' invoice.jsonl; sarfar audit verify invoice.jsonl
 ALTERED: line 2: its hash is not that of the hash before it and its bytes: this record was edited, or it is from another log, or the records before it were replaced
-1 record hold, sha256-v1, up to the seal af5d1142f19e0bf9e7de42681353f2cc364d40b58f32b6a01e792432fd36f57c
+1 record hold, sha256-v1, up to the seal be093bee29cf3833496087e98f0add169264c1003545b5033e014c95f6b696f4
 ```
 
 What a chain does not show by itself: whoever can write the whole file can compute all of it again. So store the seal somewhere the log's keeper cannot write, and give it back with `--seal HASH`; or chain with a key that only the host has (`--audit-key-file FILE`). [docs/audit.md](audit.md) has the format, exact enough to check a log without SARFAR.
@@ -5827,3 +5834,84 @@ note: run `sarfar --help` for usage.
 ```
 
 There is no TLS: a reverse proxy adds it. Requests from web pages are refused. The routes, every status, the audit logs, and what belongs into the proxy are in [docs/serving.md](serving.md).
+
+### Databases
+
+Since v0.86 a program can read and change a PostgreSQL database. It says which one by a name of its own, in its first lines, and whether it changes anything. [`examples/warehouse.sfr`](../examples/warehouse.sfr) takes orders against a stock:
+
+```sfr
+@allow(db_write: "shop")
+
+struct Product {
+    id: int,
+    name: string,
+    price: money[EUR],
+    stock: int,
+    since: date,
+    note: Option[string]
+    invariant stock >= 0
+}
+
+products() -> Result[[Product], string] {
+    return db_query("shop", "select id, name, price_amount, price_currency, stock, since, note from products order by id")
+}
+```
+
+**The SQL is a literal, and the rows have a type.** Every column goes into the field of its name, exactly: a `numeric` into a `decimal` with every digit, `NULL` only into an `Option`, and the two columns `price_amount` and `price_currency` into the field `price`. What does not fit is the `Err` of the result, and it names the column. A value goes beside the SQL, never into it, so nothing that a caller sends becomes a part of a statement:
+
+```sfr
+main {
+    name := "x'; drop table products; --"
+    echo(db_execute("shop", "delete from products where name = '{name}'"))
+}
+```
+
+```console
+$ sarfar check examples/errors/sql-injection.sfr
+examples/errors/sql-injection.sfr:3:1: @allow(db_write: "shop") needs --allow-db-write shop=URL
+error[SFR-E0124]: the SQL of `db_execute` must be one text written out in the call, with no name, no `+`, and no `{...}`
+  --> examples/errors/sql-injection.sfr:7:29
+  |
+7 |     echo(db_execute("shop", "delete from products where name = '{name}'"))
+  |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = suggested fix: Write the statement as one literal with `$1`, `$2` where a value goes, and pass the values after it: `db_execute("shop", "select ... where id = $1", id)`. A value is then sent beside the statement and never becomes a part of it. For another statement, write another call.
+  = docs: docs/diagnostics.md#sfr-e0124
+```
+
+**A transaction is kept whole or not at all.** `db_transaction` runs a function: what it changed is kept when it returns `Ok`, and taken back when it returns `Err` or the program stops in it, whatever stops it.
+
+```sfr
+return db_transaction("shop", fn() -> Result[Order, string] {
+    ...
+    if product.stock < quantity {
+        return Result.Err(error: "only {product.stock} of `{product.name}` left")
+    }
+    db_execute("shop", "update products set stock = stock - $2 where id = $1", product_id, quantity)?
+    ...
+})
+```
+
+**The person who runs the program says where the database is**, and where its password can be read. The program is given neither:
+
+```text
+$ sarfar run examples/warehouse.sfr --allow-db-write 'shop=postgres://clerk@localhost/shop?password_file=clerk.pw'
+Desk: EUR 249.00, 12 in stock
+Lamp: EUR 39.95, 3 in stock
+Result.Ok(value: Order(id: 1, product_id: 1, quantity: 10, total: EUR 2365.50))
+Result.Err(error: "only 3 of `Lamp` left")
+Result.Err(error: "there is no product 7")
+2 desks left
+```
+
+Without the grant the program does not start (`SFR-E0076`). Its rule about prices is a function of its own, so its test needs no database:
+
+```console
+$ sarfar test examples/warehouse.sfr
+running 1 test
+test ten of a product cost five percent less ... ok
+
+test result: ok. 1 passed; 0 failed; 0 filtered out
+```
+
+The server is on this machine or behind a tunnel, as there is no TLS. The types, the errors, what a transaction promises, the limits, and what is left out are in [docs/databases.md](databases.md).

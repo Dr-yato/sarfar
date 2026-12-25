@@ -21,7 +21,7 @@ Imports (v0.20) are read by the compiler, not by the program, so they need no gr
 
 Inside a package (v0.59) imports are confined to the package's root, and the files of each dependency to that dependency's root, by the same rule (see "Packages" below).
 
-There is still no network or process access, so a program cannot reach those even with a grant. Environment variables can be read since v0.67, only with a grant (below). Arguments and standard input need no grant; under `--strict` (v0.79) they must be declared, `@allow(args)` and `@allow(stdin)` (below).
+There is still no process access, and no network access but to a database that was granted (v0.86, below), so a program cannot reach those even with a grant. Environment variables can be read since v0.67, only with a grant (below). Arguments and standard input need no grant; under `--strict` (v0.79) they must be declared, `@allow(args)` and `@allow(stdin)` (below).
 
 ## Environment variables (v0.67)
 
@@ -127,7 +127,7 @@ It is still not an OS sandbox. The server runs with the permissions of the user 
 
 `sarfar serve FILE` is the first command that listens on a network ([serving.md](serving.md)). Whoever can reach its address can send it anything, so the server gives a client less than any other command gives its user:
 
-- **Only entries, only calls.** A request can call a function a person marked `@entry`, with arguments that are decoded strictly, and read what the entries are. It cannot name a file, pass source, choose a limit, or ask for a grant. The grants (`--allow-read`, `--allow-write`, `--allow-env`) are the flags the server was started with, the same for every call. An answer does not say which other functions the program has.
+- **Only entries, only calls.** A request can call a function a person marked `@entry`, with arguments that are decoded strictly, and read what the entries are. It cannot name a file, pass source, choose a limit, or ask for a grant. The grants (`--allow-read`, `--allow-write`, `--allow-env`, `--allow-db-read`, `--allow-db-write`) are the flags the server was started with, the same for every call. An answer does not say which other functions the program has.
 - **Not reachable by accident.** It listens on `127.0.0.1` unless told otherwise. An address other machines can reach is a usage error without a token (`--token-file`) or `--no-token`. The token is compared in constant time (by its SHA-256), appears in no message and no log, and its file, and any copy of it, is withheld from the program as the key of the audit logs is.
 - **Not reachable from a browser.** A request with an `Origin` that was not allowed, or that a browser marks as sent from another site, is refused, with no CORS header; a `Host` that is a name nobody gave with `--allow-host` is refused, which stops DNS rebinding. A web page its reader has open can therefore not call a server on the reader's machine.
 - **The code that was checked is the code that runs.** The program is loaded once, by a worker, and every call is made of that text: no source file, manifest, or lock is read again, so a file changed under a running server, by the program itself or by anyone, changes nothing it serves. Under `--strict` the dependencies were compared with `sarfar.lock` when they were loaded.
@@ -136,6 +136,21 @@ It is still not an OS sandbox. The server runs with the permissions of the user 
 - **No text of a client or a program in the server's log** but the client's `X-Request-Id`, when it is short and plain, and with `--private-errors` what the program prints, with control characters escaped.
 
 What it does not give: TLS (the token and the data cross the network as they are; put a proxy in front), users and permissions, a limit for each client (one client can hold every connection until the time runs out), and a sandbox (a worker has the rights of the server's user). The audit logs of two calls are not chained to each other.
+
+## Databases (v0.86)
+
+A program reads and changes a PostgreSQL database only when a person grants it, by the name the program declares ([databases.md](databases.md)). In short:
+
+- **The person chooses the database, the program its name.** `--allow-db-read shop=URL` and `--allow-db-write shop=URL` give the address, the user, and where the password is. The program is given none of them, though a query can ask the server who its user is. It declares `@allow(db_read: "shop")` or `@allow(db_write: "shop")`, always, and does not start without the grant.
+- **No SQL injection.** The SQL of a statement is a literal of the source (`SFR-E0124`). Values go to the server in a message of their own. There is no function that takes a statement from a value.
+- **Reading only is the database's to enforce.** Every transaction of a `db_read` is `READ ONLY` for the server, so also a function that a `select` calls cannot change anything. Nothing is decided by looking at the SQL.
+- **The password stays out of sight.** It is refused on the command line, read from a file or a variable before the program is, withheld from `read_file` and `env` whatever the grants, and has no `Debug`, no JSON, and no place in a message. SCRAM-SHA-256 does not send it, and the server has to prove that it knows it. MD5, plain text, and a server that asks for nothing though a password was granted are refused.
+- **Nothing in plain text to another machine**, unless the person says so with `--db-plain-host`. There is no TLS.
+- **Half a change is never kept.** Every statement runs in a transaction, which is committed after the function returned `Ok`, the rows were read into their types, and the log has its record. A program that is stopped in it, by a contract, a limit, or a signal, has not sent `COMMIT`, and the server rolls back.
+- **The server is not trusted either.** Lengths are checked, a message is at most 16 MiB, room is taken only as bytes arrive, rows count against the memory limit while they arrive, and every wait has an end. `crates/sarfarc/tests/databases.rs` has a server that breaks each rule.
+- **No data in messages and logs that the protocol keeps apart.** Of a server's error only the `SQLSTATE` and the one-line message are kept. The audit log has the SQL and counts, never a value.
+
+What it does not give: TLS; a limit on what the granted user may do, which is the database's own (`grant` and `revoke`); protection from functions of the database that act outside of a transaction; and an answer to whether a commit was made when the connection was lost right after it was sent (the program's `Err` and the log's `commit_unknown` say so).
 
 ## Contracts (v0.74)
 
@@ -372,7 +387,7 @@ So a check takes up to about 2,600 bytes of memory for each byte of source (bloc
 ## What is not enforced
 
 - Declarations are optional without `--strict`. A program without `@allow(...)` (v0.52) gets whatever the flags grant, and the static check is lexical: it proves that every call has a declaration, not which paths a call opens or which variables a call of `env` reads.
-- Only files, environment variables, arguments, and standard input can be declared, because there is nothing else to declare: no network or process access exists.
+- Only files, environment variables, arguments, and standard input can be declared, and since v0.86 databases, because there is nothing else to declare: no other network and no process access exists.
 - **The counted limits alone do not bound the process.** They bound a run in the model's terms (above); the process's own time and memory follow from them only as far as the tables show, and these are outside the count or the caps altogether:
   - **Time.** A step is not a unit of time: the worst step measured takes about 40 times a normal one, and a step limit of `N` is about N × 1.3 µs of CPU at worst on the machine measured. The counted model has no limit in seconds.
   - **Memory outside the count.** The interpreter itself (about 7 MB), the compiled program, the prelude, memory the host's allocator keeps after a value is freed, and the transient memory of a built-in while it works, such as the parse tree `from_json` builds and counts only once it is built (how far it can pass its text was not measured).
@@ -394,7 +409,7 @@ So a check takes up to about 2,600 bytes of memory for each byte of source (bloc
 - No signature on a dependency. `sarfar.lock` records a hash of each local dependency (v0.59), and under `--strict` one that does not match is refused (`SFR-E0123`, v0.82); without `--strict` it is a note. The lock says that the files are the ones last locked, not who wrote them or that anybody read them, and whoever can write both can change both: a program that is granted a write to its own package's directory can.
 - The audit log is chained (v0.82), not signed. Without a key, whoever can write the whole file can compute its chain again, and only the seal, stored elsewhere, shows it; with a key (`--audit-key-file`), whoever has the key can. Neither shows when a run was, or that a run whose log is missing took place. Nothing prevents a change or a deletion: that takes a store the writer cannot rewrite. Only a run and a call write a log: a test writes none. It records the lossy steps of `int` and `float` arithmetic it can see, not float literals or float arithmetic, and a float written as a text only when it is the whole value written (not one inside a list or a struct). The review lists every conversion between exact money or decimal and another representation and every unnamed rounding; it cannot show that the program's own logic is right, which takes contracts the reviewer writes (`ensures`).
 - Diagnostics are bounded (a message, a fix, and types of at most 4,096 characters each and 240 characters of the source line, at most 100 diagnostics a command, imports included since the third review) but not counted against the output limit.
-- No human-approval gate, because the language cannot yet transfer money, deploy, delete a database, or read credentials.
+- No human-approval gate, although a program can change a database it was granted since v0.86: what may be changed is decided by the grant and by the rights of the database's user, before the run.
 
 What a hostile program can still do within its grants and limits: read and overwrite every file its grants reach (except the audit log), print or write every value it was granted, put up to 256 bytes of one into each audit record it causes, compute a wrong amount without any rounding the log would show (only a contract stops that), take money out of exact arithmetic through a doorway the review lists, spend its whole step, memory, output, and log budget, repeat the slowest operation it can find (about 40 times a normal step, measured) for as many steps as it has, make the process take up to about twice its memory limit for its values, make a check of its source take seconds and gigabytes (up to 25 s and 2.7 GB for the 1 MiB of a strict check, measured), and end its own worker at a hard limit so that its results and audit totals are lost (the log then ends with `aborted`, and the exit code is 6). What it cannot do: reach the network or start a process, read a variable, file, or directory it was not granted, read or change its audit log or the key of its chain, make the log follow a link, run past a counted limit it was given by more than the one operation that crossed it, or, under hard limits, take more memory or time than they allow, take the supervisor, the `sarfar mcp` server, or the language server down with it, or make them write without bound.
 

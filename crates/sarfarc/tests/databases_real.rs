@@ -511,3 +511,57 @@ fn nothing_is_left_at_the_server_after_a_run() {
     let left = real.printed(&writes(&each(&[("int", "db_query_one(\"shop\", \"select count(*) from pg_stat_activity where usename = 'passing'\")")])));
     assert_eq!(left, "Result.Ok(value: 0)\n");
 }
+
+#[test]
+fn the_example_and_the_card_of_the_docs_run() {
+    let Some(real) = real() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let tables = read("examples/data/warehouse.sql");
+    real.admin(&["drop table if exists orders, products", &tables]);
+    let out = real.printed(&read("examples/warehouse.sfr"));
+    assert_eq!(
+        out,
+        "Desk: EUR 249.00, 12 in stock\nLamp: EUR 39.95, 3 in stock\n\
+         Result.Ok(value: Order(id: 1, product_id: 1, quantity: 10, total: EUR 2365.50))\n\
+         Result.Err(error: \"only 3 of `Lamp` left\")\n\
+         Result.Err(error: \"there is no product 7\")\n2 desks left\n"
+    );
+    assert!(read("docs/databases.md").contains(&out));
+
+    let docs = read("docs/databases.md");
+    // The indented part of the card.
+    let card = docs.split("## PostgreSQL: typed rows").nth(1).unwrap();
+    let program: String = card
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("- "))
+        .map(|line| format!("{}\n", line.strip_prefix("    ").unwrap_or(line)))
+        .collect();
+    real.admin(&[
+        "drop table if exists items",
+        "create table items (id int, name text, price_amount numeric, price_currency text, due date)",
+        "insert into items values (1, 'Lamp', 5, 'EUR', null), (2, 'Desk', 50, 'EUR', '2026-01-31')",
+    ]);
+    let main = "\nmain {\n    echo(cheap(10d))\n    echo(rename(2, \"Lamp\"))\n    echo(rename(3, \"Lamp\"))\n    ids: Result[[int], string] := db_query(\"shop\", \"select id from items where id in (select value::bigint from json_array_elements_text($1::json))\", to_json([2, 5]))\n    echo(ids)\n}\n";
+    assert_eq!(
+        real.printed(&format!("{program}{main}")),
+        "Result.Ok(value: [Item(id: 1, name: \"Lamp\", price: EUR 5.00, due: Option.None)])\n\
+         Result.Ok(value: 2)\nResult.Err(error: \"no item 3\")\nResult.Ok(value: [2])\n"
+    );
+    // The two messages of rows that do not fit, as the docs quote them.
+    for (stock, starts) in [
+        ("stock::numeric as stock", "the column `stock`"),
+        ("stock", "$[0].note"),
+    ] {
+        let source = read("examples/warehouse.sfr")
+            .replace("note: Option[string]", "note: string")
+            .replace(
+                "stock, since, note from products order",
+                &format!("{stock}, since, note from products order"),
+            );
+        let shown = render_human(&real.run(&source).diagnostics);
+        let message = docs.lines().find(|line| line.starts_with(starts)).unwrap();
+        assert!(shown.contains(message), "{shown}");
+    }
+}
