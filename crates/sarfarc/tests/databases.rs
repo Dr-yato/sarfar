@@ -775,6 +775,31 @@ fn a_commit_that_fails_is_an_err_and_in_the_log() {
 }
 
 #[test]
+fn one_value_sent_many_times_counts_each_time() {
+    let shop = server(|_, _| Reply::Done("UPDATE 1"));
+    let many = |n: usize, doubled: u32| {
+        let marks: Vec<String> = (1..=n).map(|at| format!("${at}")).collect();
+        writes(&format!(
+            "main {{\n    mut s := \"0123456789abcdef\"\n    for i in 0..{doubled} {{\n        s = s + s\n    }}\n    echo(db_execute(\"shop\", \"update a set x = concat({})\"{}))\n}}\n",
+            marks.join(", "),
+            ", &s".repeat(n)
+        ))
+    };
+    // 100 times 128 KiB with 4 MiB of memory, and 80 times 1 MiB with all
+    // there is: more than one statement may send.
+    let mut options = options(&shop);
+    options.max_memory = Some(4 << 20);
+    let report = run_source_with("shop.sfr", &many(100, 13), &options);
+    assert_eq!(report.diagnostics[0].id, "SFR-E0109", "{}", report.stdout);
+    let out = printed(&shop, &many(80, 16));
+    assert!(
+        out.contains("more than the 67108864 bytes one may send"),
+        "{out}"
+    );
+    assert_eq!(shop.log(), [""; 0], "nothing was sent");
+}
+
+#[test]
 fn a_transaction_that_does_not_begin_is_in_the_log() {
     let shop = pg::raw(pg::refusal("53300", "too many connections", ""));
     let report = run(&shop, &transfer("return Result.Ok(value: a)"));

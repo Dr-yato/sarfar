@@ -183,13 +183,27 @@ impl<'a> Vm<'a> {
 
     /// One statement: its values are on the stack.
     pub(super) fn database(&mut self, call: &Rc<Call>, span: Span) -> Rt<()> {
+        // Texts of their own, which count like any while they are made: a
+        // value may be given as a loan, and one value many times.
         let mut values = Vec::with_capacity(call.kinds.len());
+        let mut bytes = call.sql.len();
+        let (mut held, mut looked) = (0u64, 0u64);
         for kind in call.kinds.iter().rev() {
             let value = self.pop(span)?;
-            values.push(self.sent(value, *kind, span)?);
+            if bytes > MAX_SENT {
+                continue;
+            }
+            let value = self.sent(value, *kind, span)?;
+            let len = value.as_ref().map_or(0, String::len);
+            bytes += len;
+            held += super::record::text_size(len as u64);
+            values.push(value);
+            if held - looked > LOOK {
+                looked = held;
+                self.reserve(held, "the values of a statement", span)?;
+            }
         }
         values.reverse();
-        let bytes = values.iter().flatten().map(String::len).sum::<usize>() + call.sql.len();
         self.pre_charge(STATEMENT_STEPS + bytes as u64 / 64)?;
         let database = self.granted(&call.database, call.which == Builtin::DbExecute, span)?;
         let own = self
@@ -206,7 +220,9 @@ impl<'a> Vm<'a> {
         let done = if bytes > MAX_SENT {
             trouble(
                 "too_large",
-                format!("the values of this statement take {bytes} bytes, more than the {MAX_SENT} one may send"),
+                format!(
+                    "the values of this statement take more than the {MAX_SENT} bytes one may send"
+                ),
             )
         } else {
             self.exchange(call, database, &values, own, span)?
