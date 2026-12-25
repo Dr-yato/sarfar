@@ -946,8 +946,8 @@ pub struct Report {
     /// (v0.52), in source order. Left out of the JSON when there are none,
     /// so a program without declarations reports exactly what it did
     /// before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub capabilities: Vec<Capability>,
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub capabilities: Box<[Capability]>,
     /// What the command found about `sarfar.lock` (v0.59), when it ran in
     /// a package and the lock was not current. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -976,7 +976,7 @@ impl Report {
             ok: true,
             stdout: stdout.into(),
             diagnostics: Vec::new(),
-            capabilities: Vec::new(),
+            capabilities: Box::default(),
             lock: None,
             audit: Box::default(),
             audit_seal: None,
@@ -990,7 +990,7 @@ impl Report {
             ok: false,
             stdout: stdout.into(),
             diagnostics,
-            capabilities: Vec::new(),
+            capabilities: Box::default(),
             lock: None,
             audit: Box::default(),
             audit_seal: None,
@@ -1001,7 +1001,7 @@ impl Report {
 
     /// The same report, listing `capabilities` (v0.52).
     pub fn with_capabilities(mut self, capabilities: Vec<Capability>) -> Self {
-        self.capabilities = capabilities;
+        self.capabilities = capabilities.into();
         self
     }
 }

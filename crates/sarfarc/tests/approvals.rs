@@ -16,7 +16,6 @@ use sarfarc::{
 };
 
 #[path = "support/pg.rs"]
-#[allow(dead_code)]
 mod pg;
 
 const PAY: &str = r#"@entry
@@ -801,22 +800,17 @@ main {
     echo(len(n) + Job(name: "c").go())
 }
 "#;
-    for _ in 0..3 {
-        // One question more each time: those before it are asked again.
-        loop {
-            let report = desk.run(source);
-            if report.ok {
-                assert_eq!(report.stdout, "3\n");
-                assert_eq!(log(&report.audit).len(), 3);
-                return;
-            }
-            let asked = digest_of_run(&report);
-            desk.approve(&asked);
-            if std::fs::read_dir(desk.asked()).unwrap().count() > 200 {
-                panic!("it never ends");
-            }
+    // One question more each time, and those before it are asked again.
+    for _ in 0..20 {
+        let report = desk.run(source);
+        if report.ok {
+            assert_eq!(report.stdout, "3\n");
+            assert_eq!(log(&report.audit).len(), 3);
+            return;
         }
+        desk.approve(&digest_of_run(&report));
     }
+    panic!("it never ends");
 }
 
 #[test]
@@ -887,4 +881,26 @@ fn a_review_lists_every_question() {
         text.contains("pay.sfr:3:5: stops for a person's approval in pay: \"Pay {cents} cents\\u202e to {vendor}?\", with cents, vendor"),
         "{text}"
     );
+}
+
+#[test]
+fn the_code_of_the_card_in_the_docs_checks() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/approvals.md");
+    let docs = std::fs::read_to_string(docs).unwrap();
+    let card = docs
+        .split("## Approval by a person: require_approval")
+        .nth(1)
+        .unwrap();
+    let function: Vec<&str> = card
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with("test "))
+        .map(|line| line.strip_prefix("    ").unwrap_or(line))
+        .collect();
+    let source = format!(
+        "@allow(db_write: \"shop\")\n\n{}\nmain {{\n    echo(delete_old(2020))\n}}\n",
+        function.join("\n")
+    );
+    let report = check_source("card.sfr", &source);
+    assert!(report.ok, "{source}\n{}", render_human(&report.diagnostics));
 }

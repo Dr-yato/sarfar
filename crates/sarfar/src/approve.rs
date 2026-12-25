@@ -201,7 +201,7 @@ pub fn approve(args: &[String]) -> Result<i32, String> {
         Verdict::Denied
     } else {
         print!(
-            "\nApprove {}?\nType `yes` or `no`: ",
+            "\n{}\nApprove this? Type `yes` or `no`: ",
             approvals::visible(&request.text)
         );
         let _ = std::io::stdout().flush();

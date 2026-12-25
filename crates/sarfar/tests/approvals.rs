@@ -355,7 +355,7 @@ fn a_server_answers_409_until_a_person_answered() {
         .contains("Pay 500 cents to Ann?"));
     // A client learns no path of the server's machine.
     assert!(!body.to_string().contains(desk.0.to_str().unwrap()));
-    assert_eq!(desk.asked(), [digest.clone()]);
+    assert_eq!(desk.asked(), [digest.as_str()]);
     desk.answer(&digest, &["--deny"]);
     let (status, body) = post(port, ARGS);
     assert_eq!((status, &body["status"]), (403, &json!("denied")));

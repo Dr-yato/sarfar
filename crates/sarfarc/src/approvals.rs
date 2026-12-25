@@ -17,7 +17,7 @@
 //!
 //! **One yes is for one time.** Before the program goes on, a file named
 //! after the answer is created in the directory, and an answer whose file is
-//! there already counts no more ([`Store::take`]).
+//! there already counts no more (`Store::take`).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

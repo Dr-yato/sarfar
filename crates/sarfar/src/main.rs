@@ -437,7 +437,7 @@ COMMANDS:
         --approvals DIR, --approval-key-file FILE
                                          As for run, for the runs and calls of every client: no tool
                                          call can give, name, or make an approval
-    build                                Not implemented in v0.86
+    build                                Not implemented in v0.87
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -446,7 +446,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.86
+    2    usage error, or a command that is not implemented in v0.87
     3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
          cannot listen on)
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
@@ -462,9 +462,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.86");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.87");
     eprintln!(
-        "note: v0.86 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.87 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
