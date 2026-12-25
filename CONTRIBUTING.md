@@ -120,6 +120,19 @@ It checks every answer, and writes `bench/results/<date>-<commit>-serve.json` wi
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
 - A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
+## Changing the interpreter
+
+A program's output, diagnostics, step count, counted memory, and audit log are promises: tests, limits, and logs of earlier runs rest on them. A change that means to keep them, such as one for speed (v0.83), is checked against a release build of the version before it:
+
+```sh
+python3 scripts/compare_runs.py OLD NEW    # every program in the repository, those inside tests too, under many limits: about 3 minutes
+python3 scripts/fuzz_runs.py OLD NEW       # random programs, for as long as `--time` says
+```
+
+Both print each difference and exit with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
+
+Memory is counted by an estimate that must never be below the count of the program's values (v0.84, `interpreter/budget.rs`): whatever makes a value, or room for one, adds it to the estimate at once, and only what is certainly gone is taken off. A debug build compares the two as it runs and panics when that is broken, so run the tests in one. A change to when the memory is counted, and not to what counts, passes both scripts with `--peaks-may-differ`; one that sees something earlier than before, with `--earlier-memory-stops` too.
+
 ## Rules that keep the tree honest
 
 - A behavior described as implemented needs a test.

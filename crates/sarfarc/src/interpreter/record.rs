@@ -2,11 +2,14 @@
 //! budgets of memory and output. The log is the interpreter's: nothing
 //! the program does reaches it but through these calls.
 
+use std::borrow::Cow;
+
 use super::budget::{
-    self, BINDING_BYTES, BLOCK_BYTES, CLOSURE_BYTES, FRAME_BYTES, SCOPE_BYTES, SLOT_BYTES,
-    VALUE_BYTES,
+    self, BINDING_BYTES, BLOCK_BYTES, CLOSURE_BYTES, LOOP_BYTES, MAP_NODE_BYTES, SET_NODE_BYTES,
+    SLOT_BYTES, VALUE_BYTES,
 };
-use super::ops::{Clause, Op};
+use super::ops::{Clause, Loop, Op};
+use super::slots::table_room;
 use super::value::Value;
 use super::{Rt, Vm};
 use crate::audit::{Event, Refused};
@@ -15,48 +18,46 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::exact::Ratio;
 use crate::span::Span;
 
-/// What an operation may allocate, known before it runs.
+/// What an operation may allocate, known before it runs. What it leaves on
+/// the operand stack has its place there (see `budget`), so only what that
+/// value holds counts here.
 pub(super) enum Alloc {
-    /// Nothing, or only copies `charge` already counts.
+    /// Nothing, or only what is counted where it is done: copies
+    /// (`charge`), variables, loops, and entries of maps and sets.
     None,
     /// A fixed amount.
     Fixed(u64),
-    /// The value it leaves on top of the stack.
+    /// What the value it leaves on top of the stack holds.
     Top,
 }
 
 impl Alloc {
     pub(super) fn of(op: &Op) -> Alloc {
         match op {
-            Op::Int(_) | Op::Float(_) | Op::Decimal(_) | Op::Bool(_) | Op::MakeRange { .. } => {
-                Alloc::Fixed(VALUE_BYTES)
-            }
             // A function value shares its function's closure, counted once.
-            Op::FuncRef { .. } => Alloc::Fixed(VALUE_BYTES + CLOSURE_BYTES),
-            Op::Str(text) => Alloc::Fixed(VALUE_BYTES + budget::text_bytes(text)),
-            // The elements were counted when they were made; the new
-            // value only adds itself and its block (v0.79: walking it
-            // again made a loop that moves a large value cost its size
-            // every time).
-            Op::MakeArray { .. }
-            | Op::MakeStruct { .. }
-            | Op::MakeTuple { .. }
-            | Op::MakeSet { .. } => Alloc::Fixed(VALUE_BYTES + BLOCK_BYTES),
-            Op::MakeMap(count) => {
-                Alloc::Fixed(VALUE_BYTES + BLOCK_BYTES + *count as u64 * budget::ENTRY_BYTES)
-            }
-            Op::MakeClosure { .. } => Alloc::Fixed(VALUE_BYTES + CLOSURE_BYTES + BLOCK_BYTES),
-            // What `pop`, `map_remove`, and `map_insert` hand back was in
-            // the array or map already: only its `Option` is new.
+            Op::FuncRef { .. } => Alloc::Fixed(CLOSURE_BYTES),
+            Op::Str(text) => Alloc::Fixed(budget::text_bytes(text)),
+            // What the parts hold was counted when they were made; only
+            // their places are new (v0.79: walking them again made a loop
+            // that moves a large value cost its size every time).
+            Op::MakeArray(count) | Op::MakeTuple(count) => Alloc::Fixed(places(*count)),
+            Op::MakeStruct { fields, .. } => Alloc::Fixed(places(fields.len())),
+            Op::MakeSet(count) => Alloc::Fixed(budget::nodes(*count) * SET_NODE_BYTES),
+            Op::MakeMap(count) => Alloc::Fixed(
+                budget::nodes(*count) * MAP_NODE_BYTES + *count as u64 * VALUE_BYTES,
+            ),
+            Op::MakeClosure { count, .. } => Alloc::Fixed(CLOSURE_BYTES + places(*count)),
+            // What `pop` hands back was in the array already, and so was
+            // what `map_remove` and `map_insert` do: only its `Option` is
+            // new. A new entry is counted where it is made.
             Op::Builtin {
-                which: crate::ast::Builtin::Pop | crate::ast::Builtin::MapRemove,
+                which: crate::ast::Builtin::Pop,
                 ..
-            } => Alloc::Fixed(VALUE_BYTES),
-            // A new entry's share of the map's tree (v0.79).
+            } => Alloc::None,
             Op::Builtin {
-                which: crate::ast::Builtin::MapInsert,
+                which: crate::ast::Builtin::MapRemove | crate::ast::Builtin::MapInsert,
                 ..
-            } => Alloc::Fixed(VALUE_BYTES + budget::ENTRY_BYTES),
+            } => Alloc::Fixed(places(1)),
             Op::Concat { .. }
             | Op::Stringify { .. }
             | Op::Binary { .. }
@@ -74,39 +75,47 @@ impl Alloc {
     }
 }
 
+/// What a block with places for `count` values takes.
+pub(super) fn places(count: usize) -> u64 {
+    count as u64 * VALUE_BYTES + BLOCK_BYTES
+}
+
 /// The name a record gives the code it happened in.
-fn shown_function(name: &str) -> String {
+fn shown_function(name: &str) -> Cow<'_, str> {
+    if !name.starts_with('<') {
+        return name.into();
+    }
     if name == "<main>" {
-        return "main".to_string();
+        return "main".into();
     }
     if name == "<constants>" {
-        return "constants".to_string();
+        return "constants".into();
     }
     if name == "<fn>" {
-        return "<closure>".to_string();
+        return "<closure>".into();
     }
     if let Some(test) = name
         .strip_prefix("<test ")
         .and_then(|rest| rest.strip_suffix('>'))
     {
-        return format!("test \"{test}\"");
+        return format!("test \"{test}\"").into();
     }
     for prefix in ["<ensures ", "<invariant "] {
         if let Some(owner) = name
             .strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix('>'))
         {
-            return owner.to_string();
+            return owner.into();
         }
     }
-    name.to_string()
+    name.into()
 }
 
 pub(super) fn exact(d: Dec) -> Ratio {
     Ratio::from_scaled(d.coeff, d.scale)
 }
 
-impl Vm<'_> {
+impl<'a> Vm<'a> {
     pub(super) fn audited(&self) -> bool {
         self.audit.is_some()
     }
@@ -115,7 +124,7 @@ impl Vm<'_> {
     /// end of a run that counted.
     pub(super) fn peak(&mut self) -> u64 {
         if self.budget.on {
-            let (now, _) = self.measure();
+            let now = self.measure();
             self.budget.peak = self.budget.peak.max(now);
         }
         self.budget.peak
@@ -123,7 +132,8 @@ impl Vm<'_> {
 
     /// The program's own place for `span` and the name of the code it is
     /// in: out of the prelude, as a diagnostic points.
-    fn user_site(&self, span: Span) -> (Span, String) {
+    fn user_site(&self, span: Span) -> (Span, Cow<'a, str>) {
+        let funcs: &'a [_] = self.funcs;
         let mut at = span;
         let mut index = self.frames.len().saturating_sub(1);
         while crate::prelude::in_prelude(at.start.line) && index > 0 {
@@ -136,7 +146,7 @@ impl Vm<'_> {
         let name = self
             .frames
             .get(index)
-            .and_then(|frame| self.funcs.get(frame.func))
+            .and_then(|frame| funcs.get(frame.func))
             .map(|func| shown_function(&func.name))
             .unwrap_or_default();
         (at, name)
@@ -219,7 +229,8 @@ impl Vm<'_> {
             return Ok(());
         }
         self.pre_charge(super::floats::exact_cost(exact.bits() + result.bits()))?;
-        if result.sub(&exact).is_zero() {
+        // Both are in lowest terms.
+        if result == exact {
             return Ok(());
         }
         self.record(
@@ -290,54 +301,103 @@ impl Vm<'_> {
     }
 
     /// Count what the operation just run allocated, and measure when the
-    /// estimate calls for it. `frames` and `scopes` are the counts before it ran.
-    pub(super) fn account(
-        &mut self,
-        alloc: Alloc,
-        frames: usize,
-        scopes: usize,
-        func: usize,
-        ip: usize,
-    ) -> Rt<()> {
-        let mut bytes = match alloc {
+    /// estimate calls for it.
+    pub(super) fn account(&mut self, alloc: Alloc, func: usize, ip: usize) -> Rt<()> {
+        let bytes = match alloc {
             Alloc::None => 0,
             Alloc::Fixed(n) => n,
-            Alloc::Top => self.stack.last().map_or(0, |v| budget::size(v).0),
+            Alloc::Top => self.stack.last().map_or(0, budget::extra),
         };
-        if self.frames.len() > frames {
-            bytes += FRAME_BYTES * (self.frames.len() - frames) as u64;
-        }
-        if self.scopes.len() > scopes {
-            bytes += SCOPE_BYTES * (self.scopes.len() - scopes) as u64;
-        }
-        self.budget.add(bytes);
+        // The room the interpreter's own lists grew by (v0.84).
+        let lists = self.lists();
+        self.budget.add(bytes + (lists - self.counted_lists));
+        self.counted_lists = lists;
         if self.budget.due(0) {
-            self.measure_now(func, ip, None)?;
+            self.measure_now(func, ip)?;
         }
+        #[cfg(debug_assertions)]
+        self.verify_estimate();
         Ok(())
     }
 
-    /// A variable bound: its name and slot (the value was counted where
-    /// it was made).
+    /// A variable bound: its name, its slot, and the place of its value
+    /// (what the value holds was counted where it was made).
     pub(super) fn account_binding(&mut self, name: u32, slots_added: usize) {
         let name = self.var_names[name as usize].len() as u64;
         self.budget
-            .add(BINDING_BYTES + slots_added as u64 * SLOT_BYTES + name);
+            .add(VALUE_BYTES + BINDING_BYTES + slots_added as u64 * SLOT_BYTES + name);
     }
 
-    /// Measure everything; above the limit, stop. `builtin` names a
-    /// built-in whose result was counted before it was built.
-    fn measure_now(&mut self, func: usize, ip: usize, extra: Option<(u64, &str)>) -> Rt<()> {
+    /// Start `state` in the running frame: the loop's place in the frame's
+    /// list, when that must grow, and its names count (v0.84: at once, not
+    /// at the next count).
+    pub(super) fn push_loop(&mut self, state: Loop) {
+        let bytes = if self.budget.on {
+            budget::loop_names(&state, self.var_names)
+        } else {
+            0
+        };
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        self.loops.push(state);
+        let room = frame.loops.room;
+        if self.loops.len() - frame.loops.base as usize > room as usize {
+            frame.loops.room = (room * 2).max(4);
+        }
+        let grown = u64::from(frame.loops.room - room);
+        self.budget.add(bytes + grown * LOOP_BYTES);
+    }
+
+    /// End the innermost loop of the running frame. What a `for` loop held
+    /// goes with it.
+    #[inline(always)]
+    pub(super) fn pop_loop(&mut self) {
+        let Some(state) = self.loops.pop() else {
+            return;
+        };
+        if self.budget.on {
+            let held = match &state {
+                Loop::For { items, keys, .. } => items.len() + keys.as_ref().map_or(0, Vec::len),
+                Loop::ForLoan { keys, .. } => keys.as_ref().map_or(0, Vec::len),
+                _ => 0,
+            };
+            self.budget
+                .free(budget::loop_names(&state, self.var_names) + held as u64 * VALUE_BYTES);
+        }
+    }
+
+    /// Take the variables from `slot` on and the scopes from `scope` on out
+    /// of the estimate, before they go (v0.84).
+    #[inline(always)]
+    pub(super) fn uncount(&mut self, slot: usize, scope: usize) {
+        if self.budget.on {
+            self.uncount_scopes(slot, scope);
+        }
+    }
+
+    fn uncount_scopes(&mut self, slot: usize, scope: usize) {
+        let mut bytes = 0u64;
+        for slot in self.slots.iter().skip(slot).filter(|slot| slot.bound) {
+            bytes += BINDING_BYTES + self.var_names[slot.name as usize].len() as u64;
+            if let Some(value) = &slot.value {
+                bytes += VALUE_BYTES + budget::least_extra(value);
+            }
+        }
+        for scope in self.scopes.iter().skip(scope) {
+            bytes += table_room(scope.bound) as u64 * SLOT_BYTES;
+        }
+        self.budget.free(bytes);
+    }
+
+    /// Measure everything; above the limit, stop.
+    fn measure_now(&mut self, func: usize, ip: usize) -> Rt<()> {
         // Measuring is the interpreter's work, not the program's: it costs
         // no steps, so a memory limit never moves a step limit's stop.
-        let (measured, _) = self.measure();
-        let (more, builtin) = extra.unwrap_or((0, ""));
-        let total = measured.saturating_add(more);
-        self.budget.measured(measured);
+        let total = self.count_again();
         if total <= self.budget.limit {
             return Ok(());
         }
-        self.budget.peak = self.budget.peak.max(total);
         // The operation's own place, or the last one before it that has
         // one.
         // Else the call that entered the code (limits: a stop in a
@@ -349,7 +409,7 @@ impl Vm<'_> {
             .and_then(|code| code.iter().rev().find_map(Op::span))
             .or_else(|| self.frames.iter().rev().find_map(|frame| frame.call_span))
             .unwrap_or(Span::point(1, 1));
-        Err(self.memory_refused(span, total, builtin))
+        Err(self.memory_refused(span, total, ""))
     }
 
     /// Before a built-in builds a result of `bytes` from its arguments,
@@ -360,8 +420,7 @@ impl Vm<'_> {
             return Ok(());
         }
         // The arguments are still held while the result is built.
-        let (measured, _) = self.measure();
-        self.budget.measured(measured);
+        let measured = self.count_again();
         let total = measured.saturating_add(bytes);
         if total <= self.budget.limit {
             return Ok(());

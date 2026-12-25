@@ -53,11 +53,11 @@ fn only(report: &Report) -> &sarfarc::Diagnostic {
 
 /// The string is the last thing made, so the peak is while `repeated`
 /// builds it, its arguments still held. (`len(s)` would copy `s`, and a
-/// copy counts.) `n` is bound first so that binding `s` finds room in its
-/// scope's table, whose room counts since v0.79's second round: else the
-/// table's growth at `s` would be the peak.
+/// copy counts.) `s` is bound before it, and only assigned after: a new
+/// variable takes a place of its own (v0.84: counted at once), and that
+/// would be the peak.
 const BIG_TEXT: &str =
-    "main {\n    echo(\"start\")\n    n := 0\n    s := repeated(\"x\", 100000)\n}\n";
+    "main {\n    echo(\"start\")\n    mut s := \"\"\n    s = repeated(\"x\", 100000)\n}\n";
 
 #[test]
 fn the_memory_limit_stops_exactly_past_its_boundary() {

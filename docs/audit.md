@@ -13,7 +13,7 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: 6df8ccd3c4d4d0d10deb152e71d1adc3f27f9ebfebe28beb7a0df30bb35c4b17
+audit seal: 2fdcdb75f9e9521527da447fae2938e2c2cc8c06ffa676eaf20ab5d1202f40fd
 ```
 
 The last line, on standard error, is the log's *seal*, the hash of its last record: store it away from the log ("The hash chain", below).
@@ -28,7 +28,7 @@ The last line, on standard error, is the log's *seal*, the hash of its last reco
 {"record":"contract_passed","seq":5,"kind":"invariant","owner":"Line","clause":"invariant net >= money(0d, \"EUR\")","file":"audited_invoice.sfr","line":14,"passed":2,"hash":"3a3cb18c0d9a19dc4ea37c76c03bdff9958434859c026682ec3a1861892938b9"}
 {"record":"contract_passed","seq":6,"kind":"requires","owner":"vat","clause":"requires rate >= 0d","file":"audited_invoice.sfr","line":18,"passed":1,"hash":"635cc8fe831be9a2eda529314540ae7df4d223c1f864d9e706b8d5655bc2b825"}
 {"record":"contract_passed","seq":7,"kind":"ensures","owner":"vat","clause":"ensures result >= money(0d, \"EUR\")","file":"audited_invoice.sfr","line":19,"passed":1,"hash":"8e4c8a4b6f933798ee834c3fa34c25003ee893261b84c4ecff6473daacbe4f79"}
-{"record":"end","seq":8,"status":"finished","diagnostic":null,"steps":183,"steps_over":0,"memory_peak":4753,"records":8,"dropped":0,"hash":"6df8ccd3c4d4d0d10deb152e71d1adc3f27f9ebfebe28beb7a0df30bb35c4b17"}
+{"record":"end","seq":8,"status":"finished","diagnostic":null,"steps":183,"steps_over":0,"memory_peak":4313,"records":8,"dropped":0,"hash":"2fdcdb75f9e9521527da447fae2938e2c2cc8c06ffa676eaf20ab5d1202f40fd"}
 ```
 
 Read it as an auditor would: 1,324.55 × 0.19 is exactly 251.6645, which `mul` rounded half up to 251.66, 0.0045 less; the 1,576.21 total did not divide by three, and `Leftover.First` gave the left-over cent to the first partner; 525.41 × 1.0843 is exactly 569.702063, rounded half to even to 569.70. Every contract held, the invariant of `Line` twice (once per line built).
@@ -37,7 +37,7 @@ Read it as an auditor would: 1,324.55 × 0.19 is exactly 251.6645, which `mul` r
 $ sarfar audit summarize invoice.jsonl
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal 6df8ccd3c4d4d0d10deb152e71d1adc3f27f9ebfebe28beb7a0df30bb35c4b17
+chain: intact, seal 2fdcdb75f9e9521527da447fae2938e2c2cc8c06ffa676eaf20ab5d1202f40fd
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
