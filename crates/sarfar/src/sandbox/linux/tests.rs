@@ -557,8 +557,8 @@ fn a_grant_of_every_file_is_not_one_of_other_processes_or_to_write() {
     answers.are("ok", &["read_in", "read_secret", "read_etc", "read_link"]);
     // Landlock keeps a process from looking into one outside its sandbox.
     answers.are(NO_ACCESS, &["read_parent_memory", "read_parent_file"]);
-    // But since Linux 6.15 one with CAP_PERFMON, as root has it, may read
-    // what others were started with.
+    // But a new kernel lets one with CAP_PERFMON, as root has it, read what
+    // others were started with (seen on 6.18).
     let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
     if uid == 0 {
         eprintln!("not checked: /proc/PID/environ, which root may read");

@@ -925,6 +925,11 @@ Category `capability`, v0.86. `sarfar test` (and `sarfar_test`) runs the tests o
 
 Category `database`, v0.86, while the program runs. `db_transaction` was called while the function of another one was running, also when the two name different databases. The message gives the line of the open one. The program stops, and the open transaction is rolled back. PostgreSQL has no transaction inside another, and one that seemed to be would be kept or taken back with the outer one whatever its own function returned. Move the statements into a function that both callers use, and begin the transaction in the outermost.
 
+<a id="sfr-e0132"></a>
+### SFR-E0132 — the sandbox that is required is not there
+
+Category `capability`, v0.88, before the program starts. The command was given `--sandbox=required`, and this system cannot keep the program to its grants in every way this run would need: the message says what is missing. On macOS, Windows, and a processor other than x86-64 and ARM64 all of it is. On Linux it is a part the kernel is too old for, one that was switched off (Landlock has to be in the list `/sys/kernel/security/lsm`), or one that a container refuses. Nothing ran, and no audit log was begun; `sarfar serve` and `sarfar mcp` do not start. Run it where the kernel has it, or take what there is with `--sandbox=on`, which says what is missing and runs. What the sandbox keeps from a program is in `security.md`, "The sandbox".
+
 ## `sarfar test` report
 
 `sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.

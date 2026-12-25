@@ -7,7 +7,7 @@
 ├── .gitattributes             every text file checked out with LF line ends, on Windows too (v0.55)
 ├── .github/workflows/ci.yml   continuous integration: each job runs a step of scripts/ci.sh (v0.48)
 ├── Cargo.toml                 workspace
-├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49), serve/load.py (`sarfar serve` under load, v0.85)
+├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49), serve/load.py (`sarfar serve` under load, v0.85), sandbox.py (what the sandbox costs, v0.88)
 ├── crates
 │   ├── sarfar                 CLI binary `sarfar`
 │   │   ├── src/main.rs
@@ -18,9 +18,10 @@
 │   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
 │   │   ├── src/strict.rs      the strict first reading of an MCP request: a key written twice refused, the text of `arguments` kept (v0.78)
 │   │   ├── src/hard.rs        hard limits and the worker process (v0.80): the limits and how `--strict` derives them, the supervisor that starts a worker, passes its output on within a cap, and watches the clock, every end of a worker as an exit code or `SFR-E0112` / `SFR-E0113`, and the `aborted` record of an audit log
-│   │   ├── src/os.rs          what a worker asks of the operating system, and the only `unsafe` code of the CLI (v0.80): `setrlimit`, `alarm`, `prctl` declared by hand, and the allocator that counts a worker's heap
+│   │   ├── src/os.rs          what a worker asks of the operating system, and the only `unsafe` code of the CLI (v0.80): `setrlimit`, `alarm`, `prctl` declared by hand, the allocator that counts a worker's heap, and since v0.88 the calls of Landlock and seccomp (`os::walls`)
+│   │   ├── src/sandbox.rs     the sandbox (v0.88): `--sandbox`, what a run would need and this system lacks; sandbox/linux.rs, the rules of Landlock and the list of system calls the filter lets through; sandbox/linux/tests.rs tries them from inside
 │   │   ├── src/scan.rs        finding a request's `id` and a tool's name in a line of JSON without building it, for the answer to a request whose worker was stopped (v0.80)
-│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs, tests/hard.rs, tests/hard_mcp.rs, tests/hard_lsp.rs (v0.80: each limit hit by a real program), tests/serve.rs (v0.85: a real server and clients over plain sockets), tests/databases.rs (v0.86)
+│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs, tests/hard.rs, tests/hard_mcp.rs, tests/hard_lsp.rs (v0.80: each limit hit by a real program), tests/serve.rs (v0.85: a real server and clients over plain sockets), tests/databases.rs (v0.86), tests/sandbox.rs (v0.88)
 │   ├── sarfar-bench           `cargo run --release -p sarfar-bench`, the benchmark runner (v0.49); tests/runner.rs, tests/smoke.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src

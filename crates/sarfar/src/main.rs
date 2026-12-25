@@ -300,6 +300,12 @@ COMMANDS:
                                          check, test, fmt, and audit summarize take the four
                                          --hard-* flags too (docs/security.md, "Two layers of
                                          limits")
+        --sandbox=required|on|off        Have the kernel refuse the program what the grants do not
+                                         need, in a worker process: files outside the granted
+                                         directories, sockets, other processes (64-bit Linux only;
+                                         docs/security.md, "The sandbox"). `on`, what this system
+                                         has, with --strict; `off` without. `required`: all of it, or
+                                         nothing runs (SFR-E0132)
         --output human|json              Diagnostics format (human output streams as it runs)
     check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
                                          do not run. Lists what the program declares. Without
@@ -319,6 +325,7 @@ COMMANDS:
         --max-output BYTES               As for run, for each test on its own
         --strict                         As for run (the step default stays 50000000)
         --max-source BYTES               As for run
+        --sandbox=required|on|off        As for run; of a directory, around each file's tests
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
@@ -336,7 +343,7 @@ COMMANDS:
         --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
         --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
                                          As for run
-        --max-steps, --max-memory, --max-output, --max-source, --strict,
+        --max-steps, --max-memory, --max-output, --max-source, --strict, --sandbox,
         --audit FILE, --audit-max-records, --audit-max-bytes, --audit-key-file
                                          As for run; the arguments' decode and
                                          the result's encode count (a limit hit
@@ -375,6 +382,7 @@ COMMANDS:
         --max-steps, --max-memory, --max-output, --max-source, --audit-max-records,
         --audit-max-bytes, --audit-key-file, --hard-memory, --hard-seconds, --hard-wall-seconds
                                          As for call, for every call
+        --sandbox=required|on|off        As for run, for every call; `on` by default
         --hard-output BYTES              The largest answer (default 4M)
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
         --strict                         Format in a worker process under the default hard limits
@@ -405,6 +413,8 @@ COMMANDS:
         --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
         --max-request BYTES              The longest request line read (default 8M)
         --max-result BYTES               The largest tool result returned (default 16M)
+        --sandbox=required|on|off        As for run, for every call that runs a program; `on` by
+                                         default
     build                                Not implemented in v0.88
 
 OPTIONS:

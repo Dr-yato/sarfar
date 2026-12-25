@@ -246,7 +246,7 @@ A request that makes a call takes a few milliseconds, and nearly all of it is th
 - No keep-alive, no HTTP/2, no compression, no `chunked` body, no streaming, no files.
 - No reload: a changed program is served by a new server. To change it without a pause, start the new server on another port and let the proxy switch.
 - No sessions, no transactions across calls, no queue that outlives the server. A call whose client went away is made all the same, and nobody gets its answer: the audit log has it.
-- No sandbox: a worker has the rights of the server's user, and the capability checks are the interpreter's ([security.md](security.md)). Run the server as a user that can do little, in a container.
+- No sandbox for the server itself, nor on macOS and Windows. On 64-bit Linux every call is in one since v0.88, from the moment its program runs: the kernel refuses it files outside the granted directories, sockets but to the granted databases, and other processes ([security.md](security.md#the-sandbox-v088)). `--sandbox=required` starts no server where any of it is missing; by default the server says at its start what is. Either way, run it as a user that can do little, in a container.
 - The memory of the machine is not shared out: `--max-calls` times `--hard-memory` is what a hostile set of calls could take.
 
 ## For an AI model: the serving card
