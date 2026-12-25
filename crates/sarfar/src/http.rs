@@ -249,6 +249,11 @@ pub fn parse_head(bytes: &[u8]) -> Result<Head, Refusal> {
         return Err(malformed("it has no `Host`"));
     };
     head.host = host_name(host).ok_or_else(|| malformed("its `Host` is not a host"))?;
+    // The others that decide who sent the request and what is in it are
+    // there once too, also where this server has no use for them.
+    for name in ["authorization", "content-length", "content-type", "origin"] {
+        head.one(name)?;
+    }
     // `POST http://host/path` is for a proxy, `*` for `OPTIONS` alone.
     if !head.path.starts_with('/') {
         return Err(malformed(
@@ -633,6 +638,19 @@ mod tests {
             // Hosts.
             ("GET / HTTP/1.1\r\n\r\n".to_string(), 400),
             (format!("GET / HTTP/1.1\r\n{ok}{ok}\r\n"), 400),
+            // The other headers that may be there once.
+            (
+                format!("GET / HTTP/1.1\r\n{ok}Authorization: a\r\nAuthorization: a\r\n\r\n"),
+                400,
+            ),
+            (
+                format!("GET / HTTP/1.1\r\n{ok}Content-Type: a\r\ncontent-type: b\r\n\r\n"),
+                400,
+            ),
+            (
+                format!("GET / HTTP/1.1\r\n{ok}Origin: a\r\nOrigin: b\r\n\r\n"),
+                400,
+            ),
             ("GET / HTTP/1.1\r\nHost: a b\r\n\r\n".to_string(), 400),
             ("GET / HTTP/1.1\r\nHost: u@a\r\n\r\n".to_string(), 400),
             // First lines.
