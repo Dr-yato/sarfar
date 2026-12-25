@@ -179,8 +179,8 @@ fn approve_shows_everything_and_answers_nothing_by_itself() {
         "\"Pay 500 cents to Ann?\"",
         "value \"cents\":\n    500\n",
         "value \"vendor\":\n    \"Ann\"\n",
-        "the entry \"pay\"",
-        "of \"pay.sfr\", sha256 \"",
+        "the entry \"pay\", arguments sha256:\n    \"",
+        "of \"pay.sfr\", sha256:\n    \"",
         &digest,
         "approved by \"ann\" until ",
     ] {
@@ -190,6 +190,15 @@ fn approve_shows_everything_and_answers_nothing_by_itself() {
     assert!(again.contains("NOTE: this same question was approved, and not used yet"));
     desk.answer(&digest, &["--yes"]);
     assert_eq!(desk.call(&[]).0, 0);
+    let again = desk.answer(&digest, &["--deny"]);
+    assert!(again.contains("and USED at"), "{again}");
+
+    // Also when the mark of the use is there and says nothing.
+    desk.answer(&digest, &["--yes"]);
+    let text = fs::read_to_string(desk.0.join(format!("asked/{digest}.answer.json"))).unwrap();
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    let mark = format!("asked/{}.used", answer["mac"].as_str().unwrap());
+    fs::create_dir(desk.0.join(mark)).unwrap();
     let again = desk.answer(&digest, &["--deny"]);
     assert!(again.contains("and USED at"), "{again}");
 
@@ -291,6 +300,26 @@ fn approve_shows_everything_and_answers_nothing_by_itself() {
     ];
     assert_eq!(desk.ended(&run).0, 3);
     assert!(!answer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_cannot_write_to_the_terminal() {
+    // `asked/*` finds the names that whoever writes there gave.
+    let desk = Desk::new("names");
+    let name = "x\u{1b}[2J\u{202e}.request.json";
+    fs::write(desk.0.join(name), "{}").unwrap();
+    let base = ["--by", "ann", "--yes", "--key-file"];
+    for (args, code) in [
+        ([&["approve", name][..], &base, &["key"]].concat(), 3),
+        ([&["approve", name, name][..], &base, &["key"]].concat(), 2),
+        ([&["approve", name][..], &base, &[name]].concat(), 3),
+    ] {
+        let ended = desk.ended(&args);
+        assert_eq!(ended.0, code, "{ended:?}");
+        assert!(ended.2.contains("x\\u001b[2J\\u202e"), "{}", ended.2);
+        assert!(!ended.2.contains(['\u{1b}', '\u{202e}']));
+    }
 }
 
 /// The process of a test, ended with it.
