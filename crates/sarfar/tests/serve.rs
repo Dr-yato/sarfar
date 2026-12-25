@@ -796,8 +796,13 @@ fn only_requests_meant_for_this_server_are_taken() {
         "examples/calling.sfr",
         "--allow-host",
         "api.example.com",
+        // Browsers leave out the port that the scheme has anyway.
         "--allow-origin",
-        "https://App.example.com",
+        "https://App.example.com:443",
+        "--allow-origin",
+        "http://[::1]:80",
+        "--allow-origin",
+        "http://localhost:443",
     ]);
     for (host, status) in [
         ("localhost", 200),
@@ -831,6 +836,9 @@ fn only_requests_meant_for_this_server_are_taken() {
             200,
         ),
         (&[("Sec-Fetch-Site", "none")], 200),
+        (&[("Origin", "http://[::1]")], 200),
+        (&[("Origin", "http://localhost:443")], 200),
+        (&[("Origin", "http://localhost")], 403),
         (&[("Origin", "https://evil.example")], 403),
         (&[("Origin", "https://app.example.com.evil.example")], 403),
         (&[("Origin", "http://app.example.com")], 403),
@@ -846,7 +854,7 @@ fn only_requests_meant_for_this_server_are_taken() {
             assert_eq!(answer.reason(), "cross_site");
             assert_eq!(allowed, None);
         } else if headers[0].0 == "Origin" {
-            assert_eq!(allowed, Some("https://app.example.com"));
+            assert_eq!(allowed, Some(headers[0].1));
         }
     }
     // What a browser asks before it sends JSON to another site.

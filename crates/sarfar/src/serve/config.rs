@@ -228,13 +228,18 @@ fn listen_address(value: &str) -> Result<SocketAddr, String> {
     })
 }
 
-/// An origin as a browser sends it, `scheme://host[:port]`, in lower case.
+/// An origin as a browser sends it, `scheme://host[:port]`, in lower case
+/// and without the port that the scheme has anyway: `https://a:443` would
+/// never be sent.
 fn origin(value: &str) -> Option<String> {
     let value = value.to_ascii_lowercase();
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?;
-    http::host_name(rest).is_some().then_some(value)
+    let (rest, port) = match value.strip_prefix("https://") {
+        Some(rest) => (rest, ":443"),
+        None => (value.strip_prefix("http://")?, ":80"),
+    };
+    http::host_name(rest)?;
+    let plain = value.strip_suffix(port).or(value.strip_suffix(':'));
+    Some(plain.unwrap_or(&value).to_string())
 }
 
 /// The token of `--token-file`: the file's text without a line break at
