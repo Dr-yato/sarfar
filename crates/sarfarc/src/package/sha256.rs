@@ -7,15 +7,28 @@
 //! it, so a matching hash says the files are the ones last locked, not who
 //! wrote them.
 
-const K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+/// The round constants, sixteen rounds a row.
+const K: [[u32; 16]; 4] = [
+    [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174,
+    ],
+    [
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc,
+        0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967,
+    ],
+    [
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e,
+        0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624,
+        0xf40e3585, 0x106aa070,
+    ],
+    [
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+        0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb,
+        0xbef9a3f7, 0xc67178f2,
+    ],
 ];
 
 const H0: [u32; 8] = [
@@ -55,15 +68,12 @@ impl Sha256 {
             if self.held < 64 {
                 return;
             }
-            let block = self.pending;
-            self.compress(&block);
+            compress(&mut self.state, &self.pending);
             self.held = 0;
         }
-        let mut blocks = bytes.chunks_exact(64);
-        for block in &mut blocks {
-            self.compress(block.try_into().expect("64 bytes"));
-        }
-        let rest = blocks.remainder();
+        // Whole blocks are read where they are, without a copy.
+        let (blocks, rest) = bytes.split_at(bytes.len() & !63);
+        compress(&mut self.state, blocks);
         self.pending[..rest.len()].copy_from_slice(rest);
         self.held = rest.len();
     }
@@ -77,9 +87,7 @@ impl Sha256 {
         tail[self.held] = 0x80;
         let end = if self.held < 56 { 64 } else { 128 };
         tail[end - 8..end].copy_from_slice(&bits.to_be_bytes());
-        for block in tail[..end].chunks_exact(64) {
-            self.compress(block.try_into().expect("64 bytes"));
-        }
+        compress(&mut self.state, &tail[..end]);
         let mut out = [0; 32];
         for (four, word) in out.chunks_exact_mut(4).zip(self.state) {
             four.copy_from_slice(&word.to_be_bytes());
@@ -91,42 +99,87 @@ impl Sha256 {
     pub fn hex(self) -> String {
         hex(&self.bytes())
     }
+}
 
-    fn compress(&mut self, block: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for (i, word) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes(word.try_into().expect("4 bytes"));
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
+/// Take the 64-byte blocks of `blocks` into `state`.
+///
+/// The rounds are written out sixteen at a time, so that the eight working
+/// words change names instead of places, and the message schedule is kept
+/// as its last sixteen words, each made when its round needs it.
+fn compress(state: &mut [u32; 8], blocks: &[u8]) {
+    /// A round, for the words as named here: it leaves the next round's `e`
+    /// in `$d` and its `a` in `$h`. `$bc` holds `b ^ c` and becomes `a ^ b`,
+    /// the `b ^ c` of the next round, which saves half of `maj`. The nested
+    /// rotations are Σ1(e) (6, 11, 25) and Σ0(a) (2, 13, 22).
+    macro_rules! round {
+        ($a:ident $b:ident $c:ident $d:ident $e:ident $f:ident $g:ident $h:ident $bc:ident, $k:expr, $w:expr) => {
+            let s1 = (($e.rotate_right(14) ^ $e).rotate_right(5) ^ $e).rotate_right(6);
+            $h = $h
+                .wrapping_add($k)
+                .wrapping_add($w)
+                .wrapping_add($g ^ ($e & ($f ^ $g)))
                 .wrapping_add(s1);
+            $d = $d.wrapping_add($h);
+            let ab = $a ^ $b;
+            let s0 = (($a.rotate_right(9) ^ $a).rotate_right(11) ^ $a).rotate_right(2);
+            $h = $h.wrapping_add($b ^ ($bc & ab)).wrapping_add(s0);
+            $bc = ab;
+        };
+    }
+    /// Sixteen rounds with the constants `$k`; `$w!(i)` is round `i`'s word.
+    macro_rules! sixteen {
+        ($a:ident $b:ident $c:ident $d:ident $e:ident $f:ident $g:ident $h:ident $bc:ident, $k:ident, $w:ident) => {
+            round!($a $b $c $d $e $f $g $h $bc, $k[0], $w!(0));
+            round!($h $a $b $c $d $e $f $g $bc, $k[1], $w!(1));
+            round!($g $h $a $b $c $d $e $f $bc, $k[2], $w!(2));
+            round!($f $g $h $a $b $c $d $e $bc, $k[3], $w!(3));
+            round!($e $f $g $h $a $b $c $d $bc, $k[4], $w!(4));
+            round!($d $e $f $g $h $a $b $c $bc, $k[5], $w!(5));
+            round!($c $d $e $f $g $h $a $b $bc, $k[6], $w!(6));
+            round!($b $c $d $e $f $g $h $a $bc, $k[7], $w!(7));
+            round!($a $b $c $d $e $f $g $h $bc, $k[8], $w!(8));
+            round!($h $a $b $c $d $e $f $g $bc, $k[9], $w!(9));
+            round!($g $h $a $b $c $d $e $f $bc, $k[10], $w!(10));
+            round!($f $g $h $a $b $c $d $e $bc, $k[11], $w!(11));
+            round!($e $f $g $h $a $b $c $d $bc, $k[12], $w!(12));
+            round!($d $e $f $g $h $a $b $c $bc, $k[13], $w!(13));
+            round!($c $d $e $f $g $h $a $b $bc, $k[14], $w!(14));
+            round!($b $c $d $e $f $g $h $a $bc, $k[15], $w!(15));
+        };
+    }
+    let [first, rest @ ..] = &K;
+    debug_assert_eq!(blocks.len() % 64, 0);
+    for block in blocks.chunks_exact(64) {
+        let mut w = [0u32; 16];
+        for (word, four) in w.iter_mut().zip(block.chunks_exact(4)) {
+            *word = u32::from_be_bytes([four[0], four[1], four[2], four[3]]);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        let mut bc = b ^ c;
+        macro_rules! message {
+            ($i:expr) => {
+                w[$i]
+            };
         }
-        for (word, add) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        // Word `t` of the schedule from words `t-16`, `t-15`, `t-7`, `t-2`,
+        // in the place of the first of them.
+        macro_rules! schedule {
+            ($i:expr) => {{
+                let (x, y) = (w[($i + 1) & 15], w[($i + 14) & 15]);
+                let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+                let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+                w[$i] = w[$i]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[($i + 9) & 15])
+                    .wrapping_add(s1);
+                w[$i]
+            }};
+        }
+        sixteen!(a b c d e f g h bc, first, message);
+        for k in rest {
+            sixteen!(a b c d e f g h bc, k, schedule);
+        }
+        for (word, add) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
             *word = word.wrapping_add(add);
         }
     }
@@ -146,6 +199,93 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::Sha256;
+
+    /// SHA-256 as FIPS 180-4 writes it down, for comparison: the whole
+    /// message padded first, all 64 words of the schedule, and the eight
+    /// working words moved each round.
+    fn reference(bytes: &[u8]) -> String {
+        let mut message = bytes.to_vec();
+        message.push(0x80);
+        while message.len() % 64 != 56 {
+            message.push(0);
+        }
+        message.extend((bytes.len() as u64 * 8).to_be_bytes());
+        let mut hash = super::H0;
+        for block in message.chunks(64) {
+            let mut w: Vec<u32> = block
+                .chunks(4)
+                .map(|four| four.iter().fold(0, |word, b| word << 8 | u32::from(*b)))
+                .collect();
+            for t in 16..64 {
+                let (x, y) = (w[t - 15], w[t - 2]);
+                let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+                let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+                let sum = [s1, w[t - 7], s0, w[t - 16]];
+                w.push(sum.into_iter().fold(0, u32::wrapping_add));
+            }
+            // a, b, c, d, e, f, g, h.
+            let mut v = hash;
+            for (word, k) in w.into_iter().zip(super::K.into_iter().flatten()) {
+                let [a, b, c, _, e, f, g, h] = v;
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ (!e & g);
+                let t1 = [h, s1, ch, k, word];
+                let t1 = t1.into_iter().fold(0, u32::wrapping_add);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                v.rotate_right(1);
+                v[0] = t1.wrapping_add(s0).wrapping_add(maj);
+                v[4] = v[4].wrapping_add(t1);
+            }
+            for (word, add) in hash.iter_mut().zip(v) {
+                *word = word.wrapping_add(add);
+            }
+        }
+        hash.iter().map(|word| format!("{word:08x}")).collect()
+    }
+
+    /// `n` bytes with no pattern a block could hide.
+    fn noise(n: usize, mut seed: u32) -> Vec<u8> {
+        (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (seed >> 16) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_length_agrees_with_a_plain_implementation() {
+        for n in (0..=200).chain([255, 256, 257, 1000, 4096, 10_007]) {
+            for seed in [1, 77] {
+                let text = noise(n, seed);
+                assert_eq!(digest(&text), reference(&text), "{n} bytes");
+            }
+        }
+        assert_eq!(digest(&[0xff; 200]), reference(&[0xff; 200]));
+    }
+
+    #[test]
+    fn every_split_agrees_with_a_plain_implementation() {
+        // In two pieces at every place, and in three.
+        for n in [0, 1, 63, 64, 65, 128, 200] {
+            let text = noise(n, 5);
+            let whole = reference(&text);
+            for at in 0..=n {
+                let mut hash = Sha256::new();
+                hash.update(&text[..at]);
+                // A clone goes on as the first would have.
+                let mut other = hash.clone();
+                hash.update(&text[at..]);
+                assert_eq!(hash.hex(), whole, "{n} bytes split at {at}");
+                let middle = at + (n - at) / 2;
+                other.update(&text[at..middle]);
+                other.update(&[]);
+                other.update(&text[middle..]);
+                assert_eq!(other.hex(), whole, "{n} bytes split at {at}, {middle}");
+            }
+        }
+    }
 
     fn digest(bytes: &[u8]) -> String {
         let mut hash = Sha256::new();
