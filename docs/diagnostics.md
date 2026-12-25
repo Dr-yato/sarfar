@@ -27,7 +27,9 @@ error[SFR-E0006]: undefined name `nope`
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or could not write its standard output for another reason than a closed pipe, a full disk for example (v0.80), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
 | 4 | `sarfar call` (v0.78): the function returned the `Err` of its `Result`. The result is printed; it is an answer, not a fault. `sarfar audit verify` (v0.82): the log's hash chain holds, and the log is incomplete (`audit.md`). |
 | 5 | `sarfar call`: the call was refused for what the caller passed, `SFR-E0121` or `SFR-E0122`. Nothing of the function ran. |
-| 6 | The worker process that did the command's work was stopped by a hard limit (`SFR-E0112`) or ended abnormally (`SFR-E0113`), v0.80. Only a command that has a worker gives it: one with `--strict` or a `--hard-*` flag. Nothing the worker had found is reported. A command with a worker that ended by itself gives the worker's own code, 0 to 5. |
+| 6 | The worker process that did the command's work was stopped by a hard limit (`SFR-E0112`) or ended abnormally (`SFR-E0113`), v0.80. Only a command that has a worker gives it: one with `--strict` or a `--hard-*` flag. Nothing the worker had found is reported. A command with a worker that ended by itself gives the worker's own code, 0 to 5, 7, or 8. |
+| 7 | `run` and `call` (v0.87): the program stopped at a step that a person has to approve, and nobody did yet (`SFR-E0128`). What came before the step was done. |
+| 8 | `run` and `call` (v0.87): the program stopped at a step that a person denied (`SFR-E0129`). |
 | 141 | The reader of the command's output closed the pipe (`sarfar check ... | head`, v0.79); with a worker (v0.80) the worker is stopped first. |
 
 ## JSON shape
@@ -65,7 +67,7 @@ error[SFR-E0006]: undefined name `nope`
 | `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
 | `id` | Stable code from the registry below. |
 | `severity` | `error` or `warning`. v0.1 emits `error` only. |
-| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, (v0.59) `package`, (v0.74) `contract`, (v0.76) `secret`, (v0.78) `call`: a call of an entry refused for what the caller passed, (v0.79) `limit` and `audit`, (v0.80) `internal` (`SFR-E0113` only: the worker process ended abnormally), or (v0.86) `database`. |
+| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, (v0.59) `package`, (v0.74) `contract`, (v0.76) `secret`, (v0.78) `call`: a call of an entry refused for what the caller passed, (v0.79) `limit` and `audit`, (v0.80) `internal` (`SFR-E0113` only: the worker process ended abnormally), (v0.86) `database`, or (v0.87) `approval`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
 | `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. Lines end at `\n`, `\r\n`, or a lone `\r`, as the lexer reads them (v0.47 fixed snippets, the formatter, and the language server for lone `\r`). |
@@ -924,6 +926,36 @@ Category `capability`, v0.86. `sarfar test` (and `sarfar_test`) runs the tests o
 ### SFR-E0127 — a transaction inside a transaction
 
 Category `database`, v0.86, while the program runs. `db_transaction` was called while the function of another one was running, also when the two name different databases. The message gives the line of the open one. The program stops, and the open transaction is rolled back. PostgreSQL has no transaction inside another, and one that seemed to be would be kept or taken back with the outer one whatever its own function returned. Move the statements into a function that both callers use, and begin the transaction in the outermost.
+
+<a id="sfr-e0128"></a>
+### SFR-E0128 — the run stopped for the approval of a person
+
+Category `approval`, v0.87, while the program runs. It called `require_approval`, and no person said yes to exactly this ([approvals.md](approvals.md)). Nothing after the call has run; what came before it was done, and the message counts the files written, the transactions committed, and the approvals used up so far. A transaction that was open is rolled back. Exit code 7, `status` `needs_approval` of a call, HTTP status 409 under `sarfar serve`. The report's `approval` holds the `digest` and, as exact text, the `request`. The message says why there is no yes:
+
+- nobody has answered yet, or the run has no `--approvals DIR`: the fix names the flags, or the command for the person;
+- the yes held until a time that is over;
+- the yes was good for one time, and a run has used it;
+- there is an answer that counts for nothing: it was not made with the key of this run, was changed since, answers another request, or was given later than this machine's clock says it is.
+
+In all of them the person answers with `sarfar approve`, and the program is started again in the same way. A program that then asks for something else, because a value has changed, stops with this error again.
+
+In a test it means that the test does not say what the answer is, or says it for another question: write `expect_approved("...")` or `expect_denied("...")` with the text the person would read, before the call.
+
+<a id="sfr-e0129"></a>
+### SFR-E0129 — a person said no
+
+Category `approval`, v0.87, while the program runs. A person denied the step the program is at, with `sarfar approve --deny`. The message has the text that was asked, who answered, and the reason if they gave one. Nothing after the call has run. Exit code 8, `status` `denied` of a call, HTTP status 403 under `sarfar serve`. The no holds until its time is over or the person answers otherwise. Change what the reason names, and do not ask the same again.
+
+<a id="sfr-e0130"></a>
+### SFR-E0130 — a request for approval that nobody could decide on
+
+Category `approval`, v0.87. Before the program runs:
+
+- the text of `require_approval` is not a literal. A reviewer reads in the source what a person will be asked, so the text is written out in the call, with the values in it;
+- a value, in the text or after it, is not a name or a field of one (`total`, `payment.vendor`). The request lists every value under its name, so a call, a sum, or an element of a list is bound to a name first;
+- `expect_approved` or `expect_denied` stands outside a `test` block. In a program only a person answers.
+
+While it runs: the text has more than 500 characters, or the whole request more than 64 KiB. Ask about a total and what stands out, not about every row.
 
 ## `sarfar test` report
 

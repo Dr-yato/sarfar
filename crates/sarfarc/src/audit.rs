@@ -18,6 +18,7 @@ use crate::chain::{
 };
 use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::exact::{push_u64, Ratio, Scaled, Sum};
+use crate::paths::Withheld;
 use crate::run_options::{Access, AuditOptions, AuditTo, EnvAccess, Imports, RunOptions};
 use crate::sources::{file_index, local_line};
 use crate::span::Span;
@@ -34,6 +35,7 @@ impl AuditRecord {
             | AuditRecord::Capability { seq, .. }
             | AuditRecord::Database { seq, .. }
             | AuditRecord::Transaction { seq, .. }
+            | AuditRecord::Approval { seq, .. }
             | AuditRecord::Secret { seq, .. }
             | AuditRecord::ContractFailed { seq, .. }
             | AuditRecord::ContractPassed { seq, .. }
@@ -205,6 +207,25 @@ pub enum AuditRecord {
         database: String,
         action: String,
         error: Option<String>,
+    },
+    /// A step that a person has to approve (v0.87): `action` is `approved`,
+    /// written before the program goes on, or why it stopped there,
+    /// `requested` (nobody answered yet), `denied`, `expired`, `used` (the
+    /// answer was good for one time), or `invalid` (a file that is no answer).
+    /// `request` is the digest of what was asked, which names the file that
+    /// says it whole; no text and no value is here. `by` and `until` are who
+    /// answered, as they called themselves, and how long the answer held.
+    Approval {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        action: String,
+        request: String,
+        by: Option<String>,
+        until: Option<String>,
     },
     /// A call of `reveal` or `mask` (secret values): where a secret was
     /// taken out of its `secret[T]`, or a part of it shown. Never the
@@ -541,6 +562,13 @@ pub(crate) enum Event {
         action: &'static str,
         error: Option<String>,
     },
+    /// See [`AuditRecord::Approval`].
+    Approval {
+        action: &'static str,
+        request: String,
+        by: Option<String>,
+        until: Option<String>,
+    },
     ContractFailed {
         kind: &'static str,
         owner: String,
@@ -726,14 +754,19 @@ impl Recorder {
                         )));
                     }
                 }
-                // Nor the file that holds the log's key. (The directory of
+                // Nor the file that holds the log's key, or that of the
+                // approvals, nor anything among those. (The directory of
                 // a server's logs is where a call's own log goes.)
-                if crate::paths::withheld(file) == Some(crate::paths::Withheld::Key) {
-                    return Err(Box::new(cannot_write(
-                        path,
-                        file,
-                        "it is the file with the key of the log",
-                    )));
+                let taken = match crate::paths::withheld(file) {
+                    Some(Withheld::Key) => Some("it is the file with the key of the log"),
+                    Some(Withheld::ApprovalKey) => {
+                        Some("it is the file with the key approvals are made with")
+                    }
+                    Some(Withheld::Approvals) => Some("it is in the directory of approvals"),
+                    _ => None,
+                };
+                if let Some(taken) = taken {
+                    return Err(Box::new(cannot_write(path, file, taken)));
                 }
                 // The log of a server's call has a name of its own, so a
                 // file that is there already is not this call's: it is
@@ -1088,6 +1121,22 @@ impl Recorder {
                 action: action.to_string(),
                 error,
             },
+            Event::Approval {
+                action,
+                request,
+                by,
+                until,
+            } => AuditRecord::Approval {
+                seq,
+                file,
+                line,
+                function,
+                function_cut,
+                action: action.to_string(),
+                request,
+                by,
+                until,
+            },
             Event::Secret { builtin } => AuditRecord::Secret {
                 seq,
                 file,
@@ -1349,7 +1398,11 @@ fn access_of(path: &str, options: &RunOptions) -> AuditAccess {
 /// shows no path of the host above the program. A file outside that
 /// directory is named with `..`. `path` is the file run as diagnostics
 /// name it.
-fn shown_files(path: &str, files: &[(String, String)], imports: &Imports) -> Vec<String> {
+pub(crate) fn shown_files(
+    path: &str,
+    files: &[(String, String)],
+    imports: &Imports,
+) -> Vec<String> {
     let names: Vec<String> = files.iter().map(|(file, _)| file.clone()).collect();
     shown_paths(path, &names, imports)
 }
@@ -1468,6 +1521,10 @@ pub struct Summary {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub databases: Vec<DatabaseTotal>,
+    /// The steps a person had to approve (v0.87), by what became of them, in
+    /// name order. Absent when the program met none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ApprovalTotal>,
     /// Per rule, in name order.
     pub by_rule: Vec<RuleTotal>,
     /// Per currency, in code order, then `null` for roundings of a
@@ -1513,6 +1570,14 @@ pub struct DatabaseTotal {
     /// Commits, of transactions and of single statements, that were refused
     /// or got no answer.
     pub commits_failed: u64,
+}
+
+/// How often an approval ended in one way (v0.87).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalTotal {
+    /// The `action` of the records.
+    pub action: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1566,6 +1631,7 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
         capabilities: 0,
         contract_failures: 0,
         databases: Vec::new(),
+        approvals: Vec::new(),
         by_rule: Vec::new(),
         by_currency: Vec::new(),
         largest: None,
@@ -1703,6 +1769,13 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
                 }
                 None
             }
+            AuditRecord::Approval { action, .. } => {
+                match summary.approvals.iter_mut().find(|t| t.action == action) {
+                    Some(total) => total.count += 1,
+                    None => summary.approvals.push(ApprovalTotal { action, count: 1 }),
+                }
+                None
+            }
             AuditRecord::ContractFailed { .. } => {
                 summary.contract_failures += 1;
                 None
@@ -1797,6 +1870,7 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
     summary
         .databases
         .sort_by(|a, b| a.database.cmp(&b.database));
+    summary.approvals.sort_by(|a, b| a.action.cmp(&b.action));
     summary.by_rule.sort_by(|a, b| a.rule.cmp(&b.rule));
     sums.sort_by(|a, b| match (&a.0, &b.0) {
         (Some(x), Some(y)) => x.cmp(y),
@@ -1895,6 +1969,14 @@ impl Summary {
                     plural(total.commits_failed, "commit")
                 ));
             }
+        }
+        if !self.approvals.is_empty() {
+            let totals: Vec<String> = self
+                .approvals
+                .iter()
+                .map(|total| format!("{} {}", total.count, crate::db::shown(&total.action, 64)))
+                .collect();
+            out.push_str(&format!("approvals: {}\n", totals.join(", ")));
         }
         if !self.by_rule.is_empty() {
             out.push_str("roundings by rule:\n");

@@ -65,6 +65,10 @@ pub enum Withheld {
     Logs,
     /// The password of a granted database ([`crate::db::Databases`]).
     Password,
+    /// The key a person approves with ([`crate::approvals::Store`]).
+    ApprovalKey,
+    /// Anything in the directory of requests and answers.
+    Approvals,
 }
 
 impl Withheld {
@@ -75,6 +79,8 @@ impl Withheld {
             Withheld::Token => "holds the token of the server's clients",
             Withheld::Logs => "is in the directory of the server's audit logs",
             Withheld::Password => "holds the password of a database",
+            Withheld::ApprovalKey => "holds the key that approvals are made with",
+            Withheld::Approvals => "is in the directory of approvals",
         }
     }
 }
@@ -89,9 +95,9 @@ static WITHHELD: Mutex<Vec<(PathBuf, Withheld)>> = Mutex::new(Vec::new());
 /// of it is shown either. For the key of the audit logs
 /// ([`crate::chain::AuditKey`]) and the token of a server. For the whole
 /// process, not for one run: a server's client chooses the options of each
-/// request, and must not choose this. For [`Withheld::Logs`], `file` is a
-/// directory, and everything in it is withheld, what is made there later
-/// too.
+/// request, and must not choose this. For [`Withheld::Logs`] and
+/// [`Withheld::Approvals`], `file` is a directory, and everything in it is
+/// withheld, what is made there later too.
 pub fn withhold(file: &Path, what: Withheld) {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let mut all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
@@ -169,8 +175,10 @@ pub fn withheld(file: &Path) -> Option<Withheld> {
     }
     all.iter()
         .find(|(kept, what)| match what {
-            Withheld::Logs => inside(&real, kept),
-            Withheld::Key | Withheld::Token | Withheld::Password => same_file(&real, kept),
+            Withheld::Logs | Withheld::Approvals => inside(&real, kept),
+            Withheld::Key | Withheld::Token | Withheld::Password | Withheld::ApprovalKey => {
+                same_file(&real, kept)
+            }
         })
         .map(|(_, what)| *what)
 }

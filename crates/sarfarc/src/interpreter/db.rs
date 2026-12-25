@@ -474,6 +474,8 @@ impl<'a> Vm<'a> {
                 match session.simple("COMMIT") {
                     Ok((tag, Session::Idle)) if tag == "COMMIT" => {
                         self.db.put(database, session);
+                        let granted = self.io.options().databases.named(database);
+                        self.asking.commits += u64::from(granted.is_some_and(|d| d.writes));
                         return Ok(Ok(()));
                     }
                     // The answer to a transaction in which something failed.

@@ -103,7 +103,8 @@ fn the_closure_for_every_built_in_type_checks_when_pasted() {
     let names: Vec<&str> = Builtin::all()
         // The SQL and the database of these are literals of the call, so no
         // closure stands for all of them (databases.rs).
-        .filter(|builtin| !builtin.is_sql())
+        // Nor for a question to a person, whose text is one too (approvals.rs).
+        .filter(|builtin| !builtin.is_sql() && !builtin.is_approval())
         .map(Builtin::name)
         .filter(|name| !name.contains('.'))
         .collect();
