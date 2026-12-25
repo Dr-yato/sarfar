@@ -1879,8 +1879,17 @@ fn no_worker_outlives_its_call_or_its_server() {
     // The arguments of a call and the token are nowhere another process of
     // the machine can read them.
     for worker in &ready {
-        let line = fs::read(format!("/proc/{worker}/cmdline")).unwrap();
-        assert!(String::from_utf8_lossy(&line).contains("__serve-call"));
+        // (Until it runs its own binary, a child's is still the server's.)
+        let started = Instant::now();
+        let line = loop {
+            let line = fs::read(format!("/proc/{worker}/cmdline")).unwrap();
+            if String::from_utf8_lossy(&line).contains("__worker") {
+                break line;
+            }
+            assert!(started.elapsed() < PATIENCE);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(line.ends_with(b"\0__serve-call\0"), "{line:?}");
     }
     // A worker that waits is killed from outside: the next call does not
     // notice.
