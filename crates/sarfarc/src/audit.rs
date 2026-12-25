@@ -195,6 +195,8 @@ pub enum AuditRecord {
     /// sent; one that was then refused is followed by `commit_failed`, and
     /// one that got no answer by `commit_unknown`, also for a statement in a
     /// transaction of its own, whose `begin` and `commit` are not written.
+    /// `begin_failed` is a transaction that never was: its function did not
+    /// run.
     Transaction {
         seq: u64,
         file: String,
@@ -1513,6 +1515,14 @@ pub struct DatabaseTotal {
     /// Commits, of transactions and of single statements, that were refused
     /// or got no answer.
     pub commits_failed: u64,
+    /// Transactions that did not begin, for want of a connection or
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_begun: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1699,6 +1709,7 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
                     "begin" => total.transactions += 1,
                     "commit" => total.commits += 1,
                     "rollback" => total.rollbacks += 1,
+                    "begin_failed" => total.not_begun += 1,
                     _ => total.commits_failed += 1,
                 }
                 None
@@ -1889,6 +1900,12 @@ impl Summary {
                 total.commits,
                 total.rollbacks,
             ));
+            if total.not_begun > 0 {
+                out.push_str(&format!(
+                    "  {} did not begin: see the `transaction` records\n",
+                    plural(total.not_begun, "transaction")
+                ));
+            }
             if total.commits_failed > 0 {
                 out.push_str(&format!(
                     "  {} refused or not answered: see the `transaction` records\n",

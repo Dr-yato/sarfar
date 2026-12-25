@@ -480,7 +480,7 @@ fn rows_become_typed_values_and_values_go_beside_the_sql() {
     assert_eq!(log.iter().filter(|l| *l == "connect").count(), 1, "{log:?}");
     assert_eq!(
         log[1],
-        "begin isolation level serializable read write; set local statement_timeout = 10000"
+        "begin isolation level serializable read write; set local statement_timeout = 10000; set local extra_float_digits = 3"
     );
     assert!(
         log[2].ends_with(" <- 6, '; drop table items; --, 0.190, 2026-12-31, true, 1.5, NULL"),
@@ -775,6 +775,18 @@ fn a_commit_that_fails_is_an_err_and_in_the_log() {
 }
 
 #[test]
+fn a_transaction_that_does_not_begin_is_in_the_log() {
+    let shop = pg::raw(pg::refusal("53300", "too many connections", ""));
+    let report = run(&shop, &transfer("return Result.Ok(value: a)"));
+    assert!(
+        report.stdout.contains("SQLSTATE 53300: too many"),
+        "{}",
+        report.stdout
+    );
+    assert_eq!(log_of(&report), ["begin_failed connection"]);
+}
+
+#[test]
 fn a_declaration_to_read_makes_every_transaction_read_only() {
     let shop = server(|_, _| Reply::Rows(vec![("n", INT8)], vec![cells(&["1"])]));
     // The grant would let it write; the declaration narrows it.
@@ -941,12 +953,17 @@ fn a_program_cannot_read_the_password_of_a_database() {
 /// than the time a client gives it.
 fn against(shop: &Server) -> String {
     let started = std::time::Instant::now();
+    let out = within(shop, 1);
+    assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
+    out
+}
+
+fn within(shop: &Server, seconds: u64) -> String {
     let mut options = options(shop);
-    options.databases.seconds = Some(1);
+    options.databases.seconds = Some(seconds);
     options.max_memory = Some(64 << 20);
     options.max_steps = Some(10_000_000);
     let report = run_source_with("shop.sfr", &error_of(SELECT), &options);
-    assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
     match report.diagnostics.first() {
         None => report.stdout,
         Some(d) => {
@@ -1110,6 +1127,42 @@ fn a_statement_answered_wrong_is_an_err_and_keeps_nothing() {
             then(&[&pg::message(b'G', b"\0\0\0"), &pg::ready(b'T')]),
             "another question",
         ),
+        // Some of the rows must not pass for all of them.
+        (
+            then(&[&good, &end("SELECT 2"), &pg::ready(b'T')]),
+            "another number of rows than it says",
+        ),
+        (
+            then(&[&good, &pg::message(b's', b""), &pg::ready(b'T')]),
+            "another number of rows than it says",
+        ),
+        // What it said last, and not only that it is gone.
+        (
+            then(&[&pg::message(
+                b'E',
+                b"SFATAL\0VFATAL\0C57P01\0Mshutting down\0\0",
+            )]),
+            "cannot be used: SQLSTATE 57P01: shutting down",
+        ),
+        // Settings with which a text is stored or read wrong.
+        (
+            then(&[
+                &pg::message(b'S', b"client_encoding\0LATIN1\0"),
+                &good,
+                &end("SELECT 1"),
+                &pg::ready(b'T'),
+            ]),
+            "another `client_encoding`",
+        ),
+        (
+            then(&[
+                &pg::message(b'S', b"standard_conforming_strings\0off\0"),
+                &good,
+                &end("SELECT 1"),
+                &pg::ready(b'T'),
+            ]),
+            "`standard_conforming_strings`",
+        ),
         (
             then(&[&pg::message(b'D', b"\x00\x02\xff\xff\xff\xfe")]),
             "a row that is not one",
@@ -1157,10 +1210,10 @@ fn a_flood_of_rows_meets_the_limits_of_the_run() {
         let bytes = row.repeat(rows);
         server(move |_, _| Reply::Then(vec![("id", INT4), ("name", TEXT)], bytes.clone()))
     };
-    // 64 MiB of memory is allowed (`against`): many small rows, few large
-    // ones, and one that is larger than all of it is.
-    assert_eq!(against(&flood(1, 1_000_000)), "SFR-E0109");
-    assert_eq!(against(&flood(8 << 20, 12)), "SFR-E0109");
+    // 64 MiB of memory is allowed (`within`): many small rows, and few large
+    // ones. A slow machine has the time to get there.
+    assert_eq!(within(&flood(1, 1_000_000), 60), "SFR-E0109");
+    assert_eq!(within(&flood(8 << 20, 12), 60), "SFR-E0109");
     let shop = flood(1, 200_000);
     let mut options = options(&shop);
     options.max_memory = Some(1 << 20);

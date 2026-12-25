@@ -133,9 +133,12 @@ impl Sessions {
 
 /// How a transaction begins. `SET LOCAL` ends with it, so a server between
 /// this process and the database (a pooler) sees whole transactions only.
+/// With `extra_float_digits` a `float` comes with every digit it needs to be
+/// the same again: a user, a database, or a PostgreSQL before 12 may have it
+/// at a value that rounds to 15 of them.
 fn begin(database: &Database, connection: &Connection, milliseconds: u128) -> String {
     format!(
-        "BEGIN ISOLATION LEVEL {} {}; SET LOCAL statement_timeout = {milliseconds}",
+        "BEGIN ISOLATION LEVEL {} {}; SET LOCAL statement_timeout = {milliseconds}; SET LOCAL extra_float_digits = 3",
         // A standby has no serializable transactions; its snapshot is
         // consistent, and nothing can be written there.
         if connection.standby {
@@ -366,6 +369,18 @@ impl<'a> Vm<'a> {
             }
         };
         self.reserve(held, name, span)?;
+        // The server says how many rows it sent, and stops before the end
+        // only where that was asked for. Fewer than there are must not look
+        // like all of them.
+        let whole = match changed {
+            _ if plan.is_none() => true,
+            Some(count) => count == rows.len() as u64,
+            None => most != 0 && rows.len() as u64 == u64::from(most),
+        };
+        if !whole {
+            let why = "the server does not speak PostgreSQL's protocol: another number of rows than it says";
+            return Ok(Err(failed(&call.database, Failure::Lost(why.to_string()))));
+        }
         self.db.put(&call.database, session);
         if plan.is_none() {
             return Ok(match changed {
@@ -544,6 +559,13 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// The record of a transaction that did not begin, and the `Err` of it.
+    fn not_begun(&mut self, name: &str, failure: Failure, span: Span) -> Rt<Result<(), String>> {
+        let trouble = failed(name, failure);
+        self.note(span, name, "begin_failed", Some(trouble.word))?;
+        Ok(Err(trouble.message))
+    }
+
     fn begin_transaction(&mut self, name: &str, span: Span) -> Rt<Result<(), String>> {
         if let Some(open) = &self.db.transaction {
             let line = crate::sources::local_line(self.user_span(open.span).start.line);
@@ -567,23 +589,22 @@ impl<'a> Vm<'a> {
         };
         let mut session = match session {
             Ok(session) => session,
-            Err(failure) => return Ok(Err(failed(name, failure).message)),
+            Err(failure) => return self.not_begun(name, failure, span),
         };
         session.allow(all.time());
         let begin = begin(database, &session, all.time().as_millis());
         match session.simple(&begin) {
             Ok((_, Session::InTransaction)) => {}
             Ok(_) => {
-                return Ok(Err(format!(
-                    "the database `{name}` did not begin a transaction"
-                )));
+                let why = "it did not begin a transaction".to_string();
+                return self.not_begun(name, Failure::Lost(why), span);
             }
             Err(failure) => {
                 if matches!(failure, Failure::Refused { .. }) {
                     self.db.put(name, session);
                     self.roll_back(name);
                 }
-                return Ok(Err(failed(name, failure).message));
+                return self.not_begun(name, failure, span);
             }
         }
         self.db.put(name, session);
