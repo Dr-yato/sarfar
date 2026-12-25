@@ -169,7 +169,20 @@ pub fn withheld(file: &Path) -> Option<Withheld> {
     if all.is_empty() && !no_environments {
         return None;
     }
-    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    // A file that is not there yet is in a directory that is.
+    let real = file.canonicalize().unwrap_or_else(|_| {
+        let parent = file.parent().map(|dir| match dir.as_os_str().is_empty() {
+            true => Path::new("."),
+            false => dir,
+        });
+        match (
+            parent.and_then(|dir| dir.canonicalize().ok()),
+            file.file_name(),
+        ) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => file.to_path_buf(),
+        }
+    });
     if no_environments && real.starts_with("/proc") && real.ends_with("environ") {
         return Some(Withheld::Password);
     }
