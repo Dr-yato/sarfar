@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
-> **Status: v0.83 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
+> **Status: v0.85 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2626 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2652 tests passing
 
 ## What SARFAR is built to be
 
@@ -16,7 +16,7 @@ More and more business code is written by AI agents and reviewed by people who c
 | --- | --- | --- |
 | **Secure** | A person writes the rules, and code an agent writes cannot get around them. A program reaches only what it was granted, secrets do not end up in logs, and no program takes the machine down | Built: contracts, ownership, capabilities, secret values, strict typed JSON, an audit log, and a worker process with hard limits. Not a sandbox yet |
 | **Made for agents** | An agent can find out what a program offers, call it with typed data, and repair its own mistakes | Built: errors with stable ids and a fix to paste, JSON output, an MCP server, a language server, and `@entry` functions a host calls with JSON |
-| **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter. Since v0.83 it is 4 to 14 times as fast as v0.82 on the eight programs of the benchmark suite: faster than Python on two of them, up to 4.6 times slower on the others, and 6 to 68 times slower than optimized Rust ([measured](docs/benchmarks.md#results), from `bench/results/2026-12-25-8c7f6fc.json`). Native code comes after |
+| **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter. On the eight programs of the benchmark suite v0.84 is faster than Python on three, up to 3.5 times slower on the others, and 3 to 35 times slower than optimized Rust ([measured](docs/benchmarks.md#results), from `bench/results/2026-12-25-649d4c9.json`). Native code comes after |
 
 What a business needs is part of the language, not an afterthought: exact decimals, money with its currency, dates with named conventions, typed documents, and rules written next to the code. Of what a SaaS back end also needs, an HTTP server for a program's entries is built (`sarfar serve`), and databases are planned.
 
@@ -274,7 +274,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 
 SARFAR aims to be the best language for one thing: business software that agents write and people have to trust. In order:
 
-1. **Speed.** The first step is in v0.83: variables have fixed places instead of being looked up by name, and common groups of operations run in one go, measured against Python and Rust on the same programs. Next, more of the same where a measurement shows it is worth it, then native code.
+1. **Speed.** The first steps are in v0.83 and v0.84: variables have fixed places instead of being looked up by name, common groups of operations run in one go, reading takes no copy, and limits cost little, measured against Python and Rust on the same programs. Next, more of the same where a measurement shows it is worth it, then native code.
 2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call. A first version is built: `sarfar serve`.
 3. **Data.** Databases with typed rows and transactions, behind a capability.
 4. **Trust.** Approval by a person before an action that matters, and an operating-system sandbox.

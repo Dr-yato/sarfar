@@ -2,9 +2,9 @@
 
 SARFAR's benchmark suite (v0.49, roadmap phase 12): eight small programs run by SARFAR's **interpreter**, against the same work in Rust compiled with optimizations and, since v0.83, in Python, and against an earlier SARFAR. SARFAR has no native compiler yet, so this measures the interpreter prototype, not the language as it is planned. Read [what the numbers mean](#what-the-numbers-mean) before quoting any of them.
 
-Every number under "Results" comes from one committed results file, [`bench/results/2026-12-25-8c7f6fc.json`](../bench/results/2026-12-25-8c7f6fc.json), and from nowhere else. "Earlier results" gives the file of each. "Entries over HTTP" has a file of its own.
+Every number under "Results" comes from one committed results file, [`bench/results/2026-12-25-649d4c9.json`](../bench/results/2026-12-25-649d4c9.json), and from nowhere else; "Under limits and with an audit log", "Entries over HTTP", and "Earlier results" give their own files.
 
-**Which version was measured:** v0.83.0 at commit `8c7f6fc`, with v0.82.0 (commit `33643cf`) as the baseline, in turn with it on the same machine.
+**Which version was measured:** v0.84.0 at commit `649d4c9`, with v0.83.0 (commit `8c7f6fc`) as the baseline, in turn with it on the same machine.
 
 ## The programs
 
@@ -32,16 +32,87 @@ Since v0.70 `bench/money.sfr` writes its tax as `mul(net, rate, Rounding.HalfEve
 The exact command, from the repository root:
 
 ```sh
-cargo run --release -p sarfar-bench -- --baseline /tmp/v082/sarfar --python python3
+cargo run --release -p sarfar-bench -- --baseline /tmp/v083/sarfar --python python3
 ```
 
-It measures the interpreter of the tree it runs in. `/tmp/v082/sarfar` is a release build of commit `33643cf`, v0.82.0.
+It measures the interpreter of the tree it runs in. `/tmp/v083/sarfar` is a release build of commit `8c7f6fc`, v0.83.0.
 
 `sarfar-bench` (`crates/sarfar-bench`) builds `target/release/sarfar` with `cargo build --release -p sarfar` and each Rust program with `rustc --edition 2021 -C opt-level=3 -C codegen-units=1`. Before timing anything it runs every program in both languages at its smoke size and at its full size and checks each checksum; then it makes 2 untimed warmup runs and 10 timed runs of each program in each language, checking every one again. With a baseline or Python, the runs of one program take turns, SARFAR, baseline, Rust, Python, so that a busy moment of the machine meets all of them; without either, all runs of SARFAR come first. A wrong or failed run stops the suite, and nothing is written. The time of a run is the wall time from starting the process to its exit: for SARFAR that includes lexing, parsing, and checking the program and the prelude before interpreting it, for Python starting its interpreter, and for Rust starting the binary.
 
-The table below is the output of `cargo run -p sarfar-bench -- --render bench/results/2026-12-25-8c7f6fc.json`. Load averages are those of `/proc/loadavg` (1, 5, and 15 minutes) before the build and after the last timed run.
+The table below is the output of `cargo run -p sarfar-bench -- --render bench/results/2026-12-25-649d4c9.json`. Load averages are those of `/proc/loadavg` (1, 5, and 15 minutes) before the build and after the last timed run.
 
 ## Results
+
+Measured 2026-12-25T04:02:16Z at commit 649d4c9d1074b5690d684bf24a542bcfa4d0f88c.
+
+- Machine: Intel(R) Xeon(R) Processor, 4 logical CPUs, Ubuntu 24.04.5 LTS, Linux 6.18.44-fc-v5705
+- Load average (1, 5, 15 min): 2.00 1.70 2.12 at the start, 1.55 1.62 2.07 at the end
+- SARFAR: sarfar 0.84.0, the interpreter, built with `cargo build --release -p sarfar`
+- Baseline: sarfar 0.83.0, given as /tmp/v083/sarfar
+- Rust: rustc 1.100.1 (20ddd0171 2026-11-25), `rustc --edition 2021 -C opt-level=3 -C codegen-units=1`
+- Python: Python 3.13.18, `python3 bench/python/<name>.py`
+- Runs: 2 warmups, then 10 timed runs of each program in each implementation, in turn (SARFAR, baseline, Rust, Python); wall time of the whole process
+
+| Program | Exercises | Size | SARFAR median (min to max) | Baseline median (min to max) | Rust median (min to max) | Python median (min to max) | SARFAR / Rust | SARFAR / Python | Baseline / SARFAR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| loops | integer loops and arithmetic (Collatz steps) | 10,000 | 46.7 ms (46.5 to 47.5) | 49.3 ms (49.1 to 49.6) | 2.30 ms (2.26 to 2.40) | 62.0 ms (61.8 to 62.2) | 20x | 0.75x | 1.1x |
+| fib | recursion (naive Fibonacci) | 29 | 65.5 ms (64.5 to 65.8) | 107 ms (107 to 108) | 2.47 ms (2.42 to 2.55) | 55.8 ms (55.5 to 56.6) | 27x | 1.2x | 1.6x |
+| sort | array building, `sort`, and the prelude's `sort_by` | 20,000 | 73.1 ms (72.8 to 76.1) | 96.7 ms (96.2 to 97.8) | 2.32 ms (2.28 to 2.39) | 21.2 ms (21.0 to 21.5) | 32x | 3.5x | 1.3x |
+| strings | string building, `join`, `split`, and `parse_int` | 300,000 | 138 ms (136 to 141) | 245 ms (243 to 248) | 40.0 ms (39.4 to 42.2) | 108 ms (107 to 109) | 3.4x | 1.3x | 1.8x |
+| maps | `Map[int, int]`, `Map[string, int]`, and `Set[int]` | 100,000 | 93.8 ms (93.2 to 94.5) | 184 ms (183 to 188) | 31.5 ms (31.3 to 31.7) | 66.1 ms (65.2 to 67.5) | 3.0x | 1.4x | 2.0x |
+| match | `match` over enums with guards, nested, or-, and range patterns | 150,000 | 53.7 ms (53.2 to 54.9) | 68.5 ms (68.0 to 68.8) | 3.11 ms (3.06 to 3.25) | 142 ms (140 to 146) | 17x | 0.38x | 1.3x |
+| closures | closures with `map`, `filter`, `fold`, and `count` | 20,000 | 73.0 ms (72.5 to 73.5) | 104 ms (104 to 105) | 2.10 ms (2.02 to 2.20) | 41.1 ms (40.4 to 41.5) | 35x | 1.8x | 1.4x |
+| money | `decimal` and `money` arithmetic, rounding, `allocate`, `split` | 200,000 | 120 ms (119 to 121) | 236 ms (234 to 238) | 3.50 ms (3.48 to 3.61) | 187 ms (184 to 209) | 34x | 0.64x | 2.0x |
+
+So v0.84 takes between half as long as v0.83 (`maps`, `money`) and nearly as long (`loops`), and v0.83 was 4.0 to 14 times as fast as v0.82 ("Earlier results"). It is faster than Python on three of the eight (`match`, `money`, and `loops`) and slower on five, from 1.2 times (`fib`) to 3.5 times (`sort`). Optimized Rust stays 3.0 to 35 times faster.
+
+### Under limits and with an audit log
+
+A step limit, a memory limit, and an audit log make the interpreter count what a program does, and `--strict`, `sarfar mcp`, and a call that is audited run that way. `python3 bench/limits.py /tmp/v083/sarfar target/release/sarfar --runs 5 --write 2026-12-25-649d4c9` times the same programs so, and wrote [`bench/results/2026-12-25-649d4c9-limits.json`](../bench/results/2026-12-25-649d4c9-limits.json).
+
+Measured 2026-12-25T04:03:21Z at commit 649d4c9d1074b5690d684bf24a542bcfa4d0f88c.
+
+- Machine: 4 logical CPUs, Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39
+- Load average (1, 5, 15 min): 0.90 1.43 1.98 at the start, 1.04 1.29 1.85 at the end
+- sarfar 0.83.0 → sarfar 0.84.0, release builds
+- Medians of 5 runs, in turn, in ms; wall time of the whole process
+- Limits: `--max-steps 100000000000`, `--max-memory 1G`; the log with `--audit-max-records 1000000000 --audit-max-bytes 4G`
+
+| Program | plain | step limit | memory limit | both limits | audit log | Records |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| loops | 50 → 48 | 50 → 50 | 128 → 55 | 128 → 55 | 130 → 56 | 3 |
+| fib | 110 → 66 | 108 → 98 | 261 → 109 | 261 → 109 | 260 → 110 | 3 |
+| sort | 97 → 74 | 98 → 92 | 234 → 96 | 235 → 97 | 249 → 100 | 3 |
+| strings | 246 → 139 | 395 → 280 | 1066 → 296 | 1083 → 308 | 979 → 312 | 3 |
+| maps | 184 → 94 | 219 → 181 | 476 → 184 | 490 → 199 | 480 → 185 | 3 |
+| match | 68 → 54 | 88 → 84 | 371 → 84 | 398 → 104 | 1417 → 392 | 172,567 |
+| closures | 105 → 74 | 105 → 93 | 304 → 102 | 307 → 103 | 311 → 105 | 3 |
+| money | 235 → 120 | 245 → 248 | 386 → 255 | 391 → 258 | 4075 → 1362 | 600,004 |
+
+A memory limit made v0.83 take 1.6 to 5.5 times as long as a plain run of its own. In v0.84 it takes 1.1 to 2.1 times as long. The last column counts the records of the log: `match` and `money` round in their loops, and each rounding is a record of its own with a hash, written before the program goes on. A step limit alone gains less (`money` nothing), because the reads that v0.84 does in place are for runs that count nothing: a counted copy is charged, so it is made.
+
+## What the numbers mean
+
+- They compare an **interpreter prototype** with **native code** from `rustc -C opt-level=3`, and with another interpreter, CPython. SARFAR has no compiler backend (roadmap phase 8), so nothing here measures native SARFAR code, and nothing here predicts how fast a native SARFAR build would be.
+- It is one run of the suite on **one virtual machine** with 4 CPUs; the load average at the start and end of the run is above. The minimum and maximum show the spread of the 10 timed runs. There are no confidence intervals and no repeated runs on other machines, so small differences between rows mean nothing.
+- The machine loads a small library into every process that watches its memory (`LD_PRELOAD`), which adds a little to each allocation. It was left in place for every program. An interpreter that allocates more, as v0.82 did, pays more for it; in a count of instructions it was about 2% of v0.82's.
+- Six of the eight Rust programs take 2 to 3.5 ms per run. Every time includes starting the process, which this suite does not measure apart from the work, and in runs this short it may be much of the time, so those ratios are the least precise. A ratio is one median over the other, nothing more, and no average is given.
+- The implementations do not do identical machine work. SARFAR checks every `int` operation for overflow; Rust's release build does not, and Python's integers grow instead. SARFAR's `map` and `filter` build new arrays, and the Rust version collects them likewise, but its `split` borrows slices where SARFAR copies strings. SARFAR's built-in `sort` is Rust's sort over the interpreter's values, while `sort_by` is a merge sort the interpreter runs.
+- The programs are small and were written for this suite. They are not real applications, and they do not measure memory use, compile time, or start-up on their own.
+
+These results say how long these eight programs took on this machine, on this day. They do not say that SARFAR is fast or slow in general.
+
+## What made v0.84 faster
+
+Three things, each found in a profile of v0.83 ([roadmap.md](roadmap.md), v0.84). **Reading in place:** a loop over an array, a comparison, and a built-in that only reads took a copy of the variable first; now they read it where it is, when nothing in the loop can change it. **Calls:** the frame of a call is smaller and holds nothing to free, and its arguments move straight to their places. **Counting:** the memory estimate now also goes down when something is freed, so the values are counted again only near the limit, or, for an audit log, when the largest count so far may have grown by an eighth; and a record of the log is written into one buffer with small-number arithmetic and a faster SHA-256.
+
+## What made v0.83 faster
+
+A profile of v0.82 showed most of its time in three places: looking variables up by name (each block had a hash table of its variables), allocating and freeing small blocks of memory, and copying values through a list of work to do even when the value was one number. v0.83 gives every variable a fixed place when the program is compiled, makes a value half as large, and runs common groups of operations, such as comparing a variable with a number and jumping, in one go ([roadmap.md](roadmap.md), v0.83). What a program prints, where a limit stops it, and what its audit log says did not change: `scripts/compare_runs.py` and `scripts/fuzz_runs.py` run two binaries on thousands of programs and compare every byte ([v0.83-verification.md](v0.83-verification.md)).
+
+## Earlier results
+
+**v0.83.0** ([`bench/results/2026-12-25-8c7f6fc.json`](../bench/results/2026-12-25-8c7f6fc.json)), on the same machine, with v0.82.0 as the baseline.
 
 Measured 2026-12-25T01:01:37Z at commit 8c7f6fc0f3d88d91c9945734cbef309a2fe7ab77.
 
@@ -63,25 +134,6 @@ Measured 2026-12-25T01:01:37Z at commit 8c7f6fc0f3d88d91c9945734cbef309a2fe7ab77
 | match | `match` over enums with guards, nested, or-, and range patterns | 150,000 | 68.5 ms (67.9 to 69.5) | 842 ms (831 to 853) | 3.07 ms (2.99 to 3.28) | 142 ms (140 to 146) | 22x | 0.48x | 12x |
 | closures | closures with `map`, `filter`, `fold`, and `count` | 20,000 | 103 ms (102 to 114) | 906 ms (901 to 934) | 2.04 ms (1.94 to 2.14) | 40.4 ms (39.8 to 40.8) | 51x | 2.6x | 8.8x |
 | money | `decimal` and `money` arithmetic, rounding, `allocate`, `split` | 200,000 | 235 ms (234 to 238) | 1004 ms (993 to 1010) | 3.46 ms (3.40 to 3.53) | 186 ms (183 to 191) | 68x | 1.3x | 4.3x |
-
-So v0.83 runs these programs 4.0 to 14 times as fast as v0.82. It is faster than Python on two of the eight (`loops` and `match`), and slower on six, from 1.3 times (`money`) to 4.6 times (`sort`). Optimized Rust stays 5.9 to 68 times faster.
-
-## What the numbers mean
-
-- They compare an **interpreter prototype** with **native code** from `rustc -C opt-level=3`, and with another interpreter, CPython. SARFAR has no compiler backend (roadmap phase 8), so nothing here measures native SARFAR code, and nothing here predicts how fast a native SARFAR build would be.
-- It is one run of the suite on **one virtual machine** with 4 CPUs; the load average at the start and end of the run is above. The minimum and maximum show the spread of the 10 timed runs. There are no confidence intervals and no repeated runs on other machines, so small differences between rows mean nothing.
-- The machine loads a small library into every process that watches its memory (`LD_PRELOAD`), which adds a little to each allocation. It was left in place for every program. An interpreter that allocates more, as v0.82 does, pays more for it; in a count of instructions it was about 2% of v0.82's.
-- Six of the eight Rust programs take 2 to 3.5 ms per run. Every time includes starting the process, which this suite does not measure apart from the work, and in runs this short it may be much of the time, so those ratios are the least precise. A ratio is one median over the other, nothing more, and no average is given.
-- The implementations do not do identical machine work. SARFAR checks every `int` operation for overflow; Rust's release build does not, and Python's integers grow instead. SARFAR's `map` and `filter` build new arrays, and the Rust version collects them likewise, but its `split` borrows slices where SARFAR copies strings. SARFAR's built-in `sort` is Rust's sort over the interpreter's values, while `sort_by` is a merge sort the interpreter runs.
-- The programs are small and were written for this suite. They are not real applications, and they do not measure memory use, compile time, or start-up on their own.
-
-These results say how long these eight programs took on this machine, on this day. They do not say that SARFAR is fast or slow in general.
-
-## What made v0.83 faster
-
-A profile of v0.82 showed most of its time in three places: looking variables up by name (each block had a hash table of its variables), allocating and freeing small blocks of memory, and copying values through a list of work to do even when the value was one number. v0.83 gives every variable a fixed place when the program is compiled, makes a value half as large, and runs common groups of operations, such as comparing a variable with a number and jumping, in one go ([roadmap.md](roadmap.md), v0.83). What a program prints, where a limit stops it, and what its audit log says did not change: `scripts/compare_runs.py` and `scripts/fuzz_runs.py` run two binaries on thousands of programs and compare every byte ([v0.83-verification.md](v0.83-verification.md)).
-
-## Earlier results
 
 **v0.46.0** ([`bench/results/2026-12-11-35413bc.json`](../bench/results/2026-12-11-35413bc.json)), on another machine. Since v0.70 `bench/money.sfr` is written differently, as said above.
 

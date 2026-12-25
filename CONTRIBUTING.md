@@ -118,6 +118,7 @@ python3 bench/serve/load.py target/release/sarfar
 It checks every answer, and writes `bench/results/<date>-<commit>-serve.json` with its table as Markdown.
 
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
+- `bench/limits.py OLD NEW` times the same programs under limits and with an audit log, and writes its own results file.
 - A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
 ## Changing the interpreter
