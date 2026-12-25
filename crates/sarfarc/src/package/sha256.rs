@@ -185,9 +185,20 @@ fn compress(state: &mut [u32; 8], blocks: &[u8]) {
     }
 }
 
+const DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// A digest as lowercase hexadecimal digits, without an allocation.
+pub(crate) fn hex_digits(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0; 64];
+    for (pair, byte) in out.chunks_exact_mut(2).zip(digest) {
+        pair[0] = DIGITS[usize::from(byte >> 4)];
+        pair[1] = DIGITS[usize::from(byte & 15)];
+    }
+    out
+}
+
 /// Bytes as lowercase hexadecimal digits.
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         out.push(DIGITS[usize::from(byte >> 4)] as char);
@@ -350,6 +361,9 @@ mod tests {
             ),
         ] {
             assert_eq!(digest(&vec![b'a'; n]), expected, "{n} bytes");
+            let mut hash = Sha256::new();
+            hash.update(&vec![b'a'; n]);
+            assert_eq!(super::hex_digits(&hash.bytes()), expected.as_bytes());
         }
     }
 

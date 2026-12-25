@@ -2,6 +2,8 @@
 //! budgets of memory and output. The log is the interpreter's: nothing
 //! the program does reaches it but through these calls.
 
+use std::borrow::Cow;
+
 use super::budget::{
     self, BINDING_BYTES, BLOCK_BYTES, CLOSURE_BYTES, FRAME_BYTES, SCOPE_BYTES, SLOT_BYTES,
     VALUE_BYTES,
@@ -75,38 +77,41 @@ impl Alloc {
 }
 
 /// The name a record gives the code it happened in.
-fn shown_function(name: &str) -> String {
+fn shown_function(name: &str) -> Cow<'_, str> {
+    if !name.starts_with('<') {
+        return name.into();
+    }
     if name == "<main>" {
-        return "main".to_string();
+        return "main".into();
     }
     if name == "<constants>" {
-        return "constants".to_string();
+        return "constants".into();
     }
     if name == "<fn>" {
-        return "<closure>".to_string();
+        return "<closure>".into();
     }
     if let Some(test) = name
         .strip_prefix("<test ")
         .and_then(|rest| rest.strip_suffix('>'))
     {
-        return format!("test \"{test}\"");
+        return format!("test \"{test}\"").into();
     }
     for prefix in ["<ensures ", "<invariant "] {
         if let Some(owner) = name
             .strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix('>'))
         {
-            return owner.to_string();
+            return owner.into();
         }
     }
-    name.to_string()
+    name.into()
 }
 
 pub(super) fn exact(d: Dec) -> Ratio {
     Ratio::from_scaled(d.coeff, d.scale)
 }
 
-impl Vm<'_> {
+impl<'a> Vm<'a> {
     pub(super) fn audited(&self) -> bool {
         self.audit.is_some()
     }
@@ -123,7 +128,8 @@ impl Vm<'_> {
 
     /// The program's own place for `span` and the name of the code it is
     /// in: out of the prelude, as a diagnostic points.
-    fn user_site(&self, span: Span) -> (Span, String) {
+    fn user_site(&self, span: Span) -> (Span, Cow<'a, str>) {
+        let funcs: &'a [_] = self.funcs;
         let mut at = span;
         let mut index = self.frames.len().saturating_sub(1);
         while crate::prelude::in_prelude(at.start.line) && index > 0 {
@@ -136,7 +142,7 @@ impl Vm<'_> {
         let name = self
             .frames
             .get(index)
-            .and_then(|frame| self.funcs.get(frame.func))
+            .and_then(|frame| funcs.get(frame.func))
             .map(|func| shown_function(&func.name))
             .unwrap_or_default();
         (at, name)
@@ -219,7 +225,8 @@ impl Vm<'_> {
             return Ok(());
         }
         self.pre_charge(super::floats::exact_cost(exact.bits() + result.bits()))?;
-        if result.sub(&exact).is_zero() {
+        // Both are in lowest terms.
+        if result == exact {
             return Ok(());
         }
         self.record(
