@@ -1955,6 +1955,58 @@ fn a_server_that_is_asked_to_end_ends_its_calls_first() {
     assert_eq!(server.ended(), Some(0));
 }
 
+/// A server whose log nobody reads any more waits to write it, and still
+/// ends when it is asked to.
+#[cfg(unix)]
+#[test]
+fn a_log_that_nobody_reads_does_not_keep_the_server_from_ending() {
+    let dir = temp_dir("unread-log");
+    let file = write(
+        &dir,
+        "loud.sfr",
+        "@entry\nloud(n: int) {\n    for i in 0..n {\n        echo(\"0123456789 0123456789 0123456789\")\n    }\n}\n",
+    );
+    let mut child = sarfar()
+        .args(["serve", &file, "--private-errors"])
+        .args(["--listen", "127.0.0.1:0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    let mut port = 0;
+    while port == 0 {
+        let mut line = String::new();
+        assert!(log.read_line(&mut line).unwrap() > 0, "it did not start");
+        if let Some((_, address)) = line.trim_end().split_once("listening on http://") {
+            port = address.rsplit(':').next().unwrap().parse().unwrap();
+        }
+    }
+    let mut server = Server {
+        child,
+        port,
+        log: Arc::default(),
+    };
+    // Each puts more into the log than a pipe holds (64 KiB, or less), and
+    // is answered after that: none is.
+    let calls: Vec<TcpStream> = (0..3)
+        .map(|_| {
+            let mut stream = server.connect();
+            stream
+                .write_all(&server.request("POST", "/call/loud", &[], r#"{"n": 2000}"#))
+                .unwrap();
+            stream
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(1));
+    server.terminate();
+    std::thread::sleep(Duration::from_millis(200));
+    server.terminate();
+    assert_eq!(server.ended(), Some(0));
+    drop((calls, log));
+}
+
 /// The children of the process `pid` (Linux: from `/proc`).
 #[cfg(target_os = "linux")]
 fn children(pid: u32) -> Vec<u32> {

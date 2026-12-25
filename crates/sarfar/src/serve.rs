@@ -406,11 +406,25 @@ fn load(config: &Config, terms: &Terms) -> Result<Loaded, Vec<Diagnostic>> {
 }
 
 /// Write one line to the server's log, standard error. A log that cannot
-/// be written does not stop the server.
+/// be written does not stop the server; one that nobody reads (a pipe that
+/// is full) makes it wait, like every program that writes there.
 fn log(text: &str) {
     let _ = std::io::stderr()
         .lock()
         .write_all(format!("{text}\n").as_bytes());
+}
+
+/// [`log`] for a server that is ending: a log nobody reads must not keep
+/// it from that, so it is waited for only for a moment.
+fn log_at_the_end(text: String) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let writes = std::thread::Builder::new().spawn(move || {
+        log(&text);
+        let _ = done.send(());
+    });
+    if writes.is_ok() {
+        let _ = wait.recv_timeout(Duration::from_millis(500));
+    }
 }
 
 /// `text` for the log: a character a terminal would act on, or a reader
@@ -1099,7 +1113,7 @@ impl Server {
         drop(locked(&self.slots.state));
         self.slots.changed.notify_all();
         let busy = || self.busy.load(Ordering::SeqCst);
-        log(&format!(
+        log_at_the_end(format!(
             "sarfar serve: asked to end; {} in progress",
             match busy() {
                 1 => "1 request".to_string(),
@@ -1119,7 +1133,7 @@ impl Server {
         while let Some(worker) = locked(&self.spares.waiting).pop_front() {
             worker.dismiss();
         }
-        log("sarfar serve: ended");
+        log_at_the_end("sarfar serve: ended".to_string());
     }
 }
 
