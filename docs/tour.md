@@ -5445,7 +5445,7 @@ A memory limit stops the operation that would pass it, with the count and the li
 
 ```console
 $ sarfar run --max-memory 2K examples/leaderboard.sfr
-error[SFR-E0109]: the program's values would take 2955 bytes, over the memory limit of 2048 bytes
+error[SFR-E0109]: the program's values would take 2482 bytes, over the memory limit of 2048 bytes
   --> examples/leaderboard.sfr:6:5
   |
 6 |     for game in ["ada:3", "lin:5", "ada:4", "bob:1", "lin:2"] {
@@ -5519,10 +5519,10 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: 35279835f40284751b043cc15801db62945f20809301424b65742fdc162250f4
+audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal 35279835f40284751b043cc15801db62945f20809301424b65742fdc162250f4
+chain: intact, seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
@@ -5551,7 +5551,7 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: 8e78e3e02494644520ff87f014c679c83c2c8f5a1d7649055faff663ac496559
+audit seal: c5dc09c90c4da43dac0dda9bb352859f4d0e0757da44644cd42c6adac733563a
 {"record":"header","seq":1,"sarfar":"0.83.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"90cda978c8ee3d60a267ca3f614c8f0caf9b5d488162389713977b9f6f89de9f"}
 ```
 
@@ -5734,9 +5734,9 @@ An audit log is only worth something if a changed one can be told from the one t
 
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null && sarfar audit verify invoice.jsonl
-audit seal: 35279835f40284751b043cc15801db62945f20809301424b65742fdc162250f4
+audit seal: d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
 intact and complete: the program finished
-8 records hold, sha256-v1, up to the seal 35279835f40284751b043cc15801db62945f20809301424b65742fdc162250f4
+8 records hold, sha256-v1, up to the seal d37595b8d3b8c679585d12983e6a0164c5474566054421fa863b06b7f6b5b03f
 note: no seal was compared: whoever can write the file can compute this chain again; `--seal HASH`, with the seal the run printed and you stored elsewhere, shows that it is that run's log
 ```
 

@@ -275,6 +275,16 @@ fn drop_all(mut pending: Vec<Value>) {
     }
 }
 
+/// The last `n` values of `done`, in a list with room for them and no more.
+/// The room a copy has counts against the memory limit, so it must be the
+/// same with every version of the standard library: `split_off` gives a
+/// list of another size in some (v0.84).
+fn last(done: &mut Vec<Value>, n: usize) -> Vec<Value> {
+    let mut values = Vec::with_capacity(n);
+    values.extend(done.drain(done.len() - n..));
+    values
+}
+
 /// One step of an iterative deep copy.
 enum CloneTask<'a> {
     Visit(&'a Value),
@@ -351,15 +361,15 @@ impl Clone for Value {
                     done.push(Value::Secret(Box::new(inner)));
                 }
                 CloneTask::Map(keys) => {
-                    let values = done.split_off(done.len() - keys.len());
+                    let values = last(&mut done, keys.len());
                     done.push(Value::Map(keys.into_iter().zip(values).collect()));
                 }
                 CloneTask::Array(n) => {
-                    let items = done.split_off(done.len() - n);
+                    let items = last(&mut done, n);
                     done.push(Value::Array(items));
                 }
                 CloneTask::Struct(shape, n) => {
-                    let fields = Fields(done.split_off(done.len() - n));
+                    let fields = Fields(last(&mut done, n));
                     done.push(Value::Struct { shape, fields });
                 }
             }

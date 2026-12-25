@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use super::budget::{self, SET_NODE_BYTES};
 use super::value::{set_weight, MapKey, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
@@ -45,8 +46,14 @@ impl Vm<'_> {
                 let key = arg
                     .and_then(MapKey::from_value)
                     .ok_or_else(|| self.internal(span, "set value is not int or string"))?;
+                let mut grown = 0;
                 let found = self.with_set(receiver, span, |set| match which {
-                    Builtin::SetInsert => set.insert(key),
+                    Builtin::SetInsert => {
+                        let before = budget::nodes(set.len());
+                        let new = set.insert(key);
+                        grown = (budget::nodes(set.len()) - before) * SET_NODE_BYTES;
+                        new
+                    }
                     Builtin::SetRemove => {
                         let removed = set.remove(&key);
                         // An emptied set gives its last node back (limits).
@@ -57,6 +64,7 @@ impl Vm<'_> {
                     }
                     _ => set.contains(&key),
                 })?;
+                self.budget.add(grown);
                 Ok(Value::Bool(found))
             }
             _ => Err(self.internal(span, "not a set method")),

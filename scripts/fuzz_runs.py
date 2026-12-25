@@ -1451,7 +1451,9 @@ def run_modes(rng, end, count):
 class Fuzz:
     def __init__(self, args, old, new):
         self.args = args
-        self.runner = Runner(old, new, args.timeout)
+        self.runner = Runner(
+            old, new, args.timeout, args.peaks_may_differ, args.earlier_memory_stops
+        )
         self.runner.shown = compare_runs.MAX_SHOWN  # this script prints its own
         self.lock = threading.Lock()
         self.states = Counter()
@@ -1553,7 +1555,13 @@ class Fuzz:
                 )
                 for n in evenly(max(end["memory_peak"], 1), 25)
             ]
-            quiet = Runner(self.runner.old, self.runner.new, self.args.timeout)
+            quiet = Runner(
+                self.runner.old,
+                self.runner.new,
+                self.args.timeout,
+                self.args.peaks_may_differ,
+                self.args.earlier_memory_stops,
+            )
             quiet.shown = compare_runs.MAX_SHOWN
             for each in tries:
                 quiet.compare(program, each)
@@ -1692,6 +1700,12 @@ def main():
     parser.add_argument("--show", type=int, default=3, metavar="N", help="differences to print; default 3")
     parser.add_argument("--unchecked", type=int, default=0, metavar="N", help="print N that do not check")
     parser.add_argument("--keep", metavar="DIR", help="leave the programs in DIR (made; must not exist)")
+    parser.add_argument(
+        "--peaks-may-differ", action="store_true", help="as for compare_runs.py"
+    )
+    parser.add_argument(
+        "--earlier-memory-stops", action="store_true", help="as for compare_runs.py"
+    )
     args = parser.parse_args()
     if args.jobs < 1 or args.timeout <= 0 or args.limits < 1:
         parser.error("--jobs, --timeout, and --limits must be more than 0")

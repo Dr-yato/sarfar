@@ -165,7 +165,7 @@ impl Vm<'_> {
                 // The value written is held here, off the stack, so it is
                 // added to what a count finds.
                 let held = if self.budget.limited() {
-                    super::budget::size(&value).0 + tree_bytes(&tree)
+                    super::budget::size(&value) + tree_bytes(&tree)
                 } else {
                     0
                 };
@@ -244,6 +244,7 @@ impl Vm<'_> {
         let holder = self.scopes.len();
         let slot = self.slots.len();
         self.push_scope();
+        self.budget.add(super::budget::extra(&value));
         self.bind_at(slot, self.holder_name, value, false);
         self.check_next(Decoding {
             holder,
@@ -256,6 +257,7 @@ impl Vm<'_> {
 
     fn decode_failed(&mut self, message: String, span: Span) -> Rt<()> {
         let err = self.variant("Result.Err", vec![Value::Str(message)], span)?;
+        self.budget.add(super::budget::extra(&err));
         self.stack.push(err);
         Ok(())
     }
@@ -275,6 +277,7 @@ impl Vm<'_> {
                     return Err(self.internal(span, "a decoded value was lost"));
                 };
                 let ok = self.variant("Result.Ok", vec![value], span)?;
+                self.budget.add(super::record::places(1));
                 self.stack.push(ok);
                 return Ok(());
             };

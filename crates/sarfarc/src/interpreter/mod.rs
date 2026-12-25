@@ -574,6 +574,7 @@ impl Prepared {
             parsed: Vec::new(),
             in_test,
             budget: budget::Budget::new(options.max_memory, audited),
+            counted_lists: 0,
             output_used: 0,
             max_output: options.max_output.unwrap_or(u64::MAX),
             guarded: crate::audit::guarded_path(options),
@@ -727,6 +728,8 @@ struct Vm<'a> {
     in_test: bool,
     /// The memory budget (v0.79).
     budget: budget::Budget,
+    /// What the estimate counts of the interpreter's own lists (v0.84).
+    counted_lists: u64,
     /// Bytes of output so far, and the cap on them (v0.79; `u64::MAX`
     /// without one).
     output_used: u64,
@@ -742,8 +745,9 @@ impl<'a> Vm<'a> {
         // The memory count starts from what is there: the first frame and
         // scope, and what the constants left (v0.79).
         if self.budget.on {
-            let (now, _) = self.measure();
+            let now = self.measure();
             self.budget.measured(now);
+            self.counted_lists = self.lists();
         }
         loop {
             // As far as the fast paths go, then one op (v0.83).
@@ -774,9 +778,8 @@ impl<'a> Vm<'a> {
         self.frames[frame_idx].ip = ip + 1;
         if self.budget.on {
             let alloc = Alloc::of(op);
-            let (frames, scopes) = (self.frames.len(), self.scopes.len());
             self.step(op)?;
-            self.account(alloc, frames, scopes, func, ip)?;
+            self.account(alloc, func, ip)?;
         } else {
             self.step(op)?;
         }
@@ -936,7 +939,7 @@ impl<'a> Vm<'a> {
             self.steps = self.steps.saturating_add(weight(value));
         }
         if self.budget.on {
-            self.budget.add(budget::size(value).0);
+            self.budget.add(budget::extra(value));
         }
     }
 
@@ -1326,7 +1329,7 @@ impl<'a> Vm<'a> {
                 self.pop_scope();
             }
             Op::PopLoop => {
-                self.frames.last_mut().expect("frame").loops.pop();
+                self.pop_loop();
             }
             Op::Repeat { after, span } => {
                 let n = self.pop_int(span)?;
@@ -1341,11 +1344,7 @@ impl<'a> Vm<'a> {
                 if n == 0 {
                     self.set_ip(after);
                 } else {
-                    self.frames
-                        .last_mut()
-                        .expect("frame")
-                        .loops
-                        .push(Loop::Repeat { left: n });
+                    self.push_loop(Loop::Repeat { left: n });
                 }
             }
             Op::RepeatNext { body, span } => {
@@ -1358,7 +1357,7 @@ impl<'a> Vm<'a> {
                     _ => return Err(self.internal(span, "repeat continuation without a repeat")),
                 };
                 if done {
-                    frame.loops.pop();
+                    self.pop_loop();
                 } else {
                     frame.ip = body;
                 }
@@ -1380,17 +1379,12 @@ impl<'a> Vm<'a> {
                 };
                 match last {
                     None => self.set_ip(after),
-                    Some(last) => self
-                        .frames
-                        .last_mut()
-                        .expect("frame")
-                        .loops
-                        .push(Loop::Range {
-                            current: start,
-                            last,
-                            step: 1,
-                            var,
-                        }),
+                    Some(last) => self.push_loop(Loop::Range {
+                        current: start,
+                        last,
+                        step: 1,
+                        var,
+                    }),
                 }
             }
             Op::MakeRange { inclusive } => {
@@ -1431,37 +1425,29 @@ impl<'a> Vm<'a> {
                     if len == 0 {
                         self.set_ip(after);
                     } else {
-                        self.frames
-                            .last_mut()
-                            .expect("frame")
-                            .loops
-                            .push(Loop::ForLoan {
-                                slot,
-                                owner,
-                                path,
-                                len,
-                                index: 0,
-                                var,
-                                index_var,
-                                keys,
-                            });
+                        self.push_loop(Loop::ForLoan {
+                            slot,
+                            owner,
+                            path,
+                            len,
+                            index: 0,
+                            var,
+                            index_var,
+                            keys,
+                        });
                     }
                 }
                 Value::Array(items) => {
                     if items.is_empty() {
                         self.set_ip(after);
                     } else {
-                        self.frames
-                            .last_mut()
-                            .expect("frame")
-                            .loops
-                            .push(Loop::For {
-                                items,
-                                index: 0,
-                                var,
-                                index_var,
-                                keys: None,
-                            });
+                        self.push_loop(Loop::For {
+                            items,
+                            index: 0,
+                            var,
+                            index_var,
+                            keys: None,
+                        });
                     }
                 }
                 // A map (v0.33), copied or moved in: its keys, or its keys
@@ -1481,21 +1467,17 @@ impl<'a> Vm<'a> {
                             let made: u64 = keys
                                 .iter()
                                 .flatten()
-                                .map(|key: &Value| budget::size(key).0)
+                                .map(|key: &Value| budget::size(key))
                                 .sum();
                             self.budget.add(made);
                         }
-                        self.frames
-                            .last_mut()
-                            .expect("frame")
-                            .loops
-                            .push(Loop::For {
-                                items,
-                                index: 0,
-                                var,
-                                index_var,
-                                keys,
-                            });
+                        self.push_loop(Loop::For {
+                            items,
+                            index: 0,
+                            var,
+                            index_var,
+                            keys,
+                        });
                     }
                 }
                 // A set (v0.38), copied or moved in: its values in order.
@@ -1504,33 +1486,24 @@ impl<'a> Vm<'a> {
                         self.set_ip(after);
                     } else {
                         let items = set.iter().map(MapKey::to_value).collect();
-                        self.frames
-                            .last_mut()
-                            .expect("frame")
-                            .loops
-                            .push(Loop::For {
-                                items,
-                                index: 0,
-                                var,
-                                index_var,
-                                keys: None,
-                            });
+                        self.push_loop(Loop::For {
+                            items,
+                            index: 0,
+                            var,
+                            index_var,
+                            keys: None,
+                        });
                     }
                 }
                 // A `range` value (v0.58), with its step.
                 Value::Range(range) => match range.last() {
                     None => self.set_ip(after),
-                    Some(last) => self
-                        .frames
-                        .last_mut()
-                        .expect("frame")
-                        .loops
-                        .push(Loop::Range {
-                            current: range.start,
-                            last,
-                            step: range.step,
-                            var,
-                        }),
+                    Some(last) => self.push_loop(Loop::Range {
+                        current: range.start,
+                        last,
+                        step: range.step,
+                        var,
+                    }),
                 },
                 _ => return Err(self.internal(span, "for loop value was not an array")),
             },
@@ -1565,7 +1538,7 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if done {
-                    frame.loops.pop();
+                    self.pop_loop();
                 } else {
                     frame.ip = body;
                 }
@@ -1984,15 +1957,13 @@ impl<'a> Vm<'a> {
             let at = self.field_slot(&shape, field, span)?;
             let mut path = Steps::from(path);
             path.push(RefStep::At(at));
-            self.bind(
-                *var,
-                Value::Ref {
-                    slot,
-                    name: Rc::clone(&owner),
-                    path,
-                },
-                false,
-            );
+            let lent = Value::Ref {
+                slot,
+                name: Rc::clone(&owner),
+                path,
+            };
+            self.budget.add(budget::extra(&lent));
+            self.bind(*var, lent, false);
         }
         Ok(())
     }
@@ -2012,10 +1983,13 @@ impl<'a> Vm<'a> {
             return Err(self.internal(at, "a contract lost the value it checked"));
         };
         match frame.kind {
-            FrameKind::Ensures(Some(shape)) => self.stack.push(Value::Struct {
-                shape,
-                fields: Fields(vec![value]),
-            }),
+            FrameKind::Ensures(Some(shape)) => {
+                self.budget.add(record::places(1));
+                self.stack.push(Value::Struct {
+                    shape,
+                    fields: Fields(vec![value]),
+                });
+            }
             FrameKind::Ensures(None) | FrameKind::Built => self.stack.push(value),
             FrameKind::Assigned(_) => {}
             // The next struct of the decoded value, or the value itself.

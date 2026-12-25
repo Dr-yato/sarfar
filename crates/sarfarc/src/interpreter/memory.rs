@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::budget::{least_extra, LOOP_BYTES, VALUE_BYTES};
 use super::ops::PathOp;
 use super::slots::{table_room, Scope, Slot, Var};
 use super::value::{Name, RefStep, Shape, Steps, Value};
@@ -42,8 +43,22 @@ impl Vm<'_> {
     /// for the fast paths: nothing of it is needed any more.
     #[inline(always)]
     pub(super) fn leave_frame(&mut self, depth: usize) {
+        self.uncount_loops(depth);
         self.frames.truncate(depth);
         self.base = self.frames[depth - 1].base;
+    }
+
+    /// Take the room for the loops of the frame at `depth` out of the memory
+    /// estimate, before the frame goes (v0.84).
+    #[inline(always)]
+    fn uncount_loops(&mut self, depth: usize) {
+        if self.budget.on {
+            let room = self
+                .frames
+                .get(depth)
+                .map_or(0, |frame| frame.loops.capacity());
+            self.budget.free(room as u64 * LOOP_BYTES);
+        }
     }
 
     /// Start running the code of `frame`, whose variables begin after
@@ -56,6 +71,7 @@ impl Vm<'_> {
 
     /// Leave the running frame. Its variables stay until its scopes go.
     pub(super) fn pop_frame(&mut self) -> Option<Frame> {
+        self.uncount_loops(self.frames.len().saturating_sub(1));
         let frame = self.frames.pop();
         self.base = self.frames.last().map_or(0, |frame| frame.base);
         frame
@@ -73,8 +89,11 @@ impl Vm<'_> {
     /// Drop the innermost scope and its variables.
     #[inline(always)]
     pub(super) fn pop_scope(&mut self) {
-        if let Some(scope) = self.scopes.pop() {
-            self.slots.truncate(scope.start);
+        if let Some(scope) = self.scopes.last() {
+            let start = scope.start;
+            self.uncount(start, self.scopes.len() - 1);
+            self.scopes.pop();
+            self.slots.truncate(start);
         }
     }
 
@@ -83,6 +102,7 @@ impl Vm<'_> {
     pub(super) fn truncate_scopes(&mut self, len: usize) {
         if let Some(scope) = self.scopes.get(len) {
             let start = scope.start;
+            self.uncount(start, len);
             self.slots.truncate(start);
             self.scopes.truncate(len);
             // The room a deep recursion leaves behind is given back: the
@@ -207,10 +227,19 @@ impl Vm<'_> {
         // The usual case: a variable that holds its own value (v0.83).
         if let Some(slot) = self.slots.get_mut(at) {
             if slot.bound && slot.mutable && !matches!(slot.value, Some(Value::Ref { .. })) {
-                slot.value = Some(value);
+                let old = slot.value.replace(value);
+                if self.budget.on {
+                    match &old {
+                        Some(old) => self.budget.free(least_extra(old)),
+                        // Moved out before: its place counts again.
+                        None => self.budget.add(VALUE_BYTES),
+                    }
+                }
                 return Ok(());
             }
         }
+        // The place of a value moved out before, at the most.
+        self.budget.add(VALUE_BYTES);
         let (slot, _, path) = self.writable(var, span)?;
         if path.is_empty() {
             if let Some(slot) = self.slots.get_mut(slot) {
