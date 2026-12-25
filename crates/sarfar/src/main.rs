@@ -9,10 +9,12 @@
 #![deny(unsafe_code)]
 
 mod hard;
+mod http;
 mod lsp;
 mod mcp;
 mod os;
 mod scan;
+mod serve;
 mod strict;
 mod uri;
 
@@ -110,6 +112,8 @@ fn main() -> ExitCode {
             hard::enter_worker(&args[1..]).and_then(|rest| match rest[0].as_str() {
                 hard::REQUEST_JOB if rest.len() == 1 => Ok(mcp::work()),
                 hard::LSP_JOB if rest.len() == 1 => Ok(lsp::work()),
+                hard::SERVE_JOB if rest.len() == 1 => Ok(serve::work_call()),
+                hard::SERVE_LOAD_JOB if rest.len() == 1 => Ok(serve::work_load()),
                 _ => dispatch(rest),
             })
         }
@@ -226,6 +230,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "new" => cmd_new(&args[1..]),
         "lsp" => lsp::serve(&args[1..]),
         "mcp" => mcp::serve(&args[1..]),
+        "serve" => serve::serve(&args[1..]),
         "build" => Ok(stub("build")),
         "test" => cmd_test(&args[1..]),
         "call" => cmd_call(&args[1..]),
@@ -322,6 +327,39 @@ COMMANDS:
                                          the result's encode count (a limit hit
                                          there is exit 1, not 5)
         --output human|json              Result and diagnostics format
+    serve <file> [options]               Serve the file's @entry functions over HTTP: POST /call/NAME
+                                         with the arguments as a JSON object, GET /entries,
+                                         /openapi.json, /health (docs/serving.md). The program is
+                                         checked once, at the start; every call runs in a worker
+                                         process of its own, under the limits of a strict call. Plain
+                                         HTTP: a reverse proxy adds TLS
+        --listen ADDR:PORT               Where (default 127.0.0.1:7370, this machine only; port 0:
+                                         any free one). The address is the last line written at the
+                                         start: `sarfar serve: listening on http://ADDR:PORT`
+        --token-file FILE                Every request but /health needs `Authorization: Bearer
+                                         TOKEN`, with the token in FILE (32 to 4096 characters), which
+                                         the program can never read
+        --no-token                       Listen where other machines reach it without a token
+        --allow-host NAME                A name clients may use in `Host`, besides localhost and
+                                         addresses (repeatable)
+        --allow-origin ORIGIN            Take requests from web pages of this origin (repeatable;
+                                         none by default)
+        --max-body BYTES                 The largest body (default 1M, at most 64M)
+        --max-connections N              Connections at once (default 128)
+        --max-calls N                    Calls at once (default: one for each core); others wait
+        --queue-seconds N                How long they wait (default 10)
+        --request-seconds N              The time a request, and its answer, may take on the wire
+                                         (default 30)
+        --ready-workers N                Workers started before there is a call for them, each for
+                                         one call (default: as many as calls at once)
+        --private-errors                 Say why a call failed in the server's log only, and put what
+                                         the program prints there too
+        --audit DIR                      One audit log for each call, in DIR
+        --numbers, --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...], --strict,
+        --max-steps, --max-memory, --max-output, --max-source, --audit-max-records,
+        --audit-max-bytes, --audit-key-file, --hard-memory, --hard-seconds, --hard-wall-seconds
+                                         As for call, for every call
+        --hard-output BYTES              The largest answer (default 4M)
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
         --strict                         Format in a worker process under the default hard limits
     new <name>                           Scaffold a package: <name>/sarfar.toml and <name>/main.sfr
@@ -351,7 +389,7 @@ COMMANDS:
         --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
         --max-request BYTES              The longest request line read (default 8M)
         --max-result BYTES               The largest tool result returned (default 16M)
-    build                                Not implemented in v0.84
+    build                                Not implemented in v0.85
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -360,8 +398,9 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.84
-    3    input/output error (missing file, unreadable path, scaffold conflict)
+    2    usage error, or a command that is not implemented in v0.85
+    3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
+         cannot listen on)
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
     5    call: refused for what the caller passed (not an entry, or arguments refused)
     6    the worker process of the command was stopped by a hard limit (SFR-E0112) or ended
@@ -373,9 +412,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.84");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.85");
     eprintln!(
-        "note: v0.84 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.85 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -502,6 +541,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // Paths start from where the command runs.
         files_dir: None,
         entry_arguments: None,
+        call_name: None,
     };
     let report = run_source_with(&file, &source, &options);
     let lock = lock(report.ok);

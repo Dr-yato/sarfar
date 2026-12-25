@@ -123,6 +123,20 @@ A package depends on other packages by local path (`packages.md`). What that mea
 
 It is still not an OS sandbox. The server runs with the permissions of the user who started it, and a grant reaches whatever those permissions reach under the granted directories.
 
+## `sarfar serve` (v0.85)
+
+`sarfar serve FILE` is the first command that listens on a network ([serving.md](serving.md)). Whoever can reach its address can send it anything, so the server gives a client less than any other command gives its user:
+
+- **Only entries, only calls.** A request can call a function a person marked `@entry`, with arguments that are decoded strictly, and read what the entries are. It cannot name a file, pass source, choose a limit, or ask for a grant. The grants (`--allow-read`, `--allow-write`, `--allow-env`) are the flags the server was started with, the same for every call. An answer does not say which other functions the program has.
+- **Not reachable by accident.** It listens on `127.0.0.1` unless told otherwise. An address other machines can reach is a usage error without a token (`--token-file`) or `--no-token`. The token is compared in constant time (by its SHA-256), appears in no message and no log, and its file, and any copy of it, is withheld from the program as the key of the audit logs is.
+- **Not reachable from a browser.** A request with an `Origin` that was not allowed, or that a browser marks as sent from another site, is refused, with no CORS header; a `Host` that is a name nobody gave with `--allow-host` is refused, which stops DNS rebinding. A web page its reader has open can therefore not call a server on the reader's machine.
+- **The code that was checked is the code that runs.** The program is loaded once, by a worker, and every call is made of that text: no source file, manifest, or lock is read again, so a file changed under a running server, by the program itself or by anyone, changes nothing it serves. Under `--strict` the dependencies were compared with `sarfar.lock` when they were loaded.
+- **A worker process for every call.** As for `sarfar mcp` ("Two layers of limits", below): no call runs in the server or in the process of another call. Workers that are started ahead of the calls have read the program and nothing of any request, and each takes one call.
+- **HTTP is read strictly and within limits.** One request on a connection, no `Transfer-Encoding`, no second `Host` or `Content-Length`, no bare line feeds: what two readers could understand in two ways is refused. Headers, body, the time both may take, the connections, the running calls, and the time a call waits for a place are all bounded, so slow, huge, and many clients cost only a known amount. Two hundred thousand random and mutated requests left the server as it was (`v0.85-verification.md`).
+- **No text of a client or a program in the server's log** but the client's `X-Request-Id`, when it is short and plain, and with `--private-errors` what the program prints, with control characters escaped.
+
+What it does not give: TLS (the token and the data cross the network as they are; put a proxy in front), users and permissions, a limit for each client (one client can hold every connection until the time runs out), and a sandbox (a worker has the rights of the server's user). The audit logs of two calls are not chained to each other.
+
 ## Contracts (v0.74)
 
 A contract is not a sandbox: it limits what a program computes, not what it can reach. It is listed here because it is the control a reviewer has over code somebody else wrote, an AI agent included. `requires`, `ensures`, and `invariant` clauses are written in the declaration, and the program stops (`SFR-E0105`) the moment the code under the declaration breaks one, before the wrong value is returned, stored, or printed.
@@ -407,6 +421,7 @@ The limits above are counted by the interpreter. Three reviews by a second model
 | `sarfar fmt --strict`, `sarfar audit summarize --strict` | on, with the defaults (`--strict` means nothing else for these two) |
 | any of the six with a `--hard-*` flag, without `--strict` | the limits given, and no other |
 | every request to `sarfar mcp` | always on, the same for every request: the server's (`mcp.md`) |
+| every call of `sarfar serve` (v0.85) | always on, the same for every call: those of `sarfar call --strict`, changed by the flags the server is started with (`serving.md`) |
 | every check and every request about a document in `sarfar lsp` | always on (`editors.md`) |
 | otherwise | off: no worker, as before |
 
@@ -432,7 +447,7 @@ The limits above are counted by the interpreter. Three reviews by a second model
 
 The worker's allocator is the allocator of the `sarfar` binary: in a worker with a memory limit it counts every byte the process asks for and has not freed, and an allocation that would pass the limit less 64 MiB (what a worker has besides its heap: the 32 MiB stack of its compiler thread, its other stacks, its code), or that the system refuses, ends the worker at once with an exit code of its own. It is Rust code inside the worker that a SARFAR program cannot reach or name, not the kernel: it does not count the allocator's own overhead or the stacks, whose size is fixed, and it can be up to 4 KiB behind for each thread. On Linux the kernel's limit is behind it for whatever it misses; on macOS and Windows it is all there is for memory, and this page says so rather than call it an operating-system limit. A process that is not such a worker pays one load of a flag for each allocation. No crate was added for any of this: the few C functions are declared by hand in one module (`crates/sarfar/src/os.rs`), the only `unsafe` code of the CLI.
 
-**What is guaranteed**, under `--strict`, for every request to `sarfar mcp`, and for every check of the language server:
+**What is guaranteed**, under `--strict`, for every request to `sarfar mcp`, every call of `sarfar serve`, and every check of the language server:
 
 1. *Memory.* On 64-bit Linux the worker's address space, and so its resident memory, never passes its hard memory limit. The supervisor holds one block of 64 KiB of output at a time when it passes output on (human output), or what the worker wrote up to the output limit when it must be passed on whole (`--output json`, a reply of `sarfar mcp`), and the worker's standard error up to the output limit. The `sarfar mcp` server holds one request line, once, and builds nothing from it: at most the request cap, 128 MiB by default (`--max-request`).
 2. *Time.* The command returns at the latest when the worker's wall-clock limit is over, plus the time to stop and reap it (a fraction of a second). This holds as long as what the command itself writes is read: a supervisor whose own standard output is not read still stops a worker that has not ended at the limit and gives up passing output on 5 seconds later, but, like any program, it then waits for the reader of its standard error or of its report. A worker that ended in time is not stopped by a slow reader: the command waits until all of its output is taken.
