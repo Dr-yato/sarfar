@@ -51,6 +51,10 @@ pub struct Databases {
     /// data, and the proof of the password, may cross the network to in
     /// plain text.
     pub plain_hosts: Vec<String>,
+    /// The environment variables with a password, each with the name of its
+    /// database: of every grant of the command, also of one that a program
+    /// does not declare and so is not given (`capabilities::grant`).
+    variables: Vec<(String, String)>,
 }
 
 /// One granted database.
@@ -125,6 +129,10 @@ impl Databases {
                 database.name
             ));
         }
+        if let Some(PasswordFrom::Env(variable)) = &database.password {
+            self.variables
+                .push((variable.clone(), database.name.clone()));
+        }
         self.granted.push(database);
         Ok(())
     }
@@ -174,59 +182,25 @@ impl Databases {
     /// Read every password and withhold it, and where it came from, from
     /// every program this process runs: no file that holds it is read for
     /// one, and `env` refuses the variable. An error names the database and
-    /// the source of its password, and nothing of what it holds.
+    /// the source of its password, and nothing of what it holds. It is the
+    /// first one: a password that cannot be read leaves no other unread, and
+    /// none that is not withheld.
     pub fn prepare(&mut self) -> Result<(), String> {
+        let mut first = Ok(());
         for database in &mut self.granted {
-            let Some(from) = &database.password else {
-                continue;
-            };
-            let of = format!("the password of the database `{}`", database.name);
-            let text = match from {
-                PasswordFrom::File(file) => {
-                    // Whatever it holds: it was meant as a password.
-                    withhold(file, Withheld::Password);
-                    let shown = file.display();
-                    let bytes = read_password_file(file)
-                        .map_err(|why| format!("cannot read {of} from `{shown}`: {why}"))?;
-                    String::from_utf8(bytes)
-                        .map_err(|_| format!("{of}, in `{shown}`, is not text"))?
-                }
-                PasswordFrom::Env(name) => {
-                    let value = std::env::var(name).map_err(|_| {
-                        format!("cannot read {of}: the environment variable `{name}` is not set, or is not text")
-                    })?;
-                    withhold_environments();
-                    value
-                }
-            };
-            let text = text.strip_suffix('\n').unwrap_or(&text);
-            let text = text.strip_suffix('\r').unwrap_or(text);
-            if text.is_empty() || text.len() > MAX_PASSWORD {
-                return Err(format!(
-                    "{of} is empty, or longer than {MAX_PASSWORD} characters"
-                ));
-            }
-            // SASLprep (RFC 4013), which a password goes through before it is
-            // hashed, changes nothing of these characters. Any others would
-            // need its tables.
-            if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
-                return Err(format!("{of} has a character that is not printable ASCII, which SARFAR does not support in a password"));
-            }
-            if text.len() >= SOUGHT_PASSWORD {
-                withhold_bytes(&Arc::from(text.as_bytes()), Withheld::Password);
-            }
-            database.secret = Some(Password(text.to_string()));
+            first = first.and(database.prepare());
         }
-        Ok(())
+        first
     }
 
     /// The database whose password is in the environment variable `name`,
-    /// which no program may read, whatever the run grants.
-    pub fn password_variable(&self, name: &str) -> Option<&Database> {
-        self.granted.iter().find(|database| {
-            matches!(&database.password, Some(PasswordFrom::Env(env))
-                if crate::run_options::same_env_name(env, name, cfg!(windows)))
-        })
+    /// which no program may read, whatever the run grants and whatever the
+    /// program declares.
+    pub fn password_variable(&self, name: &str) -> Option<&str> {
+        self.variables
+            .iter()
+            .find(|(variable, _)| crate::run_options::same_env_name(variable, name, cfg!(windows)))
+            .map(|(_, database)| database.as_str())
     }
 }
 
@@ -246,6 +220,49 @@ fn read_password_file(file: &std::path::Path) -> Result<Vec<u8>, String> {
 impl Database {
     pub(crate) fn secret(&self) -> Option<&Password> {
         self.secret.as_ref()
+    }
+
+    /// See [`Databases::prepare`].
+    fn prepare(&mut self) -> Result<(), String> {
+        let Some(from) = &self.password else {
+            return Ok(());
+        };
+        let of = format!("the password of the database `{}`", self.name);
+        let text = match from {
+            PasswordFrom::File(file) => {
+                // Whatever it holds: it was meant as a password.
+                withhold(file, Withheld::Password);
+                let shown = file.display();
+                let bytes = read_password_file(file)
+                    .map_err(|why| format!("cannot read {of} from `{shown}`: {why}"))?;
+                String::from_utf8(bytes).map_err(|_| format!("{of}, in `{shown}`, is not text"))?
+            }
+            PasswordFrom::Env(name) => {
+                let value = std::env::var(name).map_err(|_| {
+                    format!("cannot read {of}: the environment variable `{name}` is not set, or is not text")
+                })?;
+                withhold_environments();
+                value
+            }
+        };
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        if text.is_empty() || text.len() > MAX_PASSWORD {
+            return Err(format!(
+                "{of} is empty, or longer than {MAX_PASSWORD} characters"
+            ));
+        }
+        // SASLprep (RFC 4013), which a password goes through before it is
+        // hashed, changes nothing of these characters. Any others would
+        // need its tables.
+        if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            return Err(format!("{of} has a character that is not printable ASCII, which SARFAR does not support in a password"));
+        }
+        if text.len() >= SOUGHT_PASSWORD {
+            withhold_bytes(&Arc::from(text.as_bytes()), Withheld::Password);
+        }
+        self.secret = Some(Password(text.to_string()));
+        Ok(())
     }
 
     /// `NAME=postgres://USER@HOST[:PORT]/DATABASE[?password_file=FILE]`,

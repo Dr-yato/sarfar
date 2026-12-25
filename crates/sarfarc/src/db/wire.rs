@@ -32,17 +32,27 @@ trait Socket: Read + Write + Send {
 
 impl Socket for TcpStream {
     fn wait_at_most(&self, time: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(time))?;
-        self.set_write_timeout(Some(time))
+        settable(self.set_read_timeout(Some(time)))?;
+        settable(self.set_write_timeout(Some(time)))
     }
 }
 
 #[cfg(unix)]
 impl Socket for std::os::unix::net::UnixStream {
     fn wait_at_most(&self, time: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(time))?;
-        self.set_write_timeout(Some(time))
+        settable(self.set_read_timeout(Some(time)))?;
+        settable(self.set_write_timeout(Some(time)))
     }
+}
+
+/// macOS sets no timeout on a socket whose other end is gone, and says that
+/// the argument is invalid. Nothing waits on such a socket, and what the
+/// server said last, why it closed, can still be read from it.
+fn settable(set: std::io::Result<()>) -> std::io::Result<()> {
+    set.or_else(|err| match err.kind() {
+        ErrorKind::InvalidInput => Ok(()),
+        _ => Err(err),
+    })
 }
 
 /// Why an exchange failed.
@@ -334,7 +344,7 @@ impl Connection {
             let (kind, body) = self.receive(MAX_MESSAGE)?;
             match kind {
                 b'C' => last = tag(&body),
-                b'E' if refused.is_none() => refused = Some(refusal(&body, false)),
+                b'E' if refused.is_none() => refused = Some(refused_only(&body)?),
                 b'Z' => {
                     return match (refused, session(&body)) {
                         (Some(refused), _) => Err(refused),
@@ -398,7 +408,7 @@ impl Connection {
                     };
                 }
                 b'n' => described = true,
-                b'E' if refused.is_none() => refused = Some(refusal(&body, false)),
+                b'E' if refused.is_none() => refused = Some(refused_only(&body)?),
                 b'Z' => break session(&body),
                 _ => return broken("an answer to another question"),
             }
@@ -452,7 +462,7 @@ impl Connection {
                 }
                 // More rows than were asked for.
                 b's' if end.is_none() => end = Some(Ok(None)),
-                b'E' if !matches!(end, Some(Err(_))) => end = Some(Err(refusal(&body, false))),
+                b'E' if !matches!(end, Some(Err(_))) => end = Some(Err(refused_only(&body)?)),
                 b'Z' => {
                     return match (end, session(&body)) {
                         (Some(Err(refused)), _) => Err(refused),
@@ -570,8 +580,20 @@ impl Connection {
                 b'N' | b'A' => {}
                 b'S' => {
                     let setting = text(&body).and_then(|(key, rest)| Some((key, text(rest)?.0)));
-                    if let Some((b"in_hot_standby", value)) = setting {
-                        self.standby = value == b"on";
+                    match setting {
+                        Some((b"in_hot_standby", value)) => self.standby = value == b"on",
+                        // Set at the start of the session. A statement can
+                        // change them for the session (`set_config`), and
+                        // texts would then be stored and read wrong without
+                        // a word, or a literal mean something else than the
+                        // checker read in it.
+                        Some((b"client_encoding", value)) if value != b"UTF8" => {
+                            return lost("the session was set to another `client_encoding` than UTF8, in which every text is sent and read")
+                        }
+                        Some((b"standard_conforming_strings", value)) if value != b"on" => {
+                            return lost("the session was set to read a backslash in a string of SQL as no character of its own (`standard_conforming_strings`)")
+                        }
+                        _ => {}
                     }
                 }
                 _ => return Ok((kind, body)),
@@ -656,25 +678,58 @@ fn refusal(body: &[u8], ends: bool) -> Failure {
     }
 }
 
+/// The refusal in an `ErrorResponse`, after which the session goes on. One
+/// that ends the session is an `Err` at once, with what the server said:
+/// nothing but the end of the connection follows it.
+fn refused_only(body: &[u8]) -> Answer<Failure> {
+    match refusal(body, false) {
+        ended @ Failure::Lost(_) => Err(ended),
+        refused => Ok(refused),
+    }
+}
+
+/// What `work` gives within `time`, else `None`. The standard library looks a
+/// name up and connects to a Unix socket without an end to the wait, which a
+/// server that takes no connections, or no name server, makes a wait for
+/// ever. So a thread does it, which is left behind when it takes too long:
+/// what it gets then is closed at once.
+fn within<T: Send + 'static>(
+    time: Duration,
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Option<std::io::Result<T>> {
+    let (done, answer) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("database".to_string())
+        .spawn(move || {
+            let _ = done.send(work());
+        });
+    match started {
+        Ok(_) => answer.recv_timeout(time).ok(),
+        Err(err) => Some(Err(err)),
+    }
+}
+
 /// Connect to where `database` is.
 fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dyn Socket>> {
+    let late = || {
+        Failure::Lost(format!(
+            "no server answered within {} seconds (`--db-seconds`)",
+            all.time().as_secs()
+        ))
+    };
     let left = || {
         until
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
-            .ok_or_else(|| {
-                Failure::Lost(format!(
-                    "no server answered within {} seconds (`--db-seconds`)",
-                    all.time().as_secs()
-                ))
-            })
+            .ok_or_else(late)
     };
     let (host, port) = match &database.place {
         Place::Tcp { host, port } => (host, *port),
         #[cfg(unix)]
         Place::Unix { dir, port } => {
             let path = dir.join(format!(".s.PGSQL.{port}"));
-            return match std::os::unix::net::UnixStream::connect(path) {
+            let connect = move || std::os::unix::net::UnixStream::connect(path);
+            return match within(left()?, connect).ok_or_else(late)? {
                 Ok(socket) => Ok(Box::new(socket)),
                 Err(err) => lost(format!("no server at the granted Unix socket: {err}")),
             };
@@ -682,7 +737,12 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
         #[cfg(not(unix))]
         Place::Unix { .. } => return lost("this platform has no Unix sockets"),
     };
-    let found = match (host.as_str(), port).to_socket_addrs() {
+    let name = host.clone();
+    let look_up = move || {
+        let found = (name.as_str(), port).to_socket_addrs()?;
+        Ok(found.collect::<Vec<_>>())
+    };
+    let found = match within(left()?, look_up).ok_or_else(late)? {
         Ok(found) => found,
         Err(err) => return lost(format!("the granted host was not found: {err}")),
     };
@@ -703,4 +763,31 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
         }
     }
     lost(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_without_an_end_of_its_own_ends_in_time() {
+        // As the connection to a Unix socket whose server takes nobody.
+        let (_open, closed) = std::sync::mpsc::channel::<()>();
+        let started = Instant::now();
+        let never = within(Duration::from_millis(50), move || {
+            let _ = closed.recv();
+            Ok(1)
+        });
+        assert!(never.is_none());
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let found = within(Duration::from_secs(60), || Ok(1));
+        assert_eq!(found.unwrap().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_socket_that_takes_no_timeout_can_still_be_read() {
+        let of = |kind: ErrorKind| settable(Err(kind.into())).map_err(|err| err.kind());
+        assert_eq!(of(ErrorKind::InvalidInput), Ok(()));
+        assert_eq!(of(ErrorKind::NotConnected), Err(ErrorKind::NotConnected));
+    }
 }

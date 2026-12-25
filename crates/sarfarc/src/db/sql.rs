@@ -51,6 +51,11 @@ pub fn read(text: &str) -> Result<Statement, Problem> {
     let mut verb = None;
     let mut used: Vec<bool> = Vec::new();
     let mut ended = false;
+    // What came before, as far as it says what an `into` is.
+    let mut before = Before::Start;
+    let mut depth = 0usize;
+    // A `select` outside of any `(`.
+    let mut selects = false;
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
@@ -79,6 +84,7 @@ pub fn read(text: &str) -> Result<Statement, Problem> {
                 "Send each statement with a call of its own; `db_transaction` makes several of them one change.",
             );
         }
+        let after = std::mem::replace(&mut before, Before::Other);
         // A word, with what may be a string's prefix.
         if is_word(byte) && byte != b'$' {
             let start = at;
@@ -89,6 +95,23 @@ pub fn read(text: &str) -> Result<Statement, Problem> {
             if verb.is_none() {
                 verb = Some(verb_of(word)?);
             }
+            let is = |names: &[&str]| names.iter().any(|name| word.eq_ignore_ascii_case(name));
+            // `INTO` is reserved, so it is a name only where one must follow.
+            if is(&["into"]) && !matches!(after, Before::Insert | Before::Name) {
+                return problem(
+                    "a `select ... into` makes a table, and a program cannot send that",
+                    STATEMENTS,
+                );
+            }
+            // `INSERT` is not, so it begins a statement only where one can.
+            let begins = matches!(after, Before::Start | Before::Open)
+                || (verb == Some(Verb::With) && depth == 0 && !selects);
+            if is(&["insert", "merge"]) && begins {
+                before = Before::Insert;
+            } else if is(&["as"]) {
+                before = Before::Name;
+            }
+            selects |= depth == 0 && is(&["select", "values", "table"]);
             if bytes.get(at) == Some(&b'\'') {
                 // `E'...'` alone reads `\'` as a quote inside it.
                 at = quoted_end(bytes, at, word.eq_ignore_ascii_case("e"))?;
@@ -121,7 +144,20 @@ pub fn read(text: &str) -> Result<Statement, Problem> {
             }
             b'$' => at = dollar_quoted_end(text, at)?,
             // `(select ...) union (select ...)`.
-            b'(' => at += 1,
+            b'(' => {
+                before = Before::Open;
+                depth += 1;
+                at += 1;
+            }
+            // `t.into` is a column.
+            b'.' if verb.is_some() => {
+                before = Before::Name;
+                at += 1;
+            }
+            b')' if verb.is_some() => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+            }
             _ if verb.is_none() => {
                 return problem("the SQL does not start with a statement", STATEMENTS)
             }
@@ -165,6 +201,19 @@ fn verb_of(word: &str) -> Result<Verb, Problem> {
     }
 }
 
+/// What stands before a word.
+#[derive(Clone, Copy)]
+enum Before {
+    Start,
+    /// A `(`.
+    Open,
+    /// The `INSERT` or `MERGE` of a statement, which has an `INTO`.
+    Insert,
+    /// `AS` or a `.`, after which every word is a name.
+    Name,
+    Other,
+}
+
 /// The place after the comment that starts at `at`. Comments nest.
 fn comment_end(bytes: &[u8], mut at: usize) -> Result<usize, Problem> {
     let mut depth = 0usize;
@@ -187,6 +236,28 @@ fn comment_end(bytes: &[u8], mut at: usize) -> Result<usize, Problem> {
     problem("a comment in the SQL does not end", "End it with `*/`.")
 }
 
+/// The place of a `'` that goes on with the string that ended at `at`:
+/// after white space and comments with a line's end among them. It is read
+/// by the rules of the string it goes on with.
+fn goes_on(bytes: &[u8], mut at: usize) -> Option<usize> {
+    let mut new_line = false;
+    loop {
+        match bytes.get(at)? {
+            b'\n' | b'\r' => new_line = true,
+            b' ' | b'\t' | 0x0b | 0x0c => {}
+            b'-' if bytes.get(at + 1) == Some(&b'-') => {
+                while !matches!(bytes.get(at)?, b'\n' | b'\r') {
+                    at += 1;
+                }
+                continue;
+            }
+            b'\'' if new_line => return Some(at),
+            _ => return None,
+        }
+        at += 1;
+    }
+}
+
 /// The place after the string or quoted name that starts at `at`. A
 /// doubled quote stands for itself; with `escapes`, so does `\'`.
 fn quoted_end(bytes: &[u8], start: usize, escapes: bool) -> Result<usize, Problem> {
@@ -199,6 +270,8 @@ fn quoted_end(bytes: &[u8], start: usize, escapes: bool) -> Result<usize, Proble
             at += 1;
         } else if bytes.get(at + 1) == Some(&quote) {
             at += 2;
+        } else if let Some(next) = escapes.then(|| goes_on(bytes, at + 1)).flatten() {
+            at = next + 1;
         } else {
             return Ok(at + 1);
         }
@@ -264,6 +337,21 @@ mod tests {
         // With standard strings a backslash is a character.
         assert_eq!(ok(r"select '\', $1"), (Verb::Reads, 1));
         assert_eq!(ok("select größe from t where é = $1"), (Verb::Reads, 1));
+        // A string over two lines is read by the rules of its first part.
+        assert_eq!(ok("select E'a' -- b\n '\\'$2; drop', $1"), (Verb::Reads, 1));
+        assert_eq!(ok("select 'a'\n'\\', $1"), (Verb::Reads, 1));
+        // `into` where it makes no table.
+        for text in [
+            "INSERT /* a */ INTO t values (1)",
+            "merge into t using u on t.a = u.a when matched then delete",
+            "with a as (insert into t values (1) returning *) select * from a",
+            "with a as (select 1) insert into t select * from a",
+            "with insert as (select 1) insert into t select * from insert",
+            "with a as (select 1) search depth first by b set c insert into t values (1)",
+            "select a as into, t.into, 'into', \"into\" from t -- into",
+        ] {
+            ok(text);
+        }
     }
 
     #[test]
@@ -282,6 +370,19 @@ mod tests {
             ("call p()", "`call`"),
             ("do $$ $$", "`do`"),
             ("explain select 1", "`explain`"),
+            ("select a into t from u", "makes a table"),
+            (
+                "with a as (select 1) select * INTO t from a",
+                "makes a table",
+            ),
+            ("select 1 insert into t", "makes a table"),
+            ("select (1) insert/**/into t", "makes a table"),
+            ("select 1 as insert into t", "makes a table"),
+            ("(select 1 into t)", "makes a table"),
+            (
+                "with a as (select 1) select 1 merge into t",
+                "makes a table",
+            ),
             ("= 1", "does not start"),
             ("select $0", "`$0`"),
             ("select $99999999999999999999999", "no parameter"),

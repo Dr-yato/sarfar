@@ -565,3 +565,53 @@ fn the_example_and_the_card_of_the_docs_run() {
         assert!(shown.contains(message), "{shown}");
     }
 }
+
+#[test]
+fn a_float_keeps_every_digit_whatever_the_user_was_given() {
+    let Some(real) = real() else { return };
+    real.admin(&[
+        "drop table if exists floats",
+        "drop role if exists rounds",
+        "create role rounds login",
+        "alter role rounds set extra_float_digits = 0",
+        "create table floats (x float8)",
+        "insert into floats values (0.1::float8 + 0.2::float8)",
+        "grant select on floats to rounds",
+    ]);
+    let source = writes(&each(&[(
+        "float",
+        "db_query_one(\"shop\", \"select x from floats\")",
+    )]));
+    let options = granted(&real.socket("rounds", real.port), true);
+    let report = run_source_with("shop.sfr", &source, &options);
+    assert_eq!(report.stdout, "Result.Ok(value: 0.30000000000000004)\n");
+}
+
+#[test]
+fn a_session_that_no_longer_speaks_utf_8_ends() {
+    let Some(real) = real() else { return };
+    let out = real.printed(&writes(&each(&[
+        (
+            "string",
+            "db_query_one(\"shop\", \"select set_config('client_encoding', 'LATIN1', false)\")",
+        ),
+        (
+            "int",
+            "db_query_one(\"shop\", \"select length($1)\", \"é\")",
+        ),
+    ])));
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].contains("another `client_encoding`"), "{out}");
+    // A session of its own, and one character.
+    assert_eq!(lines[1], "Result.Ok(value: 1)");
+}
+
+#[test]
+fn why_the_server_ended_the_session_is_told() {
+    let Some(real) = real() else { return };
+    let out = real.printed(&writes(&each(&[(
+        "bool",
+        "db_query_one(\"shop\", \"select pg_terminate_backend(pg_backend_pid())\")",
+    )])));
+    assert!(out.contains("SQLSTATE 57P01"), "{out}");
+}

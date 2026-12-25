@@ -117,9 +117,10 @@ fn from_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A text nobody can foresee, for the nonce. The standard library draws the
-/// keys of its hash maps from the system's random numbers; a hash over
-/// several of those is one here.
+/// A text nobody can foresee, for the nonce. The standard library draws 128
+/// bits from the system's random numbers for the keys of its hash maps, once
+/// for each thread, and counts one of them up for each map. So the hash here
+/// has those 128 bits, and is another one at each call.
 fn nonce() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut seed = Sha256::new();
