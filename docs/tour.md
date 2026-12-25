@@ -5763,7 +5763,9 @@ What a chain does not show by itself: whoever can write the whole file can compu
 
 v0.83 changes no program and no answer, only how long one takes. A variable now has its place decided when the program is compiled, where the interpreter used to look its name up at every use, and common groups of operations, such as `x < 10` and the jump that follows, run in one go. On the eight programs of the benchmark suite it is 4 to 14 times as fast as v0.82; against Python it is faster on two and slower on six ([docs/benchmarks.md](benchmarks.md) has every number and the file it comes from).
 
-Limits did not move. A step is still one operation, whether it ran alone or in a group, and memory is counted in the same fixed model, so `--max-steps` and `--max-memory` stop a program where they did, and an audit log of the same run says the same.
+v0.84 went on: a loop over an array, a comparison, and a built-in that only reads no longer copy the variable first, a call costs less, and a memory limit or an audit log slows a program much less than it did. It is up to twice as fast as v0.83 on the same programs, and faster than Python on three of them.
+
+Limits did not move in v0.83. A step is still one operation, whether it ran alone or in a group, and memory is counted in the same fixed model, so `--max-steps` and `--max-memory` stop a program where they did, and an audit log of the same run says the same. v0.84 keeps steps too. A memory limit can stop a program a few operations earlier, because some allocations are now seen at once, and the peak in an audit log can be another number within the same margin of the true one.
 
 ### Serving entries over HTTP
 

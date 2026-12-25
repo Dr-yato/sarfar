@@ -380,3 +380,112 @@ main {
         "2\n",
     );
 }
+
+/// The body of a loop over `clone(xs)` may change `xs`, which is what the
+/// clone is for (the fix of `SFR-E0035` writes one): the loop walks what the
+/// array held when it began, whichever way the body changes it.
+#[test]
+fn a_loop_over_a_clone_does_not_see_what_its_body_changes() {
+    prints(
+        r#"struct Bag { items: [[int]], n: int }
+impl Bag {
+    grow(self: &mut Bag) -> int {
+        self.items[0] = []
+        return push(&mut self.items, [self.n])
+    }
+}
+add(xs: &mut [int]) -> int {
+    mut turns := 0
+    for x in clone(xs) {
+        push(&mut xs, x)
+        turns = turns + 1
+    }
+    return turns
+}
+main {
+    mut xs := [1, 2, 3]
+    for x in clone(xs) { push(&mut xs, x * 10) }
+    echo(xs)
+    for i, x in clone(xs) {
+        if len(xs) > 2 { pop(&mut xs) }
+        echo("{i} {x}")
+    }
+    echo("{add(&mut xs)} {xs}")
+    for x in clone(xs) {
+        xs[1] = xs[1] + x
+        echo(x)
+    }
+    for x in clone(xs) { xs = [x] }
+    echo(xs)
+    mut bag := Bag(items: [[1, 2], [3]], n: 4)
+    for item in clone(bag.items) { echo("{bag.grow()} {item}") }
+    for i, item in clone(bag.items) {
+        for n in &mut bag.items[i] { n = n + 1 }
+        reverse(&mut bag.items)
+        echo(item)
+    }
+    echo(bag)
+    mut rows := [[1, 2], [3, 4]]
+    for row in &mut rows {
+        for x in clone(row) { push(&mut row, x) }
+    }
+    echo(rows)
+}"#,
+        "[1, 2, 3, 10, 20, 30]\n\
+         0 1\n1 2\n2 3\n3 10\n4 20\n5 30\n\
+         2 [1, 2, 1, 2]\n1\n2\n1\n2\n[2]\n\
+         3 [1, 2]\n4 [3]\n\
+         []\n[3]\n[4]\n[4]\n\
+         Bag(items: [[], [3], [6], [4]], n: 4)\n\
+         [[1, 2, 1, 2], [3, 4, 3, 4]]\n",
+    );
+}
+
+/// A call that is made without a frame meets the recursion limit where one
+/// with a frame does, and at every depth near it.
+#[test]
+fn unwrap_or_counts_as_a_call_at_the_recursion_limit() {
+    let limit = 100_000; // `DEFAULT_RECURSION_LIMIT`
+    for last in [
+        "counts.get(\"b\").unwrap_or(7)",
+        "counts.get(\"a\").unwrap_or(1 + 1)",
+        "parse_int(\"x\").unwrap_or(n)",
+    ] {
+        let mut stopped = 0;
+        for depth in limit - 3..limit + 2 {
+            let report = both(&format!(
+                r#"down(n: int, counts: &Map[string, int]) -> int {{
+    if n == 0 {{ return {last} }}
+    return down(n - 1, &counts)
+}}
+main {{
+    counts := {{"a": 1}}
+    echo(down({depth}, &counts))
+}}"#
+            ));
+            stopped += u32::from(!report.ok);
+        }
+        // The call of `down` itself is one, and `unwrap_or` another.
+        assert_eq!(stopped, 3, "{last}");
+    }
+}
+
+/// Indexes that are worked out wait on the stack, in the order written.
+#[test]
+fn several_worked_out_indexes_each_select_from_their_own_list() {
+    prints(
+        r#"struct Row { cells: [[int]] }
+bump(xs: &mut [int]) -> int { return push(&mut xs, 0) }
+main {
+    mut rows := [Row(cells: [[1, 2, 3], [4, 5, 6]]), Row(cells: [[7, 8, 9]])]
+    i := 0
+    echo("{rows[i * 2].cells[i + 1][i + 2]} {rows[i + 1].cells[i * 2][1]} {len(rows[i + 0].cells[i + 1])}")
+    rows[i * 2].cells[i + 1][i + 2] = 60
+    echo(bump(&mut rows[i * 2].cells[i + 1]))
+    for n in &rows[i * 2].cells[i + 1] { echo(n) }
+    echo(rows)
+}"#,
+        "6 8 3\n4\n4\n5\n60\n0\n\
+         [Row(cells: [[1, 2, 3], [4, 5, 60, 0]]), Row(cells: [[7, 8, 9]])]\n",
+    );
+}

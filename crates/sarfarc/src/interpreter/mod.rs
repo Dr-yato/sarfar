@@ -1442,6 +1442,7 @@ impl<'a> Vm<'a> {
                 index: index_var,
                 after,
                 span,
+                ..
             } => match self.pop(span)? {
                 Value::Ref {
                     slot,

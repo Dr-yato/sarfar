@@ -190,6 +190,9 @@ pub(super) enum Op {
         index: Option<Var>,
         after: usize,
         span: Span,
+        /// `for x in &xs` (v0.84): the checker lets nothing in the body
+        /// change `xs`. After `for x in clone(xs)` the body may.
+        lent: bool,
     },
     /// `a..b` or `a..=b` as a value (v0.58): pop the end, then the start,
     /// and push the range.

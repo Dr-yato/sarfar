@@ -1196,7 +1196,10 @@ impl<'a> Vm<'a> {
                             leave!()
                         };
                         let (len, room) = (items.len(), items.capacity());
-                        // The room it may grow by, at the most.
+                        // The room it may grow by, at the most. A first
+                        // block's own bytes are less than the loan held,
+                        // which stays in the estimate (`least_extra` of it
+                        // is not taken off here, nor by the op).
                         let most = if len < room { 0 } else { room.max(4) as u64 };
                         check!(self.spare::<COUNTS>(1, most * VALUE_BYTES));
                         let value = need!(self.stack.pop());

@@ -20,9 +20,11 @@
 //! nothing and leaves the work to the ops, which report every error.
 //!
 //! That no one can tell a loan from a copy here rests on the checker, as
-//! for every loan of the program: while a loop walks `xs`, nothing may write,
-//! move, or mutably lend it (`SFR-E0035`). An op in the loop's body that
-//! writes the variable all the same makes the loop walk a copy.
+//! for every loan of the program: while `for x in &xs` walks `xs`, nothing may
+//! write, move, or mutably lend it (`SFR-E0035`). The body of
+//! `for x in clone(xs)` may do all three, though the ops are the same: a loop
+//! whose body names `xs` in an op that writes, takes, or, when the loop has
+//! no loan of its own, lends it walks a copy.
 
 use std::borrow::Borrow;
 use std::cell::OnceCell;
@@ -481,7 +483,11 @@ impl Linker<'_> {
 
     fn walk(&self, at: usize) -> Option<(Walk, usize)> {
         let Op::For {
-            var, index, after, ..
+            var,
+            index,
+            after,
+            lent,
+            ..
         } = self.ops[at]
         else {
             return None;
@@ -502,6 +508,9 @@ impl Linker<'_> {
             | Op::PlaceAssign { var, .. }
             | Op::Bind { var, .. }
             | Op::Snapshot { into: var, .. } => var.at == owner,
+            // Which loans only read is the checker's to know: when the loop
+            // holds one of its own, all of them.
+            Op::Borrow { var, .. } => !lent && var.at == owner,
             _ => false,
         });
         Some((
