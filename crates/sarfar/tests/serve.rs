@@ -1160,6 +1160,25 @@ fn clients_that_are_slow_or_never_end_are_given_up() {
     assert_eq!(Answer::read(short).reason(), "malformed_request");
 }
 
+/// A limit that says "forever" once made every connection panic: no clock
+/// can count to it.
+#[test]
+fn a_time_limit_can_be_of_any_length() {
+    let longest = u64::MAX.to_string();
+    let server = Server::start(&[
+        "examples/calling.sfr",
+        "--request-seconds",
+        &longest,
+        "--queue-seconds",
+        &longest,
+        "--hard-seconds",
+        &longest,
+        "--hard-wall-seconds",
+        &longest,
+    ]);
+    assert_eq!(server.call("vat", VAT).status, 200);
+}
+
 #[test]
 fn a_client_that_does_not_read_or_goes_away_costs_only_itself() {
     let dir = temp_dir("unread");

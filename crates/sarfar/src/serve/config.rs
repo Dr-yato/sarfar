@@ -28,6 +28,9 @@ const DEFAULT_QUEUE_SECONDS: u64 = 10;
 /// The largest answer of a worker (`--hard-output`): 4 MiB. As many as
 /// there are connections may be held at once, for clients that read slowly.
 const DEFAULT_ANSWER: u64 = 4 << 20;
+/// The most seconds a flag of the server means: more than a century. A
+/// time further away is one no clock here can count to.
+const MAX_SECONDS: u64 = u32::MAX as u64;
 /// The fewest and the most characters of a token.
 const TOKEN_CHARS: std::ops::RangeInclusive<usize> = 32..=4096;
 
@@ -197,8 +200,12 @@ impl Config {
             max_connections: max_connections.unwrap_or(DEFAULT_MAX_CONNECTIONS),
             max_calls,
             ready_workers: ready_workers.unwrap_or(max_calls.min(cores)),
-            request_seconds: request_seconds.unwrap_or(DEFAULT_REQUEST_SECONDS),
-            queue_seconds: queue_seconds.unwrap_or(DEFAULT_QUEUE_SECONDS),
+            request_seconds: request_seconds
+                .unwrap_or(DEFAULT_REQUEST_SECONDS)
+                .min(MAX_SECONDS),
+            queue_seconds: queue_seconds
+                .unwrap_or(DEFAULT_QUEUE_SECONDS)
+                .min(MAX_SECONDS),
             numbers,
             private_errors,
             read,
